@@ -1,0 +1,215 @@
+{
+ "stats": {
+  "stores": 44,
+  "many": 18,
+  "inputs": 37,
+  "many with other store": 3
+ },
+ "cases": {
+  "more": [
+   [
+    "y@b5_p2@L10:dot:acquire+duplicate",
+    5,
+    "{\"Access\": {\"at\": 9, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b6_p3@L14:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 9, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b8_p4@L18:dot:acquire+borrow+return",
+    8,
+    "{\"Access\": {\"at\": 15, \"index\": 0}}",
+    null,
+    [
+     7,
+     11
+    ],
+    1
+   ],
+   [
+    "y@b12_p7@L31:dot:acquire+drop+move",
+    12,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b13_p8@L36:dot:acquire+move",
+    13,
+    "{\"Access\": {\"at\": 36, \"index\": 0}}",
+    null,
+    [
+     6,
+     12
+    ],
+    1
+   ],
+   [
+    "z@L36:dot:acquire+move",
+    13,
+    "{\"Access\": {\"at\": 42, \"index\": 0}}",
+    null,
+    [
+     8,
+     14
+    ],
+    1
+   ],
+   [
+    "y@b3_p0.0@L2:dot:acquire+drop+move",
+    3,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b4_p1.0@L6:dot:acquire+drop+move",
+    4,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ]
+  ],
+  "own": [
+   [
+    "y@b3_p0@L2:dot:acquire+drop+move",
+    3,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b4_p1@L10:dot:acquire+drop",
+    4,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b5_p2@L14:dot:acquire+drop+move",
+    5,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b6_p3@L18:dot:acquire+drop+move",
+    6,
+    "{\"Access\": {\"at\": 11, \"index\": 0}}",
+    null,
+    [
+     3,
+     7,
+     9
+    ],
+    1
+   ],
+   [
+    "y@b7_p4@L22:dot:acquire+move",
+    7,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    1
+   ],
+   [
+    "y@b9_p6@L30:dot:acquire+drop+move",
+    9,
+    "{\"Access\": {\"at\": 16, \"index\": 0}}",
+    null,
+    [
+     7,
+     14
+    ],
+    2
+   ],
+   [
+    "y@b10_p7@L34:dot:acquire+drop+move",
+    10,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     6
+    ],
+    2
+   ],
+   [
+    "y@b11_p8@L38:dot:acquire+drop+move",
+    11,
+    "{\"Access\": {\"at\": 16, \"index\": 0}}",
+    null,
+    [
+     7,
+     14
+    ],
+    2
+   ]
+  ],
+  "structures": [
+   [
+    "p@b7_p1.b@L7:dot:acquire+drop+move",
+    7,
+    "{\"Field\": [18, 7]}",
+    null,
+    [
+     7,
+     8
+    ],
+    1
+   ],
+   [
+    "p@b7_p1.a@L7:dot:acquire+drop+move",
+    7,
+    "{\"Field\": [18, 8]}",
+    null,
+    [
+     5,
+     10
+    ],
+    1
+   ]
+  ]
+ }
+}

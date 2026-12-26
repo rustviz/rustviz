@@ -1,0 +1,30 @@
+{
+ "stats": {
+  "Copy arrow": 1205,
+  "Move arrow": 2973,
+  "Copy source": 1211,
+  "Move source": 2973,
+  "Copy store": 30,
+  "Move store": 2453,
+  "source without named receipt Copy": 1181,
+  "paired arrow": 2483,
+  "disagree arrow": 457,
+  "paired apart": 2463,
+  "disagree apart": 456,
+  "source without named receipt Move": 520,
+  "self Move arrow": 23,
+  "self Move source": 23,
+  "self Move store": 23,
+  "paired together": 20,
+  "agree": 16,
+  "refused change": 96,
+  "different pieces arrow": 5,
+  "different pieces together": 3,
+  "separate": 4,
+  "different pieces apart": 2,
+  "self Copy arrow": 2,
+  "self Copy source": 2,
+  "self without named receipt Copy": 2,
+  "disagree together": 1
+ }
+}

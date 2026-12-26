@@ -411,12 +411,41 @@ impl Occurrences {
             groups.entry((op,lane)).or_insert_with(Vec::new).push((r,point,receipt,write));
         }
         for group in groups.values().filter(|g|g.len()>1) {
-            for &(r,point,receipt,_) in group {
+            for &(r,point,receipt,write) in group {
                 let sites=group.iter().filter(|x|same(x.2,receipt)).map(|x|x.1).collect::<Vec<_>>();
                 if sites.len()==group.len() {continue;}
                 let forks=t.alternatives(&sites,group.iter().map(|x|(x.1,x.3)));
-                if !forks.is_empty() {self.sources.insert((r.fact,point),forks);}
+                if forks.is_empty() {continue}
+                // The two endpoints can occupy one dot. When they
+                // do, the departure shares the receipt's alternatives.
+                // Keep the operand's own certainty on its separate arm.
+                let target=match r.fact {
+                    Key::Access(store)=>Some(t.operand(store).slot),
+                    Key::Field(_,s)=>Some(s),
+                    _=>None,
+                };
+                if let Some(s)=target {
+                    for &supply in t.routes.suppliers(write,s) {
+                        let Supplier::Operand(i)=supply else {continue};
+                        if i.at==point &&
+                            super::plan::owner(t,t.operand(i).slot)==super::plan::owner(t,s) {
+                            self.sources.insert((Key::Access(i),point),forks.clone());
+                        }
+                    }
+                }
+                self.sources.insert((r.fact,point),forks);
             }
+        }
+        // A common assignment may not name each input. Even then
+        // a departure on the same column can be just one alternative.
+        for r in pins {
+            let Key::Access(i)=r.fact else {continue};
+            let Fact::Event{what:Event::Transfer(Passage::Give{to,..}),..}=&r.data else {continue};
+            let Tip::Column(s,write)=to.at else {continue};
+            if self.sources.contains_key(&(r.fact,i.at)) ||
+                super::plan::owner(t,t.operand(i).slot)!=super::plan::owner(t,s) {continue}
+            let forks=t.input_choice(i,s,write);
+            if !forks.is_empty() {self.sources.insert((r.fact,i.at),forks);}
         }
     }
 

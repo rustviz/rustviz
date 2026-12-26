@@ -8435,3 +8435,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T04:55:57Z 2bf073b1939e48128edc4c59bdf9aa54a545220f Distinguish a live lifetime constraint from receipt of the reference
 2026-12-26T05:05:11Z 120/a 522 accepted/refused uses matched. Active guard check 11/11 focus, 26/26 examples, full page run through 3500. HEAD 2bf073b19.
 2026-12-26T05:07:55Z Keep the guard restriction on the binding through the entire test
+2026-12-26T05:07:56Z 788062f9f27cac21812ea4ec8f1add9afb6cdb04 Keep the guard restriction on the binding through the entire test
+2026-12-26T05:29:23Z Explain one self transfer once and keep successive inputs distinct

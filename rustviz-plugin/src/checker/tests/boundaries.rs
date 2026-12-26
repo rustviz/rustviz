@@ -4212,6 +4212,83 @@ fn a_copy_back_to_a_reference_can_cross_another_assignment() {
 }
 
 #[test]
+fn both_ends_of_one_delivery_share_one_choice_on_the_same_dot() {
+    use rustviz_words::{Event,Fact,Passage,Receipt};
+    in_body("reassign_branch_value_1010","keeps",|t|{
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(t,"y")).unwrap();
+        let dot=col.dots.iter().find(|m|m.text().words().contains("m may move into y.")).unwrap();
+        let reasons=dot.causes.iter().filter_map(|r|match &r.data {
+            Fact::Event {what:Event::Transfer(Passage::Give {from,..}),may,..} if from.value.text=="y" =>
+                Some((r.at,may.witness().unwrap())),
+            Fact::Event {what:Event::Store(Receipt::Moved {from,..}),may,..} if from.text=="y" =>
+                Some((r.supplier.unwrap(),may.witness().unwrap())),
+            _=>None,
+        }).collect::<Vec<_>>();
+        assert_eq!(reasons.len(),2);
+        assert_eq!(reasons[0],reasons[1]);
+        let caption=dot.text();
+        assert_eq!(caption.len(),3);
+        let parts=caption.bullets().into_iter().find(|s|s.text=="y may move into y.").unwrap();
+        assert_eq!(parts.inputs.len(),2);
+        assert!(!caption.words().contains("y moves into y."));
+    });
+    for (body,always,maybe) in [("twice",2,0), ("both",1,0), ("together",0,2), ("twice_one",1,1)] {
+        in_body("../../core.artifacts/round5/deliveries/own",body,move |t|{
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,"y")).unwrap();
+            let mut count=(0,0);
+            for dot in &col.dots {
+                for b in dot.text().bullets() {
+                    match b.text.as_str() {
+                        "y moves into y."=>count.0+=1,
+                        "y may move into y."=>count.1+=1,
+                        _=>continue,
+                    }
+                    assert_eq!(b.inputs.len(),if body=="both" {4} else {2},"{body} {b:?}");
+                }
+            }
+            assert_eq!(count,(always,maybe),"{body}");
+        });
+    }
+}
+
+#[test]
+fn a_common_write_can_have_distinct_field_or_copy_inputs() {
+    use rustviz_words::{Event,Fact,Passage,Receipt};
+    let src="../../core.artifacts/round5/deliveries/structures";
+    for body in ["one","split","exact"] {
+        in_body(src,body,move |t|{
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let field=pic.columns.iter().find(|c|c.slot==var(t,"p.b")).unwrap();
+            let mut moves=vec![];
+            let mut arrivals=vec![];
+            for r in field.dots.iter().flat_map(|d|&d.causes) {
+                match &r.data {
+                    Fact::Event {what:Event::Transfer(Passage::Give {from,..}),may,..} if from.value.text=="p.b"=>{
+                        assert_eq!(may.possible(),body!="exact");
+                        let base=t.source.struct_base_field(r.at,1).unwrap();
+                        assert_eq!(r.piece,t.source.piece(base,false));
+                        moves.push((r.at,r.piece,*may));
+                    }
+                    Fact::Event {what:Event::Store(Receipt::Moved {from,..}),may,..} if from.text=="p.b"=>
+                        arrivals.push((r.supplier.unwrap(),r.piece,*may)),
+                    _=>{}
+                }
+            }
+            assert_eq!(moves.len(),1);
+            if body=="one" {assert!(arrivals.is_empty())}
+            else {assert_eq!(arrivals,moves)}
+        });
+    }
+    in_body("../../core.artifacts/round5/deliveries/more","copy",|t|{
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(t,"y")).unwrap();
+        assert!(col.dots.iter().any(|m|m.text().words()=="y may be copied into y. y is assigned an i32."));
+    });
+}
+
+#[test]
 fn alternative_suppliers_need_a_choice_with_two_normal_successors() {
     use rustviz_words::{Event,Fact,ForkKind};
     for (body,variable) in [("if_let_ref_default","r2"),("pick","r8")] {

@@ -1,0 +1,45 @@
+{
+ "stats": {
+  "stores": 311,
+  "many": 3,
+  "inputs": 6,
+  "many with other store": 0
+ },
+ "cases": {
+  "receipts_on_each_way": [
+   [
+    "row@b10_p0.name@L16:dot:acquire",
+    10,
+    "{\"Field\": [12, 12]}",
+    null,
+    [
+     5,
+     6
+    ],
+    1
+   ],
+   [
+    "row@b11_p1.name@L21:dot:acquire",
+    11,
+    "{\"Field\": [13, 9]}",
+    null,
+    [
+     5,
+     7
+    ],
+    1
+   ],
+   [
+    "row@b15_p2.tail@L36:dot:acquire",
+    15,
+    "{\"Field\": [20, 13]}",
+    null,
+    [
+     11,
+     18
+    ],
+    1
+   ]
+  ]
+ }
+}

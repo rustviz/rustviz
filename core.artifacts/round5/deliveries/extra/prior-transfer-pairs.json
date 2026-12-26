@@ -1,0 +1,16 @@
+{
+ "stats": {
+  "Copy arrow": 8,
+  "Copy source": 8,
+  "source without named receipt Copy": 8,
+  "Move arrow": 96,
+  "Move source": 96,
+  "Move store": 78,
+  "paired arrow": 78,
+  "paired apart": 78,
+  "disagree arrow": 26,
+  "disagree apart": 26,
+  "source without named receipt Move": 18
+ },
+ "cases": {}
+}

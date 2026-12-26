@@ -130,6 +130,13 @@ pub struct Reason {
     pub site: Evidence,
     pub data: Fact<Tip>,
 }
+impl Reason {
+    /// Alternative inputs can arrive at one store. Each has its
+    /// own order relative to earlier actions on the dot.
+    pub fn occurrence(&self)->(Key,Option<Point>,Option<Point>) {
+        (self.fact,self.jump,self.supplier)
+    }
+}
 impl Serialize for Reason {
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
         #[derive(Serialize)]
@@ -228,7 +235,7 @@ pub struct Mark {
     /// Explanation indices and successive occurrences in evaluation
     /// order on this dot. One occurrence can have several witnesses.
     #[serde(skip)]
-    pub order: BTreeMap<(Key, Option<Point>), (usize,usize)>,
+    pub order: BTreeMap<(Key,Option<Point>,Option<Point>), (usize,usize)>,
 }
 impl Mark {
     /// One notch for the consequence at this place. A separate
@@ -290,7 +297,7 @@ impl Mark {
     }
     fn steps(&self) -> impl Iterator<Item=(&Reason,usize)> {
         let mut reasons=Self::written(std::iter::once(self));
-        let step=|r:&Reason|self.order.get(&(r.fact,r.jump)).copied().unwrap_or_default();
+        let step=|r:&Reason|self.order.get(&r.occurrence()).copied().unwrap_or_default();
         if !self.order.is_empty() {reasons.sort_by_key(|r|step(r).0);}
         reasons.into_iter().map(move |r| (r,step(r).1))
     }

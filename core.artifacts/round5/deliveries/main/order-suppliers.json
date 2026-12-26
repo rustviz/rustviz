@@ -1,0 +1,1628 @@
+{
+ "stats": {
+  "stores": 20761,
+  "many": 133,
+  "inputs": 277,
+  "many with other store": 5
+ },
+ "cases": {
+  "arm_binding_value_1327": [
+   [
+    "h7.r@L56:dot:acquire",
+    12,
+    "{\"Field\": [30, 23]}",
+    null,
+    [
+     20,
+     26
+    ],
+    1
+   ]
+  ],
+  "arm_value_after_early_exit_1501": [
+   [
+    "t3@L38:dot:acquire",
+    5,
+    "{\"Access\": {\"at\": 24, \"index\": 0}}",
+    null,
+    [
+     12,
+     19
+    ],
+    1
+   ]
+  ],
+  "assign_arm_ref_binding_1327": [
+   [
+    "r@L8:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 70, \"index\": 0}}",
+    null,
+    [
+     60,
+     66
+    ],
+    1
+   ]
+  ],
+  "assign_branch_holder_1455": [
+   [
+    "v@L29:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 199, \"index\": 0}}",
+    null,
+    [
+     188,
+     190
+    ],
+    1
+   ]
+  ],
+  "assign_branch_keeps_ref_1430": [
+   [
+    "best@L13:dot:acquire+borrow+return",
+    3,
+    "{\"Access\": {\"at\": 38, \"index\": 0}}",
+    null,
+    [
+     29,
+     35
+    ],
+    1
+   ],
+   [
+    "best@L15:dot:acquire+return",
+    3,
+    "{\"Access\": {\"at\": 89, \"index\": 0}}",
+    null,
+    [
+     86,
+     107
+    ],
+    1
+   ],
+   [
+    "best@L17:dot:acquire+return",
+    3,
+    "{\"Access\": {\"at\": 157, \"index\": 0}}",
+    null,
+    [
+     146,
+     191,
+     196
+    ],
+    1
+   ],
+   [
+    "m@L23:dot:acquire+borrow+return",
+    3,
+    "{\"Access\": {\"at\": 250, \"index\": 0}}",
+    null,
+    [
+     239,
+     246
+    ],
+    1
+   ]
+  ],
+  "assign_branch_mut_ref_arms_1393": [
+   [
+    "m@L9:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 43, \"index\": 0}}",
+    null,
+    [
+     30,
+     37
+    ],
+    1
+   ]
+  ],
+  "assign_branch_reborrow_arm_1431": [
+   [
+    "m@L11:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 32, \"index\": 0}}",
+    null,
+    [
+     21,
+     28
+    ],
+    1
+   ],
+   [
+    "n@L16:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 86, \"index\": 0}}",
+    null,
+    [
+     71,
+     80
+    ],
+    1
+   ],
+   [
+    "n@L19:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 127, \"index\": 0}}",
+    null,
+    [
+     117,
+     123
+    ],
+    1
+   ]
+  ],
+  "assign_branch_reborrow_holder_1482": [
+   [
+    "v@L22:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 84, \"index\": 0}}",
+    null,
+    [
+     73,
+     75
+    ],
+    1
+   ],
+   [
+    "w@b5_p0@L62:dot:acquire+drop",
+    5,
+    "{\"Access\": {\"at\": 70, \"index\": 0}}",
+    null,
+    [
+     54,
+     65
+    ],
+    1
+   ],
+   [
+    "t.0@L96:dot:acquire",
+    7,
+    "{\"Field\": [44, 39]}",
+    null,
+    [
+     29,
+     38
+    ],
+    1
+   ]
+  ],
+  "assign_branch_ref_1335": [
+   [
+    "r@L9:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 70, \"index\": 0}}",
+    null,
+    [
+     60,
+     65
+    ],
+    1
+   ],
+   [
+    "r@L13:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 144, \"index\": 0}}",
+    null,
+    [
+     130,
+     139
+    ],
+    1
+   ]
+  ],
+  "assign_branch_ref_arms_1393": [
+   [
+    "r@L16:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 85, \"index\": 0}}",
+    null,
+    [
+     75,
+     123,
+     126
+    ],
+    1
+   ],
+   [
+    "r@L19:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 175, \"index\": 0}}",
+    null,
+    [
+     165,
+     171
+    ],
+    1
+   ]
+  ],
+  "assign_branch_struct_fields_1483": [
+   [
+    "h.0@L30:dot:acquire",
+    9,
+    "{\"Field\": [86, 50]}",
+    null,
+    [
+     70,
+     79
+    ],
+    1
+   ],
+   [
+    "g.0@L63:dot:acquire",
+    15,
+    "{\"Field\": [76, 37]}",
+    null,
+    [
+     61,
+     70
+    ],
+    1
+   ],
+   [
+    "k.p@L97:dot:acquire",
+    21,
+    "{\"Field\": [76, 36]}",
+    null,
+    [
+     60,
+     71
+    ],
+    1
+   ],
+   [
+    "m.0@L111:dot:acquire",
+    26,
+    "{\"Field\": [47, 37]}",
+    null,
+    [
+     32,
+     41
+    ],
+    1
+   ],
+   [
+    "q@b27_p1.0@L131:dot:acquire",
+    27,
+    "{\"Field\": [76, 37]}",
+    null,
+    [
+     61,
+     70
+    ],
+    1
+   ]
+  ],
+  "assign_branch_value_1006": [
+   [
+    "v@L7:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 11, \"index\": 0}}",
+    null,
+    [
+     5,
+     7
+    ],
+    1
+   ],
+   [
+    "w@L17:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 10, \"index\": 0}}",
+    null,
+    [
+     4,
+     8
+    ],
+    1
+   ],
+   [
+    "u@L30:dot:acquire",
+    5,
+    "{\"Access\": {\"at\": 16, \"index\": 0}}",
+    null,
+    [
+     8,
+     10
+    ],
+    1
+   ]
+  ],
+  "assign_branch_vec_holder_1477": [
+   [
+    "v@L19:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 107, \"index\": 0}}",
+    null,
+    [
+     96,
+     98
+    ],
+    1
+   ],
+   [
+    "w@L34:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 245, \"index\": 0}}",
+    null,
+    [
+     229,
+     240
+    ],
+    1
+   ]
+  ],
+  "borrow_target_types_q_occ": [
+   [
+    "rr@b7_p0@L9:dot:acquire",
+    7,
+    "{\"Access\": {\"at\": 22, \"index\": 0}}",
+    null,
+    [
+     14,
+     17
+    ],
+    1
+   ],
+   [
+    "rr@b8_p1@L18:dot:acquire",
+    8,
+    "{\"Access\": {\"at\": 19, \"index\": 0}}",
+    null,
+    [
+     11,
+     14
+    ],
+    1
+   ]
+  ],
+  "branch_destructure_lenders_1405": [
+   [
+    "a@L11:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 50, \"index\": 0}}",
+    null,
+    [
+     23,
+     30
+    ],
+    1
+   ],
+   [
+    "b@L16:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 113, \"index\": 0}}",
+    null,
+    [
+     101,
+     106
+    ],
+    1
+   ],
+   [
+    "x@L25:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 187, \"index\": 0}}",
+    null,
+    [
+     180,
+     204
+    ],
+    1
+   ],
+   [
+    "y@L30:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 261, \"index\": 0}}",
+    null,
+    [
+     243,
+     248
+    ],
+    1
+   ]
+  ],
+  "branch_extended_temp_1397": [
+   [
+    "r@b10_p1@L42:dot:acquire",
+    10,
+    "{\"Access\": {\"at\": 46, \"index\": 0}}",
+    null,
+    [
+     22,
+     26
+    ],
+    2
+   ]
+  ],
+  "branch_local_ref_value_1453": [
+   [
+    "x@L62:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 285, \"index\": 0}}",
+    null,
+    [
+     271,
+     279
+    ],
+    1
+   ]
+  ],
+  "c3__shadow_if_value": [
+   [
+    "word@L8:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 49, \"index\": 0}}",
+    null,
+    [
+     23,
+     27
+    ],
+    2
+   ]
+  ],
+  "conditional_literal_part_1256": [
+   [
+    "x@L26:dot:acquire",
+    11,
+    "{\"Access\": {\"at\": 21, \"index\": 0}}",
+    null,
+    [
+     11,
+     13
+    ],
+    1
+   ],
+   [
+    "y@L43:dot:acquire",
+    14,
+    "{\"Access\": {\"at\": 27, \"index\": 0}}",
+    null,
+    [
+     13,
+     20
+    ],
+    1
+   ]
+  ],
+  "destructuring_assign_block_1253": [
+   [
+    "x@b3_p0@L16:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 45, \"index\": 0}}",
+    null,
+    [
+     19,
+     26
+    ],
+    1
+   ],
+   [
+    "x@b4_p1@L30:dot:acquire+drop",
+    4,
+    "{\"Access\": {\"at\": 58, \"index\": 0}}",
+    null,
+    [
+     23,
+     31
+    ],
+    1
+   ],
+   [
+    "x@b5_p2@L42:dot:acquire+drop",
+    5,
+    "{\"Access\": {\"at\": 40, \"index\": 0}}",
+    null,
+    [
+     16,
+     23
+    ],
+    1
+   ],
+   [
+    "x@b6_p3@L59:dot:acquire+drop",
+    6,
+    "{\"Access\": {\"at\": 63, \"index\": 0}}",
+    null,
+    [
+     22,
+     37,
+     44
+    ],
+    1
+   ]
+  ],
+  "destructuring_assign_branches_1253": [
+   [
+    "x@b3_p0@L9:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 40, \"index\": 0}}",
+    null,
+    [
+     18,
+     22
+    ],
+    1
+   ],
+   [
+    "x@b4_p1@L21:dot:acquire+drop",
+    4,
+    "{\"Access\": {\"at\": 49, \"index\": 0}}",
+    null,
+    [
+     20,
+     28,
+     32
+    ],
+    1
+   ],
+   [
+    "x@b5_p2@L30:dot:acquire+drop",
+    5,
+    "{\"Access\": {\"at\": 61, \"index\": 0}}",
+    null,
+    [
+     18,
+     29,
+     35
+    ],
+    1
+   ],
+   [
+    "y@L30:dot:acquire+drop",
+    5,
+    "{\"Access\": {\"at\": 69, \"index\": 0}}",
+    null,
+    [
+     20,
+     31,
+     41
+    ],
+    1
+   ]
+  ],
+  "destructuring_assign_loop_1253": [
+   [
+    "x@L13:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 46, \"index\": 0}}",
+    null,
+    [
+     20,
+     27
+    ],
+    1
+   ]
+  ],
+  "edition2024__assignment_review_p4": [
+   [
+    "boxed@L33:dot:acquire+drop",
+    11,
+    "{\"Access\": {\"at\": 32, \"index\": 0}}",
+    null,
+    [
+     26,
+     28
+    ],
+    1
+   ],
+   [
+    "only_allocation@L40:dot:acquire",
+    12,
+    "{\"Access\": {\"at\": 22, \"index\": 0}}",
+    null,
+    [
+     16,
+     18
+    ],
+    1
+   ]
+  ],
+  "field_arms_lenders_assign_1402": [
+   [
+    "d.a@L18:dot:acquire",
+    12,
+    "{\"Field\": [104, 46]}",
+    null,
+    [
+     79,
+     86
+    ],
+    1
+   ],
+   [
+    "o.inner.a@L28:dot:acquire",
+    13,
+    "{\"Field\": [69, 39]}",
+    null,
+    [
+     44,
+     51
+    ],
+    1
+   ]
+  ],
+  "field_arms_lenders_siblings_1402": [
+   [
+    "o.inner.a@L58:dot:acquire",
+    17,
+    "{\"Field\": [49, 33]}",
+    null,
+    [
+     24,
+     31
+    ],
+    1
+   ]
+  ],
+  "inline__temporary_intervals_a_second_borrow_on_the_binding_must_keep_its_own_s": [
+   [
+    "r@b3_p0@L4:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 60, \"index\": 0}}",
+    null,
+    [
+     50,
+     56
+    ],
+    1
+   ]
+  ],
+  "inline__write_order_a_value_chosen_by_an_if_arrives_where_the_assignment_ends": [
+   [
+    "h@b9_p0.0@L14:dot:acquire",
+    9,
+    "{\"Field\": [37, 21]}",
+    null,
+    [
+     21,
+     29
+    ],
+    1
+   ]
+  ],
+  "issue_1909_review_exits": [
+   [
+    "z@b5_p1@L17:dot:acquire",
+    5,
+    "{\"Access\": {\"at\": 18, \"index\": 0}}",
+    null,
+    [
+     6,
+     14
+    ],
+    1
+   ]
+  ],
+  "known_bugs__1636_self_struct_update": [
+   [
+    "pair.b@L20:dot:acquire+drop",
+    10,
+    "{\"Field\": [18, 7]}",
+    null,
+    [
+     7,
+     8
+    ],
+    1
+   ],
+   [
+    "pair.a@L20:dot:acquire+drop",
+    10,
+    "{\"Field\": [18, 8]}",
+    null,
+    [
+     5,
+     10
+    ],
+    1
+   ]
+  ],
+  "known_bugs__1677_drop_holder_rhs": [
+   [
+    "h@b9_p0.0@L17:dot:acquire",
+    9,
+    "{\"Field\": [47, 27]}",
+    null,
+    [
+     32,
+     39
+    ],
+    1
+   ],
+   [
+    "g.0@L31:dot:acquire",
+    10,
+    "{\"Field\": [57, 36]}",
+    null,
+    [
+     49,
+     76
+    ],
+    1
+   ],
+   [
+    "h@b15_p1.0@L47:dot:acquire",
+    15,
+    "{\"Field\": [41, 38]}",
+    null,
+    [
+     26,
+     33
+    ],
+    1
+   ],
+   [
+    "p.h.0@L87:dot:acquire",
+    23,
+    "{\"Field\": [41, 27]}",
+    null,
+    [
+     25,
+     33
+    ],
+    1
+   ]
+  ],
+  "labeled_block_pattern_1226": [
+   [
+    "x@L19:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 30, \"index\": 0}}",
+    null,
+    [
+     12,
+     19
+    ],
+    1
+   ],
+   [
+    "a@L31:dot:acquire",
+    7,
+    "{\"Access\": {\"at\": 30, \"index\": 0}}",
+    null,
+    [
+     12,
+     19
+    ],
+    1
+   ]
+  ],
+  "labeled_block_value_1134": [
+   [
+    "y@L29:dot:acquire+drop",
+    5,
+    "{\"Access\": {\"at\": 24, \"index\": 0}}",
+    null,
+    [
+     14,
+     21
+    ],
+    1
+   ],
+   [
+    "r@L52:dot:acquire",
+    7,
+    "{\"Access\": {\"at\": 24, \"index\": 0}}",
+    null,
+    [
+     12,
+     20
+    ],
+    1
+   ]
+  ],
+  "learner__dyn_choose_logger": [
+   [
+    "logger@L20:dot:acquire",
+    14,
+    "{\"Access\": {\"at\": 42, \"index\": 0}}",
+    null,
+    [
+     23,
+     35
+    ],
+    1
+   ]
+  ],
+  "learner__dyn_ref_chosen_in_branch": [
+   [
+    "speaker@L23:dot:acquire",
+    13,
+    "{\"Access\": {\"at\": 46, \"index\": 0}}",
+    null,
+    [
+     27,
+     39
+    ],
+    1
+   ]
+  ],
+  "learner__iter_boxed_by_direction": [
+   [
+    "walk@L8:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 72, \"index\": 0}}",
+    null,
+    [
+     56,
+     58
+    ],
+    1
+   ]
+  ],
+  "learner__lets_else_if_borrows": [
+   [
+    "greeting@L11:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 72, \"index\": 0}}",
+    null,
+    [
+     44,
+     48
+    ],
+    2
+   ]
+  ],
+  "learner__match_result_replaces_parameter": [
+   [
+    "text@L10:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 75, \"index\": 0}}",
+    null,
+    [
+     65,
+     70
+    ],
+    1
+   ]
+  ],
+  "learner__queues_rotate_until": [
+   [
+    "winner@L15:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 49, \"index\": 0}}",
+    null,
+    [
+     38,
+     62
+    ],
+    1
+   ]
+  ],
+  "let_tuple_branch_value_1007": [
+   [
+    "x@L23:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 24, \"index\": 0}}",
+    null,
+    [
+     4,
+     13
+    ],
+    1
+   ],
+   [
+    "y@L23:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 26, \"index\": 0}}",
+    null,
+    [
+     6,
+     15
+    ],
+    1
+   ]
+  ],
+  "loop_break_borrow_alt": [
+   [
+    "r@b3_p0@L14:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 32, \"index\": 0}}",
+    null,
+    [
+     27,
+     29
+    ],
+    1
+   ],
+   [
+    "r@b4_p1@L25:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 29, \"index\": 0}}",
+    null,
+    [
+     21,
+     24
+    ],
+    1
+   ],
+   [
+    "r@b5_p2@L35:dot:acquire",
+    5,
+    "{\"Access\": {\"at\": 29, \"index\": 0}}",
+    null,
+    [
+     21,
+     24
+    ],
+    1
+   ],
+   [
+    "r@b6_p3@L48:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 45, \"index\": 0}}",
+    null,
+    [
+     39,
+     41
+    ],
+    1
+   ]
+  ],
+  "loop_break_reassign_drop": [
+   [
+    "t@L39:dot:acquire+drop",
+    5,
+    "{\"Access\": {\"at\": 67, \"index\": 0}}",
+    null,
+    [
+     61,
+     63
+    ],
+    1
+   ]
+  ],
+  "loop_break_ref_lender": [
+   [
+    "r@b7_p3@L54:dot:acquire",
+    7,
+    "{\"Access\": {\"at\": 29, \"index\": 0}}",
+    null,
+    [
+     21,
+     24
+    ],
+    1
+   ]
+  ],
+  "loop_break_several_receivers": [
+   [
+    "r@L17:dot:acquire+drop",
+    4,
+    "{\"Access\": {\"at\": 67, \"index\": 0}}",
+    null,
+    [
+     61,
+     63
+    ],
+    1
+   ]
+  ],
+  "loop_break_several_tuple": [
+   [
+    "s@L10:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 35, \"index\": 0}}",
+    null,
+    [
+     21,
+     25
+    ],
+    1
+   ]
+  ],
+  "nested_arm_store_1966": [
+   [
+    "result@L16:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 31, \"index\": 0}}",
+    null,
+    [
+     19,
+     23,
+     26
+    ],
+    1
+   ]
+  ],
+  "no_crash__tree_walk_either_side": [
+   [
+    "cur@L7:dot:acquire+return",
+    7,
+    "{\"Access\": {\"at\": 60, \"index\": 0}}",
+    null,
+    [
+     42,
+     51
+    ],
+    1
+   ]
+  ],
+  "one_line_arm_overlap_1264": [
+   [
+    "a@b9_p3@L43:dot:acquire+drop",
+    9,
+    "{\"Access\": {\"at\": 57, \"index\": 0}}",
+    null,
+    [
+     51,
+     53
+    ],
+    1
+   ],
+   [
+    "a@b11_p5@L57:dot:acquire+drop",
+    11,
+    "{\"Access\": {\"at\": 48, \"index\": 0}}",
+    null,
+    [
+     42,
+     44
+    ],
+    1
+   ]
+  ],
+  "one_line_arm_ref_end_1277": [
+   [
+    "s@b3_p0@L13:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 46, \"index\": 0}}",
+    null,
+    [
+     20,
+     31
+    ],
+    1
+   ],
+   [
+    "t@L13:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 48, \"index\": 0}}",
+    null,
+    [
+     22,
+     36
+    ],
+    1
+   ]
+  ],
+  "one_line_arm_rows_1187": [
+   [
+    "a@b3_p0@L8:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 27, \"index\": 0}}",
+    null,
+    [
+     5,
+     11
+    ],
+    1
+   ],
+   [
+    "b@b3_p0@L8:dot:acquire",
+    3,
+    "{\"Access\": {\"at\": 29, \"index\": 0}}",
+    null,
+    [
+     7,
+     13
+    ],
+    1
+   ],
+   [
+    "a@b4_p1@L13:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 25, \"index\": 0}}",
+    null,
+    [
+     5,
+     11
+    ],
+    1
+   ],
+   [
+    "b@b4_p1@L13:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 27, \"index\": 0}}",
+    null,
+    [
+     7,
+     13
+    ],
+    1
+   ],
+   [
+    "a@b5_p2@L18:dot:acquire",
+    5,
+    "{\"Access\": {\"at\": 27, \"index\": 0}}",
+    null,
+    [
+     5,
+     9
+    ],
+    1
+   ],
+   [
+    "b@b5_p2@L18:dot:acquire",
+    5,
+    "{\"Access\": {\"at\": 29, \"index\": 0}}",
+    null,
+    [
+     7,
+     11
+    ],
+    1
+   ],
+   [
+    "a@b6_p3@L23:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 33, \"index\": 0}}",
+    null,
+    [
+     4,
+     14,
+     20
+    ],
+    1
+   ],
+   [
+    "b@b6_p3@L23:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 35, \"index\": 0}}",
+    null,
+    [
+     6,
+     16,
+     22
+    ],
+    1
+   ],
+   [
+    "x@b7_p1@L28:dot:acquire",
+    7,
+    "{\"Access\": {\"at\": 41, \"index\": 0}}",
+    null,
+    [
+     17,
+     25
+    ],
+    1
+   ],
+   [
+    "y@b7_p1@L28:dot:acquire",
+    7,
+    "{\"Access\": {\"at\": 43, \"index\": 0}}",
+    null,
+    [
+     19,
+     27
+    ],
+    1
+   ]
+  ],
+  "one_line_diamond_1306_1308_1309": [
+   [
+    "a@b26_p2@L76:dot:acquire",
+    26,
+    "{\"Access\": {\"at\": 27, \"index\": 0}}",
+    null,
+    [
+     5,
+     9
+    ],
+    1
+   ],
+   [
+    "b@b26_p3@L76:dot:acquire",
+    26,
+    "{\"Access\": {\"at\": 29, \"index\": 0}}",
+    null,
+    [
+     7,
+     11
+    ],
+    1
+   ]
+  ],
+  "one_line_nested_fork_1278": [
+   [
+    "r@b5_p0@L17:dot:acquire",
+    5,
+    "{\"Access\": {\"at\": 46, \"index\": 0}}",
+    null,
+    [
+     26,
+     29
+    ],
+    2
+   ],
+   [
+    "r@b6_p1@L22:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 28, \"index\": 0}}",
+    null,
+    [
+     16,
+     19
+    ],
+    2
+   ],
+   [
+    "a@b8_p3@L34:dot:acquire+drop",
+    8,
+    "{\"Access\": {\"at\": 56, \"index\": 0}}",
+    null,
+    [
+     45,
+     52,
+     54
+    ],
+    1
+   ]
+  ],
+  "p4_join_review": [
+   [
+    "y@L27:dot:acquire",
+    6,
+    "{\"Access\": {\"at\": 30, \"index\": 0}}",
+    null,
+    [
+     10,
+     12
+    ],
+    1
+   ]
+  ],
+  "p4_note_review": [
+   [
+    "r@b29_p1@L97:dot:acquire",
+    29,
+    "{\"Access\": {\"at\": 22, \"index\": 0}}",
+    null,
+    [
+     10,
+     13
+    ],
+    1
+   ]
+  ],
+  "p4_reference_segments": [
+   [
+    "picked@L135:dot:acquire",
+    34,
+    "{\"Access\": {\"at\": 17, \"index\": 0}}",
+    null,
+    [
+     7,
+     12
+    ],
+    1
+   ]
+  ],
+  "p4_result_loans": [
+   [
+    "selected@L30:dot:acquire",
+    8,
+    "{\"Access\": {\"at\": 25, \"index\": 0}}",
+    null,
+    [
+     10,
+     21
+    ],
+    1
+   ]
+  ],
+  "reassign_branch_value_1010": [
+   [
+    "v@L8:dot:acquire+drop",
+    3,
+    "{\"Access\": {\"at\": 13, \"index\": 0}}",
+    null,
+    [
+     7,
+     9
+    ],
+    1
+   ],
+   [
+    "w@L19:dot:acquire+drop",
+    4,
+    "{\"Access\": {\"at\": 14, \"index\": 0}}",
+    null,
+    [
+     6,
+     10,
+     12
+    ],
+    1
+   ],
+   [
+    "u@L32:dot:acquire+drop",
+    5,
+    "{\"Access\": {\"at\": 19, \"index\": 0}}",
+    null,
+    [
+     11,
+     15
+    ],
+    1
+   ],
+   [
+    "y@L52:dot:acquire+drop+move",
+    7,
+    "{\"Access\": {\"at\": 13, \"index\": 0}}",
+    null,
+    [
+     7,
+     9
+    ],
+    1
+   ]
+  ],
+  "ref_column_styles_1860": [
+   [
+    "r@L23:dot:acquire",
+    4,
+    "{\"Access\": {\"at\": 23, \"index\": 0}}",
+    null,
+    [
+     18,
+     20
+    ],
+    1
+   ]
+  ],
+  "ref_reassign_reads_rhs_first": [
+   [
+    "r@L7:dot:acquire+return+test",
+    3,
+    "{\"Access\": {\"at\": 31, \"index\": 0}}",
+    null,
+    [
+     20,
+     26
+    ],
+    1
+   ]
+  ],
+  "rv3_1916_drop_holder_field": [
+   [
+    "h.0.0@L13:dot:acquire",
+    13,
+    "{\"Field\": [49, 29]}",
+    null,
+    [
+     26,
+     35
+    ],
+    1
+   ]
+  ],
+  "rv3_1916_drop_holder_short_circuit": [
+   [
+    "h.0@L14:dot:acquire",
+    9,
+    "{\"Field\": [43, 31]}",
+    null,
+    [
+     24,
+     49
+    ],
+    1
+   ]
+  ],
+  "rv3_1916_drop_holder_short_circuit_release": [
+   [
+    "h.0@L12:dot:acquire",
+    9,
+    "{\"Field\": [45, 32]}",
+    null,
+    [
+     30,
+     70
+    ],
+    1
+   ]
+  ],
+  "rv3_1921_drop_holder_overwrite": [
+   [
+    "h@b10_p0.0@L18:dot:acquire",
+    10,
+    "{\"Field\": [64, 40]}",
+    null,
+    [
+     34,
+     50
+    ],
+    1
+   ],
+   [
+    "h@b10_p0.1@L18:dot:acquire",
+    10,
+    "{\"Field\": [64, 41]}",
+    null,
+    [
+     38,
+     54
+    ],
+    1
+   ],
+   [
+    "h@b17_p1.0@L39:dot:acquire",
+    17,
+    "{\"Field\": [46, 31]}",
+    null,
+    [
+     28,
+     38
+    ],
+    1
+   ]
+  ],
+  "rv3_issues__1618_repoint_rhs_reads_old": [
+   [
+    "r@L8:dot:acquire+borrow+return",
+    3,
+    "{\"Access\": {\"at\": 37, \"index\": 0}}",
+    null,
+    [
+     26,
+     32
+    ],
+    1
+   ]
+  ],
+  "rv3_issues__1677_drop_holder_reassign_if": [
+   [
+    "h.0@L15:dot:acquire",
+    9,
+    "{\"Field\": [47, 27]}",
+    null,
+    [
+     32,
+     39
+    ],
+    1
+   ]
+  ],
+  "rv3_issues__1778_drop_holder_moved_in_rhs": [
+   [
+    "h.0@L14:dot:acquire",
+    9,
+    "{\"Field\": [62, 32]}",
+    null,
+    [
+     38,
+     56
+    ],
+    1
+   ]
+  ],
+  "rv3_issues__1783_reassign_drop_before_move_in": [
+   [
+    "h.0@L13:dot:acquire",
+    9,
+    "{\"Field\": [47, 27]}",
+    null,
+    [
+     32,
+     39
+    ],
+    1
+   ]
+  ],
+  "rv3_mf2_staging_occurrences": [
+   [
+    "a@b14_p0@L16:dot:acquire",
+    14,
+    "{\"Access\": {\"at\": 24, \"index\": 0}}",
+    null,
+    [
+     4,
+     13
+    ],
+    1
+   ],
+   [
+    "b@b14_p0@L16:dot:acquire",
+    14,
+    "{\"Access\": {\"at\": 26, \"index\": 0}}",
+    null,
+    [
+     6,
+     15
+    ],
+    1
+   ]
+  ],
+  "rv3_owner_lines_1852": [
+   [
+    "r@b11_p1@L44:dot:acquire",
+    11,
+    "{\"Access\": {\"at\": 29, \"index\": 0}}",
+    null,
+    [
+     11,
+     19
+    ],
+    1
+   ],
+   [
+    "s@b11_p1@L44:dot:acquire",
+    11,
+    "{\"Access\": {\"at\": 31, \"index\": 0}}",
+    null,
+    [
+     13,
+     21
+    ],
+    1
+   ]
+  ],
+  "rv3_reference_lender_titles": [
+   [
+    "r@L16:dot:acquire+return",
+    6,
+    "{\"Access\": {\"at\": 59, \"index\": 0}}",
+    null,
+    [
+     51,
+     54
+    ],
+    1
+   ]
+  ],
+  "value_if_arm_reads_then_yields_1410": [
+   [
+    "th@L96:dot:acquire",
+    11,
+    "{\"Access\": {\"at\": 67, \"index\": 0}}",
+    null,
+    [
+     31,
+     61
+    ],
+    1
+   ],
+   [
+    "w.s@L58:dot:acquire",
+    8,
+    "{\"Field\": [46, 32]}",
+    null,
+    [
+     31,
+     75
+    ],
+    1
+   ]
+  ],
+  "value_not_resource_1163": [
+   [
+    "a@b16_p2@L30:dot:acquire",
+    16,
+    "{\"Access\": {\"at\": 25, \"index\": 0}}",
+    null,
+    [
+     5,
+     12
+    ],
+    1
+   ]
+  ],
+  "vfix2_loop_cursor_insert": [
+   [
+    "slot@L14:dot:acquire+return",
+    7,
+    "{\"Access\": {\"at\": 58, \"index\": 0}}",
+    null,
+    [
+     40,
+     49
+    ],
+    1
+   ]
+  ]
+ }
+}

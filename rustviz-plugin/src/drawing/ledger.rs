@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 
 pub(crate) use rustviz_page::plan::{Evidence,Key,Reason,Tip,What};
 
-fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
+pub(super) fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
     use rustviz_words::Part;
     let src=&t.source;
     let site=&src.sites[n];

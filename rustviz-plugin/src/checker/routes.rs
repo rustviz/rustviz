@@ -94,6 +94,24 @@ pub(crate) struct Routes {
 }
 
 impl Table {
+    /// A common store can be certain without its particular input
+    /// being certain. Other arms can fill an intermediate place with
+    /// a literal or a whole aggregate even for a named field transfer.
+    pub fn input_choice(&self,i:Input,s:Slot,write:Point)->Vec<(Point,rustviz_words::Fork)> {
+        let Some([r])=self.routes.paths.get(&i).map(Vec::as_slice) else {return vec![]};
+        let other=r.via.iter().skip(1).flat_map(|&j|{
+            &self.routes.uses[self.vars[self.operand(j).slot].root()].stores
+        }).copied().filter(|&n|n!=i.at).collect::<BTreeSet<_>>();
+        if other.is_empty() {return vec![]}
+        let mut origins=vec![i.at];
+        for &supply in self.routes.suppliers(write,s) {
+            if let Supplier::Operand(j)=supply {
+                if self.operand(j).slot==self.operand(i).slot && i!=j {origins.push(j.at);}
+            }
+        }
+        self.alternatives(&origins,other.into_iter().map(|n|(n,write)))
+    }
+
     /// Two inputs are alternatives only if they cannot occur on
     /// the same pass, in either order. Retain the written decision
     /// behind the split, even when the write is after the join.

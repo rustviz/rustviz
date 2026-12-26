@@ -136,6 +136,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [Inside a match guard](core.artifacts/round5/guard/README.md), the last actual read can precede the last restriction on the name. Rust agreed with all 522 new trials. Four missing line explanations brought the main set to 21 of 21 guard insertion points. Of 205 questions from the other reader, 204 have a line or same-row dot on the exact column. The remaining question concerns a closure capture.
 
+[A transfer at one dot](core.artifacts/round5/deliveries/README.md) now has the same certainty and source piece at both ends. For `y = if c { y } else { m }` the page says once that `y` may move into itself. All 20 named pairs agree, up from 16. Separate successive moves keep their own numbers. The change affected 17 main dots and two extra dots. All 200 compiler checks and 398 active tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

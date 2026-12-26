@@ -1,0 +1,2482 @@
+[
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; let check=&y; left } else { let right=m; right }; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    67,
+    69,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; let check=&m; left } else { let right=m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=m; let check=&y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=m; let check=&m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    94,
+    96,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=m; right }; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=m; right }; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    103,
+    105,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=if c { let left=y; left } else { let right=m; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=if c { let left=y; left } else { let right=m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; let check=&y; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    78,
+    80,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; let check=&m; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=m; let check=&y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=m; let check=&m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    107,
+    109,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=m; right }}; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=m; right }}; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    117,
+    119,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=match c { true=>{ let left=y; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=match c { true=>{ let left=y; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; let check=&y; left } else { let right=y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; let check=&m; left } else { let right=y; right }; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    67,
+    69,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=y; let check=&y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    94,
+    96,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=y; let check=&m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=y; right }; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=y; right }; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    103,
+    105,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=if c { let left=m; left } else { let right=y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=if c { let left=m; left } else { let right=y; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; let check=&y; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; let check=&m; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    78,
+    80,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=y; let check=&y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    107,
+    109,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=y; let check=&m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=y; right }}; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=y; right }}; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    117,
+    119,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=match c { true=>{ let left=m; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=match c { true=>{ let left=m; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; let check=&y; left } else { let right=y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    67,
+    69,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; let check=&m; left } else { let right=y; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=y; let check=&y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    94,
+    96,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=y; let check=&m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=y; right }; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=y; left } else { let right=y; right }; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=if c { let left=y; left } else { let right=y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=if c { let left=y; left } else { let right=y; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; let check=&y; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    78,
+    80,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; let check=&m; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=y; let check=&y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    107,
+    109,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=y; let check=&m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=y; right }}; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=y; left },false=>{ let right=y; right }}; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=match c { true=>{ let left=y; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=match c { true=>{ let left=y; left },false=>{ let right=y; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; let check=&y; left } else { let right=m; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; let check=&m; left } else { let right=m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    67,
+    69,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=m; let check=&y; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=m; let check=&m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    94,
+    96,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=m; right }; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=if c { let left=m; left } else { let right=m; right }; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    103,
+    105,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=if c { let left=m; left } else { let right=m; right }; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=if c { let left=m; left } else { let right=m; right }; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; let check=&y; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; let check=&m; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    78,
+    80,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=m; let check=&y; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=m; let check=&m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    107,
+    109,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=m; right }}; let check=&y; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){ y=match c { true=>{ let left=m; left },false=>{ let right=m; right }}; let check=&m; }",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    117,
+    119,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&y; y=match c { true=>{ let left=m; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){ let check=&m; y=match c { true=>{ let left=m; left },false=>{ let right=m; right }}; }",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&p; let next=P{a:String::new(),..p}; p=next; }",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&p.a; let next=P{a:String::new(),..p}; p=next; }",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&p.b; let next=P{a:String::new(),..p}; p=next; }",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..p}; let check=&p; p=next; }",
+  "inserted": "let check=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    115,
+    117,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..p}; let check=&p.a; p=next; }",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..p}; let check=&p.b; p=next; }",
+  "inserted": "let check=&p.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.b`",
+    115,
+    119,
+    "&p.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..p}; p=next; let check=&p; }",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..p}; p=next; let check=&p.a; }",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..p}; p=next; let check=&p.b; }",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&p; let next=P{a:String::new(),b:p.b}; p=next; }",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&p.a; let next=P{a:String::new(),b:p.b}; p=next; }",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&p.b; let next=P{a:String::new(),b:p.b}; p=next; }",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:p.b}; let check=&p; p=next; }",
+  "inserted": "let check=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    117,
+    119,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:p.b}; let check=&p.a; p=next; }",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:p.b}; let check=&p.b; p=next; }",
+  "inserted": "let check=&p.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.b`",
+    117,
+    121,
+    "&p.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:p.b}; p=next; let check=&p; }",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:p.b}; p=next; let check=&p.a; }",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:p.b}; p=next; let check=&p.b; }",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&outer.pair; let next=P{a:String::new(),..outer.pair}; outer.pair=next; }",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&outer.pair.a; let next=P{a:String::new(),..outer.pair}; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&outer.pair.b; let next=P{a:String::new(),..outer.pair}; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..outer.pair}; let check=&outer.pair; outer.pair=next; }",
+  "inserted": "let check=&outer.pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `outer.pair`",
+    124,
+    135,
+    "&outer.pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..outer.pair}; let check=&outer.pair.a; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..outer.pair}; let check=&outer.pair.b; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `outer.pair.b`",
+    124,
+    137,
+    "&outer.pair.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..outer.pair}; outer.pair=next; let check=&outer.pair; }",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..outer.pair}; outer.pair=next; let check=&outer.pair.a; }",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),..outer.pair}; outer.pair=next; let check=&outer.pair.b; }",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&outer.pair; let next=P{a:String::new(),b:outer.pair.b}; outer.pair=next; }",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&outer.pair.a; let next=P{a:String::new(),b:outer.pair.b}; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let check=&outer.pair.b; let next=P{a:String::new(),b:outer.pair.b}; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:outer.pair.b}; let check=&outer.pair; outer.pair=next; }",
+  "inserted": "let check=&outer.pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `outer.pair`",
+    126,
+    137,
+    "&outer.pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:outer.pair.b}; let check=&outer.pair.a; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:outer.pair.b}; let check=&outer.pair.b; outer.pair=next; }",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `outer.pair.b`",
+    126,
+    139,
+    "&outer.pair.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:outer.pair.b}; outer.pair=next; let check=&outer.pair; }",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:outer.pair.b}; outer.pair=next; let check=&outer.pair.a; }",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": false,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P} fn f(mut p:P,mut outer:O){ let next=P{a:String::new(),b:outer.pair.b}; outer.pair=next; let check=&outer.pair.b; }",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nlet check=&y;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    67,
+    69,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nlet check=&m;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=m;\nlet check=&y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=m;\nlet check=&m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    94,
+    96,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=m;\nright\n};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=m;\nright\n};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    103,
+    105,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nlet check=&y;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    78,
+    80,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nlet check=&m;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=m;\nlet check=&y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=m;\nlet check=&m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    107,
+    109,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=m;\nright\n}};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=m;\nright\n}};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    117,
+    119,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nlet check=&y;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nlet check=&m;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    67,
+    69,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=y;\nlet check=&y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    94,
+    96,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=y;\nlet check=&m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=y;\nright\n};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=y;\nright\n};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    103,
+    105,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nlet check=&y;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nlet check=&m;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    78,
+    80,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=y;\nlet check=&y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    107,
+    109,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=y;\nlet check=&m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=y;\nright\n}};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=y;\nright\n}};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    117,
+    119,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nlet check=&y;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    67,
+    69,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nlet check=&m;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=y;\nlet check=&y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    94,
+    96,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=y;\nlet check=&m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=y;\nright\n};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=y;\nright\n};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=if c {\nlet left=y;\nleft\n} else {\nlet right=y;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nlet check=&y;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    78,
+    80,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nlet check=&m;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=y;\nlet check=&y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    107,
+    109,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=y;\nlet check=&m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=y;\nright\n}};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=y;\nright\n}};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice y y",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=match c { true=>{\nlet left=y;\nleft\n},false=>{\nlet right=y;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nlet check=&y;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nlet check=&m;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    67,
+    69,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=m;\nlet check=&y;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=m;\nlet check=&m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    94,
+    96,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=m;\nright\n};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=m;\nright\n};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    103,
+    105,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=if c {\nlet left=m;\nleft\n} else {\nlet right=m;\nright\n};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nlet check=&y;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside first",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nlet check=&m;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    78,
+    80,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=m;\nlet check=&y;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "inside second",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=m;\nlet check=&m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    107,
+    109,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=m;\nright\n}};\nlet check=&y;\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "after",
+  "source": "fn f(mut y:String,m:String,c:bool){\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=m;\nright\n}};\nlet check=&m;\n}",
+  "inserted": "let check=&m;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `m`",
+    117,
+    119,
+    "&m"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&y;\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice m m",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut y:String,m:String,c:bool){\nlet check=&m;\ny=match c { true=>{\nlet left=m;\nleft\n},false=>{\nlet right=m;\nright\n}};\n}",
+  "inserted": "let check=&m;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&p;\nlet next=P{a:String::new(),..p};\np=next;\n}",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&p.a;\nlet next=P{a:String::new(),..p};\np=next;\n}",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&p.b;\nlet next=P{a:String::new(),..p};\np=next;\n}",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..p};\nlet check=&p;\np=next;\n}",
+  "inserted": "let check=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    115,
+    117,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..p};\nlet check=&p.a;\np=next;\n}",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..p};\nlet check=&p.b;\np=next;\n}",
+  "inserted": "let check=&p.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.b`",
+    115,
+    119,
+    "&p.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..p};\np=next;\nlet check=&p;\n}",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..p};\np=next;\nlet check=&p.a;\n}",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..p};\np=next;\nlet check=&p.b;\n}",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&p;\nlet next=P{a:String::new(),b:p.b};\np=next;\n}",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&p.a;\nlet next=P{a:String::new(),b:p.b};\np=next;\n}",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&p.b;\nlet next=P{a:String::new(),b:p.b};\np=next;\n}",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:p.b};\nlet check=&p;\np=next;\n}",
+  "inserted": "let check=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    117,
+    119,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:p.b};\nlet check=&p.a;\np=next;\n}",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:p.b};\nlet check=&p.b;\np=next;\n}",
+  "inserted": "let check=&p.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.b`",
+    117,
+    121,
+    "&p.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:p.b};\np=next;\nlet check=&p;\n}",
+  "inserted": "let check=&p;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:p.b};\np=next;\nlet check=&p.a;\n}",
+  "inserted": "let check=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update p",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:p.b};\np=next;\nlet check=&p.b;\n}",
+  "inserted": "let check=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&outer.pair;\nlet next=P{a:String::new(),..outer.pair};\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&outer.pair.a;\nlet next=P{a:String::new(),..outer.pair};\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&outer.pair.b;\nlet next=P{a:String::new(),..outer.pair};\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..outer.pair};\nlet check=&outer.pair;\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `outer.pair`",
+    124,
+    135,
+    "&outer.pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..outer.pair};\nlet check=&outer.pair.a;\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..outer.pair};\nlet check=&outer.pair.b;\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `outer.pair.b`",
+    124,
+    137,
+    "&outer.pair.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..outer.pair};\nouter.pair=next;\nlet check=&outer.pair;\n}",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..outer.pair};\nouter.pair=next;\nlet check=&outer.pair.a;\n}",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),..outer.pair};\nouter.pair=next;\nlet check=&outer.pair.b;\n}",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&outer.pair;\nlet next=P{a:String::new(),b:outer.pair.b};\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&outer.pair.a;\nlet next=P{a:String::new(),b:outer.pair.b};\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "before",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet check=&outer.pair.b;\nlet next=P{a:String::new(),b:outer.pair.b};\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:outer.pair.b};\nlet check=&outer.pair;\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `outer.pair`",
+    126,
+    137,
+    "&outer.pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:outer.pair.b};\nlet check=&outer.pair.a;\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "holding",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:outer.pair.b};\nlet check=&outer.pair.b;\nouter.pair=next;\n}",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `outer.pair.b`",
+    126,
+    139,
+    "&outer.pair.b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:outer.pair.b};\nouter.pair=next;\nlet check=&outer.pair;\n}",
+  "inserted": "let check=&outer.pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:outer.pair.b};\nouter.pair=next;\nlet check=&outer.pair.a;\n}",
+  "inserted": "let check=&outer.pair.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "update outer.pair",
+  "tall": true,
+  "point": "restored",
+  "source": "struct P{a:String,b:String} struct O{pair:P}\nfn f(mut p:P,mut outer:O){\nlet next=P{a:String::new(),b:outer.pair.b};\nouter.pair=next;\nlet check=&outer.pair.b;\n}",
+  "inserted": "let check=&outer.pair.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

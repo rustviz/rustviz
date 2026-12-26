@@ -274,8 +274,12 @@ fn received(t:&Table,e:&mut Entry) {
         };
         if at!=e.at {
             site.supplier=Some(at);
-            let span=t.steps[at].invocation().map_or(t.source.sites[at].span,|f|f.expression);
-            site.piece=t.source.piece(span,false);
+            site.piece=if let Supplier::Operand(i)=supply {
+                written(t,Key::Access(i),at)
+            } else {
+                let span=t.steps[at].invocation().map_or(t.source.sites[at].span,|f|f.expression);
+                t.source.piece(span,false)
+            };
         }
         e.facts.push(event(t,site,Event::Store(receipt(t,e.slot,supply))));
     }

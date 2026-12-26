@@ -35,12 +35,12 @@ pub(super) fn place(t:&Table,work:&Work,drawn:&super::graph_lines::lines::Drawn,
         let at=|r:&Reason|visits.get(&(r.fact,r.jump)).copied();
         let order=steps(t,work,&written,at).into_iter().enumerate().map(|(position,(i,n))| {
             let r=written[i];
-            ((r.fact,r.jump),(position,n))
+            (r.occurrence(),(position,n))
         }).collect::<BTreeMap<_,_>>();
         for &i in indices {
             let mark=&mut marks[i];
             for r in &mark.causes {
-                let key=(r.fact,r.jump);
+                let key=r.occurrence();
                 if let Some(&step)=order.get(&key) {mark.order.insert(key,step);}
             }
         }

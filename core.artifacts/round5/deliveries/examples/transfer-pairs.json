@@ -1,0 +1,25 @@
+{
+ "stats": {
+  "Move arrow": 42,
+  "Copy arrow": 3,
+  "self Copy arrow": 1,
+  "self Move arrow": 25,
+  "Move source": 42,
+  "Copy source": 3,
+  "self Copy source": 1,
+  "Move store": 40,
+  "self Move source": 25,
+  "self Move store": 24,
+  "source without named receipt Copy": 3,
+  "self without named receipt Copy": 1,
+  "paired arrow": 40,
+  "paired apart": 17,
+  "disagree arrow": 28,
+  "disagree apart": 15,
+  "paired together": 23,
+  "agree": 23,
+  "refused change": 138,
+  "source without named receipt Move": 2,
+  "self without named receipt Move": 1
+ }
+}
