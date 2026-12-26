@@ -3158,7 +3158,7 @@ const LEARNER: &[Program] = &[
             ("p:name", MoveType("p")),
             ("p:name", HoldsMutRef("p")),
             ("p.home:name", CantMoveOut("p.home")),
-            ("home.street:name", MoveType("home.street")),
+            ("home.street:name", CantMoveOut("home.street")),
             ("old:name", NotMut("old")),
             ("p@L10-12:line", Lent("p.home", Mutable)),
             ("kim@L18-19:line", NoUse("kim")),
