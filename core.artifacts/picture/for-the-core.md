@@ -1,5 +1,13 @@
 # Questions for the core from the painted page
 
+## 26 December, 09:02 UTC · 143 · A common end does not establish simultaneous lenders
+
+On `field_two_lenders_arms_1354` L28 body 8, the first release on **t** is one item at 41 containing loans 1 and 5, issued at 16 and 30. The second at 42 contains 2 and 6 from 18 and 32. The arms issue 1 with 2 or 5 with 6. No traversal issues the loans named together. The same pair of names appears twice even though each loan ends only once. [lenders.rs](controls/lenders.rs) reproduces the two lists in body 3 L4 at 30 and 31 with borrowed arguments, and in body 5 L21 at 35 and 36 with owners. The parallel case on L10 has no such combination.
+
+Please keep the alternative origins until the last decision to combine ends into one list. The locations and the pieces at which the loans end need no change in this example. [All sites and groups](lenders.tsv). Item numbers are in tooltip order starting at one. The last column is the sentence. `exclusive` gives pairs of loan numbers whose issue sites cannot reach each other in either direction. The two generated pages include `crash_hunt__src__ch_t19_or_pat_ref_mut_same_place` L22 and `stress__src__sf01_hrtb_fn_ptr` L26.
+
+The comparison also includes the two lists after the last pass in `inline__iterator_holders_branch_loop_bypass_a_named_iterator` L4 and `p4_iterator_review` L61. In each, loans 0 and 3 are issued on different arms. A common time qualifier leaves the conjunction intact.
+
 ## 26 December, 08:29 UTC · 79 · Which loan reaches the new binding
 
 See [delivery.rs](controls/delivery.rs) L2. In body 3 the lending arrow starts at 2 and reaches column 3, point 3. Its transfer is a reborrow of local 4 with two dereferences, named as what **y** points to. The receipt for the same **h** at 3 names loan 0, local 1 with no projection, **y** itself. The temporary loan of the slot and the final assignment are separate steps of the coercion. The former even permits **y** to be changed on L3 before the use of **h**. The actual loan table has only the temporary loan on this shared example.

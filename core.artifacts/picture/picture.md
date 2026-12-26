@@ -1,5 +1,20 @@
 # What the reader sees
 
+## 09:02 UTC · 143 · One list of lenders, two different paths
+
+On `field_two_lenders_arms_1354` L28, **t** gives back **s2 and s1** in one item, then **s1 and s2** in another. Each item joins one loan from the first arm to one from the second. See also [lenders.rs](controls/lenders.rs) L4 with reborrowed arguments, and L21 with owned Strings. Compare the same order on both paths at L10.
+
+After the arms meet, the compiler can have the same end point for two loans whose **beginnings** can never occur together. Matching each action to its end point and checking that the same word is used for the last holder misses their incompatibility. `lenders` opens the tooltip, identifies the checked facts of each displayed item, requires a definite end with a known last holder, and checks that each lender name is present in the actual item. For a list naming exactly one known loan per distinct spelling, look up every issuance point directly in the compiler record. Report a pair if neither point can reach the other on the control flow graph. This can miss alternatives in a loop or names shared by different places.
+
+The full measurements before and after the change to reference destinations agree, in main / rare / generated.
+
+* Single names 8,827 / 120 / 1,646. Lists with ambiguous origins 54 / 1 / 4. Lists checked 720 / 13 / 64. Of these 203 (99) / 0 / 3 (2) join incompatible lenders. The same holder, kind and set of lenders recur on the dot in 1 / 0 / 0 cases.
+* Of the checked lists, 12 / 0 / 0 also specify a time for the release. In 2 / 0 / 0 of those, the loans still start on mutually exclusive paths.
+* Caught erasing the lender names on 393 / 9 / 63 pages. Caught hiding individual releases 1,907 / 33 / 714, lists 393 / 9 / 63 and ambiguous items 47 / 1 / 4.
+* The earlier finding counted 200 claims in the main drawing at cc420b831. I compared the same 4,706 names. Applying that exact rule on ed226315b adds three sites and loses none. The additions are `branch_extended_temp_1397` L115, `no_crash__arrows_many_on_a_line` L18 and `straight_display_windows_1966` L145. A first count of the visible items required no time qualifier and found 201. It missed `inline__iterator_holders_branch_loop_bypass_a_named_iterator` L4 and `p4_iterator_review` L61. In both, **After the last pass** restricts when the two loans supposedly end together. The two origin sites still exclude one another.
+
+[All reported sentences with loan numbers and compiler locations](lenders.tsv). [Open with the core](for-the-core.md). No sentence changed.
+
 ## 08:58 UTC · 95 · A write to the reference or a write through it
 
 In [referent.rs](controls/referent.rs) compare the move on L3 with the reassignment on L22. The arrow from **value** and the filled drop triangle on L3 used to point to **r** itself. The compiler's destination is local 3 followed by a dereference. The header distinguishes **r** from `*r`. The holder cannot be reassigned and remains usable on L4.

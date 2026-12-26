@@ -41,3 +41,5 @@ Use `frames` to compare each closure's expression with the marks surrounding it,
 `delivery` compares a named borrow on an arrow with its unique receipt at the compiler destination, including adjustments of a reference. See [delivery.rs](controls/delivery.rs). The open cases are [with the core](for-the-core.md).
 
 `referents` checks writes and old-value signs against their side of a reference column, including the part of the head closest to the binding. [referent.rs](controls/referent.rs), [slot.rs](controls/slot.rs) and [turns.rs](controls/turns.rs) include direct, indirect and combined assignments. `terminals` checks the meeting of each line ending on its own marked row with the actual dot. It measures both sides of a hollow stroke. [finish.rs](controls/finish.rs) keeps the last use of the reference distinct from its return on the same row.
+
+`lenders` opens release items, including those with a time qualifier, and compares the possible paths between each pair of compiler loan origins. [lenders.rs](controls/lenders.rs) swaps two lenders in one arm and has a control with both orders the same.
