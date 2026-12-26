@@ -169,18 +169,87 @@ fn pointer_path(runs:&[Stroke])->Vec<Xy> {
     path
 }
 
+/// A path that splits in one column can be shared by several paths
+/// elsewhere. Even after agreeing on the sides, not all such graphs
+/// have a planar drawing with their rows fixed. Leave a clear opening
+/// on one of the crossing legs. Do this for the pointer and ink alike.
+fn crossings(sections:&[(Vec<Stroke>,drawing::Mark)]) -> Vec<String> {
+    use crate::svg::arrow_layout::{cross,seg_cross_pt};
+    let mut legs=Vec::new();
+    for (i,(runs,_)) in sections.iter().enumerate() {
+        for s in runs {
+            legs.extend(s.points.windows(2).map(|p|(i,(p[0],p[1]))));
+            legs.extend(s.inlets.iter().map(|&[a,b]|(i,(a,b))));
+        }
+    }
+    legs.sort_by(|(_,a),(_,b)|a.0.1.total_cmp(&b.0.1));
+    let mut cuts=vec![Vec::new();sections.len()];
+    for (k,&(i,a)) in legs.iter().enumerate() {
+        for &(j,b) in &legs[k+1..] {
+            if b.0.1>=a.1.1 {break;}
+            if i==j || !cross(a,b) {continue;}
+            let Some(p)=seg_cross_pt(a,b) else {continue;};
+            // Keep the short end of a branch visible. Take the gap
+            // out of the leg with more room on either side.
+            let dist=|(x,y):Xy|(x-p.0).hypot(y-p.1);
+            let room=|(u,v)|dist(u).min(dist(v));
+            cuts[if room(a)>room(b) {i} else {j}].push(p);
+        }
+    }
+    let (right,bottom)=legs.iter().flat_map(|&(_, (a,b))|[a,b])
+        .fold((0f64,0f64),|(x,y),(u,v)|(x.max(u+12.),y.max(v+12.)));
+    cuts.iter().map(|ps|openings(ps,right,bottom)).collect()
+}
+
+/// Disjoint subpaths in an even-odd clip. Two close crossings must
+/// not cancel each other's openings.
+fn openings(cuts:&[Xy], right:f64, bottom:f64) -> String {
+    use std::fmt::Write;
+    if cuts.is_empty() {return String::new();}
+    let mut path=format!("M0,0H{right}V{bottom}H0Z");
+    let mut ys=cuts.iter().flat_map(|&(_,y)|[y-6.,y+6.]).collect::<Vec<_>>();
+    ys.sort_by(f64::total_cmp);
+    ys.dedup();
+    for span in ys.windows(2) {
+        let (a,b)=(span[0],span[1]);
+        let mut xs=cuts.iter().filter(|&&(_,y)|y-6.<b && a<y+6.).map(|p|p.0).collect::<Vec<_>>();
+        xs.sort_by(f64::total_cmp);
+        let mut rest=xs.into_iter().peekable();
+        while let Some(x)=rest.next() {
+            let mut edge=x+6.;
+            while let Some(next)=rest.next_if(|&v|v-6.<=edge) {edge=next+6.;}
+            let left=x-6.;
+            write!(path,"M{left},{a}H{edge}V{b}H{left}Z").unwrap();
+        }
+    }
+    attribute("style",&format!("clip-path:path(evenodd,'{path}') view-box"))
+}
+
+fn attribute(name:&str,value:&str) -> String {
+    format!(" {name}=\"{value}\"")
+}
+
+#[test]
+fn nearby_crossings_leave_one_clear_opening() {
+    let cuts=[(50.,60.),(58.,60.)];
+    let clip=openings(&cuts,120.,120.);
+    assert!(clip.contains("M44,54H64V66H44Z"));
+    assert_eq!(clip.matches('M').count(),2);
+    assert!(openings(&[],120.,120.).is_empty());
+}
+
 /// The waiting path keeps its own ink on either side of a dot.
 /// One pointer target follows all of it, including a change of pen.
-fn paint(runs:&[Stroke], hash:u64, rv:&str, interactive:bool)->String {
+fn paint(runs:&[Stroke], hash:u64, rv:&str, interactive:bool, clip:&str)->String {
     let s=&runs[0];
     let mut ink=String::new();
     for run in runs { paint_run(run,hash,&mut ink); }
     if !interactive {
-        return format!("        <g data-rv-hover=\"\"{rv}>{ink}</g>\n");
+        return format!("        <g data-rv-hover=\"\"{rv}{clip}>{ink}</g>\n");
     }
     let path=pointer_path(runs);
-    let dim = if s.dim { " opacity=\"0.4\"" } else { "" };
-    format!("        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&path))
+    let dim = if s.dim { attribute("opacity","0.4") } else { String::new() };
+    format!("        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}{dim}{clip}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&path))
 }
 
 /// A dot's events by the names the page uses.
@@ -314,10 +383,10 @@ mod line_targets {
             (5.,1.),(5.,11.),(30.,1.),(5.,11.),(55.,1.),(5.,11.),
             (5.,31.),(5.,41.),(30.,31.),(5.,41.),(5.,61.),
         ]);
-        let visible=paint(runs,1,"",true);
+        let visible=paint(runs,1,"",true,"");
         assert_eq!(visible.matches("pointer-events: stroke").count(),1);
         assert_eq!(visible.matches("tooltip-trigger").count(),1);
-        let silent=paint(runs,1,"",false);
+        let silent=paint(runs,1,"",false,"");
         assert!(!silent.contains("transparent"));
         assert!(!silent.contains("tooltip-trigger"));
     }
@@ -326,7 +395,7 @@ mod line_targets {
     fn a_waiting_arm_can_move_sideways_and_change_ink() {
         let lines=example(&[(7,8,2,3,1,Brush::Part),(5,7,1,2,2,Brush::Hollow)]);
         let [(runs,why)]=lines.as_slice() else {panic!("one target expected")};
-        let svg=paint(runs,1,"",true);
+        let svg=paint(runs,1,"",true,"");
         assert_eq!(svg.matches("tooltip-trigger").count(),1);
         assert_eq!(svg.matches("class=\"hollow\"").count(),2);
         assert_eq!(svg.matches("class=\"part\"").count(),1);
@@ -464,7 +533,9 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         rs.strokes.extend(s.inlets.iter().map(|p|(p[0],p[1])));
         rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
     }
-    for (runs,mark) in stretches(c,strokes) {
+    let sections=stretches(c,strokes);
+    let bridges=crossings(&sections);
+    for ((runs,mark),clip) in sections.into_iter().zip(bridges) {
         let s=&runs[0];
         let end=runs.last().unwrap().rows.1;
         let line=&c.lines[s.of.0][s.of.1];
@@ -472,14 +543,14 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
         let mark = stretch_mark(rs, hash, place(s.rows.0), place(end), mark);
         let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(end)).standing_for(Some(mark)));
-        ink.push_str(&paint(&runs, hash, &rv,interactive));
+        ink.push_str(&paint(&runs, hash, &rv,interactive,&clip));
     }
     let mut rails = String::new();
     let cuts = if c.strand.is_empty() {BTreeSet::new()} else {breaks(c)};
     for b in brackets(d, &x, &y) {
         let [p,q,r,s]=b.points;
         rs.brackets.extend([(p, q), (q, r), (r, s)]);
-        let (class,dash)=if b.dashed {("staticref"," stroke-dasharray=\"3\"")} else {("mutref","")};
+        let (class,dash)=if b.dashed {("staticref",attribute("stroke-dasharray","3"))} else {("mutref",String::new())};
         let parts=|| c.strand.iter().filter(|part|b.rows.0<=part.above && part.below<=b.rows.1);
         let path=rail_path(b.points,cuts.range(b.rows.0+1..b.rows.1).map(|&r|y(r)));
         rails.push_str(&format!("        <path data-hash=\"{hash}\" class=\"{class}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"{dash} d=\"{path}\"/>\n"));

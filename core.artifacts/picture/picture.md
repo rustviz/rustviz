@@ -1,5 +1,23 @@
 # What the reader sees
 
+## 05:20 UTC · 46 · Keep a crossing distinct from a join
+
+Reordering lanes to keep an arm on the same side raises a second question. What if two unrelated paths must pass each other? In `edition2024__assignment_review_p4` L83 two paths each have **both** successors. Keeping one straight cannot untangle that junction. See also stop in `body_selection` at L13 and r in `let_ref_arms_1069` L35. The old geometry check for coincident lines measures the length of a shared stretch. An X has zero shared length.
+
+Intersect the segments of a column, including inlets, when constructing each group of strokes. Leave a small opening in the leg with more room either side of a crossing. Use one clip on the ink and the pointer region together, in SVG viewport coordinates. Neighbouring openings form a union. They cannot cancel each other.
+
+`crossings` reconstructs each line from its painted path or both sides of the hollow stroke and tests the crossing in Chromium. The joining ends of lines are allowed. At an interior crossing sample the centre, probe across and along the strokes, and require a clear opening. Silent strokes can still obscure another path. Give the browser permission to hit-test their existing paint for this measurement, then restore their pointer settings. A first trial put the clip relative to the group's bounding box. Closing the apparent opening then had no effect. Requiring a hit in the damaged drawing caught that mistake.
+
+| Picture | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Interior crossing with both paths present | 72 (41) | 5 (2) | 1 (1) | 0 |
+
+Of 37,813 / 529 / 21,976 candidate pairs there were 72 / 5 / 1 actual crossings. Caught adding an extraneous leg 2,356 / 24 / 1,860 and closing the opening 41 / 2 / 1. No changed words.
+
+The 58 controls included two crossings, in [crossing.rs](controls/crossing.rs) and `rowdots.rs`. Both showed a continuous X before, and a gap afterwards. Both caught the removal of the gap. The 686-page selection for 46 contains 75 crossings on 41 pages. At both 1 and 0.85 all were separated, and closing a gap was detected on each of the 41. This includes `body_selection` and the four-way junction on L83 above.
+
+385 library tests pass. No drawing or route finding changes in the archived comparisons. All 7,200 + 1,128 sampled corruptions are still detected.
+
 ## 04:50 UTC · 42 · A drop leaves by its own path
 
 A heading was required to put the triangle at the tip of an exit stroke. Ordinary jumps often have none. A second problem arose when both arms ended on one row. The renderer decided it needed a separate stroke only by looking at the paths that continued below the row. The old geometry check saw the tick and the two sentences checked out separately. It never asked which drop touched the tail of the move, or who answered when pointing at that drop.

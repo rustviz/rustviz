@@ -408,11 +408,11 @@ fn unit(a: P, b: P) -> Option<P> { let l = dist(a, b); (l > 1e-6).then(|| ((b.0 
 fn towards(a: P, b: P, d: f64) -> P { let l = dist(a, b).max(1e-9); (a.0 + (b.0 - a.0) / l * d, a.1 + (b.1 - a.1) / l * d) }
 fn cross2(a: P, b: P, c: P) -> f64 { (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0) }
 
-fn cross((a, b): (P, P), (c, d): (P, P)) -> bool {
+pub(super) fn cross((a, b): (P, P), (c, d): (P, P)) -> bool {
     cross2(a, b, c) * cross2(a, b, d) < -1e-6 && cross2(c, d, a) * cross2(c, d, b) < -1e-6
 }
 
-fn seg_cross_pt(a: (P, P), b: (P, P)) -> Option<P> {
+pub(super) fn seg_cross_pt(a: (P, P), b: (P, P)) -> Option<P> {
     let (dx1, dy1) = (a.1.0 - a.0.0, a.1.1 - a.0.1);
     let (dx2, dy2) = (b.1.0 - b.0.0, b.1.1 - b.0.1);
     let den = dx1 * dy2 - dy1 * dx2;
