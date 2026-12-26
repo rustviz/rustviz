@@ -1,5 +1,17 @@
 # Questions for the core from the painted page
 
+## 26 December, 08:25 UTC · 126 and 128 · Source pieces shared across alternatives
+
+In [choices.rs](controls/choices.rs) body 3 L2 compare **t.1** giving to **x** or **y** at points 9 and 4, and **x** receiving from **t.1** or **t.2** at 9 and 6. Neither pair can coexist. The body 4 binding on L7 is the same shape at 7 and 4. Compare the actual sequence in body 5. The numbers separate occurrences in the code but both are spoken of as certain. On L17 body 6, both alternatives for the payload test at points 4 (bb2[0]) and 6 (bb5[0]) have the same single source piece and no visible number. The parent read can precede either. Please preserve the path condition when selecting the named actions and constructing their groups.
+
+The `choices` check writes every such pair to `failures.jsonl` as mark, two zero-based item indices and both sets of compiler points. See [picture.md](picture.md) for counts including controls and how to interpret them. Examples for each group include
+
+* Main `arm_binding_value_1327` L25 body 8, points 28 and 23. The receipt of **r3** comes from **x3** or directly from **t3**. In `destructuring_assign_branches_1253` L30 body 5 the move out of **s** is to **x** at 18 or to **y** at 31.
+* Rare `guard_exit_selection` L36 body 6, points 52 and 64, Ok or Err. Rare `nested_guard_bindings` L8 body 3 has identical receipts at 32, 67, 100, 126 versus 152, 176, 200, 224.
+* Generated `crash_hunt__src__ch_t19_or_pat_ref_mut_same_place` L22 body 34, points 33 and 42, mutable borrows from A or B. Generated `stress__src__sb292_either_res_if_let_guard_or_pat_guard_live_drop` L25 body 36 reads A or B at 65 and 67.
+
+The absence of a path is conclusive for a pair of events. Whether a reader can infer the condition from the displayed code varies. Separate the items with an actual condition where possible.
+
 ## 26 December, 07:24 UTC · Drops across all incoming paths
 
 * **130.** In [survivors.rs](controls/survivors.rs) L14, body 7, local 1 at point 30 (bb7[1]). Rustc shows the two guarded drops at blocks 12 and 11. On the normal arrivals from bb3 and bb6 the definite fields are respectively 1 and 0. The owner dot has Cleanup 2 and 3 with no triangle, and only the scope sentence. The sibling case on L24 taking the same field twice has a full triangle. The case on L33 permits an empty exit. Please keep the invariant across members before permitting independent ConditionalPart omissions. The reader needs both the grouped meaning and a way of identifying the applicable part.

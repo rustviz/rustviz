@@ -33,3 +33,5 @@ Use `frames` to compare each closure's expression with the marks surrounding it,
 `chains` compares two different active claims meeting on a binding, including the inlets of strokes that continue through other rows. It checks both sides of each contact against the directed paths in the compiler report. [chains.rs](controls/chains.rs) compares alternatives and successive uses.
 
 `survivors` compares the normal incoming paths and actual elaborated drops at the same cleanup against the visible signs as a group. [survivors.rs](controls/survivors.rs) includes whole, partial and empty outcomes. Some discrepancies need the core to request a different answer. See [for-the-core.md](for-the-core.md).
+
+`choices` checks whether two definite bullets under the same heading can both occur on one compiler path. It records the source numbers separately. See [choices.rs](controls/choices.rs). The open cases are [with the core](for-the-core.md).

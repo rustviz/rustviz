@@ -1,5 +1,22 @@
 # What the reader sees
 
+## 08:25 UTC · 126 and 128 · Two bullets that cannot both be true on one path
+
+On L2 of [choices.rs](controls/choices.rs) the dot for **x** lists two moves into that binding. At **t.1** the two moves have different destinations. On L17, pointing at **r** reports the read of **r** and a read of the content of each variant. No value of **r** has both contents. The three bullets have the same underline.
+
+Each individual assignment, transfer or test has a witness. Ordering the witnesses and checking their source spans independently cannot show that two of them are alternatives. For each pair of definite bullets of one kind at the same dot, `choices` reconstructs all contributing compiler points from the checked steps. It looks for a path in either direction from any contributor in one group to any in the other. A loop can supply such a path. Where there is none, open the real tooltip, inspect both bullets, their superscripts and the immediately preceding headings of their groups. Report the pair if the headings are the same or both absent.
+
+Each cell gives main / rare / generated. Counts are pairs, with affected pages in parentheses. The fourth column counts pairs among **all** alternatives with identical keys or none. The fifth is the report, regardless of keys. The last column counts pages where hiding the second item of a compatible pair was caught. All measurements agreed before and after repositioning reference writes.
+
+| Kind | Can follow | Alternatives | Same or no number | Same or no heading | Hidden item caught |
+|---|---|---|---|---|---|
+| Receipts | 152 / 2 / 1,367 | 257 / 2 / 2,329 | 22 / 1 / 79 | 256 (144) / 2 (2) / 2,329 (1,478) | 78 / 2 / 885 |
+| Transfers | 118 / 3 / 600 | 39 / 1 / 1,367 | 25 / 1 / 83 | 39 (23) / 1 (1) / 1,359 (655) | 86 / 3 / 408 |
+| Loans | 548 / 5 / 2,736 | 122 / 0 / 15 | 0 / 0 / 13 | 122 (13) / 0 / 15 (14) | 266 / 5 / 1,785 |
+| Reads | 96 / 17 / 235 | 0 / 0 / 36 | 0 / 0 / 36 | 0 / 0 / 36 (36) | 40 / 3 / 175 |
+
+A number can show which part of the source was used, even in the absence of a heading. It does not say when a statement holds. Many of the 4,159 reported pairs have different keys, including genuine presentations of the two branches side by side. The count measures the pairs needing review. Removing distinct conditions on an alternative pair was caught on 1 / 0 / 0 receipt pages and 0 / 0 / 5 transfer pages. No such pair with different headings in the other two groups. [Sites and controls for the core](for-the-core.md). Captions unchanged. Open.
+
 ## 07:24 UTC · 130 and 131 · What remains to drop on every path
 
 [Two fields, empty variants and a field with no drop glue](controls/survivors.rs). On L14 either the left or the right String survives. The end of the owner's line shows no drop at all. On L44 only fields without drop glue could have moved. The String always survives. Its triangle is hollow. If the same other field moves unconditionally on L47, even that triangle disappears at L49.
