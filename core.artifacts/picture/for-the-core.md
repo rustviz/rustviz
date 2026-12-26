@@ -1,5 +1,13 @@
 # Questions for the core from the painted page
 
+## 26 December, 05:28 UTC · Which call returns, and to whom
+
+* **117.** `unwind_paths_1884`, body 11, L41–42. On the reborrow of slot at point 3, the endpoint is Call(6), bb0[6]. Its only checked successor is cleanup bb1[0]. The written type returns !. Check `CallLimit::UntilReturn` against the presence of a normal edge, before promising “until it returns”.
+* **118.** `inline__tooltip_assertion_path_postcondition_and_message_are_distinct` L4, body 3. The second item of the s dot uses point 31 (loan 5), call 39 and source [103,104). Its macro fork at 2 carries `failure_only`, with the token [65,72) naming the assertion itself. The internal formatting call may return. That particular assertion cannot both borrow s here and return. Preserve the difference between a method inside an argument and an endpoint ascribed to the outer invocation in the finished item.
+* **50.** In [evidence.rs](controls/evidence.rs) L8 the two displayed “s borrows o mutably” items have the same [205,211) underline. In body 4 the loan starts at 1 before any arm is selected and the destination is at 14 on arm 1. The alternative reaches the end of the loan without s. Keep both the loan's and the receipt's conditions. The corresponding check of two transfers at L3 (48) already gives x the order 5,21 and y the order 3,27, with different first items, on this core.
+* **57.** In the same control the name of local 1 is U+00E1 in body 5. Its token [394,397) on L18 is U+0061 followed by U+0301. The encoded names denote the same Rust binding. No column for it reaches the picture, including its L21 use. Only r gets a header. Check the comparison after removing `r#` in `checker/source.rs::written_identifier` and the corresponding independent comparison in the column test.
+* **117 and 118 controls.** L27 and L31 have identical last words about a return. Body 8 goes only to cleanup bb7 from bb1[5]. Body 9 has a normal bb2 as well as cleanup bb9 from the corresponding terminator. In body 10 on L37 the formatting call inside the failure operand has a normal target too. There it is the choice of the macro as endpoint that needs checking.
+
 ## 26 December, 04:51 UTC · What cannot be repaired by moving the mark
 
 I reproduced the following with [limits.rs](controls/limits.rs) on ed226315b and the exit drawing 3ffd6eeb1. The projection from facts to statements needs decisions upstream. Body numbers below are for that file.

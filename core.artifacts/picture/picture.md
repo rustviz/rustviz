@@ -1,5 +1,13 @@
 # What the reader sees
 
+## 05:28 UTC · 117 and 118 · Where a short loan ends
+
+`endpoints` follows the displayed bullet through the source steps to the Lend event. Read “until it returns” in the actual tooltip. Is there a normal successor to the call at that point? There is a second way the endpoint can be wrong. A small operation inside a message may return to the machinery of formatting it. Does the **named** operation ever return on the path on which the argument was borrowed? Check for a macro sign at the start of the failure-only fork. This distinguishes the operation from an ordinary method on that same path. The previous checks could accept a loan and its last point without checking the implied destination of a return.
+
+Of 17,471 / 186 / 21,353 short loans on dots, 34 (20) / 1 (1) / 0 had no normal successor. This includes `shapes__cr_p28_assert_leg` L8 and `argument_of_failing_operation` L13 which also have a failure-only fork. In addition 2 (2) / 0 / 0 named an enclosing invocation which could not return on that path. Caught deleting the normal successor from a passing witness 3,995 / 44 / 4,501. The [controls](controls/evidence.rs) place a call with a diverging type beside a call with an ordinary type and the same diverging body. Only the former is flagged. The assertion on L37 trips the second check separately.
+
+**Upstream.** The page receives the printed endpoint. See [the core handoff](for-the-core.md) for the actual compiler points, and the cases of a conditional recipient (50) and a written name lost before drawing (57). This report changes no production files. The counts remain open on this wording.
+
 ## 05:20 UTC · 46 · Keep a crossing distinct from a join
 
 Reordering lanes to keep an arm on the same side raises a second question. What if two unrelated paths must pass each other? In `edition2024__assignment_review_p4` L83 two paths each have **both** successors. Keeping one straight cannot untangle that junction. See also stop in `body_selection` at L13 and r in `let_ref_arms_1069` L35. The old geometry check for coincident lines measures the length of a shared stretch. An X has zero shared length.
