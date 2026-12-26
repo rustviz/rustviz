@@ -743,9 +743,8 @@ const LEARNER: &[Program] = &[
             ("words@L5-7:line", NoChange("words")),
             ("text@L13-14:line", MayBeGone("text")),
             ("text@L11-12:line", Anything),
-            ("text@L12-13:line", NoUse("text")),
-            ("text@L12-13:line", Gone("text")),
         ],
+        lines: &[Unusable("text", 12, 13)],
         ..PROGRAM
     },
     Program {
@@ -1180,7 +1179,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "iter_flat_map_teams",
         note: "the inner closure's parameter `name` is printed over the line of `teams`",
-        says: &[("teams@L4-7:line", Lent("teams", Shared)), ("teams@L7:dot", Ends("teams", Shared))],
+        says: &[("teams@L4:dot", Borrows("teams", Shared)), ("teams@L7:dot", Ends("teams", Shared))],
         // Right: the inner closure's header has a column of its own.
         lines: &[Usable("teams", 7, 13), Notch("players", 13), HeaderClear("name")],
         ..PROGRAM
@@ -2391,8 +2390,8 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_loop_last_arm_moves",
         note: "after `s` took the String, `&text` is E0382 at the end of that arm",
-        says: &[("text@L6:dot", NoUse("text")), ("text@L5-6:line", Anything), ("text@L6-7:line", NoUse("text")), ("text@L6-7:line", Gone("text"))],
-        lines: &[Notch("s", 6)],
+        says: &[("text@L6:dot", NoUse("text")), ("text@L5-6:line", Anything), ("text@L7-8:line", MayBeGone("text"))],
+        lines: &[Unusable("text", 6, 7), Notch("s", 6)],
         ..PROGRAM
     },
     Program {
@@ -3425,7 +3424,7 @@ const LEARNER: &[Program] = &[
         says: &[
             
             ("cache@L15-16:line", NoUse("cache")),
-            ("self@L10-11:line", Lent("self.value", Mutable)),
+            ("self.value@L10:dot", Borrows("self.value", Mutable)),
         ],
         lines: &[Unusable("self", 10, 11)],
         ..PROGRAM
@@ -5091,8 +5090,8 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "vecs_sort_counting_comparisons",
-        says: &[("words@L4-7:line", Lent("words", Mutable)), ("comparisons@L7:dot", Ends("comparisons", Mutable))],
-        lines: &[Usable("comparisons", 7, 12)],
+        says: &[("words@L4:dot", Ends("words", Mutable)), ("comparisons@L4:dot", Ends("comparisons", Mutable))],
+        lines: &[Unusable("words", 4, 7), Usable("comparisons", 7, 12)],
         ..PROGRAM
     },
     Program {
