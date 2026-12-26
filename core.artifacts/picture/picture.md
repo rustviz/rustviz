@@ -1,5 +1,22 @@
 # What the reader sees
 
+## 02:04 UTC · 51 · A number stays on its own range
+
+The viewer put every underline four pixels below its baseline, then moved coincident numbers right by nine pixels or more. A longer range could erase the end of a short one. In `controls/ranges.rs` this can give a capture's number to the adjacent operator. The same conflict happens with the destination, assignment and whole statement in a replacement. `hover_pieces.mjs` checked the correct endpoints separately, then only the left bound of the number.
+
+The viewer now lays out each code row together. Intersecting ranges have separate strokes. Short spans reserve their numbers first. Larger ranges prefer a part left free by shorter ones. Measure the numbers in the browser, fitting multi-digit numbers when necessary. A first trial extending a number downwards touched the next code row on 26 of the focused marks. At 85% zoom the rounded font descent box still touched the next row on 52 focused marks. Set the baseline using the measured descent and the top of the following visible text. The number's advance and its painted width can differ. Set textLength from the measured advance after allocating enough room for the width. This removes a residual one-third pixel overhang on 53 generated pages. See controls/many.rs for 12 one-character inputs on the same row. The 39 focused pages pass at 70%, 85%, 100%, 125%, 150% and 200%.
+
+`keys` measured 32,750 / 690 / 174,069 keys and 33,635 / 887 / 177,181 underlines on 14,354 / 283 / 59,919 numbered marks. For each number require its whole width within its first range, verify the exact text endpoints using the measured characters and check for other keys, code and overprinted ranges. Counts below are marks, with affected pages in parentheses.
+
+| Violation | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Number past the end | 206 (134) | 4 (2) | 4 (4) | 0 |
+| Any part beyond the range | 206 (134) | 4 (2) | 58 (58) | 0 |
+| Coincident strokes over shared characters | 7,041 (2,642) | 155 (50) | 7,946 (3,827) | 0 |
+| Key on code or another key | 0 | 0 | 0 | 0 |
+
+Planted in Chromium and rejected after the change, once per eligible page, 3,687 / 62 / 4,510 numbers translated past their range and 2,788 / 51 / 3,904 pairs forced onto one stroke. The fixed drawings still have the independent tooltip obstruction, now 694 / 6 / 8 keys and 706 / 25 / 0 underlines covered on at least one tested hover. The helper change uses the same SVGs. The word check on 344,926 / 5,739 / 543,227 timeline marks found no difference, rejecting 4,706 / 73 / 4,510 changed captions.
+
 ## 26 December 2026, 01:45 UTC
 
 Base `ed226315b`. Compare the same 4,706 main, 73 rare and 4,510 accepted generated pages in that order. The baseline includes the one notice for a macro-written body. The generated manifest excluded the same 14 compiler refusals as the previous drawing. Measurements here concern the final SVGs in Chromium with the shipping viewer. Counts of affected pages for different observations can overlap.

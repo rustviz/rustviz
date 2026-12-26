@@ -223,12 +223,18 @@ function inspect(joined) {
                 const first=t.getStartPositionOfChar(start+offset);
                 const last=t.getEndPositionOfChar(end+offset-1);
                 const values=['x1','y1','x2','y2'].map(k=>+line.getAttribute(k));
-                const expected=[first.x,first.y+4,last.x,first.y+4];
+                // Overlapping ranges have separate strokes below the
+                // same glyphs. Check their band and both horizontal ends.
+                const expected=[first.x,values[1],last.x,values[1]];
                 if (+line.getAttribute('data-rv-piece')!==index+1 || values.some((x,k)=>!close(x,expected[k])) ||
+                        values[1]<first.y+4 || values[1]>first.y+7 ||
                         values[0]===values[2]) issue('incorrect underline',mark,[n,chars,values,expected]);
                 if (numbered && !j) {
                     const badge=labelsById.get(index+1);
-                    if (!badge || !close(first.y+14,+badge.getAttribute('y')) || +badge.getAttribute('x')<first.x-.1)
+                    const bounds=badge?.getBBox();
+                    const y=Number(badge?.getAttribute('y'));
+                    if (!bounds || y<first.y+11 || y>first.y+14.1 ||
+                        bounds.x < first.x-.1 || bounds.x+bounds.width > last.x+.1)
                         issue('number position',mark,[index+1,n]);
                 }
             }
