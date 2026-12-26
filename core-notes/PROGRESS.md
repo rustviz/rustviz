@@ -8378,3 +8378,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T00:15:18Z Explain dot actions in visit order and keep successive moves and replacements distinct
 2026-12-26T00:15:19Z 37c75150bc89fe18aec94f8c665f06099696f644 Explain dot actions in visit order and keep successive moves and replacements distinct
 2026-12-26T00:20:05Z State a continuing restriction after every release it depends on
+2026-12-26T00:20:05Z 6c2c98a937731f1501f416c29bdb092a5131e119 State a continuing restriction after every release it depends on
+2026-12-26T00:28:49Z Trace each browser item through its sentences to the original causes

@@ -82,46 +82,10 @@ def events(p, resolve=False):
             )
 
 
-def process(pair):
-    filename, source, old = pair
-    program = filename.name[:-8]
-    p = json.load(gzip.open(filename))
-    marks = p["checks"]["marks"]
-    by_id = {k: marks["list"][i] for k, i in marks["elements"]}
-    lines = dict(numbered_lines(p["code_panel"]))
+def selection(source, lines, report, counts):
     # rustc normalizes a BOM and CRLF before interning spans.
     data = Path(source).read_text(encoding="utf-8-sig").encode("utf8")
     offsets = [0] + [m.end() for m in re.finditer(b"\n", data)]
-    counts = Counter()
-    problems = []
-
-    def report(key, id, detail):
-        counts[key] += 1
-        problems.append((program, key, id, detail))
-
-    if old and old.is_file():
-        prev = json.load(gzip.open(old))
-        before = Counter(events(prev))
-        after = Counter(events(p))
-        counts["previous causes"] += before.total()
-        counts["now causes"] += after.total()
-        for name, diff in [
-            ("missing input", before - after),
-            ("additional input", after - before),
-        ]:
-            for item, n in diff.items():
-                for i in range(n):
-                    report(name, item[0], item[1:])
-        if before - after:
-            a, b = Counter(events(prev, True)), Counter(events(p, True))
-            for item, n in (a - b).items():
-                for i in range(n):
-                    report("missing after resolving columns", item[0], item[1:])
-        counts["previous lines"] += sum(
-            m.get("data-rv-kind") in ("line", "branch_line")
-            for m in fromstring(prev["timeline_panel"]).iter()
-        )
-    rendered = defaultdict(list)
     # The display may omit whole functions or the comment after
     # a statement. Match a displayed row against the *whole* source
     # line first, then its exact prefix before a directive. Control
@@ -185,6 +149,48 @@ def process(pair):
             b = len(columns(prefix + text).encode("utf-16-le")) // 2
             result.append((row, a, b))
         return tuple(result)
+
+    return expected
+
+
+def process(pair):
+    filename, source, old = pair
+    program = filename.name[:-8]
+    p = json.load(gzip.open(filename))
+    marks = p["checks"]["marks"]
+    by_id = {k: marks["list"][i] for k, i in marks["elements"]}
+    lines = dict(numbered_lines(p["code_panel"]))
+    counts = Counter()
+    problems = []
+
+    def report(key, id, detail):
+        counts[key] += 1
+        problems.append((program, key, id, detail))
+
+    if old and old.is_file():
+        prev = json.load(gzip.open(old))
+        before = Counter(events(prev))
+        after = Counter(events(p))
+        counts["previous causes"] += before.total()
+        counts["now causes"] += after.total()
+        for name, diff in [
+            ("missing input", before - after),
+            ("additional input", after - before),
+        ]:
+            for item, n in diff.items():
+                for i in range(n):
+                    report(name, item[0], item[1:])
+        if before - after:
+            a, b = Counter(events(prev, True)), Counter(events(p, True))
+            for item, n in (a - b).items():
+                for i in range(n):
+                    report("missing after resolving columns", item[0], item[1:])
+        counts["previous lines"] += sum(
+            m.get("data-rv-kind") in ("line", "branch_line")
+            for m in fromstring(prev["timeline_panel"]).iter()
+        )
+    rendered = defaultdict(list)
+    expected = selection(source, lines, report, counts)
 
     for e in fromstring(p["timeline_panel"]).iter():
         if e.get("data-rv-kind") in ("line", "branch_line"):

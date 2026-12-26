@@ -88,6 +88,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [The order on dots](core.artifacts/round5/order/README.md) now follows the evaluation, retaining two moves around a refill. Of 61,320 pairs on main the raw step check flagged 1,869 before and 236 after. The independent M2 screen went from 1,315 to 358. The comparison links each remaining pair to its steps, including two new end warnings where rustc distinguishes a call from the eventual store. All 80 compiler controls agreed and 364 active library tests passed. The [shared restriction check](core.artifacts/round5/order/README.md#the-final-restriction-belongs-behind-all-its-releases) then found four conclusions before the last release they explain. All four now follow it. The 148 affected inputs changed at four dots and one arrow. All 365 active library tests passed. Some argument spans still cover the entire call.
 
+[Links through the browser items](core.artifacts/round5/links/README.md) now include every mark. On main the check followed 358,769 sentences through 340,946 items and checked 40,086 function signs. All 581,927 marks stayed identical. This makes it possible to check the truth of each printed statement against its exact causes. The checks still need to ask what a guard allows before a name receives a value, and when adjacent actions can share a sentence.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

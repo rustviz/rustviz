@@ -1,0 +1,19 @@
+{
+  "captions": 285924,
+  "directives or XML pictures": 22,
+  "errors": 0,
+  "inputs": 488385,
+  "items": 340946,
+  "joined conclusions": 17823,
+  "pages": 4706,
+  "refused changed piece": 28578,
+  "refused missing": 285924,
+  "refused rotated items": 43041,
+  "refused twice": 285924,
+  "sentences": 358769,
+  "sign names": 40526,
+  "signs": 40086,
+  "silent": 117797,
+  "skipped source rows": 66,
+  "triggers": 326010
+}

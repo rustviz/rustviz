@@ -149,6 +149,8 @@ pub struct Bullet {
     pub heading:Option<&'static str>,
     pub text:String,
     pub inputs:Vec<usize>,
+    /// Positions in the finished caption, including any consequence.
+    pub sentences:Vec<usize>,
 }
 impl Caption {
     /// Which supplied facts each sentence used, including facts merged
@@ -159,7 +161,7 @@ impl Caption {
 
     pub fn bullets(&self)->Vec<Bullet> {
         let mut result=Vec::<Bullet>::new();
-        for e in &self.0 {
+        for (index,e) in self.0.iter().enumerate() {
             let heading=e.sentence.when.map(|w|w.words().trim_end_matches(", "));
             let text=crate::claim::print([&Sentence {when:None,..e.sentence.clone()}]);
             if e.consequence {
@@ -167,13 +169,14 @@ impl Caption {
                     b.inputs.iter().any(|i|e.inputs.contains(i))) {
                     prior.text.push(' ');
                     prior.text.push_str(&text);
+                    prior.sentences.push(index);
                     // Each earlier prerequisite already has a bullet
                     // with its own piece. Do not attribute the last
                     // release to any of those earlier pieces.
                     continue;
                 }
             }
-            result.push(Bullet {heading,text,inputs:e.inputs.clone()});
+            result.push(Bullet {heading,text,inputs:e.inputs.clone(),sentences:vec![index]});
         }
         result
     }
@@ -281,24 +284,23 @@ impl Group {
         self.facts.iter().any(|s|s.first.sentence.ends_too(sentence))
     }
 
-    fn record(&mut self,sentence:Sentence,index:usize) -> usize {
+    fn record(&mut self,sentence:Sentence,index:usize) {
         if let Claim::BorrowEnds {cause,loans}=&sentence.claim {
-            for (i,item) in self.facts.iter_mut().enumerate() {
+            for item in &mut self.facts {
                 let s=&mut item.first.sentence;
                 let Claim::BorrowEnds {cause:k,loans:to}=&mut s.claim else {continue};
                 if s.may!=sentence.may || k!=cause || to.how()!=loans.how() {continue;}
                 if s.may && to.names()!=loans.names() {continue;}
                 for loan in loans.iter() { to.push(loan.clone()); }
                 item.first.include(index);
-                return i;
+                return;
             }
         }
-        if let Some(i)=self.facts.iter().position(|e|e.outcome.is_none() && e.first.sentence==sentence) {
-            self.facts[i].first.include(index);
-            return i;
+        if let Some(item)=self.facts.iter_mut().find(|e|e.outcome.is_none() && e.first.sentence==sentence) {
+            item.first.include(index);
+            return;
         }
         self.facts.push(Statement { first:Explanation::of(sentence,index,false), outcome:None });
-        self.facts.len()-1
     }
 
     fn add(&mut self,sentence:Sentence,index:usize) {

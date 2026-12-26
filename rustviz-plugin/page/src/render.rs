@@ -58,6 +58,8 @@ impl Figure {
             code: &ctx.code,
             panel: &self.panel,
         };
+        let mut bullets = export.checks.then(page_texts::Bullets::new);
+        let timeline = page_texts::put_at(&timeline, &ctx.marks, &texts, Some(&written), bullets.as_mut());
         let claims = export.claims.then(|| texts.claims(&ctx.marks));
         let checks = export.checks.then(|| {
             json!({
@@ -65,6 +67,7 @@ impl Figure {
                 "picture":single::inventory(&ctx.bodies),
                 "strands":single::strands(&ctx.bodies),
                 "steps":texts.steps(&ctx.marks),
+                "bullets":bullets,
                 "marks":ctx.marks,
             })
         });
@@ -72,7 +75,7 @@ impl Figure {
         // Apply XML conversion after writing their attributes as well.
         Panels {
             code_panel: xml_chars(code),
-            timeline_panel: xml_chars(page_texts::put_at(&timeline, &ctx.marks, &texts, Some(&written))),
+            timeline_panel: xml_chars(timeline),
             height,
             claims,
             checks,
