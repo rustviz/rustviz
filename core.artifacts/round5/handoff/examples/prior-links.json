@@ -1,0 +1,16 @@
+{
+ "stats": {
+  "arrow": 6,
+  "named": 6,
+  "refused omission": 18,
+  "refused pieces": 18,
+  "refused text": 18,
+  "refused x": 18,
+  "refused method": 18,
+  "reborrow": 6,
+  "refused reborrow": 6,
+  "local order": 6,
+  "refused opposite order": 6
+ },
+ "errors": {}
+}

@@ -129,7 +129,7 @@ mod tests {
         let effect=|index:u32,name:&str| {
             let body=test_body(index,name);
             use rustviz_words::{Fact,Event,Passage,Method,Located,To};
-            let site=drawing::Evidence { fact:drawing::Key::Access(crate::plan::Input {at:0,index:0}),
+            let site=drawing::Evidence { supplier:None, fact:drawing::Key::Access(crate::plan::Input {at:0,index:0}),
                 at:0,way:None,arms:vec![],row:1,jump:None,piece:None,entering:false,sign:None,interval:None };
             let reason=drawing::Reason {site,data:Fact::Event {when:None,may:rustviz_words::Certainty::Certain,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),

@@ -17,10 +17,73 @@ def key(p):
     return json.dumps(p,sort_keys=True)
 
 
+def reborrow_inputs(c):
+    """Identify a reborrow only by following the actual compiler chain.
+
+    The new reference has its own permission, its own place and,
+    when rustc tracks it, a new loan number. In particular a move at
+    the first point cannot certify a move at the other end.
+    """
+    raw={b["body"]:b for b in c["rustc"]}
+    index=defaultdict(set)
+    for w in c["witnesses"]:
+        body=w["body"]
+        loc={tuple(at):i for i,at in enumerate(w["locations"])}
+        at=defaultdict(list)
+        for e in raw[body]["events"]:
+            if tuple(e["at"]) in loc:
+                at[loc[tuple(e["at"])]].append(e)
+        # Each suffix from an intermediate field is itself a route.
+        # Require the origin to be a compiler-named reference.
+        named={key(n["place"]) for v in raw[body]["vars"] for n in v.get("names",[])}
+        for route in w["routes"]:
+            last=route[-1]
+            current=None
+            reloan=None
+            for n in route:
+                dest=[x["place"] for x in at[n] if x["k"]=="Assignment"]
+                if len(dest)!=1:
+                    break
+                ins=[x for x in at[n] if x["k"] in ("Borrow","Move","Copy")]
+                if current is None:
+                    if len(ins)!=1 or ins[0]["k"]=="Borrow":
+                        break
+                    original=ins[0]
+                    if key(original["place"]) not in named:
+                        break
+                else:
+                    use=[(j,x) for j,x in enumerate(ins) if x["place"]==current or
+                         (x["place"]["local"]==current["local"] and not current["projection"]
+                          and x["place"]["projection"]==["deref"] and x["k"]=="Borrow")]
+                    if len(use)!=1:
+                        break
+                    j,via=use[0]
+                    if via["k"]=="Borrow":
+                        if via["place"]["projection"]!=["deref"]:
+                            break
+                        reloan=via
+                    if len(ins)>1:
+                        # Tuple aggregate. Keep the operand index when
+                        # the following instruction selects one field.
+                        fields=[x for x in at[n] if x["k"]=="Assignment" and
+                                (x.get("aggregate") or {}).get("kind")=="tuple"]
+                        if not fields:
+                            break
+                        dest=[{**dest[0],"projection":dest[0]["projection"]+[{"field":j}]}]
+                current=dest[0]
+            else:
+                if reloan:
+                    how="Shared" if reloan["kind"]=="Shared" else "Mutable"
+                    index[(body,last,key(current),key(reloan["place"]),how,reloan.get("loan"))].add(
+                        (key(original["place"]),original["k"]))
+    return index
+
+
 def records(page):
     c=page["checks"]
     ids=dict(c["marks"]["elements"])
     transfers=[]
+    reborrows=reborrow_inputs(c)
     for node in fromstring(page["timeline_panel"]).iter():
         mid=node.get("data-rv-id")
         if mid not in ids or not node.get("data-rv-details"):
@@ -39,6 +102,7 @@ def records(page):
                     cause=part["causes"][q]
                     what=cause["data"].get("Event",{}).get("what",{})
                     g=what.get("Transfer",{}).get("Give")
+                    mode=None
                     if g is not None:
                         tip=g["to"]["at"]
                         if type(tip)!=dict or "Column" not in tip:
@@ -52,17 +116,33 @@ def records(page):
                     else:
                         store=what.get("Store",{})
                         s=store.get("Moved",store.get("Copied"))
-                        if s is None:
-                            continue
-                        x=s["from"]
-                        y=s["what"]
-                        role="end"
                         endpoint=cause["at"]
+                        role="end"
                         a=None
-                        method="Move" if "Moved" in store else "Copy"
+                        if s is not None:
+                            x=s["from"]
+                            y=s["what"]
+                            method="Move" if "Moved" in store else "Copy"
+                        elif "Borrow" in store and store["Borrow"]["reborrow"]:
+                            s=store["Borrow"]
+                            loan=s["loan"]
+                            y=s["by"].get("Holder") if type(s["by"])==dict else None
+                            if not y:continue
+                            args=(body,endpoint,key(y.get("place")),key(loan["what"].get("place")),
+                                  loan["how"],loan.get("loan"))
+                            match=reborrows[args]
+                            if len(match)!=1:continue
+                            px,method=next(iter(match))
+                            label=loan["what"]["text"]
+                            if not label.startswith("what the old value of ") or not label.endswith(" points to"):
+                                continue
+                            x=dict(text=label.removeprefix("what ").removesuffix(" points to"),place=json.loads(px))
+                            mode="mutably" if loan["how"]=="Mutable" else "immutably"
+                        else:
+                            continue
                     pieces=[detail["pieces"][j-1] for j in item["pieces"]]
                     transfers.append(dict(mid=mid, index=index, role=role, text=item["text"],
-                        pieces=pieces,body=body,method=method,a=a,z=endpoint,
+                        pieces=pieces,body=body,method=method,a=a,z=endpoint,mode=mode,
                         x=x["text"],px=key(x.get("place")),
                         y=y["text"] if y else None,py=key(y.get("place") if y else None)))
     return transfers
@@ -84,7 +164,10 @@ def problems(group,source,expected):
             errors.append("prior")
         if source["y"] and source["y"] not in t["text"]:
             errors.append("recipient")
-        if not ("copied" in t["text"] if t["method"]=="Copy" else "move" in t["text"]):
+        if t["mode"]:
+            if "reborrow" not in t["text"] or (" "+t["mode"]) not in t["text"]:
+                errors.append("reborrow")
+        elif not ("copied" in t["text"] if t["method"]=="Copy" else "move" in t["text"]):
             errors.append("method")
     return errors
 
@@ -128,6 +211,12 @@ def inspect(page,flags,stats):
             assert "missing "+role in problems(omitted,t,roles)
             stats["refused omission"]+=1
         for record in group:
+            if record["mode"]:
+                stats["reborrow"]+=1
+                mutation=deepcopy(record)
+                mutation["mode"]="immutably" if record["mode"]=="mutably" else "mutably"
+                assert "reborrow" in problems([mutation],t,[record["role"]])
+                stats["refused reborrow"]+=1
             for field,bad in [("pieces",[]),("text","other"),("x","other"),("method","wrong")]:
                 mutation=deepcopy(record)
                 mutation[field]=bad

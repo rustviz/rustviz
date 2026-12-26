@@ -8407,3 +8407,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T02:16:01Z Require a unique route when the issue test reads a move or copy
 2026-12-26T02:16:01Z e889dc23a2137c2ed40e93d594aa6f7a4d8a7a7b Require a unique route when the issue test reads a move or copy
 2026-12-26T02:27:32Z Tell which value leaves a place before its replacement arrives
+2026-12-26T02:27:32Z dcdc91e30b7bb9f4943a9ffd91efaa8c88f355a9 Tell which value leaves a place before its replacement arrives
+2026-12-26T02:39:49Z 110/a review of shared adjustments, 54 named +5 call dots, 152 later restrictions, 319→0 wrong or missing claims, 336 probes all matched rustc, 383 active tests. Enhanced swap receipts passed all 43+2.
+2026-12-26T02:57:13Z Carry the received loan and its possible sources through a shared assignment

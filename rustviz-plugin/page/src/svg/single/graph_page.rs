@@ -232,7 +232,7 @@ mod line_targets {
             c.drawn.rows.insert(to,bottom);
             c.drawn.pieces.push(Piece {from,to,lane,state:Value::NOTHING, rows:Default::default(),
                 edges:Default::default(), approaches:Default::default(), passes:Default::default()});
-            c.lines.push(vec![Line {stretch:Stretch::Elsewhere,site:Evidence {
+            c.lines.push(vec![Line {stretch:Stretch::Elsewhere,site:Evidence { supplier:None,
                 piece:None, entering:false, interval:None, sign:None, fact:Key::Line(0,At::Before(i)),
                 at:i, way:None, arms:vec![],row:top,jump:None,
             }}]);

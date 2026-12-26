@@ -65,7 +65,7 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Component {of,..} if !t.temporaries.hidden(&t.vars[of]) => By::Holder(Keeper(name(t,of))),
         _ => By::ThisLine,
     };
-    (by,Duration::Borrow {then,reborrow:!b.through.is_empty() || t.vars[b.place].behind_source_ref})
+    (by,Duration::Borrow {then,shared:t.shared_again(b.id),reborrow:!b.through.is_empty() || t.vars[b.place].behind_source_ref})
 }
 
 fn combine_by(items: Vec<By>) -> By {
@@ -123,9 +123,9 @@ fn loan_transfer(t: &Table, i: Input, b: &Borrow) -> (By, Duration, Vec<Tip>) {
     let by = combine_by(bys);
     let reborrow = !b.through.is_empty() || t.vars[b.place].behind_source_ref;
     let duration = if matches!(by, By::Holders(_)) {
-        Duration::Borrow { then: Then::Made, reborrow }
+        Duration::Borrow { then: Then::Made, shared:t.shared_again(b.id), reborrow }
     } else {
-        duration.unwrap_or(Duration::Borrow { then: Then::Made, reborrow })
+        duration.unwrap_or(Duration::Borrow { then: Then::Made, shared:t.shared_again(b.id), reborrow })
     };
     (by, duration, tips)
 }
@@ -217,10 +217,19 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
     }
     if let Some(how)=v.ty.reference {
         match supply {
+            Supplier::Reborrow(input,id)=>{
+                let target=operand_name(t,input).pointed_to();
+                if let Some(loan)=t.reloan(id,target) {
+                    return Receipt::Borrow {by:By::Holder(Keeper(what)),loan,reborrow:true};
+                }
+            }
             Supplier::Literal(_)=>assignment=Assignment::StringLiteral,
             Supplier::Reference(n)=>{
                 let id=t.steps[n].loan.unwrap();
                 let b=&t.borrows[id];
+                if let Some(loan)=t.shared_again(id) {
+                    return Receipt::Borrow {by:By::Holder(Keeper(what)),loan,reborrow:true};
+                }
                 if let Some(loan)=t.loan(id) {
                     let by=t.steps[n].uses.iter().enumerate()
                         .find(|(_,u)| u.op==Operation::Borrow)
@@ -251,10 +260,11 @@ fn received(t:&Table,e:&mut Entry) {
         // A constant in the aggregate itself already has its field span.
         let at=match supply {
             Supplier::Call(n)|Supplier::Literal(n)|Supplier::Reference(n)=>n,
-            Supplier::Operand(i)=>i.at,
+            Supplier::Operand(i)|Supplier::Reborrow(i,_)=>i.at,
             Supplier::InPlace=>e.at,
         };
         if at!=e.at {
+            site.supplier=Some(at);
             let span=t.steps[at].invocation().map_or(t.source.sites[at].span,|f|f.expression);
             site.piece=t.source.piece(span,false);
         }

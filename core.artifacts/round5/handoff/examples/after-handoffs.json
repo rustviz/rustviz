@@ -1,0 +1,24 @@
+{
+ "pages": 3,
+ "occurrences": 17,
+ "counts": {
+  "all mut": 12,
+  "mut -> shared": 4,
+  "mut -> shared Column 1": 3,
+  "label differs": 5,
+  "all Copy": 15,
+  "all shared": 11,
+  "mut -> mut": 2,
+  "mut -> mut Column 1": 2,
+  "mut -> shared Caller 1": 1,
+  "mut -> shared -> shared": 1,
+  "mut -> shared -> shared Column 1": 1,
+  "shared -> shared": 3,
+  "shared -> shared Column 1": 3,
+  "all Move": 17,
+  "Move -> mut": 5,
+  "Move -> mut Column 1": 5,
+  "Copy -> shared": 2,
+  "Copy -> shared Column 1": 2
+ }
+}

@@ -1,0 +1,39 @@
+{
+ "counts": {
+  "different": 988,
+  "same source": 2,
+  "refused reason": 2,
+  "refused claim": 2,
+  "refused missing": 2,
+  "refused text": 2
+ },
+ "mistakes": {
+  "reason": 988
+ },
+ "sample": {
+  "aggregate_hold_end_1941": [
+   [
+    "source@L172:dot:acquire",
+    "reason",
+    true,
+    0,
+    [
+     "source is assigned an immutable reference."
+    ],
+    []
+   ]
+  ],
+  "arm_binding_value_1327": [
+   [
+    "r1@L9:dot:acquire",
+    "reason",
+    true,
+    0,
+    [
+     "r1 is assigned an immutable reference to a string literal."
+    ],
+    []
+   ]
+  ]
+ }
+}

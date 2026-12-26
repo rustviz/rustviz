@@ -1152,6 +1152,9 @@ pub(crate) struct Gap {
 #[derive(Default)]
 pub(crate) struct Operations {
     pub written:Vec<Statement>,
+    /// Outermost operation. Its receipt can be supplied by
+    /// distinct operands with their own nested operations.
+    pub enclosing:Vec<Option<StatementId>>,
     /// Instructions from which every path diverges before the
     /// given statement can finish, including nested operands.
     pub failed:BTreeSet<(StatementId,Point)>,
@@ -1565,6 +1568,7 @@ impl Operations {
         let (graph,b)=(map.graph,map.b);
         for n in 0..graph.nodes.len() {
             sites[n].statement=map.stack(n).first().copied();
+            self.enclosing.push(map.stack(n).last().copied());
             for &StatementId(i) in map.stack(n) {self.written[i].points.push(n);}
         }
         for &n in graph.order.iter().rev() {

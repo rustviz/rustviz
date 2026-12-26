@@ -1,0 +1,18 @@
+{
+ "stats": {
+  "different": 1006,
+  "refused reason": 1008,
+  "refused claim": 1008,
+  "refused missing": 1008,
+  "refused text": 1008,
+  "refused along": 1006,
+  "refused source": 1006,
+  "refused kind": 1006,
+  "earlier input": 323,
+  "reborrow of a scratch result": 3,
+  "refused unrelated span": 3,
+  "same source": 2
+ },
+ "mistakes": {},
+ "errors": {}
+}

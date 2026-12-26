@@ -4,8 +4,8 @@ use crate::claim::{Claim, Sentence};
 use super::*;
 use crate::claim::Ending;
 
-fn borrowed(Lending {loan,by,may,line}:Lending) -> Claim {
-    Claim::Borrowed {loan,by:by.as_slice().to_vec(),may:may.possible(),line}
+fn borrowed(Lending {loan,by,may,line,indirect}:Lending) -> Claim {
+    Claim::Borrowed {loan,by:by.as_slice().to_vec(),may:may.possible(),line,indirect}
 }
 
 impl MovedParts {
@@ -79,7 +79,8 @@ fn event<A>(e:Event<A>) -> Claim {
                 To::New {noun} => Claim::CopiedIntoNew {what:from.value,noun},
             },
             Passage::Lend {from,to,duration,..} => match duration {
-                Duration::Borrow {then,reborrow} => Claim::BorrowMade {by:to.value,loan:from.value,then,reborrow},
+                Duration::Borrow {then,reborrow,shared:None} => Claim::BorrowMade {by:to.value,loan:from.value,then,reborrow},
+                Duration::Borrow {reborrow,shared:Some(_),..} => Claim::BorrowMade {by:By::ThisLine,loan:from.value,then:Then::Made,reborrow},
                 Duration::Reserved => Claim::Reserved {by:to.value,loan:from.value},
             },
             Passage::Back {from,to} => ends(from.value,to.value),
@@ -393,6 +394,12 @@ impl Following {
 }
 
 fn outcome<A>(fact:&Fact<A>) -> Option<Sentence> {
+    if let Fact::Event {what:Event::Transfer(Passage::Lend {
+        duration:Duration::Borrow {then,shared:Some(loan),..},to,..
+    }),when,may}=fact {
+        let claim=Claim::BorrowMade {by:to.value.clone(),loan:loan.clone(),then:then.clone(),reborrow:true};
+        return Some(Sentence {when:*when,may:may.possible(),claim})
+    }
     let Fact::Event {what:Event::Leaves {noun,part,then,..},when,may}=fact else {return None};
     let claim=match then {
         ScopeDrop::None|ScopeDrop::Partial{..}=>return None,
@@ -486,7 +493,7 @@ mod tests {
     #[test]
     fn a_common_restriction_retains_the_identity_of_each_loan() {
         let state = |number, name:&str, how, by:&str, may| Stretch::Here(State::Lent(Lending {
-            loan:Loan::record(name.into(),how,Some(number)), by:NonEmpty::one(Keeper(by.into())), may, line:None,
+            loan:Loan::record(name.into(),how,Some(number)), by:NonEmpty::one(Keeper(by.into())), may, line:None, indirect:false,
         }));
         let first = state(3,"s",How::Shared,"r",Certainty::Certain);
         let next = state(7,"s",How::Shared,"r",Certainty::Certain);
@@ -584,7 +591,7 @@ mod tests {
                 from:Located::new((), Loan::record("s".into(),How::Shared,Some(id))),
                 to:Located::new((),By::Call(Callee::indirect())),
                 also:vec![],
-                duration:Duration::Borrow{then:Then::OnlyHere,reborrow:false},
+                duration:Duration::Borrow{then:Then::OnlyHere,reborrow:false,shared:None},
             }),when:None,may:Certainty::Certain,
         };
         let c=caption([&lend(1),&lend(3),&lend(3)]);

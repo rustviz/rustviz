@@ -1,0 +1,4754 @@
+[
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    141,
+    143,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    142,
+    144,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _write = &mut s; drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    142,
+    148,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _write = &mut s;\n drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    143,
+    149,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; drop(s); drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    134,
+    135,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\ndrop(s);\n drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    135,
+    136,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _p = &*r; drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _p = &*r;\n drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    129,
+    130,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    130,
+    131,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _p = &mut *r; drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    138,
+    145,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _p = &mut *r;\n drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    139,
+    146,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; drop(*r); drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    134,
+    136,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\ndrop(*r);\n drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    135,
+    137,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; drop(r); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\ndrop(r);\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; drop(r); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\ndrop(r);\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; drop(r); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\ndrop(r);\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _read = &s; let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    141,
+    143,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _read = &s;\n let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    142,
+    144,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _write = &mut s; let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    142,
+    148,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _write = &mut s;\n let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    143,
+    149,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; drop(s); let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    134,
+    135,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\ndrop(s);\n let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    135,
+    136,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _p = &*r; let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _p = &*r;\n let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; r.clear(); let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    129,
+    130,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nr.clear();\n let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    130,
+    131,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _p = &mut *r; let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    138,
+    145,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\nlet _p = &mut *r;\n let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    139,
+    146,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; drop(*r); let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    134,
+    136,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\n\ndrop(*r);\n let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    135,
+    137,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _n=r.len(); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\nlet _n=r.len();\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _n=r.len(); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\nlet _n=r.len();\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s; let _n=r.len(); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit shared",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String = &mut s;\nlet _n=r.len();\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _write = &mut s; drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    129,
+    135,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _write = &mut s;\n drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    130,
+    136,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; drop(s); drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    121,
+    122,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\ndrop(s);\n drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    122,
+    123,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _p = &*r; drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _p = &*r;\n drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    116,
+    117,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    117,
+    118,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _p = &mut *r; drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    125,
+    132,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _p = &mut *r;\n drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    126,
+    133,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; drop(*r); drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    121,
+    123,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\ndrop(*r);\n drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    122,
+    124,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; drop(r); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\ndrop(r);\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; drop(r); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\ndrop(r);\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; drop(r); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\ndrop(r);\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _read = &s; let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _read = &s;\n let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _write = &mut s; let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    129,
+    135,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _write = &mut s;\n let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    130,
+    136,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; drop(s); let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    121,
+    122,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\ndrop(s);\n let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    122,
+    123,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _p = &*r; let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _p = &*r;\n let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; r.clear(); let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    116,
+    117,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nr.clear();\n let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    117,
+    118,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _p = &mut *r; let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    125,
+    132,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\nlet _p = &mut *r;\n let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    126,
+    133,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; drop(*r); let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    121,
+    123,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\n\ndrop(*r);\n let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    122,
+    124,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _n=r.len(); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\nlet _n=r.len();\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _n=r.len(); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\nlet _n=r.len();\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s; let _n=r.len(); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "ordinary",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &s;\nlet _n=r.len();\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    132,
+    134,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    133,
+    135,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _write = &mut s; drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    133,
+    139,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _write = &mut s;\n drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    134,
+    140,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; drop(s); drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    125,
+    126,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\ndrop(s);\n drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    126,
+    127,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _p = &*r; drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _p = &*r;\n drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _p = &mut *r; drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _p = &mut *r;\n drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; drop(*r); drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a mutable reference",
+    125,
+    127,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\ndrop(*r);\n drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a mutable reference",
+    126,
+    128,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; drop(r); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\ndrop(r);\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; drop(r); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\ndrop(r);\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; drop(r); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\ndrop(r);\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _read = &s; let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    132,
+    134,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _read = &s;\n let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    133,
+    135,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _write = &mut s; let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    133,
+    139,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _write = &mut s;\n let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    134,
+    140,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; drop(s); let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    125,
+    126,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\ndrop(s);\n let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    126,
+    127,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _p = &*r; let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _p = &*r;\n let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; r.clear(); let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nr.clear();\n let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _p = &mut *r; let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\nlet _p = &mut *r;\n let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; drop(*r); let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a mutable reference",
+    125,
+    127,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\n\ndrop(*r);\n let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a mutable reference",
+    126,
+    128,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _n=r.len(); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\nlet _n=r.len();\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _n=r.len(); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\nlet _n=r.len();\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s; let _n=r.len(); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inferred mutable",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &mut s;\nlet _n=r.len();\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    136,
+    138,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    137,
+    139,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _write = &mut s; drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    137,
+    143,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _write = &mut s;\n drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    138,
+    144,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); drop(s); drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    129,
+    130,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\ndrop(s);\n drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    130,
+    131,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _p = &*r; drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _p = &*r;\n drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    124,
+    125,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    125,
+    126,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _p = &mut *r; drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    133,
+    140,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _p = &mut *r;\n drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    134,
+    141,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); drop(*r); drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    129,
+    131,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\ndrop(*r);\n drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    130,
+    132,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); drop(r); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\ndrop(r);\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); drop(r); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\ndrop(r);\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); drop(r); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\ndrop(r);\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _read = &s; let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    136,
+    138,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _read = &s;\n let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    137,
+    139,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _write = &mut s; let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    137,
+    143,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _write = &mut s;\n let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    138,
+    144,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); drop(s); let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    129,
+    130,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\ndrop(s);\n let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    130,
+    131,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _p = &*r; let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _p = &*r;\n let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); r.clear(); let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    124,
+    125,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nr.clear();\n let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    125,
+    126,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _p = &mut *r; let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    133,
+    140,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\nlet _p = &mut *r;\n let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    134,
+    141,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); drop(*r); let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    129,
+    131,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\n\ndrop(*r);\n let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    130,
+    132,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _n=r.len(); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\nlet _n=r.len();\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _n=r.len(); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\nlet _n=r.len();\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s); let _n=r.len(); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "explicit dereference",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = &*(&mut s);\nlet _n=r.len();\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    138,
+    140,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    139,
+    141,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _write = &mut s; drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    139,
+    145,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _write = &mut s;\n drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    140,
+    146,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); drop(s); drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    131,
+    132,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\ndrop(s);\n drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    132,
+    133,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _p = &*r; drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _p = &*r;\n drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    126,
+    127,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    127,
+    128,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _p = &mut *r; drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    135,
+    142,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _p = &mut *r;\n drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    136,
+    143,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); drop(*r); drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    131,
+    133,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\ndrop(*r);\n drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    132,
+    134,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); drop(r); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\ndrop(r);\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); drop(r); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\ndrop(r);\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); drop(r); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\ndrop(r);\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _read = &s; let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    138,
+    140,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _read = &s;\n let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    139,
+    141,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _write = &mut s; let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    139,
+    145,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _write = &mut s;\n let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    140,
+    146,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); drop(s); let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    131,
+    132,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\ndrop(s);\n let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    132,
+    133,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _p = &*r; let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _p = &*r;\n let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); r.clear(); let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    126,
+    127,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nr.clear();\n let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    127,
+    128,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _p = &mut *r; let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    135,
+    142,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\nlet _p = &mut *r;\n let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    136,
+    143,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); drop(*r); let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    131,
+    133,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\n\ndrop(*r);\n let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    132,
+    134,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _n=r.len(); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\nlet _n=r.len();\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _n=r.len(); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\nlet _n=r.len();\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s); let _n=r.len(); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through call",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = down(&mut s);\nlet _n=r.len();\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    144,
+    146,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    145,
+    147,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _write = &mut s; drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    145,
+    151,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _write = &mut s;\n drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    146,
+    152,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; drop(s); drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    137,
+    138,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\ndrop(s);\n drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    138,
+    139,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _p = &*r; drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _p = &*r;\n drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    132,
+    133,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    133,
+    134,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _p = &mut *r; drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    141,
+    148,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _p = &mut *r;\n drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    142,
+    149,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; drop(*r); drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    137,
+    139,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\ndrop(*r);\n drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    138,
+    140,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; drop(r); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\ndrop(r);\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; drop(r); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\ndrop(r);\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; drop(r); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\ndrop(r);\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _read = &s; let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    144,
+    146,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _read = &s;\n let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    145,
+    147,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _write = &mut s; let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    145,
+    151,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _write = &mut s;\n let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    146,
+    152,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; drop(s); let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    137,
+    138,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\ndrop(s);\n let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    138,
+    139,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _p = &*r; let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _p = &*r;\n let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; r.clear(); let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    132,
+    133,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nr.clear();\n let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    133,
+    134,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _p = &mut *r; let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    141,
+    148,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\nlet _p = &mut *r;\n let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    142,
+    149,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; drop(*r); let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    137,
+    139,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\n\ndrop(*r);\n let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    138,
+    140,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _n=r.len(); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\nlet _n=r.len();\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _n=r.len(); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\nlet _n=r.len();\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String; r = &mut s; let _n=r.len(); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assigned shared",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r: &String;\nr = &mut s;\nlet _n=r.len();\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    139,
+    141,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    140,
+    142,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _write = &mut s; drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    140,
+    146,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _write = &mut s;\n drop(r); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    141,
+    147,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); drop(s); drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    132,
+    133,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\ndrop(s);\n drop(r); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    133,
+    134,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _p = &*r; drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _p = &*r;\n drop(r); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    127,
+    128,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    128,
+    129,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _p = &mut *r; drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    136,
+    143,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _p = &mut *r;\n drop(r); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    137,
+    144,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); drop(*r); drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    132,
+    134,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\ndrop(*r);\n drop(r); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    133,
+    135,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); drop(r); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\ndrop(r);\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); drop(r); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\ndrop(r);\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); drop(r); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "drop(r); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\ndrop(r);\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _read = &s; let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    139,
+    141,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _read = &s;\n let _n=r.len(); }",
+  "inserted": "let _read = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    140,
+    142,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _write = &mut s; let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    140,
+    146,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _write = &mut s;\n let _n=r.len(); }",
+  "inserted": "let _write = &mut s;",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    141,
+    147,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); drop(s); let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    132,
+    133,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\ndrop(s);\n let _n=r.len(); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    133,
+    134,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _p = &*r; let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _p = &*r;\n let _n=r.len(); }",
+  "inserted": "let _p = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); r.clear(); let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    127,
+    128,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nr.clear();\n let _n=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    128,
+    129,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _p = &mut *r; let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    136,
+    143,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\nlet _p = &mut *r;\n let _n=r.len(); }",
+  "inserted": "let _p = &mut *r;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+    137,
+    144,
+    "&mut *r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); drop(*r); let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    132,
+    134,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); before",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\n\ndrop(*r);\n let _n=r.len(); }",
+  "inserted": "drop(*r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    133,
+    135,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _n=r.len(); let _read = &s; }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\nlet _n=r.len();\n\nlet _read = &s;\n }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _n=r.len(); s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\nlet _n=r.len();\n\ns.clear();\n }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": false,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s); let _n=r.len(); drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "returned",
+  "tall": true,
+  "point": "let _n=r.len(); after",
+  "source": "fn down(a:&mut String)->&String { a } fn outer(a:&mut String)->&String { &mut *a } fn f(mut s:String) { let r = outer(&mut s);\nlet _n=r.len();\n\ndrop(s);\n }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": false,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { let r: &String = &mut s; let _taken = &s; drop(r); }",
+  "inserted": "let _taken = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    88,
+    90,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": true,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { let r: &String = &mut s;\n\nlet _taken = &s;\n drop(r); }",
+  "inserted": "let _taken = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    89,
+    91,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": false,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { see(&mut s, { let _taken = &s; }); }",
+  "inserted": "let _taken = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    77,
+    79,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": true,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { see(&mut s, { \nlet _taken = &s;\n }); }",
+  "inserted": "let _taken = &s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    78,
+    80,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": false,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { let r: &String = &s; let _taken = &s; drop(r); }",
+  "inserted": "let _taken = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": true,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { let r: &String = &s;\n\nlet _taken = &s;\n drop(r); }",
+  "inserted": "let _taken = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": false,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { see(&s, { let _taken = &s; }); }",
+  "inserted": "let _taken = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String",
+  "tall": true,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:String) { see(&s, { \nlet _taken = &s;\n }); }",
+  "inserted": "let _taken = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": false,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { let r: &String = &mut s.0; let _taken = &s.0; drop(r); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s.0` as immutable because it is also borrowed as mutable",
+    99,
+    103,
+    "&s.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": true,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { let r: &String = &mut s.0;\n\nlet _taken = &s.0;\n drop(r); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s.0` as immutable because it is also borrowed as mutable",
+    100,
+    104,
+    "&s.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": false,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { see(&mut s.0, { let _taken = &s.0; }); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s.0` as immutable because it is also borrowed as mutable",
+    88,
+    92,
+    "&s.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": true,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { see(&mut s.0, { \nlet _taken = &s.0;\n }); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s.0` as immutable because it is also borrowed as mutable",
+    89,
+    93,
+    "&s.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": false,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { let r: &String = &s.0; let _taken = &s.0; drop(r); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": true,
+  "point": "store",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { let r: &String = &s.0;\n\nlet _taken = &s.0;\n drop(r); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": false,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { see(&s.0, { let _taken = &s.0; }); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "(String,String)",
+  "tall": true,
+  "point": "call",
+  "source": "fn see(_: &String, _: ()) {} fn f(mut s:(String,String)) { see(&s.0, { \nlet _taken = &s.0;\n }); }",
+  "inserted": "let _taken = &s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) { let _read=&x; (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) { \nlet _read=&x;\n (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{ let _read=&x; x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{ \nlet _read=&x;\n x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{  x }); let _read=&x; }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{  x });\n\nlet _read=&x;\n }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,x); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,x);\n\nx.clear();\n }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) { let _read=&y; (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) { \nlet _read=&y;\n (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{ let _read=&y; x });  }",
+  "inserted": "let _read=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    77,
+    79,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{ \nlet _read=&y;\n x });  }",
+  "inserted": "let _read=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    78,
+    80,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{  x }); let _read=&y; }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,{  x });\n\nlet _read=&y;\n }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": false,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,x); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a mut String",
+  "tall": true,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a mut String, mut y:&'a mut String) {  (x,y)=(y,x);\n\ny.clear();\n }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) { let _read=&x; (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) { \nlet _read=&x;\n (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{ let _read=&x; x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{ \nlet _read=&x;\n x });  }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{  x }); let _read=&x; }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{  x });\n\nlet _read=&x;\n }",
+  "inserted": "let _read=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,x); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is behind a `&` reference",
+    61,
+    62,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,x);\n\nx.clear();\n }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is behind a `&` reference",
+    62,
+    63,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) { let _read=&y; (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "before",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) { \nlet _read=&y;\n (x,y)=(y,{  x });  }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{ let _read=&y; x });  }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "between",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{ \nlet _read=&y;\n x });  }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{  x }); let _read=&y; }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "after",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,{  x });\n\nlet _read=&y;\n }",
+  "inserted": "let _read=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": false,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,x); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*y` as mutable, as it is behind a `&` reference",
+    61,
+    62,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&'a String",
+  "tall": true,
+  "point": "use new value",
+  "source": "fn f<'a>(mut x:&'a String, mut y:&'a String) {  (x,y)=(y,x);\n\ny.clear();\n }",
+  "inserted": "y.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*y` as mutable, as it is behind a `&` reference",
+    62,
+    63,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s; let _read = &s; drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s;\n\nlet _read = &s;\n drop(r); }",
+  "inserted": "let _read = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s; s.clear(); drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    46,
+    55,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s;\n\ns.clear();\n drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    47,
+    56,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s; *r=&t; drop(r); }",
+  "inserted": "*r=&t;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s;\n\n*r=&t;\n drop(r); }",
+  "inserted": "*r=&t;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s; r.clear(); drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `**r` as mutable, as it is behind a `&` reference",
+    46,
+    47,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "outer mutable",
+  "tall": true,
+  "point": "before",
+  "source": "fn f(mut s:String,t:String){ let r = &mut &s;\n\nr.clear();\n drop(r); }",
+  "inserted": "r.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `**r` as mutable, as it is behind a `&` reference",
+    47,
+    48,
+    "r"
+   ]
+  ],
+  "ok": true
+ }
+]

@@ -1,0 +1,127 @@
+{
+ "counts": {
+  "candidates": 6,
+  "source": 6,
+  "arrow": 5,
+  "later restriction": 5
+ },
+ "mistakes": {
+  "number": 11,
+  "receipt": 4,
+  "restriction": 5
+ },
+ "sample": [
+  [
+   "adjust.json.gz",
+   "s@L2:dot:borrow",
+   "number",
+   [
+    {
+     "by": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "how": "Mutable",
+     "loan": 0,
+     "then": "Made",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "s",
+      "var": "s"
+     }
+    }
+   ],
+   {
+    "mid": "s@L2:dot:borrow",
+    "body": 3,
+    "route": [
+     2,
+     3
+    ],
+    "how": "mut -> shared",
+    "receiver": "Column",
+    "stars": 1,
+    "name": "s",
+    "observed": "mut",
+    "target": {
+     "Holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    },
+    "new": [
+     1
+    ]
+   }
+  ],
+  [
+   "adjust.json.gz",
+   "s>r@L2:arrow:mutable_borrow",
+   "number",
+   [
+    {
+     "by": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "how": "Mutable",
+     "loan": 0,
+     "then": "Made",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "s",
+      "var": "s"
+     }
+    }
+   ],
+   {
+    "mid": "s@L2:dot:borrow",
+    "body": 3,
+    "route": [
+     2,
+     3
+    ],
+    "how": "mut -> shared",
+    "receiver": "Column",
+    "stars": 1,
+    "name": "s",
+    "observed": "mut",
+    "target": {
+     "Holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    },
+    "new": [
+     1
+    ]
+   }
+  ]
+ ]
+}

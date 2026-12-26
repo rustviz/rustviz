@@ -1,0 +1,16 @@
+{
+ "stats": {
+  "candidates": 6,
+  "source": 6,
+  "refused no receipt": 11,
+  "refused reversed": 11,
+  "refused loan": 11,
+  "refused permission": 11,
+  "refused place": 11,
+  "refused holder": 11,
+  "arrow": 5,
+  "received": 4,
+  "later restriction": 5
+ },
+ "errors": []
+}

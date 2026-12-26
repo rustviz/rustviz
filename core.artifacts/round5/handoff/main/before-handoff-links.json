@@ -1,0 +1,128 @@
+{
+ "counts": {
+  "raw bodies without marks": 4,
+  "candidates": 59,
+  "source": 59,
+  "arrow": 54,
+  "later restriction": 152
+ },
+ "mistakes": {
+  "number": 113,
+  "receipt": 54,
+  "restriction": 152
+ },
+ "sample": [
+  [
+   "aggregate_operand_loans_1657.json.gz",
+   "a@b31_p4@L121:dot:borrow",
+   "number",
+   [
+    {
+     "by": {
+      "Holder": {
+       "place": {
+        "local": 5,
+        "projection": []
+       },
+       "text": "carried",
+       "var": "carried"
+      }
+     },
+     "how": "Mutable",
+     "loan": 0,
+     "then": "Made",
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    }
+   ],
+   {
+    "mid": "a@b31_p4@L121:dot:borrow",
+    "body": 31,
+    "route": [
+     11,
+     12
+    ],
+    "how": "mut -> shared",
+    "receiver": "Column",
+    "stars": 1,
+    "name": "a",
+    "observed": "mut",
+    "target": {
+     "Holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "carried",
+      "var": "carried"
+     }
+    },
+    "new": [
+     1
+    ]
+   }
+  ],
+  [
+   "aggregate_operand_loans_1657.json.gz",
+   "a@b31_p4>carried@L121:arrow:mutable_borrow",
+   "number",
+   [
+    {
+     "by": {
+      "Holder": {
+       "place": {
+        "local": 5,
+        "projection": []
+       },
+       "text": "carried",
+       "var": "carried"
+      }
+     },
+     "how": "Mutable",
+     "loan": 0,
+     "then": "Made",
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    }
+   ],
+   {
+    "mid": "a@b31_p4@L121:dot:borrow",
+    "body": 31,
+    "route": [
+     11,
+     12
+    ],
+    "how": "mut -> shared",
+    "receiver": "Column",
+    "stars": 1,
+    "name": "a",
+    "observed": "mut",
+    "target": {
+     "Holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "carried",
+      "var": "carried"
+     }
+    },
+    "new": [
+     1
+    ]
+   }
+  ]
+ ]
+}

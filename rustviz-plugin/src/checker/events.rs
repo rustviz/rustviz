@@ -185,6 +185,19 @@ impl Table {
         self.loan_from(&self.borrows[id],None,None)
     }
 
+    /// A reborrow retains the original source name while its
+    /// evidence is the loan on the hidden dereference.
+    pub fn reloan(&self,id:usize,mut target:rustviz_words::Name)->Option<rustviz_words::Loan> {
+        let b=&self.borrows[id];
+        target.place=Some(self.vars[b.place].key.source());
+        Some(rustviz_words::Loan::record(target,b.how?,b.tracked.then_some(id)))
+    }
+
+    pub fn shared_again(&self,id:usize)->Option<rustviz_words::Loan> {
+        let &last=self.routes.shared_again.get(&id)?;
+        self.reloan(last,self.loan(id)?.what().clone())
+    }
+
     pub fn restriction_on(&self,id:usize,slot:Slot)->Option<rustviz_words::Loan> {
         self.loan_from(&self.borrows[id],None,Some(slot))
     }

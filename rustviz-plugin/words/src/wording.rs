@@ -28,6 +28,10 @@ wordings! {
      3 MaybeMovedUntil "{s} may have moved on L{n}, so you can't use {s} until it is assigned a new value."
      4 Part "{s.part} moved on L{n}, so you can't use {s} as a whole."
      4 MaybePart "{s.part} may have moved on L{n}, so you can't use {s} as a whole."
+     5 KeptUntil "The mutable borrow of {s} is kept alive by {r}. Until L{n}, you can't use {s}."
+     5 MaybeKeptUntil "The mutable borrow of {s} may be kept alive by {r}. Until L{n}, you can't use {s}."
+     5 Kept "The mutable borrow of {s} is kept alive by {r}. You can't use {s} here."
+     5 MaybeKept "The mutable borrow of {s} may be kept alive by {r}. You can't use {s} here."
      5 ExclusiveUntil "{s} is borrowed mutably by {r}. Until L{n}, you can't use {s}."
      5 SharedUntil "{s} is borrowed immutably by {r}. Until L{n}, you can only read {s} or borrow it immutably."
      5 MaybeExclusiveUntil "{s} may be borrowed mutably by {r}. Until L{n}, you can't use {s}."
@@ -125,6 +129,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),98);
+    assert_eq!(actual.len(),102);
     assert_eq!(kind,24);
 }

@@ -3540,7 +3540,9 @@ fn each_call_still_supplies_its_own_result_after_a_shared_store() {
         assert_eq!(names,BTreeSet::from(["left","right"]));
         assert!(picture.columns[dst].dots.iter().any(|m| {
             let text=m.text().words();
-            text.contains("left moves a String into row.name.") && text.contains("right moves a String into row.name.")
+            // The separate arrows identify their calls. The common
+            // receipt sees just one output on each path.
+            text=="left may move a String into row.name. right may move a String into row.name."
         }));
         let tail=picture.columns.iter().find(|c|c.slot==var(t,"row.tail")).unwrap();
         assert!(tail.dots.iter().any(|d|d.text().words()=="row.tail is assigned an immutable reference to a string literal."));
@@ -3555,8 +3557,8 @@ fn a_literal_can_reach_the_same_field_as_a_call_result() {
         let tail=picture.columns.iter().find(|c|c.slot==s).unwrap();
         assert!(tail.dots.iter().any(|d|{
             let text=d.text().words();
-            text.contains("row.tail is assigned an immutable reference to a string literal.") &&
-                text.contains("row.tail is assigned an immutable reference that borrows x.")
+            text.contains("row.tail may be assigned an immutable reference to a string literal.") &&
+                text.contains("row.tail may be assigned an immutable reference that borrows x.")
         }));
         for l in tail.lines.iter().flatten().chain(tail.strand.iter().map(|s|&s.line)) {
             assert!(!l.mark().text().words().contains("that borrows x"));

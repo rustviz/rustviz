@@ -143,7 +143,10 @@ pub enum Claim {
     IsBorrowing { what: Keeper, owns: bool, noun: TypeName, #[serde(flatten, serialize_with = "as_borrows")] borrows: Vec<Loan> },
     NoValue { what: Name, may: bool },
     MovedOut { what: Vec<Name>, lines: Vec<Row>, may: bool, whole: Option<Name>, until_new: bool },
-    Borrowed { #[serde(flatten)] loan: Loan, by: Vec<Keeper>, may: bool, line: Option<Deadline> },
+    Borrowed {
+        #[serde(flatten)] loan: Loan, by: Vec<Keeper>, may: bool, line: Option<Deadline>,
+        #[serde(skip_serializing_if="no")] indirect: bool,
+    },
     OtherPathBeside,
     GetsNew { what: Name, noun: TypeName, supply:Assignment },
     CallerGetsThis { noun: TypeName, producer:Option<Callee> },
@@ -296,8 +299,12 @@ impl Claim {
                     fill!(form,"s"=moved,"n"=rows(lines))
                 }
             }
-            Borrowed { loan, by, may, line } => {
+            Borrowed { loan, by, may, line, indirect } => {
                 let form = match (loan.how(),may,line.is_some()) {
+                    (How::Mutable,false,false) if *indirect => W::Kept,
+                    (How::Mutable,true,false) if *indirect => W::MaybeKept,
+                    (How::Mutable,false,true) if *indirect => W::KeptUntil,
+                    (How::Mutable,true,true) if *indirect => W::MaybeKeptUntil,
                     (How::Shared,false,false) => W::Shared, (How::Shared,true,false) => W::MaybeShared,
                     (How::Mutable,false,false) => W::Exclusive, (How::Mutable,true,false) => W::MaybeExclusive,
                     (How::Shared,false,true) => W::SharedUntil, (How::Shared,true,true) => W::MaybeSharedUntil,
@@ -590,7 +597,10 @@ mod coverage {
                 data.push(MovedOut { what:vec![name()], lines:vec![crate::printed(5)], may:b, whole:None, until_new:c });
                 data.push(BorrowMade { by:By::Call(Callee::written("f",0..1).unwrap()), loan:loan(), then:if c { Then::OnlyHere } else { Then::Made }, reborrow:b });
                 for how in [How::Shared, How::Mutable] {
-                    data.push(Borrowed { loan:Loan::of_a_test("s",how), by:vec![who()], may:b, line:c.then(||Deadline::after(crate::printed(1),crate::printed(7)).unwrap()) });
+                    for indirect in std::iter::once(false).chain((how==How::Mutable).then_some(true)) {
+                        data.push(Borrowed {loan:Loan::of_a_test("s",how),by:vec![who()],may:b,indirect,
+                            line:c.then(||Deadline::after(crate::printed(1),crate::printed(7)).unwrap())});
+                    }
                 }
             }
         }

@@ -156,7 +156,7 @@ mod tests {
         use crate::plan::{self, At, Evidence, Key, Piece, Reason};
         use rustviz_words::{Fact, Panel, Stretch};
         let reason = |i| Reason {
-            site: Evidence {
+            site: Evidence { supplier:None,
                 piece:Some(Piece(i,i+1)), entering:false, interval:None, sign:None,
                 fact:Key::Line(0,At::Before(i)), at:i, way:None, arms:vec![], row:1, jump:None,
             },

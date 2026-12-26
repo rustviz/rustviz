@@ -95,6 +95,8 @@ pub struct Lending {
     pub by:NonEmpty<Keeper>,
     pub may:Certainty,
     pub line:Option<Deadline>,
+    #[serde(skip_serializing_if="std::ops::Not::not")]
+    pub indirect:bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -136,7 +138,13 @@ pub enum Receipt {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Duration {
-    Borrow { then:Then, reborrow:bool },
+    Borrow {
+        then:Then,
+        reborrow:bool,
+        /// A mutable borrow can supply a second, shared one.
+        #[serde(skip_serializing_if="Option::is_none")]
+        shared:Option<Loan>,
+    },
     Reserved,
 }
 

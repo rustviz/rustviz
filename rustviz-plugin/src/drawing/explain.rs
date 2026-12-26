@@ -189,7 +189,7 @@ fn shared(t:&Table,s:Slot,access:&SharedAccess) -> Status {
         SharedAccess::Possible{by,choice}=>(NonEmpty::one(keeper(t,*by)),Certainty::Possible(*choice)),
     };
     let loan=rustviz_words::Loan::record(name(t,s),How::Shared,None);
-    Status::Lent(rustviz_words::Lending {loan,by,may,line:None})
+    Status::Lent(rustviz_words::Lending {loan,by,may,line:None,indirect:false})
 }
 
 pub(super) fn captured(t:&Table,s:Slot) -> Status {
@@ -278,7 +278,8 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
                     let f=group.iter().find_map(|l|t.loan_choice(place,l.loan)).unwrap();
                     rustviz_words::Certainty::Possible(f)
                 } else {rustviz_words::Certainty::Certain};
-                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may, line });
+                let indirect=group.iter().any(|l| t.routes.shared_again.contains_key(&l.loan));
+                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may, line, indirect });
             }
             _=>{}
         }

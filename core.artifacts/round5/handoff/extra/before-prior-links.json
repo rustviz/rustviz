@@ -1,0 +1,122 @@
+{
+ "stats": {
+  "arrow": 2,
+  "named": 2
+ },
+ "errors": {
+  "swap_ties_lifetimes": [
+   [
+    "y>x@L9:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "y>x@L9:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of y moves into x.",
+      "pieces": [
+       [
+        [
+         9,
+         14,
+         15
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 15,
+      "z": 29,
+      "mode": null,
+      "x": "the old value of y",
+      "px": "{\"local\": 4, \"projection\": []}",
+      "y": "x",
+      "py": "{\"local\": 3, \"projection\": []}"
+     },
+     {
+      "mid": "y@L9:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of y moves into x.",
+      "pieces": [
+       [
+        [
+         9,
+         14,
+         15
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 15,
+      "z": 29,
+      "mode": null,
+      "x": "the old value of y",
+      "px": "{\"local\": 4, \"projection\": []}",
+      "y": "x",
+      "py": "{\"local\": 3, \"projection\": []}"
+     }
+    ]
+   ],
+   [
+    "x>y@L9:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "x>y@L9:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of x moves into y.",
+      "pieces": [
+       [
+        [
+         9,
+         17,
+         18
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 17,
+      "z": 33,
+      "mode": null,
+      "x": "the old value of x",
+      "px": "{\"local\": 3, \"projection\": []}",
+      "y": "y",
+      "py": "{\"local\": 4, \"projection\": []}"
+     },
+     {
+      "mid": "x@L9:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of x moves into y.",
+      "pieces": [
+       [
+        [
+         9,
+         17,
+         18
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 17,
+      "z": 33,
+      "mode": null,
+      "x": "the old value of x",
+      "px": "{\"local\": 3, \"projection\": []}",
+      "y": "y",
+      "py": "{\"local\": 4, \"projection\": []}"
+     }
+    ]
+   ]
+  ]
+ }
+}

@@ -48,6 +48,7 @@ pub(crate) enum Supplier {
     Reference(Point),
     Literal(Point),
     Operand(Input),
+    Reborrow(Input,usize),
     InPlace,
 }
 
@@ -74,9 +75,38 @@ pub(crate) struct Routes {
     /// A scratch borrow can hold the address of a reference variable.
     /// Which loan of its referent reaches the actual recipient?
     pub reborrowed:BTreeMap<usize,usize>,
+    /// Taking a shared reference through an unnamed mutable one
+    /// preserves the first restriction but changes the permission
+    /// at the destination. Keep both loan identities.
+    pub shared_again:BTreeMap<usize,usize>,
     /// Named descendants initialized by writing this entire place.
     fields:BTreeMap<Slot,Vec<Slot>>,
     supplied:BTreeMap<(Point,Slot),Vec<Supplier>>,
+}
+
+impl Table {
+    /// Two inputs are alternatives only if they cannot occur on
+    /// the same pass, in either order. Retain the written decision
+    /// behind the split, even when the write is after the join.
+    pub fn alternatives(&self,origins:&[Point],others:impl Iterator<Item=(Point,Point)>)
+        -> Vec<(Point,rustviz_words::Fork)> {
+        let mut connected=BTreeSet::new();
+        for direction in [Direction::Forward,Direction::Backward] {
+            self.graph.visit(origins.iter().copied(),direction,false,|p| {
+                connected.insert(p);
+                true
+            });
+        }
+        let block=|n|self.graph.at(n).block.index();
+        let mut ways=BTreeMap::new();
+        for (other,write) in others {
+            if connected.contains(&other) || ways.contains_key(&write) {continue;}
+            if let Some(split)=self.source.forks.between(&[block(origins[0])],&[block(other)]) {
+                ways.insert(write,split);
+            }
+        }
+        ways.into_iter().collect()
+    }
 }
 
 impl Routes {
@@ -412,6 +442,28 @@ impl Index<'_> {
         routes
     }
 
+    /// The last reference made through a scratch reference on
+    /// this route. Borrowing the scratch place itself would make
+    /// a reference to the reference, a different operation.
+    fn reloan(&self,r:&Route)->Option<usize> {
+        let mut result=None;
+        for i in r.via.iter().skip(1) {
+            let step=&self.steps[i.at];
+            let u=step.uses[i.index];
+            match u.op {
+                Operation::Copy|Operation::Move=>(),
+                Operation::Borrow=>{
+                    let v=&self.vars[u.slot];
+                    if !v.temporary() || v.key.projection!=[Part::Deref] ||
+                        self.vars[v.root()].ty.reference.is_none() {return None}
+                    result=Some(step.loan?);
+                }
+                _=>return None,
+            }
+        }
+        result
+    }
+
     fn received(&self,via:&[Input])->Option<(usize,usize)> {
         let (&first,rest)=via.split_first()?;
         let issue=&self.steps[first.at];
@@ -562,7 +614,7 @@ fn previous_values(g:&Graph,vars:&[Variable],steps:&[Step],paths:&BTreeMap<Input
     previous
 }
 
-pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>,
+pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], steps: &[Step], borrows:&[Borrow], drops: &BTreeMap<Point,Destruction>,
                       temporaries:&Temporaries,write_targets:&BTreeMap<Slot,Name>) -> Routes {
     let mut uses: Vec<_> = (0..vars.len()).map(|_| Uses::default()).collect();
     for (n, step) in steps.iter().enumerate() {
@@ -615,12 +667,27 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
     let idx = Index { graph: g, vars, steps, uses, temporaries, write_targets, readers, fields };
     let mut paths = BTreeMap::new();
     let mut reborrowed=BTreeMap::new();
+    let mut shared_again=BTreeMap::new();
+    let mut made_again=BTreeMap::new();
     for u in &idx.uses {
         for &input in &u.inputs {
             let routes = idx.consume_all(input);
             if routes.len() == 1 {
                 if let Some((source,received))=idx.received(&routes[0].via) {
                     reborrowed.insert(source,received);
+                } else if let Some(last)=idx.reloan(&routes[0]) {
+                    let step=&steps[input.at];
+                    let u=step.uses[input.index];
+                    if u.op==Operation::Borrow {
+                        if let Some(first)=step.loan {
+                            if borrows[first].how==Some(How::Mutable) && borrows[last].how==Some(How::Shared) {
+                                shared_again.insert(first,last);
+                            }
+                        }
+                    } else if matches!(u.op,Operation::Move|Operation::Copy)
+                        && !vars[u.slot].temporary() && vars[u.slot].ty.reference.is_some() {
+                        made_again.insert(input,last);
+                    }
                 }
             }
             paths.insert(input,routes);
@@ -650,7 +717,10 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             if let Sink::Place(s)=path.to {
                 // A reborrow creates a new reference. A chain of copies
                 // and moves passes on this operand itself.
-                if !v.temporary() && path.via.iter().all(|i|
+                if let Some(&id)=made_again.get(input) {
+                    let at=path.via.last().unwrap().at;
+                    supplied.entry((at,s)).or_default().push(Supplier::Reborrow(*input,id));
+                } else if !v.temporary() && path.via.iter().all(|i|
                     matches!(steps[i.at].uses[i.index].op,Operation::Move|Operation::Copy))
                 {
                     let at=path.via.last().unwrap().at;
@@ -700,7 +770,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
     supplied.retain(|&(at, _), list| {
         let stop: BTreeSet<Point> = list.iter().map(|s| match *s {
             Supplier::Call(n) | Supplier::Literal(n) | Supplier::Reference(n) => n,
-            Supplier::Operand(i) => i.at,
+            Supplier::Operand(i) | Supplier::Reborrow(i,_) => i.at,
             Supplier::InPlace => at,
         }).collect();
         let mut uncovered = false;
@@ -727,5 +797,5 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         }
     }
     let previous=previous_values(g,vars,steps,&paths);
-    Routes { previous, borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
+    Routes { shared_again, previous, borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
 }

@@ -1,0 +1,27 @@
+{
+ "counts": {
+  "different": 11,
+  "same source": 2,
+  "refused reason": 2,
+  "refused claim": 2,
+  "refused missing": 2,
+  "refused text": 2
+ },
+ "mistakes": {
+  "reason": 11
+ },
+ "sample": {
+  "choose": [
+   [
+    "r@b3_p0@L2:dot:acquire",
+    "reason",
+    true,
+    0,
+    [
+     "r borrows a immutably."
+    ],
+    []
+   ]
+  ]
+ }
+}

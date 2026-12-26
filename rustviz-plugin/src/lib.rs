@@ -891,6 +891,59 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn a_receipt_has_all_the_alternatives_but_only_the_common_result_is_certain() {
+    let f="../../core.artifacts/round5/handoff/controls/choose";
+    assert_eq!(actions(f,"r@b3_p0@L2:dot:"),["r may borrow a immutably.", "r may borrow b immutably."]);
+    let via=explanation(f,"z@L6:dot:");
+    assert_eq!(via["pieces"],serde_json::json!([[[6,32,33]],[[6,49,50]]]));
+    assert_eq!(via["items"],serde_json::json!([
+      {"text":"z may reborrow what x points to mutably.","pieces":[1]},
+      {"text":"z may reborrow what y points to mutably.","pieces":[2]}
+    ]));
+    assert_eq!(actions(f,"s@L10:dot:"),["d may move into s.","e may move into s."]);
+    assert_eq!(actions(f,"t@L14:dot:"),["t borrows f immutably."]);
+    assert_eq!(actions(f,"w@L27:dot:"),["a may move into w.","b may move into w.","c may move into w."]);
+    assert_eq!(actions(f,"m@L23:dot:"),[
+      "The String that m owned is dropped here.", "n moves into m.",
+      "The String that m owned is dropped here.", "p moves into m."
+    ]);
+    assert_eq!(actions("rv3_issues/1768_or_pattern_ref_nested_return","a8@L3:dot:"),
+               ["a8 may borrow t8.1 immutably.", "a8 may borrow t8.0 immutably."]);
+  }
+
+  #[test]
+  fn a_shared_reborrow_carries_the_restriction_without_giving_its_holder_write_access() {
+    let file="../../core.artifacts/round5/handoff/controls/adjust";
+    let both="s is borrowed mutably. r reborrows s immutably.";
+    let arrow=explanation(file,"s>r@L2:arrow:");
+    assert_eq!(arrow["pieces"],serde_json::json!([[[2,21,27]]]));
+    assert_eq!(arrow["items"],serde_json::json!([{"text":both,"pieces":[1]}]));
+    assert_eq!(actions(file,"s@L2:dot:"),[both]);
+    assert_eq!(actions(file,"r@L2:dot:"),["r reborrows s immutably."]);
+    assert_eq!(actions(file,"s@L2-3:line:"),[
+      "The mutable borrow of s is kept alive by r. Until L3, you can’t use s."
+    ]);
+    assert_eq!(actions(file,"e@L15:dot:"),[
+      "e is borrowed mutably. read reborrows e immutably until it returns."
+    ]);
+  }
+
+  #[test]
+  fn both_ends_of_an_exchange_keep_their_own_operation_on_a_reference() {
+    let f="../../core.artifacts/round5/handoff/controls/reference";
+    let t=explanation(f,"x@L2:dot:");
+    assert_eq!(t["pieces"],serde_json::json!([[[2,17,18]],[[2,14,15]]]));
+    assert_eq!(t["items"],serde_json::json!([
+      {"pieces":[1],"text":"The old value of x moves into y."},
+      {"pieces":[2],"text":"x reborrows what the old value of y points to mutably."}
+    ]));
+    assert_eq!(actions(f,"u@L6:dot:"),[
+      "The old value of u is copied into v.",
+      "u reborrows what the old value of v points to immutably."
+    ]);
+  }
+
+  #[test]
   fn a_refill_names_the_value_that_left_and_keeps_the_two_transfer_instants() {
     let f="tuple_destructure_assign";
     let x=explanation(f,"x@L14:dot:");

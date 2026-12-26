@@ -1,0 +1,39 @@
+{
+ "counts": {
+  "different": 30,
+  "same source": 2,
+  "refused reason": 2,
+  "refused claim": 2,
+  "refused missing": 2,
+  "refused text": 2
+ },
+ "mistakes": {
+  "reason": 30
+ },
+ "sample": {
+  "body_selection": [
+   [
+    "text₂@L13:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "reason",
+    true,
+    0,
+    [
+     "The value inside First moves into text₂."
+    ],
+    []
+   ]
+  ],
+  "nested_guard_bindings": [
+   [
+    "x@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use",
+    "reason",
+    true,
+    0,
+    [
+     "An element of a moves into x."
+    ],
+    []
+   ]
+  ]
+ }
+}

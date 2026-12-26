@@ -204,6 +204,9 @@ impl Outgoing {
 pub(super) struct Occurrences {
     /// Alternative instructions implementing the same expression result.
     receipts:BTreeMap<Key,StatementId>,
+    /// A receipt depends on the value that reached the assignment.
+    /// Several such values can share exactly the same store.
+    sources:BTreeMap<(Key,Point),Vec<(Point,rustviz_words::Fork)>>,
     /// Releases whose visit is the destruction of the last holder.
     /// The arm containing that binding determines the domain of
     /// the release on both dots and their arrow.
@@ -369,6 +372,7 @@ impl Occurrences {
 
     pub fn column(&mut self,t:&Table,groups:&BTreeMap<usize,Vec<Visit>>,pins:&[Reason],
                   column:Option<&super::graph_lines::lines::Column>)->Result<(),super::Incomplete> {
+        if column.is_some() {self.supplier_choices(t,pins);}
         let mut routes=Trails::new(t);
         let mut exits=BTreeMap::<Boundary,Closing>::new();
         for steps in groups.values() {
@@ -379,6 +383,41 @@ impl Occurrences {
             for fact in end.facts {self.exits.insert(fact,result.clone());}
         }
         Ok(())
+    }
+
+    /// Individual operands have their own evaluations. Quantify
+    /// the receipt over the containing operation as well, before
+    /// any visits have been contracted to rows. A receipt true of
+    /// both operands stays certain even for distinct MIR loans.
+    fn supplier_choices(&mut self,t:&Table,pins:&[Reason]) {
+        let same=|a:&Receipt,b:&Receipt|match (a,b) {
+            (Receipt::Borrow{by,loan,reborrow},Receipt::Borrow{by:y,loan:l,reborrow:r})=>
+                by==y && loan.how()==l.how() && loan.what()==l.what() && loan.others()==l.others() && reborrow==r,
+            _=>a==b,
+        };
+        let mut groups=BTreeMap::new();
+        for r in pins {
+            let Some(Meaning::Receipt(receipt))=meaning(r) else {continue};
+            let point=r.supplier.unwrap_or(r.at);
+            let write=match &r.data {
+                Fact::Event{what:Event::Transfer(Passage::Result{to,..}),..}=>{
+                    let Tip::Column(_,n)=to.at else {continue};
+                    n
+                }
+                _=>r.at,
+            };
+            let Some(op)=t.source.ops.enclosing[write] else {continue};
+            let lane=t.source.lane_arm(&r.arms,r.at);
+            groups.entry((op,lane)).or_insert_with(Vec::new).push((r,point,receipt,write));
+        }
+        for group in groups.values().filter(|g|g.len()>1) {
+            for &(r,point,receipt,_) in group {
+                let sites=group.iter().filter(|x|same(x.2,receipt)).map(|x|x.1).collect::<Vec<_>>();
+                if sites.len()==group.len() {continue;}
+                let forks=t.alternatives(&sites,group.iter().map(|x|(x.1,x.3)));
+                if !forks.is_empty() {self.sources.insert((r.fact,point),forks);}
+            }
+        }
     }
 
     fn operation(&mut self,t:&Table,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>,
@@ -527,7 +566,15 @@ impl Occurrences {
                     *noun=super::explain::noun(&t.vars[s]);
                 }
             }
-            if let Some(&choice)=self.possible.get(&(r.site.fact,jump)) {
+            // An arrow from one operand still speaks about that
+            // operand alone. A common dot includes the opposite input.
+            let source=self.sources.get(&(r.site.fact,r.site.supplier.unwrap_or(r.site.at)))
+                // A column that starts on either input can also
+                // have two starts at one printed position.
+                .filter(|_|!nodes.is_empty())
+                .and_then(|ways|ways.iter().find(|(n,_)|nodes.contains(n) || self.settled[*n]==row)
+                    .map(|(_,fork)|fork));
+            if let Some(&choice)=self.possible.get(&(r.site.fact,jump)).or(source) {
                 *may=rustviz_words::Certainty::Possible(choice);
                 if let Event::Destruction(Destruction::Part{frequency,..})=what {
                     *frequency=rustviz_words::Frequency::Conditional(choice);

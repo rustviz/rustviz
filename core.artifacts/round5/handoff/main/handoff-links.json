@@ -1,0 +1,17 @@
+{
+ "stats": {
+  "raw bodies without marks": 4,
+  "candidates": 59,
+  "source": 59,
+  "refused no receipt": 113,
+  "refused reversed": 113,
+  "refused loan": 113,
+  "refused permission": 113,
+  "refused place": 113,
+  "refused holder": 113,
+  "arrow": 54,
+  "received": 54,
+  "later restriction": 152
+ },
+ "errors": []
+}

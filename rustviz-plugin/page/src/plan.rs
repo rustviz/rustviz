@@ -98,6 +98,10 @@ pub struct Sign {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Evidence {
+    /// Earlier input to this receipt when a later instruction
+    /// stores a value from a scratch place.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub supplier: Option<Point>,
     pub piece:Option<Piece>,
     /// The transfer occurs on the edge into this written alternative.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

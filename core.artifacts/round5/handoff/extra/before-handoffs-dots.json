@@ -1,0 +1,22 @@
+{
+ "pages": 17,
+ "occurrences": 50,
+ "counts": {
+  "all shared": 215,
+  "all Copy": 60,
+  "all Move": 232,
+  "shared -> shared": 34,
+  "shared -> shared Call 1": 19,
+  "all mut": 53,
+  "all other": 41,
+  "shared -> shared Call 0": 1,
+  "shared -> shared Column 1": 14,
+  "mut -> mut": 7,
+  "mut -> mut Column 1": 7,
+  "shared -> shared -> shared": 7,
+  "shared -> shared -> shared Call 1": 6,
+  "Move -> mut": 2,
+  "Move -> mut Column 1": 2,
+  "shared -> shared -> shared Column 1": 1
+ }
+}
