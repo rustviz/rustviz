@@ -1,5 +1,13 @@
 # Questions for the core from the painted page
 
+## 26 December, 08:29 UTC · 79 · Which loan reaches the new binding
+
+See [delivery.rs](controls/delivery.rs) L2. In body 3 the lending arrow starts at 2 and reaches column 3, point 3. Its transfer is a reborrow of local 4 with two dereferences, named as what **y** points to. The receipt for the same **h** at 3 names loan 0, local 1 with no projection, **y** itself. The temporary loan of the slot and the final assignment are separate steps of the coercion. The former even permits **y** to be changed on L3 before the use of **h**. The actual loan table has only the temporary loan on this shared example.
+
+On L19, body 7, the same mismatch is directly visible in the loan numbers. Loan 0 of local 1 goes into temporary 3 at bb0[2]. Loan 1 of **3 with two dereferences** goes to 2 at bb0[3]. The arrow reaching 2 names loan 1, the receipt takes 0. Compare the simple slot on L9 and the explicit reborrow on L14. Please carry the selected loan and target through the assignment explanation, including the temporary and the final adjusted place.
+
+[All the differences](reborrow-receipts.tsv), including `borrow_into_element` L11, body 6 point 4, where the holder is a field. See [picture.md](picture.md), `delivery`. I also kept the separate coercion on L24 visible to this check. It has agreement on the mutable borrow even though the final binding is shared. Its two sentences alone cannot settle which mode to present.
+
 ## 26 December, 08:29 UTC · 134 · Loan ends omitted from the events
 
 In [unused.rs](controls/unused.rs) L2, body 3 loan 0 begins at point 2. On the edge to point 3 the release says visible and unused_after, active during the assignment but inactive before and after. Both the named holder and the lending arrow exist. No End or Back for this loan reaches any dot or arrow. L3 introduces another exclusive borrower. Compare the plain initializer on L8 and the later use on L15. The first row is a particularly misleading case of two successive exclusive borrows. Please keep the explanation through selection of the named receipt and the first and last uses of a pattern binding.

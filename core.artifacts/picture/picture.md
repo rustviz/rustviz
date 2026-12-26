@@ -1,5 +1,16 @@
 # What the reader sees
 
+## 08:29 UTC · 79 · Hover along a borrow into a named holder
+
+In [delivery.rs](controls/delivery.rs) L2, **h** reborrows what **y** points to on the arrow, but borrows **y** itself on the dot. The mutable version on L19 names different loan numbers at the same receipt. A temporary borrow of a reference slot followed by a reborrow of the underlying value can have only one arrow. The two explanations select different steps. A check against each step separately can accept both.
+
+`delivery` pairs an unqualified named loan on an arrow with a unique receipt on the column it reaches. Match body, column, compiler point and projected **destination**. Do not assume the same loan number, mode, borrowed place, or even that there is a loan number at both ends. Compare these choices with the two texts read from the live tooltips. A distinct source or mode in the evidence has to make a visible difference to be reported.
+
+* 3,408 / 50 / 1,380 such pairs in main / rare / generated. Before and after the new landing positions the same 14 (7) / 0 / 0 have this disagreement. No other difference in the mode or borrowed place alone. Caught changing one agreeing receipt on 1,262 / 18 / 852 pages.
+* 53 / 0 / 0 pairs agree on a mutable borrow whose final binding is shared. L24 is a control for that case. Agreement is only one question about a coercion.
+
+[All disagreements](reborrow-receipts.tsv) and [upstream handoff](for-the-core.md). Open. The page still displays the original words.
+
 ## 08:29 UTC · 134 · Two exclusive borrows with no end between them
 
 In [unused.rs](controls/unused.rs) the first two functions differ by the way they introduce **a**. Both introduce the next exclusive borrower on the following line. Point at **s** and the first loan. Only the second function shows how that loan ends before the next one. The third function actually uses **a** and serves as a control.

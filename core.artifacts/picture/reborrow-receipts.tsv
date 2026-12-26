@@ -1,0 +1,15 @@
+suite	page	line	body	mark	difference	point	arrow	given	received
+main	borrow_into_element	11	6	h@b6_p0.r@L11:dot:acquire	reborrow	4=bb0[4]	y>h@b6_p0.r@L11:arrow:static_borrow	h.r reborrows what y points to immutably.	h.r borrows y immutably.
+main	coerced_reborrow_arrow_926	11	4	s@b4_p1@L11:dot:acquire	reborrow	9=bb1[7]	gm>s@b4_p1@L11:arrow:mutable_borrow	s reborrows what gm points to mutably.	s borrows gm mutably.
+main	coerced_reborrow_end_1369	13	6	s1@L13:dot:acquire	reborrow	9=bb1[7]	gx1>s1@L13:arrow:static_borrow	s1 reborrows what gx1 points to immutably.	s1 borrows gx1 immutably.
+main	coerced_reborrow_end_1369	20	7	s2@L20:dot:acquire	reborrow	13=bb2[0]	gx2>s2@L20:arrow:static_borrow	s2 reborrows what gx2 points to immutably.	s2 borrows gx2 immutably.
+main	coerced_reborrow_end_1369	28	8	s3@L28:dot:acquire	reborrow	11=bb1[9]	gx3>s3@L28:arrow:static_borrow	s3 reborrows what gx3 points to immutably.	s3 borrows gx3 immutably.
+main	coerced_reborrow_end_1369	35	9	h4.r@L35:dot:acquire	reborrow	11=bb1[9]	gx4>h4.r@L35:arrow:static_borrow	h4.r reborrows what gx4 points to immutably.	h4.r borrows gx4 immutably.
+main	coerced_reborrow_end_1369	51	11	s6@L51:dot:acquire	reborrow	18=bb3[2]	gx6>s6@L51:arrow:static_borrow	s6 reborrows what gx6 points to immutably.	s6 borrows gx6 immutably. s6 borrows gy6 immutably.
+main	coerced_reborrow_end_1369	51	11	s6@L51:dot:acquire	reborrow	23=bb4[2]	gy6>s6@L51:arrow:static_borrow	s6 reborrows what gy6 points to immutably.	s6 borrows gx6 immutably. s6 borrows gy6 immutably.
+main	coerced_reborrow_end_1369	68	13	s8@L68:dot:acquire	reborrow	12=bb2[7]	gx8>s8@L68:arrow:static_borrow	s8 reborrows what gx8 points to immutably.	s8 borrows gx8 immutably.
+main	inline__scope_columns_a_coerced_reborrow_ends_on_the_column_of_the_reference_i	4	3	s@L4:dot:acquire	reborrow	13=bb2[0]	gx>s@L4:arrow:static_borrow	s reborrows what gx points to immutably.	s borrows gx immutably.
+main	mut_borrow_of_ref_var_914	35	6	s@L35:dot:acquire	reborrow	9=bb1[7]	gm>s@L35:arrow:mutable_borrow	s reborrows what gm points to mutably.	s borrows gm mutably.
+main	shared_borrow_of_ref_var_925	42	7	s@L42:dot:acquire	reborrow	9=bb1[7]	gx>s@L42:arrow:static_borrow	s reborrows what gx points to immutably.	s borrows gx immutably.
+main	shared_coerced_reborrow_939	11	4	s@b4_p1@L11:dot:acquire	reborrow	9=bb1[7]	gx>s@b4_p1@L11:arrow:static_borrow	s reborrows what gx points to immutably.	s borrows gx immutably.
+main	shared_coerced_reborrow_939	28	6	t@L28:dot:acquire	reborrow	9=bb1[7]	gm>t@L28:arrow:static_borrow	t reborrows what gm points to immutably.	t borrows gm immutably.

@@ -37,3 +37,5 @@ Use `frames` to compare each closure's expression with the marks surrounding it,
 `choices` checks whether two definite bullets under the same heading can both occur on one compiler path. It records the source numbers separately. See [choices.rs](controls/choices.rs). The open cases are [with the core](for-the-core.md).
 
 `releases` looks for an explained end to a named loan with an explicit visible release, including an end at creation. See [unused.rs](controls/unused.rs). The open cases are [with the core](for-the-core.md).
+
+`delivery` compares a named borrow on an arrow with its unique receipt at the compiler destination, including adjustments of a reference. See [delivery.rs](controls/delivery.rs). The open cases are [with the core](for-the-core.md).
