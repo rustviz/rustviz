@@ -1,0 +1,36 @@
+  [main] Probing 7291 unique (file, row) pairs with rustc (16 workers)...
+    probed 1000/7291
+    probed 2000/7291
+    probed 3000/7291
+    probed 4000/7291
+    probed 5000/7291
+    probed 6000/7291
+    probed 7000/7291
+    probed 7291/7291
+
+=== Property A [main] (4706 pages) ===
+  Stretch::Inside total: 17095/2292  verdicts={'valid_refused': [16796, 2250], 'valid_another_body': [298, 124], 'fault_same_body_unreachable': [1, 1]}
+  REAL FAULTS (illegal silent marks): 1/1
+         1/   1  fault_same_body_unreachable:line              ex={'program': 'if_let_temp_exit_fork_1360', 'mark': 'n@b12_p8@L110-111:line:partial_privilege', 'kind': 'line', 'cause': 'fault_same_body_unreachable:line', 'rows': [110, 111], 'state': 'ReadOnly', 'detail': {'row': 111, 'body': 'both_exit', 'mir_bodies': ['both_exit'], 'unreachable': True}}
+  Silent headers (separate): 1442/600  {'header:temporary': [1300, 528], 'header:closure_capture': [83, 60], 'header:static': [59, 25]}
+  [rare] Probing 247 unique (file, row) pairs with rustc (16 workers)...
+    probed 247/247
+
+=== Property A [rare] (73 pages) ===
+  Stretch::Inside total: 437/41  verdicts={'valid_refused': [391, 36], 'valid_another_body': [46, 11]}
+  REAL FAULTS (illegal silent marks): 0/0
+  Silent headers (separate): 37/23  {'header:temporary': [28, 17], 'header:closure_capture': [8, 7], 'header:static': [1, 1]}
+
+=== Property A Planted Faults: 250/250 caught ===
+     25/ 25  clear_line
+     25/ 25  clear_branch_line
+     25/ 25  clear_bracket
+     25/ 25  clear_dot
+     25/ 25  clear_arrow
+     25/ 25  clear_call
+     25/ 25  clear_fn
+     25/ 25  strip_svg_tooltip_keep_claim
+     25/ 25  clear_claim_keep_svg_tooltip
+     25/ 25  plant_inside_on_real_gap
+
+Done in 61.4s

@@ -1,0 +1,318 @@
+{
+  "alternative return can be skipped or repeated": [
+    14,
+    14
+  ],
+  "an end may stand before a step without its loan": [
+    10480,
+    1842
+  ],
+  "avoiding path": [
+    7025,
+    1700
+  ],
+  "avoiding path on named lane": [
+    121,
+    56
+  ],
+  "certain sign on companion": [
+    40860,
+    4588
+  ],
+  "change of join False to True": [
+    1037,
+    404
+  ],
+  "change of join True to False": [
+    66507,
+    4484
+  ],
+  "change of join True to True": [
+    71,
+    34
+  ],
+  "change of lane After the last pass to None": [
+    7,
+    2
+  ],
+  "change of lane None to After the last pass": [
+    28,
+    13
+  ],
+  "change of lane None to On each pass": [
+    15,
+    8
+  ],
+  "change of lane None to When ? returns early": [
+    10,
+    2
+  ],
+  "change of lane None to When ? succeeds": [
+    111,
+    44
+  ],
+  "change of lane On each pass to After the last pass": [
+    90,
+    44
+  ],
+  "change of lane On each pass to None": [
+    205,
+    75
+  ],
+  "change of lane On each pass to When ? returns early": [
+    2,
+    1
+  ],
+  "change of lane On each pass to When ? succeeds": [
+    32,
+    19
+  ],
+  "change of lane When ? returns early to None": [
+    6,
+    1
+  ],
+  "change of lane When ? succeeds to None": [
+    133,
+    50
+  ],
+  "error end before a step with its loan": [
+    2,
+    2
+  ],
+  "evaluation avoiding path": [
+    1696,
+    830
+  ],
+  "evaluation avoiding path on named lane": [
+    2,
+    2
+  ],
+  "evaluation bindings checked before projection": [
+    40556,
+    4706
+  ],
+  "evaluation failure cannot weaken continuation": [
+    9,
+    7
+  ],
+  "evaluation lane After the last pass": [
+    538,
+    323
+  ],
+  "evaluation lane On each pass": [
+    2014,
+    822
+  ],
+  "evaluation lane When ? returns early": [
+    2160,
+    361
+  ],
+  "evaluation lane When ? succeeds": [
+    693,
+    260
+  ],
+  "evaluation lane limits domain": [
+    765,
+    488
+  ],
+  "evaluation lane written operand": [
+    9,
+    2
+  ],
+  "evaluation no avoiding path": [
+    123744,
+    4706
+  ],
+  "evaluation only on a failing path": [
+    25,
+    16
+  ],
+  "evaluation operation with joined inputs": [
+    2142,
+    980
+  ],
+  "evaluation rejected end on no path": [
+    9140,
+    2428
+  ],
+  "evaluation release at a holder drop": [
+    121,
+    66
+  ],
+  "evaluation several instructions False": [
+    18704,
+    4108
+  ],
+  "evaluation several instructions True": [
+    8,
+    8
+  ],
+  "evaluation variable outlives variant test": [
+    48,
+    41
+  ],
+  "evaluation visits checked against the compiler": [
+    133229,
+    4706
+  ],
+  "expression result, row possible False": [
+    150,
+    61
+  ],
+  "expression result, row possible True": [
+    3,
+    2
+  ],
+  "failure cannot weaken continuation": [
+    42,
+    27
+  ],
+  "from row False to operation True": [
+    885,
+    465
+  ],
+  "from row True to operation False": [
+    6936,
+    1546
+  ],
+  "lane After the last pass": [
+    462,
+    292
+  ],
+  "lane On each pass": [
+    2222,
+    826
+  ],
+  "lane When ? returns early": [
+    1892,
+    360
+  ],
+  "lane When ? succeeds": [
+    705,
+    287
+  ],
+  "lane limits domain": [
+    2270,
+    381
+  ],
+  "member destruction": [
+    223,
+    136
+  ],
+  "no avoiding path": [
+    116667,
+    4706
+  ],
+  "one return on every exit": [
+    62,
+    61
+  ],
+  "only on a failing path": [
+    18,
+    11
+  ],
+  "plain away or inside": [
+    1583,
+    375
+  ],
+  "plain different place": [
+    21,
+    7
+  ],
+  "plain limit": [
+    286,
+    70
+  ],
+  "plain no continuing loan": [
+    62,
+    23
+  ],
+  "plain no lending": [
+    17663,
+    2160
+  ],
+  "plain no stretch": [
+    1746,
+    369
+  ],
+  "possible end, continuation told by its lines": [
+    2114,
+    630
+  ],
+  "possible on signed event": [
+    11,
+    7
+  ],
+  "possible sign on companion": [
+    11,
+    7
+  ],
+  "rejected added may": [
+    234977,
+    4706
+  ],
+  "rejected definite end on some paths": [
+    2015,
+    630
+  ],
+  "rejected end on no path": [
+    8746,
+    2428
+  ],
+  "rejected lost may": [
+    2070,
+    655
+  ],
+  "rejected missing and repeated result": [
+    153,
+    61
+  ],
+  "rejected planted arm of another row on the edge": [
+    987,
+    364
+  ],
+  "rejected planted certain end, one way keeps the loan": [
+    2114,
+    630
+  ],
+  "rejected planted end before a step with its loan": [
+    3048,
+    1019
+  ],
+  "rejected planted holder used later": [
+    25827,
+    1827
+  ],
+  "rejected planted possible end, no way keeps the loan": [
+    21361,
+    2414
+  ],
+  "release at a holder drop": [
+    121,
+    66
+  ],
+  "release on every way": [
+    14097,
+    2414
+  ],
+  "release with a surviving way": [
+    1578,
+    630
+  ],
+  "several instructions False": [
+    19175,
+    4196
+  ],
+  "several instructions True": [
+    642,
+    305
+  ],
+  "unprojected scope": [
+    49795,
+    4610
+  ],
+  "variable outlives variant test": [
+    48,
+    41
+  ]
+}

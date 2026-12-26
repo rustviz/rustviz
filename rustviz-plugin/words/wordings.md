@@ -1,6 +1,6 @@
 # Everything RustViz can say
 
-The page uses 24 kinds and 93 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
+The page uses 24 kinds and 97 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
 
 **1. What it is**
 - {x} owns a {T}.
@@ -83,6 +83,10 @@ The page uses 24 kinds and 93 wordings. Each line is one wording. Braces stand f
 - {s} may be borrowed immutably|mutably.
 - {place} is reborrowed immutably|mutably.
 - {place} may be reborrowed immutably|mutably.
+- {s} is borrowed immutably|mutably by {r}.
+- {s} may be borrowed immutably|mutably by {r}.
+- {place} is reborrowed immutably|mutably by {r}.
+- {place} may be reborrowed immutably|mutably by {r}.
 
 **13. Borrow ends**
 - {r} isn't used after this, so the immutable|mutable borrow of {s} ends here.

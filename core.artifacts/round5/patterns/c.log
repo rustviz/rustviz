@@ -1,0 +1,11 @@
+
+=== Property C [main] (4706 pages, 74 multi-holder BorrowMade marks) ===
+  Duplicate loan sentences total: 0/0
+
+=== Property C [extra] (73 pages, 0 multi-holder BorrowMade marks) ===
+  Duplicate loan sentences total: 0/0
+
+=== Property C Planted Faults (seed=42) ===
+  split_holders       : 74/74
+  split_single_borrow : 50/50
+  TOTAL               : 124/124

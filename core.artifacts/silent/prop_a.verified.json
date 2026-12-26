@@ -1,0 +1,200 @@
+{
+  "main": {
+    "pages": 4706,
+    "faults_total": [
+      1,
+      1
+    ],
+    "by_cause": {
+      "fault_same_body_unreachable:line": [
+        1,
+        1
+      ]
+    },
+    "samples": {
+      "fault_same_body_unreachable:line": {
+        "program": "if_let_temp_exit_fork_1360",
+        "mark": "n@b12_p8@L110-111:line:partial_privilege",
+        "kind": "line",
+        "cause": "fault_same_body_unreachable:line",
+        "rows": [
+          110,
+          111
+        ],
+        "state": "ReadOnly",
+        "detail": {
+          "row": 111,
+          "body": "both_exit",
+          "mir_bodies": [
+            "both_exit"
+          ],
+          "unreachable": true
+        }
+      }
+    },
+    "inside_total": [
+      17095,
+      2292
+    ],
+    "inside_verdicts": {
+      "valid_refused": [
+        16796,
+        2250
+      ],
+      "valid_another_body": [
+        298,
+        124
+      ],
+      "fault_same_body_unreachable": [
+        1,
+        1
+      ]
+    },
+    "header_silent_total": [
+      1442,
+      600
+    ],
+    "header_by_cause": {
+      "header:temporary": [
+        1300,
+        528
+      ],
+      "header:closure_capture": [
+        83,
+        60
+      ],
+      "header:static": [
+        59,
+        25
+      ]
+    }
+  },
+  "rare": {
+    "pages": 73,
+    "faults_total": [
+      0,
+      0
+    ],
+    "by_cause": {},
+    "samples": {},
+    "inside_total": [
+      437,
+      41
+    ],
+    "inside_verdicts": {
+      "valid_refused": [
+        391,
+        36
+      ],
+      "valid_another_body": [
+        46,
+        11
+      ]
+    },
+    "header_silent_total": [
+      37,
+      23
+    ],
+    "header_by_cause": {
+      "header:temporary": [
+        28,
+        17
+      ],
+      "header:closure_capture": [
+        8,
+        7
+      ],
+      "header:static": [
+        1,
+        1
+      ]
+    }
+  },
+  "combinations": {
+    "pages": 4510,
+    "faults_total": [
+      0,
+      0
+    ],
+    "by_cause": {},
+    "samples": {},
+    "inside_total": [
+      58280,
+      2171
+    ],
+    "inside_verdicts": {
+      "valid_refused": [
+        56386,
+        2123
+      ],
+      "valid_another_body": [
+        1894,
+        308
+      ]
+    },
+    "header_silent_total": [
+      735,
+      666
+    ],
+    "header_by_cause": {
+      "header:temporary": [
+        469,
+        428
+      ],
+      "header:closure_capture": [
+        265,
+        261
+      ],
+      "header:static": [
+        1,
+        1
+      ]
+    }
+  },
+  "planted_faults": {
+    "total_tried": 250,
+    "total_caught": 250,
+    "by_kind": {
+      "clear_line": [
+        25,
+        25
+      ],
+      "clear_branch_line": [
+        25,
+        25
+      ],
+      "clear_bracket": [
+        25,
+        25
+      ],
+      "clear_dot": [
+        25,
+        25
+      ],
+      "clear_arrow": [
+        25,
+        25
+      ],
+      "clear_call": [
+        25,
+        25
+      ],
+      "clear_fn": [
+        25,
+        25
+      ],
+      "strip_svg_tooltip_keep_claim": [
+        25,
+        25
+      ],
+      "clear_claim_keep_svg_tooltip": [
+        25,
+        25
+      ],
+      "plant_inside_on_real_gap": [
+        25,
+        25
+      ]
+    }
+  }
+}

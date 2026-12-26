@@ -54,8 +54,8 @@ impl Stretch {
 fn receipt(r:Receipt) -> Claim {
     match r {
         Receipt::Moved {from,what} => Claim::Moves {what:from,to:To::Place(what)},
-        Receipt::Borrow {what,loan,reborrow} => Claim::BorrowMade {
-            by:By::Holder(Keeper(what)),loan,then:Then::Made,reborrow
+        Receipt::Borrow {by,loan,reborrow} => Claim::BorrowMade {
+            by,loan,then:Then::Made,reborrow
         },
         Receipt::Into {what,noun,supply} => Claim::GetsNew {what,noun,supply},
         Receipt::Caller {noun,producer} => Claim::CallerGetsThis {noun,producer},
@@ -77,7 +77,7 @@ fn event<A>(e:Event<A>) -> Claim {
                 To::Capture(kind) => Claim::CopiedTo {what:from.value,to:kind.name(),into:true,caller:false},
                 To::New {noun} => Claim::CopiedIntoNew {what:from.value,noun},
             },
-            Passage::Lend {from,to,duration} => match duration {
+            Passage::Lend {from,to,duration,..} => match duration {
                 Duration::Borrow {then,reborrow} => Claim::BorrowMade {by:to.value,loan:from.value,then,reborrow},
                 Duration::Reserved => Claim::Reserved {by:to.value,loan:from.value},
             },
@@ -185,6 +185,27 @@ impl Caption {
     pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.sentence.claim.wording(s.sentence.may))}
     pub fn is_empty(&self) -> bool {self.0.is_empty()}
     pub fn len(&self) -> usize {self.0.len()}
+
+    /// Loan ids told by more than one `BorrowMade` sentence for the same
+    /// subject under the same condition (`when`).
+    /// (Distinct subjects from `Loan::with_others`, e.g. `what h.left points to`
+    /// and `what h.right points to`, intentionally have one sentence per subject.)
+    pub fn duplicate_loan_starts(&self) -> Vec<usize> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut dups = Vec::new();
+        for e in &self.0 {
+            if let Claim::BorrowMade { loan, .. } = &e.sentence.claim {
+                if let Some(id) = loan.number() {
+                    if !seen.insert((e.sentence.when, id, loan.what().text.as_str()))
+                        && !dups.contains(&id)
+                    {
+                        dups.push(id);
+                    }
+                }
+            }
+        }
+        dups
+    }
 }
 
 /// A fixed introduction stands once before the facts to which it applies.
@@ -534,6 +555,7 @@ mod tests {
             what: Event::Transfer(Passage::Lend {
                 from:Located::new((), Loan::record("s".into(),How::Shared,Some(id))),
                 to:Located::new((),By::Call(Callee::indirect())),
+                also:vec![],
                 duration:Duration::Borrow{then:Then::OnlyHere,reborrow:false},
             }),when:None,may:Certainty::Certain,
         };

@@ -1,0 +1,266 @@
+{
+  "additional exclusive projection": [
+    5,
+    1
+  ],
+  "alternative return can be skipped or repeated": [
+    7,
+    2
+  ],
+  "an end may stand before a step without its loan": [
+    108,
+    33
+  ],
+  "avoiding path": [
+    245,
+    26
+  ],
+  "certain sign on companion": [
+    509,
+    70
+  ],
+  "change of join False to True": [
+    33,
+    7
+  ],
+  "change of join True to False": [
+    920,
+    70
+  ],
+  "change of join True to True": [
+    6,
+    2
+  ],
+  "change of lane None to When ? succeeds": [
+    3,
+    2
+  ],
+  "change of lane On each pass to None": [
+    5,
+    1
+  ],
+  "change of lane When ? succeeds to None": [
+    3,
+    1
+  ],
+  "confirmed intact member": [
+    5,
+    1
+  ],
+  "evaluation avoiding path": [
+    30,
+    13
+  ],
+  "evaluation avoiding path on named lane": [
+    1,
+    1
+  ],
+  "evaluation bindings checked before projection": [
+    673,
+    73
+  ],
+  "evaluation failure cannot weaken continuation": [
+    1,
+    1
+  ],
+  "evaluation lane After the last pass": [
+    1,
+    1
+  ],
+  "evaluation lane On each pass": [
+    6,
+    2
+  ],
+  "evaluation lane When ? returns early": [
+    44,
+    8
+  ],
+  "evaluation lane When ? succeeds": [
+    13,
+    8
+  ],
+  "evaluation lane limits domain": [
+    18,
+    8
+  ],
+  "evaluation lane written operand": [
+    9,
+    1
+  ],
+  "evaluation no avoiding path": [
+    2150,
+    73
+  ],
+  "evaluation only on a failing path": [
+    4,
+    2
+  ],
+  "evaluation operation with joined inputs": [
+    99,
+    14
+  ],
+  "evaluation rejected end on no path": [
+    118,
+    39
+  ],
+  "evaluation release at a holder drop": [
+    2,
+    1
+  ],
+  "evaluation several instructions False": [
+    379,
+    63
+  ],
+  "evaluation variable outlives variant test": [
+    17,
+    5
+  ],
+  "evaluation visits checked against the compiler": [
+    2364,
+    73
+  ],
+  "expression result, row possible False": [
+    11,
+    2
+  ],
+  "failure cannot weaken continuation": [
+    3,
+    2
+  ],
+  "from row False to operation True": [
+    9,
+    5
+  ],
+  "from row True to operation False": [
+    285,
+    25
+  ],
+  "lane After the last pass": [
+    1,
+    1
+  ],
+  "lane On each pass": [
+    8,
+    2
+  ],
+  "lane When ? returns early": [
+    41,
+    8
+  ],
+  "lane When ? succeeds": [
+    13,
+    8
+  ],
+  "lane limits domain": [
+    44,
+    8
+  ],
+  "member destruction": [
+    20,
+    5
+  ],
+  "no avoiding path": [
+    1870,
+    73
+  ],
+  "one return on every exit": [
+    5,
+    2
+  ],
+  "only on a failing path": [
+    5,
+    2
+  ],
+  "plain away or inside": [
+    15,
+    3
+  ],
+  "plain no lending": [
+    265,
+    38
+  ],
+  "plain no stretch": [
+    20,
+    6
+  ],
+  "possible end, continuation told by its lines": [
+    16,
+    6
+  ],
+  "possible on signed event": [
+    10,
+    2
+  ],
+  "possible sign on companion": [
+    10,
+    2
+  ],
+  "rejected added may": [
+    3922,
+    73
+  ],
+  "rejected definite end on some paths": [
+    16,
+    6
+  ],
+  "rejected end on no path": [
+    116,
+    39
+  ],
+  "rejected lost may": [
+    45,
+    11
+  ],
+  "rejected missing and repeated result": [
+    11,
+    2
+  ],
+  "rejected planted arm of another row on the edge": [
+    7,
+    3
+  ],
+  "rejected planted certain end, one way keeps the loan": [
+    16,
+    6
+  ],
+  "rejected planted end before a step with its loan": [
+    42,
+    15
+  ],
+  "rejected planted holder used later": [
+    302,
+    31
+  ],
+  "rejected planted possible end, no way keeps the loan": [
+    300,
+    39
+  ],
+  "release at a holder drop": [
+    2,
+    1
+  ],
+  "release on every way": [
+    201,
+    39
+  ],
+  "release with a surviving way": [
+    13,
+    6
+  ],
+  "several instructions False": [
+    372,
+    64
+  ],
+  "several instructions True": [
+    39,
+    9
+  ],
+  "unprojected scope": [
+    990,
+    73
+  ],
+  "variable outlives variant test": [
+    17,
+    5
+  ]
+}

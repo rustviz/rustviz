@@ -128,7 +128,7 @@ pub enum Captured { Reference(How), Value(Method) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Receipt {
     Moved { from:Name, what:Name },
-    Borrow { what:Name, loan:Loan, reborrow:bool },
+    Borrow { by:By, loan:Loan, reborrow:bool },
     Into { what:Name, noun:TypeName, supply:Assignment },
     Caller { noun:TypeName, producer:Option<super::Callee> },
     Temporary { of:super::Callee, noun:TypeName },
@@ -165,7 +165,14 @@ impl Serialize for EndCause {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Passage<A> {
     Give { from:Located<A,Name>, to:Located<A,To>, method:Method },
-    Lend { from:Located<A,Loan>, to:Located<A,By>, duration:Duration },
+    Lend {
+        from:Located<A,Loan>,
+        to:Located<A,By>,
+        /// Additional arrow destinations belonging to the same loan.
+        #[serde(skip)]
+        also:Vec<A>,
+        duration:Duration,
+    },
     /// The cause is known only on a row, with all its ways.
     Back { from:Located<A,Option<EndCause>>, to:Located<A,Loan> },
     Parameter { from:A, to:Located<A,Name>, noun:TypeName, passing:Passing },

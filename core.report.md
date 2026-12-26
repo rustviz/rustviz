@@ -90,6 +90,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Links through the browser items](core.artifacts/round5/links/README.md) now include every mark. On main the check followed 358,769 sentences through 340,946 items and checked 40,086 function signs. All 581,927 marks stayed identical. This makes it possible to check the truth of each printed statement against its exact causes. The checks still need to ask what a guard allows before a name receives a value, and when adjacent actions can share a sentence.
 
+[Arrays, patterns and holders](core.artifacts/round5/patterns/README.md) added 120 arrows to main and three to extra. All 74 marks with multiple holders keep one sentence per loan. The check for missing arrows still lists 660 + 13 candidates. Two passive reborrow forms from the incoming work await wording review.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

@@ -698,7 +698,11 @@ impl Plan {
                 let fact=ways.place(t,column,directed.reason(),row,jump,&BTreeSet::new());
                 let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
                 let via=match fact.fact {
-                    Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.clone()).unwrap_or_default(),
+                    Key::Access(i)=>t.routes.paths.get(&i).and_then(|rs|
+                        rs.iter().find(|r| r.to!=Sink::Read && super::events::route_tip(t,r)==b)
+                            .or_else(|| rs.first())
+                            .map(|r|r.via.clone())
+                    ).unwrap_or_default(),
                     _=>vec![],
                 };
                 let routes=between.entry((from,to,what)).or_default();

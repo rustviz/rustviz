@@ -377,7 +377,7 @@ fn any(col: Option<&str>, to_col: Option<&str>, all: &[&Said], fact: &Fact, in_s
             "Passed" => s.has("to", x),
             "Moves" => s.of["to"].get("Place").is_some() && s.has("to", x),
             "CopiedTo" => s.of["into"] != true && s.of["to_caller"] != true && s.has("to", x),
-            "BorrowMade" => (matches!(s.variant("by"), "Holder" | "Closure" | "AsyncBlock") && s.has("by", x))
+            "BorrowMade" => (matches!(s.variant("by"), "Holder" | "Holders" | "Closure" | "AsyncBlock") && s.has("by", x))
                 || (s.variant("then") == "For" && s.has("then", x)),
             _ => false,
         },

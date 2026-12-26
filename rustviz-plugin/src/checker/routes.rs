@@ -54,7 +54,7 @@ pub(crate) enum Supplier {
 #[derive(Debug, Serialize)]
 pub(crate) struct Routes {
     pub uses: Vec<Uses>,
-    pub paths: BTreeMap<Input,Route>,
+    pub paths: BTreeMap<Input,Vec<Route>>,
     /// A pending operand can survive a nested block in a later
     /// argument. Each resumption identifies its store and its gap.
     pub pending:BTreeMap<Point,Vec<Way>>,
@@ -89,6 +89,7 @@ impl Table {
 }
 
 struct Index<'a> {
+    graph: &'a Graph,
     vars: &'a [Variable],
     steps: &'a [Step],
     temporaries: &'a Temporaries,
@@ -101,16 +102,19 @@ struct Index<'a> {
     fields:BTreeMap<PlaceId,Slot>,
 }
 
-/// Follow the definition, including subplaces split out of aggregates.
-/// This is the same frontier for an operand, a loan and a call receipt.
+/// Follow the definition, including projected stores into hidden temporaries
+/// and subplaces split out of aggregates. This is the same frontier for an
+/// operand, a loan and a call receipt.
 fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],temps:&Temporaries,uses:&[Uses])
     -> (Vec<Vec<Input>>,BTreeMap<Point,Vec<Way>>) {
     let mut readers=vec![vec![];steps.len()];
     let mut pending=BTreeMap::<Point,Vec<Way>>::new();
     for (s,access) in uses.iter().enumerate() {
-        if !temps.hidden(&vars[s]) || access.inputs.is_empty() {continue}
+        if !temps.hidden(&vars[s]) || vars[s].guard_of.is_some() || access.inputs.is_empty() {continue}
         for &n in &access.stores {
-            if steps[n].dest()!=Some(s) {continue}
+            let Some(dst)=steps[n].dest() else {continue};
+            if vars[dst].root()!=s || !temps.hidden(&vars[dst]) {continue}
+            let written=&vars[dst].key.projection;
             // Reaching a gap ends a leg. The two kinds of independent
             // temporary (drop or sole holder) have already stopped the
             // route at the store. A pending operand with no column of
@@ -126,12 +130,15 @@ fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],te
                 let mut stop=false;
                 for (index,u) in steps[q].uses.iter().enumerate() {
                     if vars[u.slot].root()!=s {continue}
+                    let proj=&vars[u.slot].key.projection;
+                    let covers=written.starts_with(proj);
                     match u.op {
-                        Operation::Begin|Operation::Close|Operation::Store if u.slot==s=>stop=true,
-                        Operation::Drop if access.drops.contains(&q)=>stop=true,
-                        Operation::Copy|Operation::Move|Operation::Borrow=>{
+                        Operation::Begin|Operation::Close if u.slot==s => stop=true,
+                        Operation::Store if covers => stop=true,
+                        Operation::Drop if access.drops.contains(&q) => stop=true,
+                        Operation::Copy|Operation::Move|Operation::Borrow => {
                             readers[n].push(Input {at:q,index});
-                            stop|=u.op==Operation::Move && u.slot==s;
+                            stop|=u.op==Operation::Move && covers;
                         }
                         _=>{}
                     }
@@ -141,6 +148,64 @@ fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],te
         }
     }
     (readers,pending)
+}
+
+/// Where a tracked operand currently sits inside a scratch value.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Track {
+    /// The whole value itself.
+    Whole,
+    /// A specific non-empty component projection.
+    At(Vec<Part>),
+    /// An unspecified element inside `prefix` (e.g. from `Rvalue::Repeat`).
+    Inside(Vec<Part>),
+}
+
+impl Track {
+    fn parts(&self) -> &[Part] {
+        match self {
+            Self::Whole => &[],
+            Self::At(p) | Self::Inside(p) => p,
+        }
+    }
+    fn exact(&self) -> Option<&[Part]> {
+        match self {
+            Self::At(p) => Some(p),
+            Self::Whole | Self::Inside(_) => None,
+        }
+    }
+    fn inside(&self) -> bool {
+        match self {
+            Self::Whole => false,
+            Self::Inside(_) => true,
+            Self::At(p) => p.iter().any(|q| !matches!(q, Part::Deref)),
+        }
+    }
+    fn prepend(&mut self, prefix: &[Part]) {
+        if prefix.is_empty() { return; }
+        match self {
+            Self::Whole => *self = Self::At(prefix.to_vec()),
+            Self::At(p) | Self::Inside(p) => { p.splice(0..0, prefix.iter().cloned()); }
+        }
+    }
+    fn mark_inside(&mut self) { *self = Self::Inside(vec![]); }
+    fn advance(&mut self, consumed: usize, wrapped: bool) {
+        match self {
+            Self::Whole => {
+                debug_assert_eq!(consumed, 0);
+                if wrapped { *self = Self::At(vec![Part::Deref]); }
+            }
+            Self::At(p) => {
+                p.drain(..consumed);
+                if wrapped { p.insert(0, Part::Deref); }
+                if p.is_empty() { *self = Self::Whole; }
+            }
+            Self::Inside(p) => {
+                p.drain(..consumed);
+                if wrapped { p.insert(0, Part::Deref); }
+            }
+        }
+    }
 }
 
 impl Index<'_> {
@@ -154,50 +219,161 @@ impl Index<'_> {
         self.fields.get(&key).copied().map(Sink::Place)
     }
 
-    fn consume(&self, via:&mut Vec<Input>,start:Input) -> Sink {
-        let mut input=start;
-        // The part of the current value that holds the original
-        // operand. A whole-value copy carries the same component on.
-        let mut path=vec![];
-        loop {
-            let n=input.at;
-            let step=&self.steps[n];
-            via.push(input);
-            if step.invocation().is_some() {return Sink::Call(n);}
-            if step.form==Form::Return {return Sink::Caller;}
-            let Some(dst)=step.dest() else {return Sink::Read};
-            if step.form==Form::Aggregate {
-                let ordinal=step.uses[..input.index].iter()
-                    .filter(|u|matches!(u.op,Operation::Move|Operation::Copy)).count();
-                if let Some(part)=step.components.get(ordinal) {
-                    path.splice(0..0,part.iter().cloned());
-                    if let Some(next)=self.channel(n,dst,&mut path) {
-                        if !via.contains(&next) {input=next;continue;}
+    fn visible_sink(&self, to: Sink) -> bool {
+        match to {
+            Sink::Caller | Sink::Call(_) => true,
+            Sink::Place(s) => !self.temporaries.hidden(&self.vars[s]),
+            Sink::Component { of, .. } => of == 0 || !self.temporaries.hidden(&self.vars[of]),
+            Sink::Target(_) | Sink::Value(_) | Sink::Read => false,
+        }
+    }
+
+    /// True when every pair of readers must execute together on any normal
+    /// path through them (one post-dominates the other before `store` repeats
+    /// or `root` ends). Disjoint match arms and guarded fallthrough arms fail
+    /// this check so a borrow at a match head never claims competing arms'
+    /// bindings unconditionally.
+    fn co_occurring(&self, store: Point, root: Slot, nexts: &[(Input, Track)]) -> bool {
+        if nexts.len() <= 1 { return true; }
+        let points: Vec<Point> = nexts.iter().map(|(i, _)| i.at).collect();
+        let must_reach = |from: Point, target: Point| -> bool {
+            if from == target { return true; }
+            let mut hit_target = false;
+            let mut escaped = false;
+            self.graph.visit([from], Direction::Forward, true, |q| {
+                if q == target { hit_target = true; return false; }
+                if q == from { return true; }
+                if q == store || self.graph.nodes[q].after.is_empty() {
+                    escaped = true;
+                    return false;
+                }
+                let step = &self.steps[q];
+                if step.check() { return true; }
+                for u in &step.uses {
+                    if self.vars[u.slot].root() != root { continue; }
+                    if matches!(u.op, Operation::Begin | Operation::Close | Operation::Store)
+                        && u.slot == root
+                    {
+                        escaped = true;
+                        return false;
+                    }
+                    if u.op == Operation::Drop && self.uses[root].drops.contains(&q) {
+                        escaped = true;
+                        return false;
                     }
                 }
-                return self.component(dst,&path).unwrap_or(Sink::Component {at:n,of:dst});
-            }
-            if !step.adjustment() && !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
-            let inside=path.iter().any(|p|!matches!(p,Part::Deref));
-            if dst==0 {
-                return if inside { Sink::Component {at:n,of:0} } else { Sink::Caller };
-            }
-            let Some(next)=self.channel(n,dst,&mut path) else {
-                if let Some(field)=self.component(dst,&path) {return field;}
-                // An input still inside a component of a forwarded
-                // aggregate did not itself supply the entire destination.
-                if inside {
-                    return Sink::Component {at:n,of:dst};
+                !escaped
+            });
+            hit_target && !escaped
+        };
+        for i in 0..points.len() {
+            for j in (i + 1)..points.len() {
+                if !must_reach(points[i], points[j]) && !must_reach(points[j], points[i]) {
+                    return false;
                 }
-                if self.steps[start.at].uses[start.index].op==Operation::Copy
-                    && self.only_read(n,dst,&mut BTreeSet::new()) {
-                    return Sink::Read;
-                }
-                return self.stored(dst);
-            };
-            if via.contains(&next) {return Sink::Place(dst);}
-            input=next;
+            }
         }
+        true
+    }
+
+    fn walk(
+        &self,
+        start: Input,
+        input: Input,
+        mut track: Track,
+        mut via: Vec<Input>,
+        state: &mut (bool, BTreeSet<(Input, Track)>, Vec<Route>),
+    ) {
+        if !state.1.insert((input, track.clone())) { return; }
+        let fan_out = state.0;
+        let n = input.at;
+        let step = &self.steps[n];
+        via.push(input);
+        if step.invocation().is_some() { state.2.push(Route { via, to: Sink::Call(n) }); return; }
+        if step.form == Form::Return { state.2.push(Route { via, to: Sink::Caller }); return; }
+        let Some(dst) = step.dest() else { state.2.push(Route { via, to: Sink::Read }); return; };
+        let root = self.vars[dst].root();
+        if step.form == Form::Aggregate {
+            let ordinal = step.uses[..input.index].iter()
+                .filter(|u| matches!(u.op, Operation::Move | Operation::Copy)).count();
+            if let Some(part) = step.components.get(ordinal) {
+                track.prepend(part);
+            } else {
+                track.mark_inside();
+            }
+            let raw_nexts = self.step_readers(n, dst, &track);
+            let allowed = raw_nexts.len() <= 1 || (fan_out && self.co_occurring(n, root, &raw_nexts));
+            let nexts: Vec<_> = if allowed {
+                raw_nexts.into_iter().filter(|(next, _)| !via.contains(next)).collect()
+            } else { vec![] };
+            if nexts.is_empty() {
+                let to = track.exact().and_then(|p| self.component(dst, p))
+                    .unwrap_or(Sink::Component { at: n, of: dst });
+                state.2.push(Route { via, to });
+            } else {
+                for (next, next_track) in nexts {
+                    self.walk(start, next, next_track, via.clone(), state);
+                }
+            }
+            return;
+        }
+        if !step.adjustment() && !matches!(step.form, Form::Assign | Form::Raw) {
+            state.2.push(Route { via, to: Sink::Read });
+            return;
+        }
+        let inside = track.inside();
+        if dst == 0 {
+            state.2.push(Route { via, to: if inside { Sink::Component { at: n, of: 0 } } else { Sink::Caller } });
+            return;
+        }
+        let raw_nexts = self.step_readers(n, dst, &track);
+        let allowed = raw_nexts.len() <= 1 || (fan_out && self.co_occurring(n, root, &raw_nexts));
+        if raw_nexts.is_empty() || !allowed {
+            let to = if let Some(field) = track.exact().and_then(|p| self.component(dst, p)) {
+                field
+            } else if inside {
+                Sink::Component { at: n, of: dst }
+            } else if self.steps[start.at].uses[start.index].op == Operation::Copy
+                && self.only_read(n, dst, &mut BTreeSet::new())
+            {
+                Sink::Read
+            } else {
+                self.stored(dst)
+            };
+            state.2.push(Route { via, to });
+            return;
+        }
+        for (next, next_track) in raw_nexts {
+            if via.contains(&next) {
+                state.2.push(Route { via: via.clone(), to: Sink::Place(dst) });
+            } else {
+                self.walk(start, next, next_track, via.clone(), state);
+            }
+        }
+    }
+
+    fn consume_all(&self, start: Input) -> Vec<Route> {
+        // Only a borrow can genuinely be held by several destinations at once;
+        // a single move or copy never fans out to multiple destinations.
+        let fan_out = self.steps[start.at].uses[start.index].op == Operation::Borrow;
+        let mut state = (fan_out, BTreeSet::new(), Vec::new());
+        self.walk(start, start, Track::Whole, Vec::new(), &mut state);
+        let mut routes = Vec::new();
+        for r in state.2 {
+            let end = r.via.last().unwrap().at;
+            if !routes.iter().any(|old: &Route| old.to == r.to && old.via.last().unwrap().at == end) {
+                routes.push(r);
+            }
+        }
+        if routes.len() > 1 {
+            if routes.iter().any(|r| self.visible_sink(r.to)) {
+                routes.retain(|r| self.visible_sink(r.to));
+            } else {
+                routes.truncate(1);
+            }
+        }
+        debug_assert!(routes.len() <= 1 || fan_out);
+        routes
     }
 
     fn received(&self,via:&[Input])->Option<(usize,usize)> {
@@ -248,33 +424,41 @@ impl Index<'_> {
             Sink::Value(slot)
         } else { Sink::Place(slot) }
     }
-    fn through(&self,n:Point,slot:Slot) -> Option<Input> {self.channel(n,slot,&mut vec![])}
+    fn through(&self,n:Point,slot:Slot) -> Option<Input> {
+        let mut nexts = self.step_readers(n, slot, &Track::Whole);
+        (nexts.len() == 1).then(|| nexts.pop().unwrap().0)
+    }
 
-    fn channel(&self,store:Point,slot:Slot,path:&mut Vec<Part>) -> Option<Input> {
+    fn step_readers(&self,store:Point,slot:Slot,track:&Track) -> Vec<(Input,Track)> {
         let v=&self.vars[slot];
-        if !self.temporaries.hidden(v) || v.parent.is_some() || v.guard_of.is_some() {return None;}
+        if !self.temporaries.hidden(v) || self.vars[v.root()].guard_of.is_some() {return vec![];}
+        // Combine the store's own projection inside `root` with `track`
+        // so stores into a projected hidden place (e.g. `(*_box).1.0.0`)
+        // match subsequent reads of the enclosing hidden place.
+        let mut combined=track.clone();
+        combined.prepend(&self.vars[slot].key.projection);
         // Looking at a discriminant or a length does not consume a
-        // component. Follow its unique transfer, including a reborrow
-        // of a projection through an intermediate reference.
-        let mut take=None;
+        // component. Follow each matching transfer, including reborrows
+        // of projections through an intermediate reference.
+        let path=combined.parts();
+        let mut out=vec![];
         for &input in &self.readers[store] {
             let op=self.steps[input.at].uses[input.index];
             let read=&self.vars[op.slot].key.projection;
             let (consumed,wrapped)=match op.op {
                 Operation::Copy|Operation::Move if path.starts_with(read)=>(read.len(),false),
-                Operation::Borrow if read.strip_prefix(&path[..]).is_some_and(|p|p.first()==Some(&Part::Deref))=>(path.len(),false),
+                Operation::Borrow if read.strip_prefix(path).is_some_and(|p|p.first()==Some(&Part::Deref))=>(path.len(),false),
                 // &r keeps a reference to the whole scratch value.
                 // Carry its component one dereference deeper. This is
                 // different from reborrowing the referent with &*r.
                 Operation::Borrow if path.starts_with(read) && self.vars[op.slot].ty.reference.is_some()=>(read.len(),true),
                 _=>continue,
             };
-            if take.replace((input,consumed,wrapped)).is_some() {return None}
+            let mut next=combined.clone();
+            next.advance(consumed,wrapped);
+            out.push((input,next));
         }
-        let (input,consumed,wrapped)=take?;
-        path.drain(..consumed);
-        if wrapped {path.insert(0,Part::Deref);}
-        Some(input)
+        out
     }
 }
 
@@ -328,47 +512,63 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             field=up;
         }
     }
-    let idx = Index { vars, steps, uses, temporaries, write_targets, readers, fields };
+    let idx = Index { graph: g, vars, steps, uses, temporaries, write_targets, readers, fields };
     let mut paths = BTreeMap::new();
     let mut reborrowed=BTreeMap::new();
     for u in &idx.uses {
         for &input in &u.inputs {
-            let mut via = Vec::new();
-            let to = idx.consume(&mut via,input);
-            if let Some((source,received))=idx.received(&via) {
-                reborrowed.insert(source,received);
+            let routes = idx.consume_all(input);
+            if routes.len() == 1 {
+                if let Some((source,received))=idx.received(&routes[0].via) {
+                    reborrowed.insert(source,received);
+                }
             }
-            paths.insert(input,Route { via,to });
+            paths.insert(input,routes);
         }
     }
     let destination: Vec<_>=steps.iter().enumerate().map(|(n,a)| {
         let dst=a.dest()?;
-        Some(idx.through(n,dst).map_or(n,|i| paths[&i].via.last().unwrap().at))
+        Some(idx.through(n,dst).and_then(|i| {
+            let rs = &paths[&i];
+            (rs.len() == 1).then(|| rs[0].via.last().unwrap().at)
+        }).unwrap_or(n))
     }).collect();
     let result: Vec<_> = steps.iter().enumerate().map(|(n,a)| {
         let dst = a.dest()?;
         if dst == 0 { return Some(Sink::Caller); }
-        Some(idx.through(n,dst).map_or_else(||idx.stored(dst),|i| paths[&i].to))
+        Some(idx.through(n,dst).and_then(|i| {
+            let rs = &paths[&i];
+            (rs.len() == 1).then(|| rs[0].to)
+        }).unwrap_or_else(||idx.stored(dst)))
     }).collect();
     let mut forwarded = BTreeSet::new();
     let mut supplied=BTreeMap::<(Point,Slot),Vec<Supplier>>::new();
-    for (input,path) in &paths {
+    for (input,routes) in &paths {
         let u = steps[input.at].uses[input.index];
         let v = &vars[u.slot];
-        if let Sink::Place(s)=path.to {
-            // A reborrow creates a new reference. A chain of copies
-            // and moves passes on this operand itself.
-            if !v.temporary() && path.via.iter().all(|i|
-                matches!(steps[i.at].uses[i.index].op,Operation::Move|Operation::Copy))
-            {
-                let at=path.via.last().unwrap().at;
-                supplied.entry((at,s)).or_default().push(Supplier::Operand(*input));
+        for path in routes {
+            if let Sink::Place(s)=path.to {
+                // A reborrow creates a new reference. A chain of copies
+                // and moves passes on this operand itself.
+                if !v.temporary() && path.via.iter().all(|i|
+                    matches!(steps[i.at].uses[i.index].op,Operation::Move|Operation::Copy))
+                {
+                    let at=path.via.last().unwrap().at;
+                    supplied.entry((at,s)).or_default().push(Supplier::Operand(*input));
+                }
+                if u.op == Operation::Borrow && !v.temporary() && steps[input.at].loan.is_some() {
+                    let at=path.via.last().unwrap().at;
+                    let entry = supplied.entry((at,s)).or_default();
+                    if !entry.contains(&Supplier::Reference(input.at)) {
+                        entry.push(Supplier::Reference(input.at));
+                    }
+                }
             }
+            if path.to != Sink::Caller { continue; }
+            if !matches!(u.op, Operation::Move | Operation::Copy | Operation::Borrow)
+                || u.slot == 0 || temporaries.hidden(v) { continue; }
+            forwarded.insert(path.via.last().unwrap().at);
         }
-        if path.to != Sink::Caller { continue; }
-        if !matches!(u.op, Operation::Move | Operation::Copy | Operation::Borrow)
-            || u.slot == 0 || temporaries.hidden(v) { continue; }
-        forwarded.insert(path.via.last().unwrap().at);
     }
     for (n,step) in steps.iter().enumerate() {
         if step.invocation().is_some() && result[n] == Some(Sink::Caller) {
@@ -387,9 +587,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         let (Some(at),Some(Sink::Place(s)))=(destination[n],result[n]) else {continue};
         let item=if step.invocation().is_some() {Some(Supplier::Call(n))}
             else if step.literal {Some(Supplier::Literal(n))}
-            else if step.loan.is_some() && step.inputs().any(|u|u.op==Operation::Borrow && !vars[u.slot].temporary()) {
-                Some(Supplier::Reference(n))
-            } else {None};
+            else {None};
         if let Some(item)=item {supplied.entry((at,s)).or_default().push(item);}
         for path in &step.literals {
             if let Some(Sink::Place(field))=idx.component(s,path) {

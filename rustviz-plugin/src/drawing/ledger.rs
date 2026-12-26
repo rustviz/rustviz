@@ -65,6 +65,37 @@ pub(super) fn crossing(t:&Table,fact:Key,way:Way) -> Evidence {
     }
     site
 }
+fn decorate_call(t:&Table, site:&mut Evidence, p:&Passage<Tip>) {
+    let (from,to)=p.ends();
+    let extra=match p { Passage::Lend { also, .. } => also.as_slice(), _ => &[] };
+    if let Some((call_at,call))=[from,to].into_iter().chain(extra).find_map(|tip|match tip {
+        Tip::Call(n)=>t.steps[*n].invocation().map(|c|(*n,c)),_=>None
+    }) {
+        let (name,span)=call.spelling();
+        let token = t.source.piece(span, false);
+        site.sign = Some(rustviz_page::plan::Sign { name: name.to_owned(), token });
+        let expression = t.source.piece(call.expression, false);
+        // A borrow in an argument can already be live, or even
+        // end, before the call is reached. A move or copy inside a
+        // branch of an argument likewise belongs to that arm;
+        // widening its piece to the outer call would cross out of
+        // the arm and overstate which paths move it.
+        use rustviz_words::{Duration, Then};
+        let argument = match p {
+            Passage::Lend {
+                duration: Duration::Borrow { then: Then::Made | Then::For(_), .. }, ..
+            } => token.zip(site.piece).zip(expression).is_some_and(|((sign, arg), call)|
+                call.0 <= sign.0 && sign.1 <= arg.0 && arg.1 <= call.1),
+            Passage::Give { .. } => site.arms.iter().any(|arm|
+                !t.source.sites[call_at].arms.contains(arm))
+                && site.piece.zip(expression).is_some_and(|(arg, call)|
+                    call.0 <= arg.0 && arg.1 <= call.1),
+            _ => false,
+        };
+        if !argument { site.piece = expression; }
+    }
+}
+
 pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
     // The point of the call identifies the result. The occurrence
     // of its receipt belongs to the binding that receives it.
@@ -74,33 +105,7 @@ pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
         }
     }
     if let Event::Transfer(p)=&what {
-        let (from,to)=p.ends();
-        if let Some((call_at,call))=[from,to].into_iter().find_map(|tip|match tip {
-            Tip::Call(n)=>t.steps[*n].invocation().map(|c|(*n,c)),_=>None
-        }) {
-            let (name,span)=call.spelling();
-            let token = t.source.piece(span, false);
-            site.sign = Some(rustviz_page::plan::Sign { name: name.to_owned(), token });
-            let expression = t.source.piece(call.expression, false);
-            // A borrow in an argument can already be live, or even
-            // end, before the call is reached. A move or copy inside a
-            // branch of an argument likewise belongs to that arm;
-            // widening its piece to the outer call would cross out of
-            // the arm and overstate which paths move it.
-            use rustviz_words::{Duration, Then};
-            let argument = match p {
-                Passage::Lend {
-                    duration: Duration::Borrow { then: Then::Made | Then::For(_), .. }, ..
-                } => token.zip(site.piece).zip(expression).is_some_and(|((sign, arg), call)|
-                    call.0 <= sign.0 && sign.1 <= arg.0 && arg.1 <= call.1),
-                Passage::Give { .. } => site.arms.iter().any(|arm|
-                    !t.source.sites[call_at].arms.contains(arm))
-                    && site.piece.zip(expression).is_some_and(|(arg, call)|
-                        call.0 <= arg.0 && arg.1 <= call.1),
-                _ => false,
-            };
-            if !argument { site.piece = expression; }
-        }
+        decorate_call(t,&mut site,p);
     }
     let when=t.source.lane(&site.arms,site.at);
     Reason { site,data:Fact::Event {what,when,may:rustviz_words::Certainty::Certain} }
@@ -254,12 +259,32 @@ impl Directed {
     }
 }
 impl Entry {
-    fn arrows(&self) -> impl Iterator<Item=Directed> + '_ {
-        self.facts.iter().filter_map(|r| {
-            if let (Appearance::Transfer(_,what,p),Fact::Event {when,..})=(appearance(r),&r.data) {
-                Some(Directed {site:r.site.clone(),when:when.clone(),transfer:p.clone(),what})
-            } else {None}
-        })
+    fn arrows(&self, t:&Table) -> Vec<Directed> {
+        let mut out = Vec::new();
+        for r in &self.facts {
+            let (Appearance::Transfer(_,what,p),Fact::Event {when,..})=(appearance(r),&r.data) else { continue };
+            if let Passage::Lend { from, to, also, duration } = p {
+                for &tip in std::iter::once(&to.at).chain(also) {
+                    let transfer = Passage::Lend {
+                        from: from.clone(),
+                        to: rustviz_words::Located::new(tip, to.value.clone()),
+                        also: vec![],
+                        duration: duration.clone(),
+                    };
+                    let site = if also.is_empty() {
+                        r.site.clone()
+                    } else {
+                        let mut s = self.site(t);
+                        decorate_call(t, &mut s, &transfer);
+                        s
+                    };
+                    out.push(Directed { site, when: *when, transfer, what });
+                }
+            } else {
+                out.push(Directed { site: r.site.clone(), when: *when, transfer: p.clone(), what });
+            }
+        }
+        out
     }
 }
 
@@ -306,7 +331,7 @@ impl Ledger<Complete> {
         expected.sort_unstable();
         actual.sort_unstable();
         assert_eq!(expected,actual,"incomplete ledger for {}",t.name);
-        let arrows=self.entries.iter().flat_map(|e|e.arrows()).collect();
+        let arrows=self.entries.iter().flat_map(|e|e.arrows(t)).collect();
         Ledger {entries:self.entries,arrows,phase:PhantomData}
     }
 }

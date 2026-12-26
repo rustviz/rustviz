@@ -392,7 +392,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                     Rvalue::Discriminant(_) => step.form = Form::Test,
                     Rvalue::RawPtr(mir::RawPtrKind::FakeForPtrMetadata, _) => step.form = Form::Check,
                     Rvalue::RawPtr(mir::RawPtrKind::Mut | mir::RawPtrKind::Const, _) => step.form = Form::Raw,
-                    Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) | Rvalue::Repeat(..) | Rvalue::ThreadLocalRef(..) => {}
+                    Rvalue::Repeat(_, count) => {
+                        if count.try_to_target_usize(tcx) != Some(0) { step.form = Form::Aggregate; }
+                    }
+                    Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) | Rvalue::ThreadLocalRef(..) => {}
                 },
                 Statement::FakeRead(_) | Statement::PlaceMention(_) | Statement::AscribeUserType(..) |
                     Statement::Retag(..) | Statement::BackwardIncompatibleDropHint { .. } => step.form = Form::Check,

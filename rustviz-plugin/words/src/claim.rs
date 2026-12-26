@@ -85,7 +85,7 @@ pub enum To {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub enum By { Call(Callee), ThisLine, ForLoop, Holder(Keeper), Closure(Name), AsyncBlock(Name) }
+pub enum By { Call(Callee), ThisLine, ForLoop, Holder(Keeper), Holders(crate::NonEmpty<Keeper>), Closure(Name), AsyncBlock(Name) }
 
 impl By {
     pub fn environment(kind:Environment,what:Name)->Self {match kind {
@@ -101,6 +101,7 @@ impl std::fmt::Display for By {
             Self::ThisLine => f.write_str("This line"),
             Self::ForLoop => f.write_str("The loop"),
             Self::Holder(h) => h.fmt(f),
+            Self::Holders(hs) => f.write_str(&list(hs.as_slice(), "and")),
             Self::Closure(what) => write!(f,"The closure {what}"),
             Self::AsyncBlock(what) => write!(f,"The async block {what}"),
         }
@@ -326,6 +327,14 @@ impl Claim {
                     fill!(if may { W::MayBorrowed } else { W::Borrowed },"s"=loan.what())
                 }.with(loan.how())
             }
+            BorrowMade { by:By::Holders(hs), loan, reborrow, .. } => {
+                let r = list(hs.as_slice(), "and");
+                if *reborrow {
+                    fill!(if may { W::MayReborrowedBy } else { W::ReborrowedBy },"place"=loan.what(),"r"=r)
+                } else {
+                    fill!(if may { W::MayBorrowedBy } else { W::BorrowedBy },"s"=loan.what(),"r"=r)
+                }.with(loan.how())
+            }
             BorrowMade { by, loan, then, reborrow } => {
                 let s = loan.what();
                 match (reborrow,matches!(then,Then::OnlyHere)) {
@@ -525,6 +534,8 @@ mod coverage {
             Capture {by:name(),place:"r".into(),mode:Captured::Value(Method::Copy)},
             BorrowMade {by:By::ThisLine,loan:loan(),then:Then::Made,reborrow:false},
             BorrowMade {by:By::ThisLine,loan:loan(),then:Then::Made,reborrow:true},
+            BorrowMade {by:By::Holders(crate::NonEmpty::collect([who(),Keeper::of_a_test("q")]).unwrap()),loan:loan(),then:Then::Made,reborrow:false},
+            BorrowMade {by:By::Holders(crate::NonEmpty::collect([who(),Keeper::of_a_test("q")]).unwrap()),loan:loan(),then:Then::Made,reborrow:true},
             PartMoved {what:name(),lines:vec![crate::printed(5)]},
             ResultIsTemporary { of:Callee::written("f",0..1).unwrap(), noun:noun() }, Passed { noun:noun(), to:name(), passing:Passing::MutableReference },
             Moves { what:name(), to:To::Into(Callee::written("f",0..1).unwrap()) },
@@ -579,6 +590,9 @@ mod coverage {
         assert!(data.iter().any(|c| c.long() == "Its String moved on L4 or L6, so it owns nothing to drop"));
         assert_eq!(BorrowMade { by:By::Call(Callee::written("fill",0..4).unwrap()), loan:Loan::of_a_test("what v points to",How::Mutable),
              then:Then::OnlyHere, reborrow:true }.long(), "fill reborrows what v points to mutably until it returns");
+        assert_eq!(BorrowMade { by:By::Holders(crate::NonEmpty::collect([Keeper::of_a_test("first"),Keeper::of_a_test("last")]).unwrap()),
+             loan:Loan::of_a_test("names",How::Mutable), then:Then::Made, reborrow:false }.long(),
+             "names is borrowed mutably by first and last");
     }
 
     #[test]

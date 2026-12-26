@@ -8380,3 +8380,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T00:20:05Z State a continuing restriction after every release it depends on
 2026-12-26T00:20:05Z 6c2c98a937731f1501f416c29bdb092a5131e119 State a continuing restriction after every release it depends on
 2026-12-26T00:28:49Z Trace each browser item through its sentences to the original causes
+2026-12-26T00:28:49Z 97f1883aff7074e7180619e648656f1e70583e39 Trace each browser item through its sentences to the original causes
+2026-12-26T00:39:23Z Merge pattern arrows and joint holders with the ordered ledger

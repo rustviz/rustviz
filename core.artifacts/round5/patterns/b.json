@@ -1,0 +1,294 @@
+{
+  "main": {
+    "pages": 4706,
+    "total": [
+      660,
+      358
+    ],
+    "by_cause": {
+      "call_before_try": [
+        265,
+        175
+      ],
+      "ref_to_raw_or_deref_write": [
+        109,
+        47
+      ],
+      "index_copy_element": [
+        57,
+        39
+      ],
+      "temp_aggregate_no_column": [
+        50,
+        20
+      ],
+      "macro_internal_read_borrow": [
+        46,
+        30
+      ],
+      "destructured_temp_value": [
+        34,
+        15
+      ],
+      "indirect_write_target": [
+        23,
+        16
+      ],
+      "single_binding_temp_ref": [
+        18,
+        9
+      ],
+      "zero_use_temp_ref": [
+        18,
+        9
+      ],
+      "pattern_deeper_component": [
+        15,
+        4
+      ],
+      "multi_binding_temp_ref": [
+        10,
+        10
+      ],
+      "other:Copy:Use": [
+        7,
+        6
+      ],
+      "arrow_without_dot:Copy": [
+        4,
+        1
+      ],
+      "single_ref_reborrowed_or_indirect": [
+        3,
+        3
+      ],
+      "other:Move:Use": [
+        1,
+        1
+      ]
+    },
+    "samples": {
+      "macro_internal_read_borrow": [
+        "book__c15_01_box_deref",
+        "main",
+        "bb1[8]",
+        "L4",
+        "x",
+        "Borrow"
+      ],
+      "call_before_try": [
+        "book__x10_existing_question_mark",
+        "parse",
+        "bb0[7]",
+        "L2",
+        "parse",
+        "CallResult"
+      ],
+      "index_copy_element": [
+        "book__c8_07_vec_index_copy",
+        "main",
+        "bb4[0]",
+        "L3",
+        "v",
+        "IndexCopy"
+      ],
+      "other:Copy:Use": [
+        "call_arg_inner_call_1161",
+        "main",
+        "bb3[13]",
+        "L19",
+        "n",
+        "Copy"
+      ],
+      "indirect_write_target": [
+        "c3__game_tictactoe_turns",
+        "TicTacToe::play",
+        "bb3[4]",
+        "L15",
+        "self",
+        "Copy"
+      ],
+      "temp_aggregate_no_column": [
+        "constructor_articles_1950",
+        "constructors",
+        "bb5[6]",
+        "L12",
+        "one",
+        "Copy"
+      ],
+      "ref_to_raw_or_deref_write": [
+        "crfix2_rawptr_len",
+        "main",
+        "bb1[3]",
+        "L7",
+        "s",
+        "Borrow"
+      ],
+      "single_binding_temp_ref": [
+        "arm_local_ref_caller_end_1502",
+        "tuple_arms",
+        "bb0[2]",
+        "L7",
+        "o",
+        "Borrow"
+      ],
+      "multi_binding_temp_ref": [
+        "e2__replace_state",
+        "Post::show",
+        "bb0[1]",
+        "L21",
+        "self",
+        "Borrow"
+      ],
+      "pattern_deeper_component": [
+        "edition2024__irrefutable_iflet_literal_981",
+        "refutable_nested",
+        "bb0[2]",
+        "L65",
+        "e",
+        "Move"
+      ],
+      "destructured_temp_value": [
+        "edition2024__ctor_let_chain_949",
+        "chain_nested",
+        "bb0[2]",
+        "L31",
+        "o",
+        "Move"
+      ],
+      "single_ref_reborrowed_or_indirect": [
+        "inline__converted_argument_no_shortcut_from_a_binding_or_across_a_merge",
+        "contrast",
+        "bb8[6]",
+        "L11",
+        "y",
+        "Borrow"
+      ],
+      "zero_use_temp_ref": [
+        "inline__geometry_routes_exit_junction_loop_exit",
+        "run",
+        "bb4[4]",
+        "L3",
+        "x",
+        "Borrow"
+      ],
+      "other:Move:Use": [
+        "value_not_resource_1163",
+        "lit_nested",
+        "bb0[5]",
+        "L35",
+        "p",
+        "Move"
+      ],
+      "arrow_without_dot:Copy": [
+        "rv3_closure_return_join",
+        "string_first",
+        "bb1[0]",
+        "L12",
+        "owned",
+        "Copy"
+      ]
+    }
+  },
+  "rare": {
+    "pages": 73,
+    "total": [
+      13,
+      9
+    ],
+    "by_cause": {
+      "call_before_try": [
+        5,
+        4
+      ],
+      "other:Copy:Use": [
+        3,
+        1
+      ],
+      "temp_aggregate_no_column": [
+        3,
+        2
+      ],
+      "index_copy_element": [
+        1,
+        1
+      ],
+      "ref_to_raw_or_deref_write": [
+        1,
+        1
+      ]
+    },
+    "samples": {
+      "call_before_try": [
+        "two_question_exits",
+        "run",
+        "bb8[6]",
+        "L6",
+        "may_fail",
+        "CallResult"
+      ],
+      "index_copy_element": [
+        "written_adjustments",
+        "main",
+        "bb29[0]",
+        "L18",
+        "v",
+        "IndexCopy"
+      ],
+      "other:Copy:Use": [
+        "written_signs",
+        "main",
+        "bb21[9]",
+        "L21",
+        "same",
+        "Copy"
+      ],
+      "temp_aggregate_no_column": [
+        "anonymous_types",
+        "main",
+        "bb2[5]",
+        "L11",
+        "n",
+        "Copy"
+      ],
+      "ref_to_raw_or_deref_write": [
+        "nested_drop_choices",
+        "alias",
+        "bb1[3]",
+        "L66",
+        "slot",
+        "Borrow"
+      ]
+    }
+  },
+  "planted_faults": {
+    "total_tried": 147,
+    "total_caught": 147,
+    "by_kind": {
+      "drop_move_arrow": [
+        25,
+        25
+      ],
+      "drop_copy_arrow": [
+        25,
+        25
+      ],
+      "drop_borrow_arrow": [
+        25,
+        25
+      ],
+      "drop_borrow_call_sign": [
+        25,
+        25
+      ],
+      "drop_dot_keep_arrow": [
+        25,
+        25
+      ],
+      "drop_call_before_try_arrow": [
+        22,
+        22
+      ]
+    }
+  }
+}

@@ -1,0 +1,36 @@
+
+=== Property B [main] (4706 pages) ===
+  Missing arrows/dots total: 660/358 (findings/programs)
+       265/ 175  call_before_try                       ex=('book__x10_existing_question_mark', 'parse', 'bb0[7]', 'L2', 'parse', 'CallResult')
+       109/  47  ref_to_raw_or_deref_write             ex=('crfix2_rawptr_len', 'main', 'bb1[3]', 'L7', 's', 'Borrow')
+        57/  39  index_copy_element                    ex=('book__c8_07_vec_index_copy', 'main', 'bb4[0]', 'L3', 'v', 'IndexCopy')
+        50/  20  temp_aggregate_no_column              ex=('constructor_articles_1950', 'constructors', 'bb5[6]', 'L12', 'one', 'Copy')
+        46/  30  macro_internal_read_borrow            ex=('book__c15_01_box_deref', 'main', 'bb1[8]', 'L4', 'x', 'Borrow')
+        34/  15  destructured_temp_value               ex=('edition2024__ctor_let_chain_949', 'chain_nested', 'bb0[2]', 'L31', 'o', 'Move')
+        23/  16  indirect_write_target                 ex=('c3__game_tictactoe_turns', 'TicTacToe::play', 'bb3[4]', 'L15', 'self', 'Copy')
+        18/   9  single_binding_temp_ref               ex=('arm_local_ref_caller_end_1502', 'tuple_arms', 'bb0[2]', 'L7', 'o', 'Borrow')
+        18/   9  zero_use_temp_ref                     ex=('inline__geometry_routes_exit_junction_loop_exit', 'run', 'bb4[4]', 'L3', 'x', 'Borrow')
+        15/   4  pattern_deeper_component              ex=('edition2024__irrefutable_iflet_literal_981', 'refutable_nested', 'bb0[2]', 'L65', 'e', 'Move')
+        10/  10  multi_binding_temp_ref                ex=('e2__replace_state', 'Post::show', 'bb0[1]', 'L21', 'self', 'Borrow')
+         7/   6  other:Copy:Use                        ex=('call_arg_inner_call_1161', 'main', 'bb3[13]', 'L19', 'n', 'Copy')
+         4/   1  arrow_without_dot:Copy                ex=('rv3_closure_return_join', 'string_first', 'bb1[0]', 'L12', 'owned', 'Copy')
+         3/   3  single_ref_reborrowed_or_indirect     ex=('inline__converted_argument_no_shortcut_from_a_binding_or_across_a_merge', 'contrast', 'bb8[6]', 'L11', 'y', 'Borrow')
+         1/   1  other:Move:Use                        ex=('value_not_resource_1163', 'lit_nested', 'bb0[5]', 'L35', 'p', 'Move')
+
+=== Property B [rare] (73 pages) ===
+  Missing arrows/dots total: 13/9 (findings/programs)
+         5/   4  call_before_try                       ex=('two_question_exits', 'run', 'bb8[6]', 'L6', 'may_fail', 'CallResult')
+         3/   1  other:Copy:Use                        ex=('written_signs', 'main', 'bb21[9]', 'L21', 'same', 'Copy')
+         3/   2  temp_aggregate_no_column              ex=('anonymous_types', 'main', 'bb2[5]', 'L11', 'n', 'Copy')
+         1/   1  index_copy_element                    ex=('written_adjustments', 'main', 'bb29[0]', 'L18', 'v', 'IndexCopy')
+         1/   1  ref_to_raw_or_deref_write             ex=('nested_drop_choices', 'alias', 'bb1[3]', 'L66', 'slot', 'Borrow')
+
+=== Property B Planted Faults: 147/147 caught ===
+     25/ 25  drop_move_arrow
+     25/ 25  drop_copy_arrow
+     25/ 25  drop_borrow_arrow
+     25/ 25  drop_borrow_call_sign
+     25/ 25  drop_dot_keep_arrow
+     22/ 22  drop_call_before_try_arrow
+
+Done in 105.8s

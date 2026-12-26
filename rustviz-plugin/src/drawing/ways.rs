@@ -24,7 +24,7 @@ fn meaning<'a>(r:&'a Reason)->Option<Meaning<'a>> {
         Event::Transfer(Passage::Result {to,..})=>Meaning::Receipt(&to.value),
         Event::Store(x)=>Meaning::Receipt(x),
         Event::Transfer(Passage::Give {from,to,method})=>Meaning::Give(&from.value,&to.value,*method),
-        Event::Transfer(Passage::Lend {from,to,duration})=>
+        Event::Transfer(Passage::Lend {from,to,duration,..})=>
             Meaning::Lend(from.value.what(),from.value.others(),from.value.how(),&to.value,duration),
         Event::Inspect {what,..}=>Meaning::Read(what),
         Event::Leaves {what,..}=>Meaning::Exit(what.name()),
