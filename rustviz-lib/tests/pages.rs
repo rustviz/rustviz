@@ -175,9 +175,12 @@ fn name_against(id: &str, said: &serde_json::Value, text: &str) -> Vec<String> {
     if of(&["NotMut"]) > 1 { out.push("says twice whether it is mut".into()); }
     let part = id.trim_start_matches("hdr:").contains(['.', '[', '*', '(']);
     if part && of(&["NotMut"]) > 0 { out.push("says mut of what isn't declared".into()); }
-    // Under wordings.md §23 + §16, a 3-sentence reference/closure-capture header is 35–44 words.
+    // Under wordings.md §23 + §16, a 3-sentence reference header is 35–45 words;
+    // with the joined immutable-ref sentence and an index rule (Note 176), up to 55 words.
     let words = text.split("<br>").next().unwrap_or(text).split_whitespace().count();
-    if words > 45 { out.push(format!("{words} words")); }
+    let has_joined_or_index = text.contains("borrow it mutably or move it out.") || text.contains("can’t be moved out of ");
+    let limit = if has_joined_or_index { 55 } else { 45 };
+    if words > limit { out.push(format!("{words} words")); }
     out
 }
 
