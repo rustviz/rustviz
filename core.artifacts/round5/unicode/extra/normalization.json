@@ -1,0 +1,10 @@
+{
+ "decomposed": 1,
+ "different span": 133,
+ "match": 440,
+ "match with indirect header": 15,
+ "match without header": 21,
+ "names": 626,
+ "non ascii": 2,
+ "pages": 74
+}

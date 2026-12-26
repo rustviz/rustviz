@@ -678,6 +678,21 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn a_combining_accent_keeps_the_binding_and_the_original_source_range() {
+    let fixture="rare/normalized_identifiers";
+    let page:serde_json::Value=serde_json::from_slice(&render_with_edition(fixture,"--edition=2024")).unwrap();
+    let code=roxmltree::Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let hashes=code.descendants().filter(|n|n.is_element() && matches!(n.text(),Some("a\u{301}"|"á")))
+      .map(|n|n.attribute("data-hash").unwrap()).collect::<Vec<_>>();
+    assert_eq!(hashes.len(),3);
+    assert!(hashes.iter().all(|&h|h==hashes[0] && h!="0"));
+    let header=explanation(fixture,"hdr:á");
+    assert_eq!(header["pieces"],serde_json::json!([[[2,8,10]]]));
+    let transfer=explanation(fixture,"á@L5:dot");
+    assert!(transfer["items"].as_array().unwrap().iter().any(|item|item["text"]=="á moves into drop."));
+  }
+
+  #[test]
   fn a_loan_can_end_on_the_binding_that_took_it() {
     let hover = explanation("advanced_deref2", "x@L3:dot:");
     // First the borrow, then the completion of `mut y = & mut x`.

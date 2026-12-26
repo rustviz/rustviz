@@ -1,0 +1,6082 @@
+[
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    45,
+    48,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    45,
+    48,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    37,
+    39,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    37,
+    39,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    45,
+    49,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    45,
+    49,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    37,
+    40,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    37,
+    40,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    49,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    49,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    40,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    40,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    50,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    50,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    41,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    41,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    49,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    49,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    40,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    40,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    50,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    46,
+    50,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    41,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    38,
+    41,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    47,
+    50,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    47,
+    50,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    39,
+    41,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    39,
+    41,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(á: String) {\nlet _taken = á;\nlet _r = &á;\n\n}",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    47,
+    51,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(á: String) { let _taken = á; let _r = &á;  }",
+  "inserted": "let _r = &á;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `á`",
+    47,
+    51,
+    "&á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(á: String) {\nlet _n = á.len();\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(á: String) { let _n = á.len(); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(á: String) {\nlet r = &á;\ndrop(á);\ndrop(r);\n}",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    39,
+    42,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(á: String) { let r = &á; drop(á); drop(r); }",
+  "inserted": "drop(á);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `á` because it is borrowed",
+    39,
+    42,
+    "á"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(á: String) {\nlet r = &á; drop(r);\ndrop(á);\n\n}",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "á",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(á: String) { let r = &á; drop(r); drop(á);  }",
+  "inserted": "drop(á);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    49,
+    54,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    49,
+    54,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    41,
+    45,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    41,
+    45,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    49,
+    55,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    49,
+    55,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    41,
+    46,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    41,
+    46,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    55,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    55,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    46,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    46,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    56,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    56,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    47,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    47,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    55,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    55,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    46,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    46,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    56,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    50,
+    56,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    47,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    42,
+    47,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    51,
+    56,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    51,
+    56,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    43,
+    47,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    43,
+    47,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(r#Å: String) {\nlet _taken = r#Å;\nlet _r = &r#Å;\n\n}",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    51,
+    57,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(r#Å: String) { let _taken = r#Å; let _r = &r#Å;  }",
+  "inserted": "let _r = &r#Å;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `Å`",
+    51,
+    57,
+    "&r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(r#Å: String) {\nlet _n = r#Å.len();\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(r#Å: String) { let _n = r#Å.len(); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å;\ndrop(r#Å);\ndrop(r);\n}",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    43,
+    48,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r#Å); drop(r); }",
+  "inserted": "drop(r#Å);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `Å` because it is borrowed",
+    43,
+    48,
+    "r#Å"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(r#Å: String) {\nlet r = &r#Å; drop(r);\ndrop(r#Å);\n\n}",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "r#Å",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(r#Å: String) { let r = &r#Å; drop(r); drop(r#Å);  }",
+  "inserted": "drop(r#Å);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    47,
+    51,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    47,
+    51,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    39,
+    42,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    39,
+    42,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    47,
+    53,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    47,
+    53,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    39,
+    44,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    39,
+    44,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    53,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    53,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    44,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    44,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    55,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    55,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    46,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    46,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    53,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    53,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    44,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    44,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    55,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    49,
+    55,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    46,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    41,
+    46,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    51,
+    55,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    51,
+    55,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    43,
+    46,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    43,
+    46,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(ḉ: String) {\nlet _taken = ḉ;\nlet _r = &ḉ;\n\n}",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    51,
+    57,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(ḉ: String) { let _taken = ḉ; let _r = &ḉ;  }",
+  "inserted": "let _r = &ḉ;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `ḉ`",
+    51,
+    57,
+    "&ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(ḉ: String) {\nlet _n = ḉ.len();\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(ḉ: String) { let _n = ḉ.len(); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ;\ndrop(ḉ);\ndrop(r);\n}",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    43,
+    48,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(ḉ); drop(r); }",
+  "inserted": "drop(ḉ);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `ḉ` because it is borrowed",
+    43,
+    48,
+    "ḉ"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(ḉ: String) {\nlet r = &ḉ; drop(r);\ndrop(ḉ);\n\n}",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "ḉ",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(ḉ: String) { let r = &ḉ; drop(r); drop(ḉ);  }",
+  "inserted": "drop(ḉ);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    47,
+    51,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    47,
+    51,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    39,
+    42,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    39,
+    42,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    47,
+    57,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    47,
+    57,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    39,
+    48,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    39,
+    48,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    57,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    57,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    48,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    48,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    63,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    63,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    54,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    54,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    57,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    57,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    48,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    48,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    63,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    53,
+    63,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    54,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    45,
+    54,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    59,
+    63,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    59,
+    63,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    51,
+    54,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    51,
+    54,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(갗: String) {\nlet _taken = 갗;\nlet _r = &갗;\n\n}",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    59,
+    69,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(갗: String) { let _taken = 갗; let _r = &갗;  }",
+  "inserted": "let _r = &갗;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `갗`",
+    59,
+    69,
+    "&갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(갗: String) {\nlet _n = 갗.len();\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(갗: String) { let _n = 갗.len(); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(갗: String) {\nlet r = &갗;\ndrop(갗);\ndrop(r);\n}",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    51,
+    60,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(갗: String) { let r = &갗; drop(갗); drop(r); }",
+  "inserted": "drop(갗);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `갗` because it is borrowed",
+    51,
+    60,
+    "갗"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(갗: String) {\nlet r = &갗; drop(r);\ndrop(갗);\n\n}",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "갗",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(갗: String) { let r = &갗; drop(r); drop(갗);  }",
+  "inserted": "drop(갗);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    45,
+    48,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    45,
+    48,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    37,
+    39,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    37,
+    39,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    45,
+    49,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    45,
+    49,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    37,
+    40,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    37,
+    40,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    49,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    49,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    40,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    40,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    50,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    50,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    41,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    41,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFC",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    49,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    49,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    40,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    40,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    50,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    46,
+    50,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    41,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    38,
+    41,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFC",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    47,
+    50,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    47,
+    50,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    39,
+    41,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    39,
+    41,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFC"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "moved",
+  "source": "fn f(à: String) {\nlet _taken = à;\nlet _r = &à;\n\n}",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    47,
+    51,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "moved",
+  "source": "fn f(à: String) { let _taken = à; let _r = &à;  }",
+  "inserted": "let _r = &à;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `à`",
+    47,
+    51,
+    "&à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "reused",
+  "source": "fn f(à: String) {\nlet _n = à.len();\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "reused",
+  "source": "fn f(à: String) { let _n = à.len(); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "borrowed",
+  "source": "fn f(à: String) {\nlet r = &à;\ndrop(à);\ndrop(r);\n}",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    39,
+    42,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "borrowed",
+  "source": "fn f(à: String) { let r = &à; drop(à); drop(r); }",
+  "inserted": "drop(à);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `à` because it is borrowed",
+    39,
+    42,
+    "à"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": true,
+  "point": "released",
+  "source": "fn f(à: String) {\nlet r = &à; drop(r);\ndrop(à);\n\n}",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": [
+   "à",
+   "NFD",
+   "NFD",
+   "NFD"
+  ],
+  "tall": false,
+  "point": "released",
+  "source": "fn f(à: String) { let r = &à; drop(r); drop(à);  }",
+  "inserted": "drop(à);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

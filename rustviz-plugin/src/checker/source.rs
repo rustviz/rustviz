@@ -1,5 +1,6 @@
 //! Source coordinates for a checked body. Match by span and control edge.
 //! A line number alone identifies neither a binding nor a branch.
+extern crate rustc_parse;
 use super::*;
 use rustc_hir::{self as hir, ExprKind as E, MatchSource, PatKind, intravisit::{self,Visitor}};
 use rustc_span::DesugaringKind;
@@ -17,7 +18,12 @@ pub(super) fn row(tcx:TyCtxt<'_>,span:Span) -> usize {
 
 pub(crate) fn written_identifier(tcx:TyCtxt<'_>,id:rustc_span::Ident)->bool {
     !id.span.from_expansion() && tcx.sess.source_map().span_to_snippet(id.span)
-        .is_ok_and(|code|code.trim_start_matches("r#")==id.name.as_str())
+        .is_ok_and(|code| {
+            // HIR has the lexer's normalized symbol. Keep the span of
+            // the original spelling for code and highlights.
+            let text=code.strip_prefix("r#").unwrap_or(&code);
+            rustc_parse::lexer::nfc_normalize(text)==id.name
+        })
 }
 
 pub(crate) fn expansion(span: Span) -> Option<(String, Option<DefId>)> {

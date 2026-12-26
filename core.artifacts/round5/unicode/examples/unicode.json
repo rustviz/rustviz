@@ -1,0 +1,14 @@
+{
+ "counts": {
+  "columns": 72,
+  "words": 216,
+  "marks": 768,
+  "claims": 768,
+  "highlights": 216,
+  "altered source": 0,
+  "hovers": 632,
+  "refused omission": 24,
+  "refused swapped binding": 1
+ },
+ "differences": {}
+}

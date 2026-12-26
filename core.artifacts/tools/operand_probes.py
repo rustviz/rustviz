@@ -112,6 +112,9 @@ def check(job):
         timeout=20,
     )
     msgs = [json.loads(x) for x in q.stderr.splitlines()]
+    text = src.encode()
+    start = text.index(inserted.encode())
+    stop = start + len(inserted.encode())
     evidence = []
     for m in msgs:
         if m.get("level") != "error" or not m["spans"]:
@@ -126,7 +129,7 @@ def check(job):
                     m["message"],
                     a,
                     b,
-                    src[a:b],
+                    text[a:b].decode(),
                 ]
             )
     ok = (
@@ -137,7 +140,7 @@ def check(job):
             and len(evidence) > 0
             and all(
                 k == code
-                and src.index(inserted) <= a < b <= src.index(inserted) + len(inserted)
+                and start <= a < b <= stop
                 for k, _, a, b, _ in evidence
             )
         )

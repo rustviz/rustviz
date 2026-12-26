@@ -1,0 +1,93 @@
+{
+ "counts": {
+  "columns": 51,
+  "words": 162,
+  "marks": 564,
+  "claims": 564,
+  "highlights": 162,
+  "altered source": 0,
+  "hovers": 428,
+  "refused omission": 24,
+  "refused swapped binding": 1
+ },
+ "differences": {
+  "first": {
+   "columns": [
+    18,
+    11
+   ],
+   "words": [
+    54,
+    36
+   ],
+   "marks": [
+    192,
+    124
+   ],
+   "claims": [
+    192,
+    124
+   ],
+   "highlights": [
+    54,
+    36
+   ],
+   "hovers": [
+    158,
+    90
+   ]
+  },
+  "nfd": {
+   "columns": [
+    18,
+    7
+   ],
+   "words": [
+    54,
+    27
+   ],
+   "marks": [
+    192,
+    87
+   ],
+   "claims": [
+    192,
+    87
+   ],
+   "highlights": [
+    54,
+    27
+   ],
+   "hovers": [
+    158,
+    53
+   ]
+  },
+  "uses": {
+   "columns": [
+    18,
+    15
+   ],
+   "words": [
+    54,
+    45
+   ],
+   "marks": [
+    192,
+    161
+   ],
+   "claims": [
+    192,
+    161
+   ],
+   "highlights": [
+    54,
+    45
+   ],
+   "hovers": [
+    158,
+    127
+   ]
+  }
+ }
+}

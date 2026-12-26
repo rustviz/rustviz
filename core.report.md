@@ -106,6 +106,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Following each index receiver](core.artifacts/round5/index/README.md) found nine further move restrictions. The outside report of missing rules fell from 22 to 16, all looking for a field rule on its parent. It newly disputed two headers. Rustc confirmed both in the 112 compiler trials.
 
+A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a binding, its lifetime and every sentence about it. The code panel keeps the source bytes. The core now uses rustc’s lexer to compare spellings. The four controls now have 18 columns and 158 hovers apiece, up from seven and 53 on the decomposed program. All 320 compiler trials and 380 active library tests passed. All 582,306 main marks and 9,068 earlier extra marks are unchanged.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

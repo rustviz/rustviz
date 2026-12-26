@@ -8401,3 +8401,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T01:54:42Z Carry the move restriction of an overloaded dereference back to the written receiver
 2026-12-26T01:54:42Z f3f4888c9acbf456e83de237886dda61ffc9d014 Carry the move restriction of an overloaded dereference back to the written receiver
 2026-12-26T02:01:25Z Follow Index and IndexMut to the selected field or binding for the move rule
+2026-12-26T02:01:25Z c4e680c02204944532675eb6ab63f10b10cf4d0b Follow Index and IndexMut to the selected field or binding for the move rule
+2026-12-26T02:13:42Z Match Unicode identifiers as rustc does while preserving their written ranges

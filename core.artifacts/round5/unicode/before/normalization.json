@@ -1,0 +1,11 @@
+{
+ "decomposed": 26,
+ "decomposed without header": 23,
+ "match": 50,
+ "match with indirect header": 2,
+ "match without header": 2,
+ "names": 76,
+ "non ascii": 52,
+ "pages": 4,
+ "raw": 4
+}

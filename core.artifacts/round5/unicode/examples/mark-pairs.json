@@ -1,0 +1,166 @@
+{
+ "added": [
+  319,
+  3
+ ],
+ "added Arrow": [
+  71,
+  3
+ ],
+ "added Bracket": [
+  4,
+  2
+ ],
+ "added Call": [
+  6,
+  3
+ ],
+ "added CodeWord": [
+  54,
+  3
+ ],
+ "added Dot": [
+  72,
+  3
+ ],
+ "added Function": [
+  17,
+  3
+ ],
+ "added Header": [
+  29,
+  3
+ ],
+ "added Line": [
+  66,
+  3
+ ],
+ "after": [
+  984,
+  4
+ ],
+ "before": [
+  726,
+  4
+ ],
+ "changed code_panel": [
+  3,
+  3
+ ],
+ "changed height": [
+  2,
+  2
+ ],
+ "changed timeline_panel": [
+  3,
+  3
+ ],
+ "identical": [
+  456,
+  4
+ ],
+ "pages": [
+  4,
+  4
+ ],
+ "paired": [
+  209,
+  3
+ ],
+ "paired Arrow": [
+  13,
+  3
+ ],
+ "paired Bracket": [
+  4,
+  3
+ ],
+ "paired Call": [
+  5,
+  3
+ ],
+ "paired CodeWord": [
+  45,
+  3
+ ],
+ "paired Dot": [
+  75,
+  3
+ ],
+ "paired Frame": [
+  3,
+  3
+ ],
+ "paired Function": [
+  7,
+  3
+ ],
+ "paired Header": [
+  18,
+  3
+ ],
+ "paired Line": [
+  39,
+  3
+ ],
+ "paired body": [
+  1,
+  1
+ ],
+ "paired claims": [
+  43,
+  3
+ ],
+ "paired events": [
+  6,
+  3
+ ],
+ "paired labels": [
+  43,
+  3
+ ],
+ "paired on": [
+  189,
+  3
+ ],
+ "paired reason": [
+  43,
+  3
+ ],
+ "paired to": [
+  10,
+  3
+ ],
+ "removed": [
+  61,
+  3
+ ],
+ "removed Arrow": [
+  23,
+  3
+ ],
+ "removed Bracket": [
+  1,
+  1
+ ],
+ "removed Call": [
+  4,
+  3
+ ],
+ "removed Function": [
+  10,
+  3
+ ],
+ "removed Header": [
+  8,
+  2
+ ],
+ "removed Line": [
+  15,
+  2
+ ],
+ "renamed": [
+  29,
+  3
+ ]
+}
