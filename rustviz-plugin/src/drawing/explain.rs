@@ -110,7 +110,7 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     if v.ty.reference==Some(How::Shared) {
         add(Declaration::ImmutableReference { target:point_to(v) });
     }
-    else if v.ty.reference==Some(How::Mutable) && !v.ty.pointee_copy {
+    if v.ty.reference.is_some() && !v.ty.pointee_copy {
         add(Declaration::BehindReference { target:point_to(v) });
     }
     if v.ty.indexed_noncopy { add(Declaration::ThroughIndex { index:"i".into() }); }

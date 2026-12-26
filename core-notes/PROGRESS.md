@@ -8392,3 +8392,7 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T01:12:43Z Record Copy answers for reference targets and indexed elements in the independent inventory
 2026-12-26T01:12:43Z 0c2ba2f26f75dc379cd557647de97970153e86c7 Record Copy answers for reference targets and indexed elements in the independent inventory
 2026-12-26T01:21:29Z Introduce a guarded binding at its loan and keep it read-only until the guard succeeds
+2026-12-26T01:21:29Z 9425f69a7263f1c6438aabaacb07885435f66d41 Introduce a guarded binding at its loan and keep it read-only until the guard succeeds
+2026-12-26T01:31:02Z 103a. All 394 probes including original disputed cases, 2 controls and 73 extra drawn with no missing target rule. Main running.
+2026-12-26T01:35:00Z Header restrictions done, see round5/targets. 103d. 25 guard diagnostics checked using exact replay.
+2026-12-26T01:35:00Z Separate the move rule behind a reference from copying it or an indexed element

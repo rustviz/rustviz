@@ -1,0 +1,17 @@
+{
+  "counts": {
+    "arrow": 58,
+    "bracket": 29,
+    "call": 19,
+    "closure_frame": 1,
+    "dot": 125,
+    "fn": 6,
+    "header": 64,
+    "line": 49
+  },
+  "problems": {},
+  "programs": 2,
+  "statuses": {
+    "ok": 2
+  }
+}

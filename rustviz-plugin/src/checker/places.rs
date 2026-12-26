@@ -356,7 +356,14 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     let frozen = |x:Ty<'tcx>| traits && tcx.lang_items().freeze_trait().is_some()
         && (x.is_trivially_freeze() || tcx.is_freeze_raw(env.as_query_input(x)));
     let pointee_copy = matches!(*t.kind(), ty::Ref(_, x, _) if copies(x));
-    let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
+    // Indexing through a reference selects the same element as indexing
+    // its target. Copy of that element is independent of Copy of *r.
+    let indexed_noncopy = match *t.peel_refs().kind() {
+        ty::Array(x, _) | ty::Slice(x) => !copies(x),
+        ty::Adt(def, args) if tcx.is_diagnostic_item(rustc_span::sym::Vec, def.did()) =>
+            !copies(args.type_at(0)),
+        _ => false,
+    };
     let spelling = Spelling(tcx).spell(t);
     Type {
         pointee_copy, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,

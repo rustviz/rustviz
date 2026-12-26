@@ -1,0 +1,5290 @@
+[
+ {
+  "case": "inline/brief_conditions_a_deep_pointer_does_not_certify_read_only",
+  "tall": false,
+  "point": "&*",
+  "source": "use std::cell::Cell;\nfn f(x: Box<Box<Box<Box<Box<Box<Box<Box<Box<Cell<i32>>>>>>>>>>) -> i32 {\n    let r = &x; let taken = &*r;\n    x.set(6);\n    r.get()\n}\n",
+  "inserted": "let taken = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline/brief_conditions_a_deep_pointer_does_not_certify_read_only",
+  "tall": false,
+  "point": "*",
+  "source": "use std::cell::Cell;\nfn f(x: Box<Box<Box<Box<Box<Box<Box<Box<Box<Cell<i32>>>>>>>>>>) -> i32 {\n    let r = &x; let taken = *r;\n    x.set(6);\n    r.get()\n}\n",
+  "inserted": "let taken = *r;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    122,
+    124,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline/brief_conditions_atomic_store_is_legal_through_a_shared_pointer",
+  "tall": false,
+  "point": "&*",
+  "source": "use std::sync::Arc;\nuse std::sync::atomic::{AtomicU32, Ordering};\nfn f(x: Arc<AtomicU32>) -> u32 {\n    let r = &x; let taken = &*r;\n    x.store(6, Ordering::SeqCst);\n    r.load(Ordering::SeqCst)\n}\n",
+  "inserted": "let taken = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline/brief_conditions_atomic_store_is_legal_through_a_shared_pointer",
+  "tall": false,
+  "point": "*",
+  "source": "use std::sync::Arc;\nuse std::sync::atomic::{AtomicU32, Ordering};\nfn f(x: Arc<AtomicU32>) -> u32 {\n    let r = &x; let taken = *r;\n    x.store(6, Ordering::SeqCst);\n    r.load(Ordering::SeqCst)\n}\n",
+  "inserted": "let taken = *r;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    127,
+    129,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "interior_mut_opaque",
+  "tall": false,
+  "point": "&*",
+  "source": "// #706: only a type that contains an `UnsafeCell` (Cell, RefCell,\n// Mutex, atomics) has interior mutability. A `dyn Fn()` hides what\n// its closure captured, so a `Vec<Box<dyn Fn()>>` is said neither to\n// have interior mutability nor to be read-only while borrowed.\n\nuse std::cell::Cell;\n\nfn main() {\n    let s = String::from(\"s\");\n    let mut fns: Vec<Box<dyn Fn() -> usize + '_>> = Vec::new();\n    fns.push(Box::new(|| s.len()));\n    println!(\"{}\", fns.len());\n    let r = &fns; let taken = &*r;\n    println!(\"{}\", r.len());\n    let c = Cell::new(1);\n    c.set(2);\n    let cells = vec![Cell::new(1)];\n    println!(\"{} {}\", c.get(), cells.len());\n}\n",
+  "inserted": "let taken = &*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "interior_mut_opaque",
+  "tall": false,
+  "point": "*",
+  "source": "// #706: only a type that contains an `UnsafeCell` (Cell, RefCell,\n// Mutex, atomics) has interior mutability. A `dyn Fn()` hides what\n// its closure captured, so a `Vec<Box<dyn Fn()>>` is said neither to\n// have interior mutability nor to be read-only while borrowed.\n\nuse std::cell::Cell;\n\nfn main() {\n    let s = String::from(\"s\");\n    let mut fns: Vec<Box<dyn Fn() -> usize + '_>> = Vec::new();\n    fns.push(Box::new(|| s.len()));\n    println!(\"{}\", fns.len());\n    let r = &fns; let taken = *r;\n    println!(\"{}\", r.len());\n    let c = Cell::new(1);\n    c.set(2);\n    let cells = vec![Cell::new(1)];\n    println!(\"{} {}\", c.get(), cells.len());\n}\n",
+  "inserted": "let taken = *r;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*r` which is behind a shared reference",
+    496,
+    498,
+    "*r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "book/c10_03_trait_impl",
+  "tall": false,
+  "point": "&*",
+  "source": "trait Summary {\n    fn summarize(&self) -> String;\n}\n\nstruct Tweet {\n    username: String,\n    content: String,\n}\n\nimpl Summary for Tweet {\n    fn summarize(&self) -> String { let taken = &*self;\n        format!(\"{}: {}\", self.username, self.content)\n    }\n}\n\nfn main() {\n    let t = Tweet { username: String::from(\"horse\"), content: String::from(\"hi\") };\n    println!(\"1 new tweet: {}\", t.summarize());\n}\n",
+  "inserted": "let taken = &*self;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "book/c10_03_trait_impl",
+  "tall": false,
+  "point": "*",
+  "source": "trait Summary {\n    fn summarize(&self) -> String;\n}\n\nstruct Tweet {\n    username: String,\n    content: String,\n}\n\nimpl Summary for Tweet {\n    fn summarize(&self) -> String { let taken = *self;\n        format!(\"{}: {}\", self.username, self.content)\n    }\n}\n\nfn main() {\n    let t = Tweet { username: String::from(\"horse\"), content: String::from(\"hi\") };\n    println!(\"1 new tweet: {}\", t.summarize());\n}\n",
+  "inserted": "let taken = *self;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*self` which is behind a shared reference",
+    188,
+    193,
+    "*self"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&i32",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&i32) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&i32",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&i32) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&String",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&String) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&String",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&String) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    41,
+    43,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&Vec<i32>",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&Vec<i32>) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<i32>",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&Vec<i32>) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    43,
+    45,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&&'static String",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&&'static String) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&&'static String",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&&'static String) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&&'static mut i32",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&&'static mut i32) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&&'static mut i32",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&&'static mut i32) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    51,
+    53,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[String; 2]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&[String; 2]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[String; 2]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&[String; 2]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    46,
+    48,
+    "*v"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    46,
+    48,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[u32; 2]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&[u32; 2]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[u32; 2]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&[u32; 2]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&U",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&U) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&U",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&U) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    36,
+    38,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&T",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&T) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&T",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&T) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&str",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&str) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&str",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&str) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `str` cannot be known at compilation time",
+    30,
+    35,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[i32]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&[i32]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[i32]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&[i32]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[i32]` cannot be known at compilation time",
+    32,
+    37,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[String]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&[String]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[String]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&[String]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[String]` cannot be known at compilation time",
+    35,
+    40,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut i32",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut i32) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut i32",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut i32) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut String",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut String) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut String",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut String) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    45,
+    47,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<i32>",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<i32>) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<i32>",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<i32>) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    47,
+    49,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut &'static String",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut &'static String) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut &'static String",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut &'static String) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut &'static mut i32",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut &'static mut i32) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut &'static mut i32",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut &'static mut i32) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    55,
+    57,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [String; 2]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut [String; 2]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [String; 2]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut [String; 2]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    50,
+    52,
+    "*v"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    50,
+    52,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [u32; 2]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut [u32; 2]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [u32; 2]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut [u32; 2]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut U",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut U) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut U",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut U) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    40,
+    42,
+    "*v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut T",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut T) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut T",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut T) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut str",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut str) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut str",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut str) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `str` cannot be known at compilation time",
+    34,
+    39,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [i32]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut [i32]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [i32]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut [i32]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[i32]` cannot be known at compilation time",
+    36,
+    41,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [String]",
+  "tall": false,
+  "point": "&*v",
+  "source": " fn f<T:Copy,U>(v:&mut [String]) { let owned = &*v; }",
+  "inserted": "let owned = &*v;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [String]",
+  "tall": false,
+  "point": "*v",
+  "source": " fn f<T:Copy,U>(v:&mut [String]) { let owned = *v; }",
+  "inserted": "let owned = *v;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[String]` cannot be known at compilation time",
+    39,
+    44,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Vec<i32>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<i32>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<i32>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<i32>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<i32>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<i32>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<i32>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<i32>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<i32>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<i32>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<i32>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<i32>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<String>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<String>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<String>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<String>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    45,
+    49,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&Vec<String>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<String>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<String>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<String>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    46,
+    50,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<String>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<String>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<String>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<String>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    50,
+    54,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Vec<Vec<i32>>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<Vec<i32>>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<Vec<i32>>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<Vec<i32>>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<i32>>`",
+    47,
+    51,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&Vec<Vec<i32>>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<Vec<i32>>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<Vec<i32>>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<Vec<i32>>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<i32>>`",
+    48,
+    52,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<Vec<i32>>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<Vec<i32>>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<Vec<i32>>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<Vec<i32>>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<i32>>`",
+    52,
+    56,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Vec<&'static String>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<&'static String>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<&'static String>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<&'static String>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<&'static String>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<&'static String>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<&'static String>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<&'static String>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<&'static String>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<&'static String>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<&'static String>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<&'static String>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<&'static mut i32>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<&'static mut i32>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<&'static mut i32>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<&'static mut i32>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<&mut i32>`",
+    55,
+    59,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&Vec<&'static mut i32>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<&'static mut i32>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<&'static mut i32>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<&'static mut i32>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<&mut i32>`",
+    56,
+    60,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<&'static mut i32>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<&'static mut i32>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<&'static mut i32>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<&'static mut i32>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<&mut i32>`",
+    60,
+    64,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Vec<[String; 2]>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<[String; 2]>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<[String; 2]>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<[String; 2]>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    50,
+    54,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    50,
+    54,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&Vec<[String; 2]>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<[String; 2]>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<[String; 2]>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<[String; 2]>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    51,
+    55,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    51,
+    55,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<[String; 2]>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<[String; 2]>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<[String; 2]>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<[String; 2]>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    55,
+    59,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    55,
+    59,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Vec<[u32; 2]>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<[u32; 2]>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<[u32; 2]>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<[u32; 2]>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<[u32; 2]>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<[u32; 2]>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<[u32; 2]>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<[u32; 2]>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<[u32; 2]>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<[u32; 2]>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<[u32; 2]>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<[u32; 2]>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<U>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<U>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<U>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<U>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<U>`",
+    40,
+    44,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&Vec<U>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<U>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<U>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<U>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<U>`",
+    41,
+    45,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<U>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<U>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<U>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<U>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<U>`",
+    45,
+    49,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Vec<T>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<T>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Vec<T>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:Vec<T>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<T>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<T>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&Vec<T>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&Vec<T>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<T>",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<T>) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut Vec<T>",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut Vec<T>) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[i32;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[i32;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[i32;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[i32;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[i32;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[i32;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[i32;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[i32;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [i32;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [i32;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [i32;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [i32;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[String;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[String;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[String;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[String;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    44,
+    48,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    44,
+    48,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[String;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[String;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[String;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[String;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    45,
+    49,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    45,
+    49,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [String;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [String;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [String;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [String;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    49,
+    53,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    49,
+    53,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "[Vec<i32>;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[Vec<i32>;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[Vec<i32>;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[Vec<i32>;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    46,
+    50,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    46,
+    50,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[Vec<i32>;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[Vec<i32>;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[Vec<i32>;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[Vec<i32>;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    47,
+    51,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    47,
+    51,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [Vec<i32>;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [Vec<i32>;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [Vec<i32>;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [Vec<i32>;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    51,
+    55,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    51,
+    55,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "[&'static String;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[&'static String;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[&'static String;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[&'static String;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[&'static String;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static String;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[&'static String;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static String;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static String;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static String;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static String;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static String;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[&'static mut i32;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[&'static mut i32;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[&'static mut i32;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[&'static mut i32;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    54,
+    58,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    54,
+    58,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[&'static mut i32;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static mut i32;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[&'static mut i32;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static mut i32;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    55,
+    59,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    55,
+    59,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static mut i32;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static mut i32;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static mut i32;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static mut i32;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    59,
+    63,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    59,
+    63,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "[[String; 2];2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[[String; 2];2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[[String; 2];2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[[String; 2];2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    49,
+    53,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    49,
+    53,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[[String; 2];2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[String; 2];2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[[String; 2];2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[String; 2];2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    50,
+    54,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    50,
+    54,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [[String; 2];2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[String; 2];2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [[String; 2];2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[String; 2];2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    54,
+    58,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    54,
+    58,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "[[u32; 2];2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[[u32; 2];2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[[u32; 2];2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[[u32; 2];2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[[u32; 2];2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[u32; 2];2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[[u32; 2];2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[u32; 2];2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [[u32; 2];2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[u32; 2];2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [[u32; 2];2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[u32; 2];2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[U;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[U;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[U;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[U;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    39,
+    43,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    39,
+    43,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[U;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[U;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[U;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[U;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    40,
+    44,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    40,
+    44,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [U;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [U;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [U;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [U;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    44,
+    48,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    44,
+    48,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "[T;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:[T;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[T;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:[T;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[T;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[T;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[T;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[T;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [T;2]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [T;2]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [T;2]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [T;2]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[i32]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[i32]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[i32]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[i32]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [i32]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [i32]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [i32]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [i32]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[String]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[String]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[String]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[String]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    43,
+    47,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    43,
+    47,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [String]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [String]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [String]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [String]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    47,
+    51,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    47,
+    51,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[Vec<i32>]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[Vec<i32>]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[Vec<i32>]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[Vec<i32>]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    45,
+    49,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    45,
+    49,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [Vec<i32>]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [Vec<i32>]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [Vec<i32>]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [Vec<i32>]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    49,
+    53,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    49,
+    53,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[&'static String]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static String]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[&'static String]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static String]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static String]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static String]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static String]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static String]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[&'static mut i32]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static mut i32]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[&'static mut i32]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[&'static mut i32]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    53,
+    57,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    53,
+    57,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static mut i32]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static mut i32]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [&'static mut i32]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [&'static mut i32]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    57,
+    61,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    57,
+    61,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[[String; 2]]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[String; 2]]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[[String; 2]]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[String; 2]]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    48,
+    52,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    48,
+    52,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [[String; 2]]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[String; 2]]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [[String; 2]]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[String; 2]]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    52,
+    56,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    52,
+    56,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[[u32; 2]]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[u32; 2]]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[[u32; 2]]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[[u32; 2]]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [[u32; 2]]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[u32; 2]]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [[u32; 2]]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [[u32; 2]]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[U]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[U]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[U]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[U]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    38,
+    42,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    38,
+    42,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut [U]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [U]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [U]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [U]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    42,
+    46,
+    "v[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    42,
+    46,
+    "v[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&[T]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&[T]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&[T]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&[T]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [T]",
+  "tall": false,
+  "point": "&v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [T]) { let owned = &v[0]; }",
+  "inserted": "let owned = &v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut [T]",
+  "tall": false,
+  "point": "v[0]",
+  "source": " fn f<T:Copy,U>(v:&mut [T]) { let owned = v[0]; }",
+  "inserted": "let owned = v[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&i32>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&i32>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&i32>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&i32>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&String>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&String>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&String>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&String>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    69,
+    73,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<i32>>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<i32>>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<i32>>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<i32>>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    71,
+    75,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&&'static String>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&&'static String>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&&'static String>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&&'static String>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&&'static mut i32>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&&'static mut i32>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&&'static mut i32>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&&'static mut i32>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    79,
+    83,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String; 2]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String; 2]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String; 2]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String; 2]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    74,
+    78,
+    "*v.0"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    74,
+    78,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[u32; 2]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[u32; 2]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[u32; 2]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[u32; 2]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&U>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&U>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&U>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&U>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a shared reference",
+    64,
+    68,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&T>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&T>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&T>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&T>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&str>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&str>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&str>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&str>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `str` cannot be known at compilation time",
+    58,
+    63,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[i32]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[i32]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[i32]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[i32]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[i32]` cannot be known at compilation time",
+    60,
+    65,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[String]` cannot be known at compilation time",
+    63,
+    68,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut i32>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut i32>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut i32>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut i32>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut String>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut String>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut String>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut String>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    73,
+    77,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<i32>>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<i32>>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<i32>>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<i32>>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    75,
+    79,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut &'static String>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut &'static String>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut &'static String>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut &'static String>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut &'static mut i32>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut &'static mut i32>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut &'static mut i32>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut &'static mut i32>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    83,
+    87,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String; 2]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String; 2]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String; 2]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String; 2]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    78,
+    82,
+    "*v.0"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    78,
+    82,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [u32; 2]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [u32; 2]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [u32; 2]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [u32; 2]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut U>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut U>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut U>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut U>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*v` which is behind a mutable reference",
+    68,
+    72,
+    "*v.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut T>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut T>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut T>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut T>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut str>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut str>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut str>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut str>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `str` cannot be known at compilation time",
+    62,
+    67,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [i32]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [i32]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [i32]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [i32]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[i32]` cannot be known at compilation time",
+    64,
+    69,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String]>",
+  "tall": false,
+  "point": "&*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String]>) { let owned = &*v.0; }",
+  "inserted": "let owned = &*v.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String]>",
+  "tall": false,
+  "point": "*v.0",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String]>) { let owned = *v.0; }",
+  "inserted": "let owned = *v.0;",
+  "expected": "E0277",
+  "observed": [
+   [
+    "E0277",
+    "the size for values of type `[String]` cannot be known at compilation time",
+    67,
+    72,
+    "owned"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<i32>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<i32>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<i32>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<i32>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<i32>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<i32>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<i32>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<i32>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<i32>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<i32>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<i32>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<i32>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<String>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<String>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<String>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<String>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    73,
+    79,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<String>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<String>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<String>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<String>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    74,
+    80,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<String>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<String>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<String>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<String>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    78,
+    84,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<Vec<i32>>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<Vec<i32>>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<Vec<i32>>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<Vec<i32>>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<i32>>`",
+    75,
+    81,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<Vec<i32>>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<Vec<i32>>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<Vec<i32>>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<Vec<i32>>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<i32>>`",
+    76,
+    82,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<Vec<i32>>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<Vec<i32>>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<Vec<i32>>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<Vec<i32>>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<i32>>`",
+    80,
+    86,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<&'static String>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<&'static String>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<&'static String>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<&'static String>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<&'static String>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<&'static String>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<&'static String>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<&'static String>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<&'static String>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<&'static String>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<&'static String>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<&'static String>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<&'static mut i32>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<&'static mut i32>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<&'static mut i32>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<&'static mut i32>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<&mut i32>`",
+    83,
+    89,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<&'static mut i32>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<&'static mut i32>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<&'static mut i32>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<&'static mut i32>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<&mut i32>`",
+    84,
+    90,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<&'static mut i32>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<&'static mut i32>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<&'static mut i32>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<&'static mut i32>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<&mut i32>`",
+    88,
+    94,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<[String; 2]>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<[String; 2]>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<[String; 2]>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<[String; 2]>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    78,
+    84,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    78,
+    84,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<[String; 2]>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<[String; 2]>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<[String; 2]>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<[String; 2]>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    79,
+    85,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    79,
+    85,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<[String; 2]>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<[String; 2]>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<[String; 2]>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<[String; 2]>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    83,
+    89,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    83,
+    89,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<[u32; 2]>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<[u32; 2]>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<[u32; 2]>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<[u32; 2]>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<[u32; 2]>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<[u32; 2]>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<[u32; 2]>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<[u32; 2]>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<[u32; 2]>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<[u32; 2]>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<[u32; 2]>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<[u32; 2]>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<U>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<U>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<U>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<U>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<U>`",
+    68,
+    74,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<U>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<U>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<U>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<U>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<U>`",
+    69,
+    75,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<U>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<U>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<U>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<U>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<U>`",
+    73,
+    79,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<T>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<T>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<Vec<T>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<Vec<T>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<T>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<T>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&Vec<T>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&Vec<T>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<T>>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<T>>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut Vec<T>>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut Vec<T>>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[i32;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[i32;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[i32;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[i32;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[i32;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[i32;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[i32;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[i32;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [i32;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [i32;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [i32;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [i32;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[String;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[String;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[String;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[String;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    72,
+    78,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    72,
+    78,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    73,
+    79,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    73,
+    79,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    77,
+    83,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String; 2]`, a non-copy array",
+    77,
+    83,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<[Vec<i32>;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[Vec<i32>;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[Vec<i32>;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[Vec<i32>;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    74,
+    80,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    74,
+    80,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[Vec<i32>;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[Vec<i32>;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[Vec<i32>;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[Vec<i32>;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    75,
+    81,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    75,
+    81,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [Vec<i32>;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [Vec<i32>;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [Vec<i32>;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [Vec<i32>;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    79,
+    85,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>; 2]`, a non-copy array",
+    79,
+    85,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<[&'static String;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[&'static String;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[&'static String;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[&'static String;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static String;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static String;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static String;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static String;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static String;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static String;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static String;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static String;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[&'static mut i32;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[&'static mut i32;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[&'static mut i32;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[&'static mut i32;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    82,
+    88,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    82,
+    88,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static mut i32;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static mut i32;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static mut i32;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static mut i32;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    83,
+    89,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    83,
+    89,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static mut i32;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static mut i32;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static mut i32;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static mut i32;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    87,
+    93,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32; 2]`, a non-copy array",
+    87,
+    93,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<[[String; 2];2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[[String; 2];2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[[String; 2];2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[[String; 2];2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    77,
+    83,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    77,
+    83,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[String; 2];2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[String; 2];2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[String; 2];2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[String; 2];2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    78,
+    84,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    78,
+    84,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[String; 2];2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[String; 2];2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[String; 2];2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[String; 2];2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    82,
+    88,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]; 2]`, a non-copy array",
+    82,
+    88,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<[[u32; 2];2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[[u32; 2];2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[[u32; 2];2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[[u32; 2];2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[u32; 2];2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[u32; 2];2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[u32; 2];2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[u32; 2];2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[u32; 2];2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[u32; 2];2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[u32; 2];2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[u32; 2];2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[U;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[U;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[U;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[U;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    67,
+    73,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    67,
+    73,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[U;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[U;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[U;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[U;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    68,
+    74,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    68,
+    74,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [U;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [U;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [U;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [U;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    72,
+    78,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U; 2]`, a non-copy array",
+    72,
+    78,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<[T;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[T;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<[T;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<[T;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[T;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[T;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[T;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[T;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [T;2]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [T;2]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [T;2]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [T;2]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[i32]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[i32]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[i32]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[i32]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [i32]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [i32]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [i32]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [i32]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[String]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[String]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    71,
+    77,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    71,
+    77,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [String]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [String]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    75,
+    81,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[String]`, a non-copy slice",
+    75,
+    81,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[Vec<i32>]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[Vec<i32>]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[Vec<i32>]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[Vec<i32>]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    73,
+    79,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    73,
+    79,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [Vec<i32>]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [Vec<i32>]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [Vec<i32>]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [Vec<i32>]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    77,
+    83,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[Vec<i32>]`, a non-copy slice",
+    77,
+    83,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static String]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static String]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static String]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static String]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static String]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static String]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static String]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static String]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static mut i32]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static mut i32]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[&'static mut i32]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[&'static mut i32]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    81,
+    87,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    81,
+    87,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static mut i32]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static mut i32]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [&'static mut i32]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [&'static mut i32]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    85,
+    91,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[&mut i32]`, a non-copy slice",
+    85,
+    91,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[String; 2]]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[String; 2]]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[String; 2]]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[String; 2]]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    76,
+    82,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    76,
+    82,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[String; 2]]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[String; 2]]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[String; 2]]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[String; 2]]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    80,
+    86,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[[String; 2]]`, a non-copy slice",
+    80,
+    86,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[u32; 2]]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[u32; 2]]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[[u32; 2]]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[[u32; 2]]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[u32; 2]]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[u32; 2]]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [[u32; 2]]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [[u32; 2]]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[U]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[U]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[U]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[U]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    66,
+    72,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    66,
+    72,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [U]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [U]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [U]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [U]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": "E0508",
+  "observed": [
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    70,
+    76,
+    "v.0[0]"
+   ],
+   [
+    "E0508",
+    "cannot move out of type `[U]`, a non-copy slice",
+    70,
+    76,
+    "v.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[T]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[T]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&[T]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&[T]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [T]>",
+  "tall": false,
+  "point": "&v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [T]>) { let owned = &v.0[0]; }",
+  "inserted": "let owned = &v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Holder<&mut [T]>",
+  "tall": false,
+  "point": "v.0[0]",
+  "source": "struct Holder<T>(T); fn f<T:Copy,U>(v:Holder<&mut [T]>) { let owned = v.0[0]; }",
+  "inserted": "let owned = v.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[String;2]",
+  "tall": false,
+  "point": "pattern",
+  "source": "fn f(v:[String;2]) { let [first,_]=v; }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "[i32;2]",
+  "tall": false,
+  "point": "pattern",
+  "source": "fn f(v:[i32;2]) { let [first,_]=v; }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]
