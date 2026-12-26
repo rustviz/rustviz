@@ -155,9 +155,17 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         // (One answer for both: the text's words for a value that may be gone, against the
         // triangle. "If anything is left of it" is only careful.)
         let unsure = facts::kinds(said).iter().any(|k| k == "DroppedIfThere") || said.to_string().contains("\"left\":\"IfAny\"");
-        // (The dot's own and its tick's: what a way does that ends there.)
-        let of = |n: roxmltree::Node| Some((n.attribute("data-hash")?.to_owned(), n.descendants().find_map(|d| d.attribute("cy"))?.to_owned()));
-        let signs: Vec<&str> = mark.into_iter().chain(doc.descendants().filter(|t| t.attribute("class") == Some("tick") && t.has_attribute("data-rv-drop") && of(*t) == of(n)).filter_map(|t| t.attribute("data-rv-drop"))).collect();
+        // (The dot's own and its tick's: what a way does that ends there.
+        // Exit ticks are placed 14px from their dot in any obstacle-free direction.)
+        let spot = |n: roxmltree::Node| -> Option<(String, f64, f64)> {
+            let h = n.attribute("data-hash")?.to_owned();
+            let c = n.descendants().find(|d| d.has_attribute("cx") && d.has_attribute("cy"))?;
+            Some((h, c.attribute("cx")?.parse().ok()?, c.attribute("cy")?.parse().ok()?))
+        };
+        let signs: Vec<&str> = mark.into_iter().chain(doc.descendants().filter(|t| {
+            t.attribute("class") == Some("tick") && t.has_attribute("data-rv-drop") &&
+                spot(*t).zip(spot(n)).is_some_and(|((th, tx, ty), (dh, dx, dy))| th == dh && (tx - dx).hypot(ty - dy) <= 16.0)
+        }).filter_map(|t| t.attribute("data-rv-drop"))).collect();
         if mark == Some("true") && nothing && !drops && !may { found("drop", id, "a filled triangle, and the text says nothing is dropped".into()); }
         if unsure && !drops && !signs.contains(&"maybe") { found("drop", id, format!("{}, and the text says it is dropped if it is still there", if signs.is_empty() { "no triangle" } else { "a filled triangle" })); }
         if mark == Some("maybe") && !may { found("drop", id, format!("a hollow triangle, and the text says {}", if drops { "it is dropped" } else { "nothing of a drop" })); }

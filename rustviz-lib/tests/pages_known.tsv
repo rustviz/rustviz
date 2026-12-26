@@ -1,3 +1,2 @@
 # What is wrong on the finished pages today: check, program, mark, cause. See pages.rs.
 # A finding that is gone must be taken off; PAGES_FINDINGS=<file> writes the list anew.
-drop	known_bugs/1582_maybe_held_assign_move_join	t@L49:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
