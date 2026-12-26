@@ -1,0 +1,39 @@
+{
+ "stats": {
+  "owner absent": 13,
+  "always": 2,
+  "partial": 2
+ },
+ "cases": {
+  "edition2024__dead_else_review_1873": [
+   [
+    24,
+    0,
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     "Sometimes"
+    ],
+    "Sometimes",
+    false,
+    true
+   ],
+   [
+    24,
+    1,
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     "Sometimes"
+    ],
+    "Sometimes",
+    false,
+    true
+   ]
+  ]
+ }
+}

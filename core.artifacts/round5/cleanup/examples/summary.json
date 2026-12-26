@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "arrow": 26,
+    "branch_line": 1,
+    "dot": 91,
+    "fn": 2,
+    "header": 33,
+    "line": 54
+  },
+  "problems": {},
+  "programs": 1,
+  "statuses": {
+    "ok": 1
+  }
+}

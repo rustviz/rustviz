@@ -1,0 +1,27 @@
+{
+ "programs": 4,
+ "stats": {
+  "checked only": 45,
+  "checked only Dot Destruction": 2,
+  "checked only Dot Leaves": 4,
+  "checked only Line State": 39,
+  "checked only unique": 22,
+  "duplicate caught": 214,
+  "extra edge caught": 90,
+  "real": 214,
+  "real Arrow Transfer.Back": 3,
+  "real Arrow Transfer.Give": 1,
+  "real Call Transfer.Lend": 9,
+  "real Dot Destruction": 6,
+  "real Dot Inspect": 8,
+  "real Dot Leaves": 69,
+  "real Dot Store": 32,
+  "real Dot Transfer.Back": 13,
+  "real Dot Transfer.Give": 1,
+  "real Dot Transfer.Lend": 9,
+  "real Dot Transfer.Result": 6,
+  "real Function Transfer.Give": 1,
+  "real Line State": 56,
+  "real unique": 89
+ }
+}

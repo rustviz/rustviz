@@ -461,7 +461,20 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             let mut record=|s:Slot,lowered:Frequency| {
                 let present=incoming(s).any(|v|v.present);
                 let destructor=drop.destructors.contains_key(&s);
-                let missing=incoming(s).any(|v|v.absent || v.partial && !destructor);
+                // An imaginary pattern failure can prevent reading a value
+                // without giving the elaborated drop a way to skip it.
+                // Dropping glue for a partial value still does not imply
+                // ownership of the entire original value.
+                let missing=entries.iter().any(|&at| {
+                    let v=flow.certainty(g,s,at);
+                    if lowered!=Frequency::Always {return v.absent || v.partial && !destructor}
+                    // A partial move can itself be on the imaginary arm.
+                    // Only disregard it with a positive move witness and
+                    // no reaching move of a part on the ordinary graph.
+                    if !v.partial || destructor {return false}
+                    let mut moves=flow.moves(g,vars,s,at).filter(|m|!t.consumes(s,m)).peekable();
+                    moves.peek().is_none() || moves.any(|m|g.id(m.at).is_some())
+                });
                 let incomplete=!destructor && entries.iter().all(|&at|flow.incomplete(g,s,at));
                 let mut selected=Frequency::Always;
                 let mut tested=vec![];
@@ -482,9 +495,8 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                     q=parent;
                 }
                 if alternatives && tested.is_empty() {selected=Frequency::Sometimes;}
-                // Lowering answers whether this destructor exists.
-                // Only the checked inputs at this exit can establish
-                // that it always has a value to act on.
+                // The same conditional ladder can serve several exits.
+                // A particular entrance may rule out either alternative.
                 let frequency=if lowered==Frequency::Never || !present || incomplete || selected==Frequency::Never {
                     Frequency::Never
                 } else if missing || selected==Frequency::Sometimes {Frequency::Sometimes}
@@ -543,7 +555,8 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             // drop the variable. If only particular fields survive, each
             // surviving field has its own outcome instead.
             let whole=incoming(root).all(Value::whole);
-            let whole_missing=incoming(root).any(|v|v.absent);
+            let whole_missing=incoming(root).any(|v|v.absent) &&
+                !parts.iter().any(|c|c.frequency==Frequency::Always);
             let environment=vars[root].storage==Storage::Capture;
             // The whole-value arm must still be reachable on this
             // exit. A known variant can leave just its surviving fields.

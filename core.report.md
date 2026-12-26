@@ -138,6 +138,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [A transfer at one dot](core.artifacts/round5/deliveries/README.md) now has the same certainty and source piece at both ends. For `y = if c { y } else { m }` the page says once that `y` may move into itself. All 20 named pairs agree, up from 16. Separate successive moves keep their own numbers. The change affected 17 main dots and two extra dots. All 200 compiler checks and 398 active tests passed.
 
+[A checked path can prevent a read without making a drop optional](core.artifacts/round5/cleanup/README.md). Of 66 cases where a required drop instruction gave a conditional result, five remain for partial moves. The change affected 63 dots on 38 main pages and five dots on the new control. The lines still show the compiler's restrictions on reads. All 332 compiler trials and 401 active tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

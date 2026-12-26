@@ -8437,3 +8437,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T05:07:55Z Keep the guard restriction on the binding through the entire test
 2026-12-26T05:07:56Z 788062f9f27cac21812ea4ec8f1add9afb6cdb04 Keep the guard restriction on the binding through the entire test
 2026-12-26T05:29:23Z Explain one self transfer once and keep successive inputs distinct
+2026-12-26T05:29:23Z 04ee7eec83af6dd1f95f8bf1230fe421ecfc1b1f Explain one self transfer once and keep successive inputs distinct
+2026-12-26T05:41:39Z Keep checked-only moves out of unconditional cleanup
