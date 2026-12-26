@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running tests/drawing.rs (target/debug/deps/drawing-3212fa9920a7f9b5)
+
+running 1 test
+test a_field_can_move_between_two_dots_in_the_same_column ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 2.77s

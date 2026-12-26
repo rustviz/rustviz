@@ -205,11 +205,10 @@ impl DotLayer {
     }
 }
 
-impl ArrowPass {
-    /// Whether a call's ƒ is on another row than the dot its value goes to.
-    fn sign_apart(&self, id: usize, row: usize, dot: i64) -> bool {
-        get_y_axis_pos(row) < dot && (dot - get_y_axis_pos(row)) % LINE_SPACE == 0 && self.end_ys.keys().any(|k| k.0 == id)
-    }
+/// Whether a call's ƒ is on another row than the dot its value goes to.
+fn sign_apart(row: usize, dot: i64) -> bool {
+    let y = get_y_axis_pos(row);
+    y < dot && (dot - y) % LINE_SPACE == 0
 }
 
 impl DotLayer {
@@ -996,17 +995,27 @@ fn given_lane_extension(hash: &u64, x: i64, right: bool, reach: i64, arrows: &Ar
         .map(|&lx| (lx - x).abs()).max()).map_or(0, |far| (far + 12 - reach).max(0))
 }
 
+/// One position per end, including when the two dots share a column.
+/// A call sign or the caller occupies no dot at that end.
+pub(super) struct ArrowDots {
+    from: Option<(i64, i64)>,
+    to: Option<(i64, i64)>,
+}
+
+impl ArrowDots {
+    #[track_caller]
+    fn tail(&self) -> (i64, i64) { self.from.unwrap() }
+    #[track_caller]
+    fn head(&self) -> (i64, i64) { self.to.unwrap() }
+}
+
 /// Explicit per-pass arrow state owned by `RenderCtx::arrows`, replacing the
 /// 18 former `ARROW_*` thread-locals and all 6 per-render `Box::leak`s.
 #[derive(Default)]
 pub(crate) struct ArrowPass {
     /// The arrows the arrow pass draws (`single::render` / `plan_arrow_stack_rows`).
     events: Vec<(usize, GivenArrow)>,
-    /// Where the given arrows' ends are drawn: the column at the x of its dot on
-    /// that row, by `(event id, column hash)`.
-    ends: BTreeMap<(usize, u64), TimelineColumnData>,
-    /// A given arrow's end on a dot that isn't on its row's line: that dot's y.
-    end_ys: BTreeMap<(usize, u64), i64>,
+    ends: BTreeMap<usize, ArrowDots>,
     /// The lane x's each column draws (its own and its arms').
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     /// Task A: a given arrow's identity attributes, by event id.
@@ -1057,8 +1066,7 @@ pub(super) fn render_given_arrows(
     layout: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
     events: Vec<(usize, GivenArrow)>,
-    ends: BTreeMap<(usize, u64), i64>,
-    end_ys: BTreeMap<(usize, u64), i64>,
+    ends: BTreeMap<usize, ArrowDots>,
     identities: BTreeMap<usize, Identity>,
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     marks: PaintedMarks,
@@ -1066,8 +1074,6 @@ pub(super) fn render_given_arrows(
     ctx: &mut RenderCtx,
     own_marks: Vec<OwnMark>,
 ) -> (f64, i32) {
-    let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
-        .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
     let PaintedMarks { positions, dots: _, glyphs, legs, branch_cols, cols, brackets, ticks } = marks;
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
@@ -1076,7 +1082,6 @@ pub(super) fn render_given_arrows(
     ctx.arrows = ArrowPass {
         events,
         ends,
-        end_ys,
         lanes,
         identity: identities,
         own_marks,
@@ -1124,18 +1129,9 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     if planned.events.is_empty() && planned.own_marks.is_empty() {
         return out;
     }
-    let ends: BTreeMap<(usize, u64), TimelineColumnData> = planned
-        .ends
-        .into_iter()
-        .filter_map(|((id, hash), x)| {
-            Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))
-        })
-        .collect();
-
     ctx.arrows = ArrowPass {
         events: planned.events,
-        ends,
-        end_ys: planned.end_ys,
+        ends: planned.ends,
         own_marks: planned.own_marks,
         ..ArrowPass::default()
     };
@@ -1164,7 +1160,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
         },
         ..Default::default()
     };
-    for &(row, ref ev) in &ctx.arrows.events {
+    for &(_, ref ev) in &ctx.arrows.events {
         if let GivenArrow::PassByStaticReference { from, to, .. }
         | GivenArrow::PassByMutableReference { from, to, .. } = ev
         {
@@ -1172,9 +1168,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
                 (from.extract_rap(), to)
             {
                 if !rap.is_fn() && layout.contains_key(rap.hash()) {
-                    let x = fetch_timeline(rap.hash(), &layout, ev.id(), &ctx.arrows).x_val;
-                    dots.call_spots
-                        .insert((x, column_event_y(rap.hash(), ev.id(), row, &ctx.arrows)));
+                    dots.call_spots.insert(ctx.arrows.ends[&ev.id()].tail());
                 }
             }
         }
@@ -1185,10 +1179,6 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     let (extra, col_gaps) = dots.lay_out(false, &ctx.code);
     ctx.extra_col_gaps = col_gaps;
     extra.into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect()
-}
-
-fn fetch_timeline<'a>(hash: &u64, ro_layout: &'a BTreeMap<u64, TimelineColumnData>, id: usize, arrows: &'a ArrowPass) -> &'a TimelineColumnData {
-    arrows.ends.get(&(id, *hash)).unwrap_or(&ro_layout[hash])
 }
 
 /// How much farther than a plain dot an arrow's head stops from a dot that
@@ -1385,12 +1375,11 @@ fn render_generic_arrow(
 
     match (from, to, arrow) {
         (ResourceTy::Value(ResourceAccessPoint::Function(from_function)), to_variable, _) => {
-            let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, &ctx.arrows);
-            let x1 = to_timeline.x_val;
-            let y1 = column_event_y(to_variable.hash(), id, *line_number, &ctx.arrows);
+            let to_timeline = &resource_owners_layout[to_variable.hash()];
+            let (x1, y1) = ctx.arrows.ends[&id].head();
             dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             let key = (id, *line_number);
-            if ctx.arrows.sign_apart(id, *line_number, y1) {
+            if sign_apart(*line_number, y1) {
                 if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number)); return; }
                 let &(_, (x, y), _) = dots.lanes.ends.get(&key).expect("sign_apart endpoint recorded");
                 let route = dots.lanes.routes.get(&key).cloned().expect("total router guarantees every sign_apart arrow has a route");
@@ -1433,22 +1422,21 @@ fn render_generic_arrow(
         }
         (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(_)), GivenArrow::PassByStaticReference { .. })
         | (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(_)), GivenArrow::PassByMutableReference { .. }) => {
-            let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, &ctx.arrows);
             if dots.lanes.recording { return; }
+            let (x, y) = ctx.arrows.ends[&id].tail();
             dots.add_call(
-                from_variable.hash().to_owned() as u64,
-                from_timeline.x_val,
-                column_event_y(from_variable.hash(), id, *line_number, &ctx.arrows),
-                from_timeline,
+                *from_variable.hash(),
+                x,
+                y,
+                &resource_owners_layout[from_variable.hash()],
                 id,
                 event_name,
                 *line_number,
             );
         }
         (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(to_function)), _e) => {
-            let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, &ctx.arrows);
-            let y1 = column_event_y(from_variable.hash(), id, *line_number, &ctx.arrows);
-            let cx = from_timeline.x_val;
+            let from_timeline = &resource_owners_layout[from_variable.hash()];
+            let (cx, y1) = ctx.arrows.ends[&id].tail();
             let key = (id, *line_number);
             let prefer_right = diamond_arm_outer_left(from_variable.hash(), resource_owners_layout, cx, &ctx.arrows) == Some(false);
             let ext = given_lane_extension(from_variable.hash(), cx, prefer_right, 5 + arrow_length, &ctx.arrows);
@@ -1486,10 +1474,10 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         // Only an incoming argument passage can request this
         // arrow. A reference is passed by the caller too.
         debug_assert!(!param.is_static());
-        let timeline = fetch_timeline(param.hash(), resource_owners_layout, *id, &ctx.arrows);
-        let cx = timeline.x_val as f64;
-        let y = column_event_y(param.hash(), *id, *line_number, &ctx.arrows);
-        dots.note_incoming_arrow(*param.hash(), timeline.x_val, y);
+        let timeline = &resource_owners_layout[param.hash()];
+        let (x, y) = ctx.arrows.ends[id].head();
+        let cx = x as f64;
+        dots.note_incoming_arrow(*param.hash(), x, y);
         let cy = y as f64;
 
         // L sized so the visible horizontal span equals
@@ -1614,9 +1602,8 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
 #[allow(clippy::too_many_arguments)]
 fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: &ResourceTy, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
         let Some(rap) = from.extract_rap() else { return };
-        let timeline = fetch_timeline(rap.hash(), resource_owners_layout, *id, &ctx.arrows);
-        let cx = timeline.x_val as f64;
-        let cy = column_event_y(rap.hash(), *id, *line_number, &ctx.arrows) as f64;
+        let (x, y) = ctx.arrows.ends[id].tail();
+        let (cx, cy) = (x as f64, y as f64);
         let key = (*id, *line_number);
         if dots.lanes.recording {
             dots.lanes.corner_dots.insert(key, (cx, cy));
@@ -1647,10 +1634,9 @@ fn arrow_is_undrawn(arrow: &GivenArrow, from: &ResourceTy, to: &ResourceTy) -> b
 #[allow(clippy::too_many_arguments)]
 fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &ResourceTy, to_variable: &ResourceTy, rv: &str, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) {
     let id = arrow.id();
-    let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, arrows);
-    let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, arrows);
-    let (x1, x2) = (to_timeline.x_val, from_timeline.x_val);
-    let (y1, y2) = (column_event_y(to_variable.hash(), id, *line_number, arrows), column_event_y(from_variable.hash(), id, *line_number, arrows));
+    let ends = &arrows.ends[&id];
+    let (x1, y1) = ends.head();
+    let (x2, y2) = ends.tail();
     if (x1, y1) != (x2, y2) {
         dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
         dots.note_outgoing_arrow(x2, y2);
@@ -1691,15 +1677,14 @@ fn render_arrows_string_external_events_version(
     registry: &Handlebars,
     ctx: &RenderCtx,
 ){
-    for &(row, ref ev) in &ctx.arrows.events {
+    for &(_, ref ev) in &ctx.arrows.events {
         // The arrows that draw a call icon (see `render_arrow`).
         if let GivenArrow::PassByStaticReference { from, to, .. } | GivenArrow::PassByMutableReference { from, to, .. } = ev {
             if let (Some(rap), ResourceTy::Value(ResourceAccessPoint::Function(_))) = (from.extract_rap(), to) {
                 if rap.is_fn() || !resource_owners_layout.contains_key(rap.hash()) {
                     continue;
                 }
-                let x = fetch_timeline(rap.hash(), resource_owners_layout, ev.id(), &ctx.arrows).x_val;
-                dots.call_spots.insert((x, column_event_y(rap.hash(), ev.id(), row, &ctx.arrows)));
+                dots.call_spots.insert(ctx.arrows.ends[&ev.id()].tail());
             }
         }
     }
@@ -1758,12 +1743,6 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
     dots.lanes.placed_arrows.push(super::arrow_layout::PlacedArrow::from_fixed(pcs.clone(), tri, (source_x, y), tri[1]));
     dots.lanes.capture(Drawn { pieces: pcs, tri: tri.to_vec(), logo: None, arcs: Vec::new() }, &ctx.arrows);
     output.get_mut(&-1).unwrap().0.arrows.push_str(&rendered);
-}
-
-/// The y of the dot for the given arrow `id` on `hash`'s column, or the
-/// line's row when no end-y override was recorded.
-fn column_event_y(hash: &u64, id: usize, line: usize, arrows: &ArrowPass) -> i64 {
-    arrows.end_ys.get(&(id, *hash)).copied().unwrap_or_else(|| get_y_axis_pos(line))
 }
 
 /// How far a struct's box reaches beyond its first and its last column, whose

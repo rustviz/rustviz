@@ -152,6 +152,8 @@ The original [comparison of cleanup instructions](core.artifacts/round5/cleanup/
 
 [Arrows leaving a shared dot](core.artifacts/round5/departures/README.md) now use the same evidence as the dot for “may”. One main arrow and 22 in the examples changed. All 11,301 giving operands agreed with their arrows. The new comparison rejected 79,107 planted changes. All 200 compiler trials and 408 active library tests passed. The reader still has 142 main and 12 extra findings. A move back to the same column across several lines exposed a separate layout error.
 
+[Arrow positions](core.artifacts/round5/arrow-dots/README.md) now distinguish two dots on the same column. Three misplaced arrows on two main pages and two in the examples now span the correct rows. All 582,151 main marks kept the same meaning. The 44 drawing rules still report 49,514 main issues, down one. All 7,200 damage trials were caught. A stricter measure of 49,347 arrowheads found two short ones.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

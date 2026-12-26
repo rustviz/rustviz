@@ -14,11 +14,9 @@ pub(crate) mod closure_inline;
 
 #[derive(Default)]
 struct ModelArrows {
-    /// Each with its row; where its ends stand (by its id and the column); and
-    /// their height, where that isn't the row's.
+    /// Each arrow with its row and its two dot positions, when present.
     events: Vec<(usize, crate::data::GivenArrow)>,
-    ends: BTreeMap<(usize, u64), i64>,
-    end_ys: BTreeMap<(usize, u64), i64>,
+    ends: BTreeMap<usize, ArrowDots>,
     /// What each stands for.
     identities: BTreeMap<usize, Identity>,
 }
@@ -50,8 +48,7 @@ pub(super) fn placeless_columns(vd: &VisualizationData, bodies: &[SingleBody]) -
 /// insertions without running `untangle` or Handlebars rendering.
 pub(super) struct PlannedArrows {
     pub(super) events: Vec<(usize, crate::data::GivenArrow)>,
-    pub(super) ends: BTreeMap<(usize, u64), i64>,
-    pub(super) end_ys: BTreeMap<(usize, u64), i64>,
+    pub(super) ends: BTreeMap<usize, ArrowDots>,
     pub(super) dots: Vec<(u64, i64, i64, usize)>,
     /// Where a triangle says that a value is dropped.
     pub(super) drops: BTreeSet<(i64, i64)>,

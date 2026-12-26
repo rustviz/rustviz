@@ -43,7 +43,6 @@ pub(super) fn render_with(
         *slot = Some(PlannedArrows {
             events: arrows.events,
             ends: arrows.ends,
-            end_ys: arrows.end_ys,
             drops: rs.pending_dots.iter().filter(|d| d.drop != Falls::Never).map(|d| (d.x, d.y)).collect(),
             dots: rs.pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
             strokes: rs.strokes,
@@ -161,7 +160,7 @@ fn finalize_dots_and_render_arrows(
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
     painted.brackets = brackets;
     own_marks.sort_by_key(|m|m.row);
-    let (painted,width)=render_given_arrows(output,vd,layout,registry,arrows.events,arrows.ends,arrows.end_ys,arrows.identities,
+    let (painted,width)=render_given_arrows(output,vd,layout,registry,arrows.events,arrows.ends,arrows.identities,
         arrow_lanes,painted,width,rctx,own_marks);
     (bottom.max(painted.ceil() as i64),width)
 }

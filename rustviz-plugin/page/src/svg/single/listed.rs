@@ -38,7 +38,7 @@ pub(super) fn arrows(bodies: &[SingleBody], vd: &VisualizationData, tips: &Tips,
 fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: BodyId, a: &Arrow, vd:&VisualizationData, tips: &Tips, place: &dyn Fn(usize) -> usize) -> Option<()> {
     let column = |c: usize| Some(ResourceTy::Value(vd.timelines.get(&body.graph.columns[c].drawn.hash)?.resource_access_point.clone()));
     let (tail, head) = (a.from, a.to);
-    let dot = |t: Tip| if let Tip::Dot(c, d) = t { tips.get(&(ix, c, d)).map(|&(row, x, y)| (body.graph.columns[c].drawn.hash, row, x, y)) } else { None };
+    let dot = |t: Tip| if let Tip::Dot(c, d) = t { tips.get(&(ix, c, d)).copied() } else { None };
     // (A dot the page has no column for.)
     let ends = [tail, head].map(|t| (t, dot(t)));
     if ends.iter().any(|(t, d)| matches!(t, Tip::Dot(..)) && d.is_none()) { return None; }
@@ -48,7 +48,7 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: BodyId, a: &Arrow, vd:&Vi
     let called = |l: Point| body.rows.get(l).map(|&r| place(r));
     // The transfer is made where the operand is used. The receiving
     // dot can be on another row, outside the source binding's scope.
-    let mut row = from.or(to).map(|d| d.1);
+    let mut row = from.or(to).map(|d| d.0);
     for (tip, side) in [(tail, &mut f), (head, &mut t)] {
         match tip {
             Tip::Call(l) => {
@@ -62,10 +62,8 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: BodyId, a: &Arrow, vd:&Vi
     }
     let row = row?;
     let id = GIVEN_ARROW_IDS + out.events.len();
-    for (hash, _, x, y) in [from, to].into_iter().flatten() {
-        out.ends.insert((id, hash), x);
-        if y != get_y_axis_pos(row) { out.end_ys.insert((id, hash), y); }
-    }
+    let position = |(_, x, y)| (x, y);
+    out.ends.insert(id, ArrowDots { from: from.map(position), to: to.map(position) });
     out.identities.insert(id,Identity::of(ix.0,&a.mark));
     out.events.push((row, if tail == Tip::Caller { let ResourceTy::Value(param) = t? else { return None }; GivenArrow::InitParam { param, id } } else { event(a.what, f?, t?, id) }));
     Some(())
