@@ -214,10 +214,10 @@ pub struct Mark {
     pub following: BTreeMap<usize, Following>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub omitted: BTreeSet<Key>,
-    /// What takes place here while a loan that ends for certain is
-    /// still in force, by the release.
+    /// Explanation indices and successive occurrences in evaluation
+    /// order on this dot. One occurrence can have several witnesses.
     #[serde(skip)]
-    pub during: BTreeMap<Key, BTreeSet<Key>>,
+    pub order: BTreeMap<(Key, Option<Point>), (usize,usize)>,
 }
 impl Mark {
     /// One notch for the consequence at this place. A separate
@@ -247,15 +247,14 @@ impl Mark {
         }
         (main,exit)
     }
-    pub(crate) fn explained(&self) -> impl Iterator<Item=&Reason> {
+    pub fn written<'a>(marks:impl Iterator<Item=&'a Self>) -> Vec<&'a Reason> {
         // Keep the evidence in its original order. Read independent
         // pieces left to right, and complete nested expressions from
         // inside out. Leave a scope after evaluating the exit operand.
         use rustviz_words::{Destruction, Duration, Event, Passage};
         use std::cmp::Reverse;
-        let mut facts: Vec<_> = self.causes.iter()
-            .filter(|r| !self.omitted.contains(&r.fact) && explanation(r))
-            .collect();
+        let mut facts: Vec<_> = marks.flat_map(|m|m.causes.iter()
+            .filter(move |r| !m.omitted.contains(&r.fact) && explanation(r))).collect();
         facts.sort_by_key(|r| {
             let Some(Piece(lo, hi)) = r.piece else { return (usize::MAX, 0, Reverse(0)) };
             let Fact::Event { what, .. } = &r.data else { return (lo, 0, Reverse(0)) };
@@ -276,31 +275,28 @@ impl Mark {
                 _ => (hi, 0, Reverse(lo)),
             }
         });
-        // Ways on one row need not follow the source. An end stands behind
-        // every step at which its loan is in force, but always before a
-        // value leaves. It waits only for what is written after it.
-        let leaves = |r: &Reason| matches!(r.data, Fact::Event { what: Event::Leaves { .. } | Event::Destruction(_), .. });
-        let waits = |i: usize, j: usize| i < j && facts[i].piece != facts[j].piece &&
-            self.during.get(&facts[i].fact).is_some_and(|d| d.contains(&facts[j].fact)) &&
-            !facts[i..=j].iter().any(|r| leaves(r));
-        let mut left: Vec<_> = (0..facts.len()).collect();
-        let mut order = Vec::with_capacity(left.len());
-        while let Some(k) = left.iter().position(|&i| !left.iter().any(|&j| waits(i, j))) {
-            order.push(facts[left.remove(k)]);
-        }
-        order.into_iter()
+        facts
+    }
+    fn steps(&self) -> impl Iterator<Item=(&Reason,usize)> {
+        let mut reasons=Self::written(std::iter::once(self));
+        let step=|r:&Reason|self.order.get(&(r.fact,r.jump)).copied().unwrap_or_default();
+        if !self.order.is_empty() {reasons.sort_by_key(|r|step(r).0);}
+        reasons.into_iter().map(move |r| (r,step(r).1))
+    }
+    pub(crate) fn explained(&self) -> impl Iterator<Item=&Reason> {
+        self.steps().map(|(r,_)|r)
     }
     pub fn text(&self) -> Caption {
         Self::together(std::iter::once(self))
     }
     pub fn together<'a>(parts: impl Iterator<Item = &'a Self>) -> Caption {
-        rustviz_words::with_limits(parts.flat_map(|m| {
-            m.explained().map(move |r| {
+        rustviz_words::with_steps(parts.flat_map(|m| {
+            m.steps().map(move |(r,n)| {
                     let limit = match r.fact {
                         Key::End(i) => m.following.get(&i).map(|f| &f.limit),
                         _ => None,
                     };
-                    (r.piece, &r.data, limit)
+                    (r.piece, &r.data, limit,n)
                 })
         }))
     }

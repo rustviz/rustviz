@@ -1,0 +1,1597 @@
+{
+ "cases": [
+  {
+   "ends": [
+    0,
+    2
+   ],
+   "labels": [
+    "BorrowEnds",
+    "Borrowed",
+    "BorrowEnds"
+   ],
+   "links": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "mark": "s@L41:dot:return",
+   "position": 1,
+   "program": "ctor_literals_768",
+   "status": "early or missing"
+  },
+  {
+   "exit": [
+    [
+     2,
+     30,
+     21,
+     0
+    ],
+    [
+     0,
+     21,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Result<u32,_String>@b4_p1@L20:dot:owner_go_out_of_scope",
+   "program": "exit_continue_in_match",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     90,
+     89,
+     0
+    ],
+    [
+     0,
+     89,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "c@L25:dot:owner_go_out_of_scope",
+   "program": "exit_if_let_local_break",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     27,
+     24,
+     0
+    ],
+    [
+     0,
+     24,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "v@L27:dot:owner_go_out_of_scope",
+   "program": "exit_loop_body_all_exit",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     39,
+     null,
+     0
+    ],
+    [
+     1,
+     114,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "item@L11:dot:owner_go_out_of_scope",
+   "program": "inline__arm_occurrences_guard_restriction_precedes_same_row_release",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     54,
+     47,
+     0
+    ],
+    [
+     0,
+     47,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "PartMoved",
+    "OutOfScope"
+   ],
+   "mark": "rest@L13:dot:no_drop+owner_go_out_of_scope",
+   "program": "inline__box_tail_empty_box_on_the_last_arm",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     49,
+     null,
+     0
+    ],
+    [
+     1,
+     101,
+     null,
+     1
+    ],
+    [
+     1,
+     100,
+     null,
+     2
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "item@L10:dot:no_drop+owner_go_out_of_scope",
+   "program": "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     49,
+     null,
+     0
+    ],
+    [
+     2,
+     124,
+     null,
+     1
+    ],
+    [
+     0,
+     36,
+     null,
+     2
+    ],
+    [
+     2,
+     123,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "item@L12:dot:owner_go_out_of_scope",
+   "program": "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     49,
+     null,
+     0
+    ],
+    [
+     1,
+     101,
+     null,
+     1
+    ],
+    [
+     1,
+     100,
+     null,
+     2
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "item@L11:dot:no_drop+owner_go_out_of_scope",
+   "program": "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     39,
+     null,
+     0
+    ],
+    [
+     1,
+     139,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "item@L13:dot:owner_go_out_of_scope",
+   "program": "inline__geometry_routes_approach_after_two_guards",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     42,
+     null,
+     0
+    ],
+    [
+     1,
+     115,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "item@L12:dot:owner_go_out_of_scope",
+   "program": "inline__geometry_routes_approach_late_some_skips_previous_candidates",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     55,
+     null,
+     0
+    ],
+    [
+     2,
+     131,
+     null,
+     1
+    ],
+    [
+     0,
+     39,
+     null,
+     2
+    ],
+    [
+     2,
+     130,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "item@L12:dot:owner_go_out_of_scope",
+   "program": "inline__geometry_routes_approach_shared_item_keeps_loan",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     59,
+     48,
+     0
+    ],
+    [
+     0,
+     48,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "_step@L11:dot:owner_go_out_of_scope",
+   "program": "inline__geometry_routes_continuation_skip_starts_at_jump",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     55,
+     null,
+     0
+    ],
+    [
+     2,
+     131,
+     null,
+     1
+    ],
+    [
+     0,
+     39,
+     null,
+     2
+    ],
+    [
+     2,
+     130,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "item@L12:dot:owner_go_out_of_scope",
+   "program": "inline__geometry_routes_guard_rail_borrowed_match",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     55,
+     null,
+     0
+    ],
+    [
+     2,
+     131,
+     null,
+     1
+    ],
+    [
+     0,
+     39,
+     null,
+     2
+    ],
+    [
+     2,
+     130,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "maybe@L12:dot:owner_go_out_of_scope",
+   "program": "inline__geometry_routes_guard_rail_renamed_first_binding",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     17,
+     21,
+     2
+    ],
+    [
+     3,
+     17,
+     58,
+     3
+    ],
+    [
+     2,
+     38,
+     21,
+     4
+    ],
+    [
+     3,
+     38,
+     58,
+     5
+    ]
+   ],
+   "labels": [
+    "Reads",
+    "Moves",
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "a@L3:dot:move+no_drop+owner_go_out_of_scope+test",
+   "program": "inline__geometry_routes_ports_macro_copy_continues_on_success",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     17,
+     21,
+     2
+    ],
+    [
+     3,
+     17,
+     58,
+     3
+    ]
+   ],
+   "labels": [
+    "BorrowMade",
+    "CopiedTo",
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "b@L3:dot:borrow+duplicate+owner_go_out_of_scope",
+   "program": "inline__geometry_routes_ports_macro_copy_continues_on_success",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     1,
+     36,
+     21,
+     1
+    ],
+    [
+     3,
+     36,
+     58,
+     2
+    ],
+    [
+     5,
+     64,
+     45,
+     3
+    ],
+    [
+     1,
+     31,
+     21,
+     4
+    ],
+    [
+     3,
+     31,
+     58,
+     5
+    ],
+    [
+     5,
+     55,
+     45,
+     6
+    ]
+   ],
+   "labels": [
+    "Moves",
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "s@L3:dot:acquire+owner_go_out_of_scope",
+   "program": "inline__geometry_routes_ports_macro_copy_continues_on_success",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     49,
+     null,
+     0
+    ],
+    [
+     2,
+     124,
+     null,
+     1
+    ],
+    [
+     0,
+     36,
+     null,
+     2
+    ],
+    [
+     2,
+     123,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "item@L12:dot:owner_go_out_of_scope",
+   "program": "inline__geometry_routes_terminal_path_ref_empty",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     49,
+     null,
+     0
+    ],
+    [
+     2,
+     122,
+     null,
+     1
+    ],
+    [
+     0,
+     36,
+     null,
+     2
+    ],
+    [
+     2,
+     121,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "item@L12:dot:no_drop+owner_go_out_of_scope",
+   "program": "inline__guard_retries_the_second_guard_names_its_own_take",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     49,
+     null,
+     0
+    ],
+    [
+     2,
+     122,
+     null,
+     1
+    ],
+    [
+     0,
+     36,
+     null,
+     2
+    ],
+    [
+     2,
+     121,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "item@L11:dot:no_drop+owner_go_out_of_scope",
+   "program": "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     86,
+     80,
+     0
+    ],
+    [
+     0,
+     80,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Option<String>@L5:dot:owner_go_out_of_scope",
+   "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     44,
+     null,
+     0
+    ],
+    [
+     2,
+     84,
+     null,
+     1
+    ],
+    [
+     0,
+     32,
+     null,
+     2
+    ],
+    [
+     2,
+     83,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "s@L5:dot:owner_go_out_of_scope",
+   "program": "inline__scope_conditions_a_body_question_has_another_origin",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     17,
+     21,
+     2
+    ],
+    [
+     3,
+     17,
+     56,
+     3
+    ],
+    [
+     2,
+     38,
+     21,
+     4
+    ],
+    [
+     3,
+     38,
+     56,
+     5
+    ]
+   ],
+   "labels": [
+    "Reads",
+    "Moves",
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "a@L3:dot:move+no_drop+owner_go_out_of_scope+test",
+   "program": "inline__scope_conditions_early_return_before_the_operator",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     17,
+     21,
+     2
+    ],
+    [
+     3,
+     17,
+     56,
+     3
+    ]
+   ],
+   "labels": [
+    "BorrowMade",
+    "CopiedTo",
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "b@L3:dot:borrow+duplicate+owner_go_out_of_scope",
+   "program": "inline__scope_conditions_early_return_before_the_operator",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     1,
+     36,
+     21,
+     1
+    ],
+    [
+     3,
+     36,
+     56,
+     2
+    ],
+    [
+     5,
+     60,
+     45,
+     3
+    ],
+    [
+     1,
+     31,
+     21,
+     4
+    ],
+    [
+     3,
+     31,
+     56,
+     5
+    ],
+    [
+     5,
+     53,
+     45,
+     6
+    ]
+   ],
+   "labels": [
+    "Moves",
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "s@L3:dot:acquire+owner_go_out_of_scope",
+   "program": "inline__scope_conditions_early_return_before_the_operator",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     20,
+     31,
+     2
+    ],
+    [
+     3,
+     20,
+     65,
+     3
+    ],
+    [
+     2,
+     60,
+     31,
+     4
+    ],
+    [
+     3,
+     60,
+     65,
+     5
+    ]
+   ],
+   "labels": [
+    "Reads",
+    "Moves",
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "a@L3:dot:move+no_drop+owner_go_out_of_scope+test",
+   "program": "inline__scope_conditions_two_operators_inside_one_call",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     20,
+     31,
+     2
+    ],
+    [
+     3,
+     20,
+     65,
+     3
+    ]
+   ],
+   "labels": [
+    "CopiedTo",
+    "CopiedTo",
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "b@L3:dot:duplicate+owner_go_out_of_scope",
+   "program": "inline__scope_conditions_two_operators_inside_one_call",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     1,
+     49,
+     31,
+     1
+    ],
+    [
+     3,
+     77,
+     65,
+     2
+    ],
+    [
+     1,
+     43,
+     31,
+     3
+    ],
+    [
+     3,
+     74,
+     65,
+     4
+    ]
+   ],
+   "labels": [
+    "Moves",
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "s@L3:dot:acquire+owner_go_out_of_scope",
+   "program": "inline__scope_conditions_two_operators_inside_one_call",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     54,
+     47,
+     0
+    ],
+    [
+     0,
+     47,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "PartMoved",
+    "OutOfScope"
+   ],
+   "mark": "rest@L12:dot:no_drop+owner_go_out_of_scope",
+   "program": "inline__tooltip_guard_attempt_second_binding",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     192,
+     186,
+     0
+    ],
+    [
+     0,
+     186,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "line@L10:dot:owner_go_out_of_scope",
+   "program": "learner__lets_else_two_in_loop",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     59,
+     37,
+     0
+    ],
+    [
+     0,
+     37,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "w@L52:dot:owner_go_out_of_scope",
+   "program": "let_else_exit_drops_906",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     70,
+     48,
+     0
+    ],
+    [
+     0,
+     48,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "t@L36:dot:owner_go_out_of_scope",
+   "program": "let_else_temp_fork_1481",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     17,
+     14,
+     0
+    ],
+    [
+     0,
+     14,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "j@b4_p1@L29:dot:owner_go_out_of_scope",
+   "program": "loop_break_join_1296",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "ends": [
+    1,
+    4
+   ],
+   "labels": [
+    "BorrowMade",
+    "BorrowEnds",
+    "Borrowed",
+    "BorrowMade",
+    "BorrowEnds"
+   ],
+   "links": [
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ]
+   ],
+   "mark": "s@b23_p2@L109:dot:borrow+return",
+   "position": 2,
+   "program": "repoint_review",
+   "status": "early or missing"
+  },
+  {
+   "ends": [
+    2,
+    6
+   ],
+   "labels": [
+    "BorrowMade",
+    "BorrowMade",
+    "BorrowEnds",
+    "Borrowed",
+    "BorrowMade",
+    "BorrowMade",
+    "BorrowEnds"
+   ],
+   "links": [
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ]
+   ],
+   "mark": "r@b23_p6@L109:dot:acquire+borrow+return",
+   "position": 3,
+   "program": "repoint_review",
+   "status": "early or missing"
+  },
+  {
+   "exit": [
+    [
+     0,
+     37,
+     28,
+     0
+    ],
+    [
+     2,
+     37,
+     30,
+     1
+    ],
+    [
+     0,
+     36,
+     28,
+     2
+    ],
+    [
+     2,
+     36,
+     30,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItMovedOut",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "s@b23_p18@L95:dot:no_drop+owner_go_out_of_scope",
+   "program": "rv3_closure_call_results",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     37,
+     28,
+     0
+    ],
+    [
+     1,
+     37,
+     30,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "ok@b23_p2@L95:dot:owner_go_out_of_scope",
+   "program": "rv3_closure_call_results",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     1,
+     35,
+     28,
+     1
+    ],
+    [
+     3,
+     35,
+     30,
+     2
+    ],
+    [
+     1,
+     34,
+     28,
+     3
+    ],
+    [
+     3,
+     34,
+     30,
+     4
+    ]
+   ],
+   "labels": [
+    "Moves",
+    "OutOfScope",
+    "ItMovedOut",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "c@b23_p9@L95:dot:move+no_drop+owner_go_out_of_scope",
+   "program": "rv3_closure_call_results",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     42,
+     33,
+     0
+    ],
+    [
+     2,
+     42,
+     36,
+     1
+    ],
+    [
+     0,
+     41,
+     33,
+     2
+    ],
+    [
+     2,
+     41,
+     36,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItMovedOut",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "s@b25_p20@L103:dot:no_drop+owner_go_out_of_scope",
+   "program": "rv3_closure_call_results",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     42,
+     33,
+     0
+    ],
+    [
+     1,
+     42,
+     36,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "ok@b25_p4@L103:dot:owner_go_out_of_scope",
+   "program": "rv3_closure_call_results",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     1,
+     40,
+     33,
+     1
+    ],
+    [
+     3,
+     40,
+     36,
+     2
+    ],
+    [
+     1,
+     39,
+     33,
+     3
+    ],
+    [
+     3,
+     39,
+     36,
+     4
+    ]
+   ],
+   "labels": [
+    "Moves",
+    "OutOfScope",
+    "ItMovedOut",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "c@b25_p10@L103:dot:move+no_drop+owner_go_out_of_scope",
+   "program": "rv3_closure_call_results",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     41,
+     null,
+     0
+    ],
+    [
+     2,
+     43,
+     null,
+     1
+    ],
+    [
+     0,
+     38,
+     null,
+     2
+    ],
+    [
+     2,
+     40,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "d@L7:dot:no_drop+owner_go_out_of_scope",
+   "program": "rv3_issues__1726_try_block_scope_end",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "ends": [
+    0,
+    3
+   ],
+   "labels": [
+    "BorrowEnds",
+    "Borrowed",
+    "BorrowMade",
+    "BorrowEnds"
+   ],
+   "links": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ]
+   ],
+   "mark": "values@L12:dot:borrow+return",
+   "position": 1,
+   "program": "rv3_v2_iterator_contents",
+   "status": "early or missing"
+  },
+  {
+   "exit": [
+    [
+     2,
+     71,
+     67,
+     0
+    ],
+    [
+     0,
+     67,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "b@b10_p1@L58:dot:owner_go_out_of_scope",
+   "program": "s1_lifecycle_paths",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     51,
+     null,
+     0
+    ],
+    [
+     2,
+     53,
+     null,
+     1
+    ],
+    [
+     0,
+     48,
+     null,
+     2
+    ],
+    [
+     2,
+     50,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "inner@L12:dot:no_drop+owner_go_out_of_scope",
+   "program": "try_block_drops_1656",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     92,
+     null,
+     0
+    ],
+    [
+     2,
+     94,
+     null,
+     1
+    ],
+    [
+     0,
+     89,
+     null,
+     2
+    ],
+    [
+     2,
+     91,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "middle@L29:dot:no_drop+owner_go_out_of_scope",
+   "program": "try_block_drops_1656",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     48,
+     null,
+     0
+    ],
+    [
+     2,
+     50,
+     null,
+     1
+    ],
+    [
+     0,
+     45,
+     null,
+     2
+    ],
+    [
+     2,
+     47,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "deepest@L26:dot:no_drop+owner_go_out_of_scope",
+   "program": "try_block_drops_1656",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     106,
+     null,
+     0
+    ],
+    [
+     2,
+     108,
+     null,
+     1
+    ],
+    [
+     0,
+     95,
+     null,
+     2
+    ],
+    [
+     2,
+     97,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope",
+    "ItMovedOut"
+   ],
+   "mark": "in_loop@L41:dot:no_drop+owner_go_out_of_scope",
+   "program": "try_block_drops_1656",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     0,
+     192,
+     null,
+     0
+    ],
+    [
+     2,
+     196,
+     null,
+     1
+    ],
+    [
+     0,
+     184,
+     null,
+     2
+    ],
+    [
+     2,
+     191,
+     null,
+     3
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItMovedOut",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "element@L50:dot:no_drop+owner_go_out_of_scope",
+   "program": "try_block_drops_1656",
+   "status": "distinct claims on same piece"
+  }
+ ],
+ "counts": {
+  "distinct claims on same piece": 46,
+  "early or missing": 4,
+  "end causes": 16315,
+  "end dots": 13766,
+  "entry restrictions": 256,
+  "exit causes": 49795,
+  "following causes": 459,
+  "following sentences": 423,
+  "same exit place and piece": 18577,
+  "several causes": 34,
+  "several ends": 4
+ },
+ "inputs": 4706,
+ "pages": {
+  "distinct claims on same piece": 31,
+  "early or missing": 3,
+  "end causes": 2428,
+  "end dots": 2428,
+  "entry restrictions": 182,
+  "exit causes": 4610,
+  "following causes": 145,
+  "following sentences": 145,
+  "same exit place and piece": 4108,
+  "several causes": 15,
+  "several ends": 3
+ },
+ "plants": {
+  "rejected": 427,
+  "trials": 427
+ }
+}

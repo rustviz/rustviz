@@ -1,0 +1,994 @@
+[
+ {
+  "case": "guard reads before taking",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(o: Option<String>) { match o { Some(mut s) if {  s.is_empty() } => {  drop(s); }, _=>{  } } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard reads before taking",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(o: Option<String>) { match o { Some(mut s) if { drop(s); s.is_empty() } => {  drop(s); }, _=>{  } } }",
+  "inserted": "drop(s);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `s` in pattern guard",
+    58,
+    59,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard reads before taking",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(o: Option<String>) { match o { Some(mut s) if {  s.is_empty() } => { s.clear(); drop(s); }, _=>{  } } }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard reads before taking",
+  "tall": false,
+  "point": "c",
+  "source": "fn f(o: Option<String>) { match o { Some(mut s) if {  s.is_empty() } => {  drop(s); }, _=>{ drop(o); } } }",
+  "inserted": "drop(o);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard reads before taking",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(o: Option<String>) {\nmatch o {\nSome(mut s) if {\n s.is_empty()\n} => {\n drop(s);\n}, _=>{\n\n}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard reads before taking",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(o: Option<String>) {\nmatch o {\nSome(mut s) if {\ndrop(s); s.is_empty()\n} => {\n drop(s);\n}, _=>{\n\n}\n}\n}",
+  "inserted": "drop(s);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `s` in pattern guard",
+    58,
+    59,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard reads before taking",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(o: Option<String>) {\nmatch o {\nSome(mut s) if {\n s.is_empty()\n} => {\ns.clear(); drop(s);\n}, _=>{\n\n}\n}\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard reads before taking",
+  "tall": true,
+  "point": "c",
+  "source": "fn f(o: Option<String>) {\nmatch o {\nSome(mut s) if {\n s.is_empty()\n} => {\n drop(s);\n}, _=>{\ndrop(o);\n}\n}\n}",
+  "inserted": "drop(o);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "whole still available in guard",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(o: Option<String>) { match o { Some(s) if {  s.is_empty() } => {  drop(s); }, _=>{} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "whole still available in guard",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(o: Option<String>) { match o { Some(s) if { let _ = &o; s.is_empty() } => {  drop(s); }, _=>{} } }",
+  "inserted": "let _ = &o;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "whole still available in guard",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(o: Option<String>) { match o { Some(s) if {  s.is_empty() } => { let _ = &o; drop(s); }, _=>{} } }",
+  "inserted": "let _ = &o;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `o`",
+    78,
+    80,
+    "&o"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "whole still available in guard",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(o: Option<String>) {\nmatch o {\nSome(s) if {\n s.is_empty()\n} => {\n drop(s);\n}, _=>{}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "whole still available in guard",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(o: Option<String>) {\nmatch o {\nSome(s) if {\nlet _ = &o; s.is_empty()\n} => {\n drop(s);\n}, _=>{}\n}\n}",
+  "inserted": "let _ = &o;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "whole still available in guard",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(o: Option<String>) {\nmatch o {\nSome(s) if {\n s.is_empty()\n} => {\nlet _ = &o; drop(s);\n}, _=>{}\n}\n}",
+  "inserted": "let _ = &o;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `o`",
+    78,
+    80,
+    "&o"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "take after testing",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(o: Option<String>) { let Some(s)=o else {  return };  drop(s); }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "take after testing",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(o: Option<String>) { let Some(s)=o else { drop(o); return };  drop(s); }",
+  "inserted": "drop(o);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "take after testing",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(o: Option<String>) { let Some(s)=o else {  return }; drop(o); drop(s); }",
+  "inserted": "drop(o);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `o`",
+    63,
+    64,
+    "o"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "take after testing",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(o: Option<String>) {\nlet Some(s)=o else {\n return\n};\n drop(s);\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "take after testing",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(o: Option<String>) {\nlet Some(s)=o else {\ndrop(o); return\n};\n drop(s);\n}",
+  "inserted": "drop(o);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "take after testing",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(o: Option<String>) {\nlet Some(s)=o else {\n return\n};\ndrop(o); drop(s);\n}",
+  "inserted": "drop(o);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `o`",
+    63,
+    64,
+    "o"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": false,
+  "point": "control",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) {  println!(\"{} {}\",t,{  length(&t) });  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": false,
+  "point": "a",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) { t.clear(); println!(\"{} {}\",t,{  length(&t) });  }",
+  "inserted": "t.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": false,
+  "point": "b",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) {  println!(\"{} {}\",t,{ t.clear(); length(&t) });  }",
+  "inserted": "t.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    77,
+    86,
+    "t.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": false,
+  "point": "c",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) {  println!(\"{} {}\",t,{  length(&t) }); t.clear(); }",
+  "inserted": "t.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": true,
+  "point": "control",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) {\n println!(\"{} {}\",t,{\n length(&t)\n});\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": true,
+  "point": "a",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) {\nt.clear(); println!(\"{} {}\",t,{\n length(&t)\n});\n\n}",
+  "inserted": "t.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": true,
+  "point": "b",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) {\n println!(\"{} {}\",t,{\nt.clear(); length(&t)\n});\n\n}",
+  "inserted": "t.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    77,
+    86,
+    "t.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "format arguments left to right",
+  "tall": true,
+  "point": "c",
+  "source": "fn length(x:&str)->usize{x.len()} fn f(mut t:String) {\n println!(\"{} {}\",t,{\n length(&t)\n});\nt.clear();\n}",
+  "inserted": "t.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "replacement uses old value",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(mut s:String) { s = {  s.clone() };  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "replacement uses old value",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(mut s:String) { s = { let _ = &s; s.clone() };  }",
+  "inserted": "let _ = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "replacement uses old value",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(mut s:String) { s = {  s.clone() }; drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "replacement uses old value",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(mut s:String) {\ns = {\n s.clone()\n};\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "replacement uses old value",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(mut s:String) {\ns = {\nlet _ = &s; s.clone()\n};\n\n}",
+  "inserted": "let _ = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "replacement uses old value",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(mut s:String) {\ns = {\n s.clone()\n};\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(mut v:Vec<String>,s:String) {  v[{  0 }] = s;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(mut v:Vec<String>,s:String) { v.clear(); v[{  0 }] = s;  }",
+  "inserted": "v.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(mut v:Vec<String>,s:String) {  v[{ v.clear(); 0 }] = s;  }",
+  "inserted": "v.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `v` as mutable more than once at a time",
+    40,
+    41,
+    "v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": false,
+  "point": "c",
+  "source": "fn f(mut v:Vec<String>,s:String) {  v[{  0 }] = s; v.clear(); }",
+  "inserted": "v.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(mut v:Vec<String>,s:String) {\n v[{\n 0\n}] = s;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(mut v:Vec<String>,s:String) {\nv.clear(); v[{\n 0\n}] = s;\n\n}",
+  "inserted": "v.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(mut v:Vec<String>,s:String) {\n v[{\nv.clear(); 0\n}] = s;\n\n}",
+  "inserted": "v.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `v` as mutable more than once at a time",
+    40,
+    41,
+    "v"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "index obtains the mutable place",
+  "tall": true,
+  "point": "c",
+  "source": "fn f(mut v:Vec<String>,s:String) {\n v[{\n 0\n}] = s;\nv.clear();\n}",
+  "inserted": "v.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {  v[{  s = String::new();  0 }] = s;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(mut v:Vec<String>,mut s:String) { let _ = &s; v[{  s = String::new();  0 }] = s;  }",
+  "inserted": "let _ = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {  v[{ let _ = &s; s = String::new();  0 }] = s;  }",
+  "inserted": "let _ = &s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    52,
+    54,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": false,
+  "point": "c",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {  v[{  s = String::new(); let _ = &s; 0 }] = s;  }",
+  "inserted": "let _ = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": false,
+  "point": "d",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {  v[{  s = String::new();  0 }] = s; drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {\n v[{\n s = String::new();\n 0\n}] = s;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {\nlet _ = &s; v[{\n s = String::new();\n 0\n}] = s;\n\n}",
+  "inserted": "let _ = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {\n v[{\nlet _ = &s; s = String::new();\n 0\n}] = s;\n\n}",
+  "inserted": "let _ = &s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    52,
+    54,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": true,
+  "point": "c",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {\n v[{\n s = String::new();\nlet _ = &s; 0\n}] = s;\n\n}",
+  "inserted": "let _ = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assignment evaluates right first",
+  "tall": true,
+  "point": "d",
+  "source": "fn f(mut v:Vec<String>,mut s:String) {\n v[{\n s = String::new();\n 0\n}] = s;\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(mut s:String) {  drop(s);  s=String::new();  drop(s);  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(mut s:String) { let _=&s; drop(s);  s=String::new();  drop(s);  }",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(mut s:String) {  drop(s); let _=&s; s=String::new();  drop(s);  }",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    37,
+    39,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": false,
+  "point": "c",
+  "source": "fn f(mut s:String) {  drop(s);  s=String::new(); let _=&s; drop(s);  }",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": false,
+  "point": "d",
+  "source": "fn f(mut s:String) {  drop(s);  s=String::new();  drop(s); let _=&s; }",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    65,
+    67,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(mut s:String) {\n drop(s);\n s=String::new();\n drop(s);\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(mut s:String) {\nlet _=&s; drop(s);\n s=String::new();\n drop(s);\n\n}",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(mut s:String) {\n drop(s);\nlet _=&s; s=String::new();\n drop(s);\n\n}",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    37,
+    39,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": true,
+  "point": "c",
+  "source": "fn f(mut s:String) {\n drop(s);\n s=String::new();\nlet _=&s; drop(s);\n\n}",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "successive moves",
+  "tall": true,
+  "point": "d",
+  "source": "fn f(mut s:String) {\n drop(s);\n s=String::new();\n drop(s);\nlet _=&s;\n}",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    65,
+    67,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": false,
+  "point": "control",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) { both(s,{  s=String::new();  s });  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": false,
+  "point": "a",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) { both(s,{ let _=&s; s=String::new();  s });  }",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    66,
+    68,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": false,
+  "point": "b",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) { both(s,{  s=String::new(); let _=&s; s });  }",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": false,
+  "point": "c",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) { both(s,{  s=String::new();  s }); let _=&s; }",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    91,
+    93,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": true,
+  "point": "control",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) {\nboth(s,{\n s=String::new();\n s\n});\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": true,
+  "point": "a",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) {\nboth(s,{\nlet _=&s; s=String::new();\n s\n});\n\n}",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    66,
+    68,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": true,
+  "point": "b",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) {\nboth(s,{\n s=String::new();\nlet _=&s; s\n});\n\n}",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "two arguments use successive values",
+  "tall": true,
+  "point": "c",
+  "source": "fn both(_:String,_:String) {} fn f(mut s:String) {\nboth(s,{\n s=String::new();\n s\n});\nlet _=&s;\n}",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    91,
+    93,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(s:String,b:bool) { if b {  drop(s);  } else {  drop(s);  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": false,
+  "point": "a",
+  "source": "fn f(s:String,b:bool) { if b { let _=&s; drop(s);  } else {  drop(s);  } }",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": false,
+  "point": "b",
+  "source": "fn f(s:String,b:bool) { if b {  drop(s); let _=&s; } else {  drop(s);  } }",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    47,
+    49,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": false,
+  "point": "c",
+  "source": "fn f(s:String,b:bool) { if b {  drop(s);  } else { let _=&s; drop(s);  } }",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": false,
+  "point": "d",
+  "source": "fn f(s:String,b:bool) { if b {  drop(s);  } else {  drop(s); let _=&s; } }",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    67,
+    69,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": true,
+  "point": "control",
+  "source": "fn f(s:String,b:bool) {\nif b {\n drop(s);\n\n} else {\n drop(s);\n\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": true,
+  "point": "a",
+  "source": "fn f(s:String,b:bool) {\nif b {\nlet _=&s; drop(s);\n\n} else {\n drop(s);\n\n}\n}",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": true,
+  "point": "b",
+  "source": "fn f(s:String,b:bool) {\nif b {\n drop(s);\nlet _=&s;\n} else {\n drop(s);\n\n}\n}",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    47,
+    49,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": true,
+  "point": "c",
+  "source": "fn f(s:String,b:bool) {\nif b {\n drop(s);\n\n} else {\nlet _=&s; drop(s);\n\n}\n}",
+  "inserted": "let _=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "alternative moves",
+  "tall": true,
+  "point": "d",
+  "source": "fn f(s:String,b:bool) {\nif b {\n drop(s);\n\n} else {\n drop(s);\nlet _=&s;\n}\n}",
+  "inserted": "let _=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    67,
+    69,
+    "&s"
+   ]
+  ],
+  "ok": true
+ }
+]

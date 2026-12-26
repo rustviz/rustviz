@@ -1,0 +1,5 @@
+[M2] extra: 73 pages in 0.6s -> 9 findings in 4 progs (checked 580 marks, 423 pairs)
+   OldDropped_before_Moves                      5 findings /    1 progs
+   ItsDropped_before_Moves                      2 findings /    1 progs
+   GetsNew_before_Moves                         1 findings /    1 progs
+   CopiedTo_before_BorrowEnds                   1 findings /    1 progs

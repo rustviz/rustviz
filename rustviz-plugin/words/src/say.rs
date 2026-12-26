@@ -342,17 +342,26 @@ fn outcome<A>(fact:&Fact<A>) -> Option<Sentence> {
 pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
     facts: impl Iterator<Item=(P, &'a Fact<A>, Option<&'a Lending>)>
 ) -> Caption {
-    let mut groups = Vec::<(P, Group)>::new();
+    with_steps(facts.map(|(piece,fact,limit)|(piece,fact,limit,0)))
+}
+
+/// The drawing distinguishes successive occurrences of one action
+/// from alternative witnesses of it. Only witnesses of the same
+/// occurrence can share a sentence.
+pub fn with_steps<'a, A: Clone + 'a, P: Eq>(
+    facts: impl Iterator<Item=(P, &'a Fact<A>, Option<&'a Lending>,usize)>
+) -> Caption {
+    let mut groups = Vec::<(P, usize, Group)>::new();
     // A loan ends once on a row, whatever pieces of it take part.
-    let facts = facts.enumerate().filter_map(|(i,(piece,fact,limit))|Some((i,piece,fact,limit,say(fact)?)));
-    for (index, piece, fact, limit, sentence) in facts {
-        let told = groups.iter().position(|(_,g)|g.ends(&sentence));
-        if told.is_none() && groups.last().is_none_or(|(at,g)| *at != piece ||
+    let facts = facts.enumerate().filter_map(|(i,(piece,fact,limit,n))|Some((i,piece,fact,limit,n,say(fact)?)));
+    for (index, piece, fact, limit, n, sentence) in facts {
+        let told = groups.iter().position(|(_,_,g)|g.ends(&sentence));
+        if told.is_none() && groups.last().is_none_or(|(at,step,g)| *at != piece || *step != n ||
             g.facts[0].first.sentence.when != sentence.when) {
-            groups.push((piece, Group::default()));
+            groups.push((piece, n, Group::default()));
         }
         let at = told.unwrap_or(groups.len()-1);
-        let group = &mut groups[at].1;
+        let group = &mut groups[at].2;
         if let Some(then)=outcome(fact) {
             group.facts.push(Statement {
                 first:Explanation::of(sentence,index,false),
@@ -367,9 +376,9 @@ pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
             }
         }
     }
-    let mut ordered = Vec::<Statement>::new();
+    let mut ordered = Vec::<(usize,Statement)>::new();
     let mut previous = None;
-    for (_, group) in groups {
+    for (_, n, group) in groups {
         let mut here = Vec::<Statement>::new();
         for item in group.ordered() {
             if let Some(s) = here.iter_mut().find(|s| s.same_wording(&item)) {
@@ -382,17 +391,17 @@ pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
             // Alternative ends with a shared continuing restriction
             // are one statement. Distinct issues of a loan can have
             // the same words but an intervening action separates them.
-            if let Some((_,s)) = ordered.iter_mut().enumerate().find(|(i,s)|
-                s.same_claims(&item) || (Some(*i)==previous && item.first.sentence.may
-                    && s.same_wording(&item))) {
+            if let Some((_,(_,s))) = ordered.iter_mut().enumerate().find(|(i,(step,s))|
+                *step==n && (s.same_claims(&item) || (Some(*i)==previous && item.first.sentence.may
+                    && s.same_wording(&item)))) {
                 s.merge(item);
             } else {
                 if !item.first.consequence { previous = Some(ordered.len()); }
-                ordered.push(item);
+                ordered.push((n,item));
             }
         }
     }
-    Caption(ordered.into_iter().flat_map(|s|std::iter::once(s.first).chain(s.outcome)).collect())
+    Caption(ordered.into_iter().flat_map(|(_,s)|std::iter::once(s.first).chain(s.outcome)).collect())
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ mod plan;
 mod ways;
 mod ends;
 mod visits;
+mod order;
 pub(crate) use plan::*;
 mod inspect;
 pub(crate) use inspect::Inspection;

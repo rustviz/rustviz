@@ -86,6 +86,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Early exits](core.artifacts/round5/exits/README.md) now use the evidence for the jump being drawn. The change removed the predicted 71 scope causes on 62 main pages and three more in the extra set. It kept all 23 bare declarations. On a line with two `?` expressions the text was correct but one of its highlights was wrong. The 30 compiler trials agreed and all 360 active tests passed.
 
+[The order on dots](core.artifacts/round5/order/README.md) now follows the evaluation, retaining two moves around a refill. Of 61,320 pairs on main the raw step check flagged 1,869 before and 236 after. The independent M2 screen went from 1,315 to 358. The comparison links each remaining pair to its steps, including two new end warnings where rustc distinguishes a call from the eventual store. All 80 compiler controls agreed and 364 active library tests passed. A shared restriction can still come too soon, and some argument spans cover the entire call.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

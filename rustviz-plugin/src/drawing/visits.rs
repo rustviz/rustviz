@@ -3,12 +3,13 @@
 //! the jump, if any, by which its shared cleanup was reached.
 use super::graph_lines::{lines::{self,Visit},rows};
 use crate::checker::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Work {
     parts:Vec<Vec<Visit>>,
-    occurrences:Vec<Vec<(usize,usize)>>,
+    occurrences:Vec<Vec<(usize,usize,usize)>>,
+    previous:Vec<Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -66,7 +67,7 @@ impl Builder {
         // appear to be alternatives. Every step also knows where
         // the paths leave, including a transfer into another group.
         let mut group=vec![usize::MAX;self.steps.len()];
-        let mut work=Work {parts:vec![],occurrences:vec![vec![];g.nodes.len()]};
+        let mut work=Work {previous:vec![],parts:vec![],occurrences:vec![vec![];g.nodes.len()]};
         let edges=self.nodes.iter().enumerate().flat_map(|(i,q)|
             q.outgoing.iter().filter_map(move |&(j,_)|j.map(|n|(i,n)))).collect::<Vec<_>>();
         let mut local=vec![0;self.steps.len()];
@@ -80,17 +81,20 @@ impl Builder {
                 work.parts.len()-1
             });
         }
-        for n in order {
+        let mut position=vec![0;self.steps.len()];
+        for (rank,n) in order.into_iter().enumerate() {
             let id=group[n];
             let (point,jump)=self.steps[n];
             let node=&self.nodes[n];
+            position[n]=rank;
+            work.previous.push(node.incoming.iter().map(|&(i,_)|position[i]).collect());
             let inputs=node.incoming.iter().map(|&(prev,e)|((group[prev]==id).then_some(local[prev]),e,false)).collect();
             let mut exits=node.outgoing.iter().filter_map(|&(to,e)|
                 to.is_none_or(|to|group[to]!=id).then_some(Some(e))).collect::<Vec<_>>();
             if node.outgoing.is_empty() {exits.push(None);}
             let part=&mut work.parts[id];
             local[n]=part.len();
-            work.occurrences[point].push((id,part.len()));
+            work.occurrences[point].push((id,part.len(),rank));
             part.push(Visit{point,jump,inputs,exits,pins:vec![]});
         }
         work
@@ -102,11 +106,45 @@ impl Work {
         Builder::new(t,g,p).group(g)
     }
 
+    /// The same order of instruction and edge visits used for the
+    /// evaluation, with the chosen entrance of any shared cleanup.
+    pub fn rank(&self,node:usize,jump:Option<Point>)->Option<usize> {
+        self.occurrences[node].iter().find_map(|&(group,n,rank)|
+            (self.parts[group][n].jump==jump).then_some(rank))
+    }
+
+    /// For each contributing visit, the other contributions that
+    /// precede it along some path through this evaluation. Unrelated
+    /// arms do not constrain one another. Follow only the interval
+    /// between the contributions and reuse each earlier answer.
+    pub fn preceding(&self,visits:&[Option<usize>])->Vec<BTreeSet<usize>> {
+        let mut at=BTreeMap::<usize,Vec<usize>>::new();
+        for (i,&step) in visits.iter().enumerate() {
+            if let Some(n)=step {at.entry(n).or_default().push(i);}
+        }
+        let mut result=vec![BTreeSet::new();visits.len()];
+        let Some(&start)=at.keys().next() else {return result};
+        for (&n,here) in at.iter().skip(1) {
+            let mut earlier=BTreeSet::new();
+            let mut seen=BTreeSet::new();
+            let mut todo=self.previous[n].clone();
+            while let Some(prev)=todo.pop() {
+                if prev<start || !seen.insert(prev) {continue;}
+                if let Some(ids)=at.get(&prev) {
+                    earlier.extend(ids);
+                    earlier.extend(&result[ids[0]]);
+                } else {todo.extend(&self.previous[prev]);}
+            }
+            for &i in here {result[i]=earlier.clone();}
+        }
+        result
+    }
+
     pub fn visits(&self,pins:impl Iterator<Item=(usize,lines::Occurs)>,
                   stored:impl Fn(Way)->bool)->BTreeMap<usize,Vec<Visit>> {
         let mut parts=BTreeMap::new();
         for (pin,(node,exits)) in pins.enumerate() {
-            for &(group,n) in &self.occurrences[node] {
+            for &(group,n,_) in &self.occurrences[node] {
                 if !exits.on(self.parts[group][n].jump) {continue}
                 let steps=parts.entry(group).or_insert_with(|| {
                     let mut steps=self.parts[group].clone();

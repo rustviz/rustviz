@@ -1,0 +1,302 @@
+{
+ "cases": [
+  {
+   "exit": [
+    [
+     0,
+     50,
+     null,
+     0
+    ],
+    [
+     1,
+     127,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "OutOfScope"
+   ],
+   "mark": "item@L19:dot:owner_go_out_of_scope",
+   "program": "body_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     110,
+     103,
+     0
+    ],
+    [
+     0,
+     103,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "text@L11:dot:owner_go_out_of_scope",
+   "program": "body_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     74,
+     66,
+     0
+    ],
+    [
+     0,
+     66,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "t\u2082@L41:dot:owner_go_out_of_scope",
+   "program": "body_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     50,
+     49,
+     0
+    ],
+    [
+     0,
+     49,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "candidate@L7:dot:owner_go_out_of_scope",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     63,
+     60,
+     0
+    ],
+    [
+     0,
+     60,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Option<String>@b4_p0@L17:dot:owner_go_out_of_scope",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     49,
+     48,
+     0
+    ],
+    [
+     0,
+     48,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Option<String>@b5_p1@L27:dot:owner_go_out_of_scope",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     37,
+     18,
+     0
+    ],
+    [
+     0,
+     18,
+     null,
+     1
+    ],
+    [
+     0,
+     18,
+     null,
+     2
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Option<Result<String,_String>>@L37:dot:owner_go_out_of_scope",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     46,
+     45,
+     0
+    ],
+    [
+     0,
+     45,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Option<String>@b7_p2@L47:dot:owner_go_out_of_scope",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     46,
+     45,
+     0
+    ],
+    [
+     0,
+     45,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Option<String>@b8_p3@L56:dot:owner_go_out_of_scope",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     4,
+     49,
+     48,
+     6
+    ],
+    [
+     5,
+     48,
+     null,
+     8
+    ]
+   ],
+   "labels": [
+    "GetsNew",
+    "Reads",
+    "Guard",
+    "Moves",
+    "OutOfScope",
+    "OutOfScope",
+    "ItsDropped"
+   ],
+   "mark": "the_temporary_Option<String>@b9_p4@L63:dot:acquire+move+no_drop+owner_go_out_of_scope+test+use",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  },
+  {
+   "exit": [
+    [
+     2,
+     63,
+     60,
+     0
+    ],
+    [
+     0,
+     60,
+     null,
+     1
+    ]
+   ],
+   "labels": [
+    "OutOfScope",
+    "ItsDropped",
+    "OutOfScope"
+   ],
+   "mark": "the_temporary_Option<String>@b10_p5@L70:dot:owner_go_out_of_scope",
+   "program": "guard_exit_selection",
+   "status": "distinct claims on same piece"
+  }
+ ],
+ "counts": {
+  "distinct claims on same piece": 11,
+  "end causes": 217,
+  "end dots": 181,
+  "entry restrictions": 19,
+  "exit causes": 990,
+  "following causes": 6,
+  "following sentences": 6,
+  "same exit place and piece": 376
+ },
+ "inputs": 73,
+ "pages": {
+  "distinct claims on same piece": 2,
+  "end causes": 39,
+  "end dots": 39,
+  "entry restrictions": 6,
+  "exit causes": 73,
+  "following causes": 3,
+  "following sentences": 3,
+  "same exit place and piece": 63
+ },
+ "plants": {
+  "rejected": 6,
+  "trials": 6
+ }
+}

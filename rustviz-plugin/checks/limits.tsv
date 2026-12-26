@@ -73,6 +73,7 @@ src/drawing/hide.rs	0	0
 src/drawing/inspect.rs	0	4
 src/drawing/ledger.rs	0	1
 src/drawing/mod.rs	0	0
+src/drawing/order.rs	0	0
 src/drawing/plan.rs	0	1
 src/drawing/strands.rs	0	0
 src/drawing/structure.rs	0	4

@@ -3601,7 +3601,7 @@ fn two_writes_through_one_fixed_capture_have_their_own_places_and_pieces() {
 }
 
 #[test]
-fn the_guarded_receipt_is_read_in_source_order_without_moving_the_use() {
+fn the_guard_reads_its_provisional_binding_before_the_arm_takes_the_value() {
     let path="inline/scope_conditions_a_guard_can_leave_the_payload_in_place";
     in_body(path,"f",|t| {
         let picture=crate::drawing::project(t).draw(t).unwrap();
@@ -3610,8 +3610,10 @@ fn the_guarded_receipt_is_read_in_source_order_without_moving_the_use() {
         let caption=dot.text();
         let bullets=caption.bullets();
         assert_eq!(bullets.len(),4);
-        assert_eq!(bullets[0].text,"The value inside Some moves into s.");
-        assert_eq!(bullets[1].text,"is_empty borrows s immutably until it returns.");
+        // rustc accepts a read of the whole o here and rejects moving
+        // the guarded s (E0507). The arm owns s only after this test.
+        assert_eq!(bullets[0].text,"is_empty borrows s immutably until it returns.");
+        assert_eq!(bullets[1].text,"The value inside Some moves into s.");
         assert_eq!(bullets[2].text,"len borrows s immutably until it returns.");
         assert_eq!(bullets[3].text,"s goes out of scope. The String it owns is dropped here.");
         let program=include_str!("../../../tests/inline/scope_conditions_a_guard_can_leave_the_payload_in_place.rs");
@@ -3873,7 +3875,13 @@ fn the_old_element_and_its_replacement_share_the_indexed_column() {
         assert_eq!(t.steps[t.graph.edges[edge].to].dest(), Some(s));
         assert!(!p.columns.iter().any(|x| x.slot == s || x.slot == t.vars[s].root()));
         assert_eq!(event.mark.text().words(), "c moves into v[0].");
-        assert_eq!(dot.text().words(), "The String that v[0] owned is dropped here. [] borrows v mutably. c moves into v[0]. The mutable borrow of v ends here.");
+        // rustc obtains the destination by IndexMut before dropping
+        // its old value, then moves the replacement into that place.
+        let borrow=dot.causes.iter().find(|r|matches!(r.data,Fact::Event {
+            what:Event::Transfer(rustviz_words::Passage::Lend {..}),..
+        })).unwrap();
+        assert!(t.flow.loans(At::Before(at)).iter().any(|l|t.steps[borrow.at].loan==Some(l.id)));
+        assert_eq!(dot.text().words(), "[] borrows v mutably. The String that v[0] owned is dropped here. c moves into v[0]. The mutable borrow of v ends here.");
     });
 }
 

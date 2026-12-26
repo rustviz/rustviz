@@ -36,6 +36,28 @@ fn meaning<'a>(r:&'a Reason)->Option<Meaning<'a>> {
     })
 }
 
+/// A dropped old value, transfer or replacement is an action each
+/// time the evaluation reaches it. Repeated tests of the same written
+/// pattern, by contrast, describe the same inspection.
+pub(super) fn repeats(t:&Table,a:&Reason,b:&Reason)->bool {
+    let Some(kind)=meaning(a) else {return false};
+    if meaning(b)!=Some(kind) {return false}
+    match kind {
+        Meaning::Exit(_)=>false,
+        Meaning::Read(_)|Meaning::Lend(..)=>!t.same_origin(a.at,b.at),
+        Meaning::Other(Event::Destruction(Destruction::Part {..}))=>false,
+        _=>true,
+    }
+}
+
+/// A written pattern can be tried several times before any move.
+/// Each matching store of one value also has one receipt.
+pub(super) fn same_action(t:&Table,a:&Reason,b:&Reason)->bool {
+    if a.piece!=b.piece || !t.same_origin(a.at,b.at) {return false}
+    matches!(meaning(a),Some(x @ (Meaning::Receipt(_)|Meaning::Lend(..)|Meaning::Read(_)))
+        if Some(x)==meaning(b))
+}
+
 /// After resolving both dots, compare the actual places, direction
 /// and method of a transfer. The choice and occurrence must agree too.
 /// Distinct borrows keep their own loan identities.

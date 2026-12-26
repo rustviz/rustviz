@@ -514,7 +514,7 @@ impl Plan {
         (lines,leaving)
     }
 
-    fn shown(&self,t:&Table,ways:&Occurrences,leaving:&[BTreeMap<usize,Vec<Option<At>>>],c:usize,mut d:l::Drawn,lines:Vec<Vec<Line>>) -> Shown {
+    fn shown(&self,t:&Table,ways:&Occurrences,work:&super::visits::Work,leaving:&[BTreeMap<usize,Vec<Option<At>>>],c:usize,mut d:l::Drawn,lines:Vec<Vec<Line>>) -> Shown {
         let s=self.slots[c];
         let mut site=evidence(t,Key::Header(s),0,None);
         site.row=t.source.heading(&t.vars[s]);
@@ -522,12 +522,32 @@ impl Plan {
         let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|
             Reason {site:site.clone(),data:Fact::Rule(rule)}).collect(),..Default::default()};
         let mut dots=Vec::new();
+        let mut visits=BTreeMap::new();
         for dot in &mut d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
                 let pin=&self.pins[c][m];
                 let row=dot.row;
                 let reason=ways.place(t,Some(c),pin.clone(),row,jump,&dot.nodes);
+                let node=self.graph.columns[c].marks[m].node;
+                // A call supplying a replacement executes into a temporary.
+                // The destination receives it only at the later store.
+                let at=match &reason.data {
+                    // A release on an edge can be drawn on the test
+                    // rather than after it. Its order stays on the edge.
+                    _ if let Some(e)=reason.way =>self.graph.cuts.get(&e).copied()
+                        .unwrap_or(t.graph.edges[e].to),
+                    Fact::Event {what:Event::Transfer(rustviz_words::Passage::Result {to,..}),..} =>
+                        match to.at { Tip::Column(_,at)=>at, _=>node },
+                    Fact::Event {what:Event::Transfer(rustviz_words::Passage::Lend {
+                        duration:rustviz_words::Duration::Borrow {then:rustviz_words::Then::OnlyHere,..},..
+                    }),..}=>t.takes_effect(reason.at),
+                    _ if !matches!(reason.fact,Key::Entry(_))=>reason.at,
+                    _=>node,
+                };
+                if let Some(rank)=work.rank(at,jump).or_else(||work.rank(node,jump)) {
+                    visits.insert((reason.fact,jump),rank);
+                }
                 if hide::conditional_part(t,reason.fact,self.slots[c],ways.possible.contains_key(&(reason.fact,jump))).is_some() {
                     mark.omitted.insert(reason.fact);
                 }
@@ -553,18 +573,10 @@ impl Plan {
                 };
                 (rank,0,false,field)
             });
-            mark.during=mark.causes.iter().filter(|r|!r.data.possible()).filter_map(|r| {
-                let Key::End(i)=r.fact else {return None};
-                let loan=t.relations.ends[i].loan;
-                let another=r.way.is_some() && t.made_again(loan,r.at);
-                Some((r.fact,mark.causes.iter().map(|q|(q.fact,q.at)).filter(|&(fact,at)|match fact {
-                    Key::End(other)=>other!=i && t.relations.ends[other].loan==loan,
-                    _=>!another && t.flow.loans(At::Before(t.takes_effect(at))).iter().any(|l|l.id==loan),
-                }).map(|(fact,_)|fact).collect()))
-            }).collect();
             (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);
         }
+        super::order::place(t,work,&d,&mut dots,&visits);
         let strand=super::strands::sections(t,s,&d,&lines,&|m|ways.row(t,m));
         Shown {slot:s,header,drawn:d,dots,lines,strand}
     }
@@ -636,7 +648,7 @@ impl Plan {
         }).collect();
         let leaving:Vec<_>=prepared.iter().map(|(_,_,out)|out.clone()).collect();
         let columns:Vec<_>=prepared.into_iter().enumerate()
-            .map(|(c,(d,lines,_))|self.shown(t,&ways,&leaving,c,d,lines)).collect();
+            .map(|(c,(d,lines,_))|self.shown(t,&ways,&work,&leaving,c,d,lines)).collect();
         // An assignment can receive a transfer at the same node
         // under its own key. Both ends of a return, however, carry
         // the exact release. Two loans on the same edge can end on

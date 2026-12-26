@@ -751,15 +751,95 @@ mod render_ctx_tests {
   }
 
   #[test]
-  fn read_the_operand_before_the_outer_call_but_signs_in_token_order() {
-    // The nested first_len(&t) supplies an argument to println!.
+  fn format_arguments_borrow_in_evaluation_order_and_signs_stay_in_token_order() {
+    // The format argument t is already borrowed during first_len(&t).
+    // Inserting t.clear() in the latter argument gives E0502.
     let tip = explanation("if_exit_borrow_end", "t@L37:dot:");
-    assert_eq!(tip["items"][0]["text"], "first_len borrows t immutably until it returns.");
-    assert_eq!(tip["items"][1]["text"], "println! borrows t immutably until it returns.");
+    assert_eq!(tip["items"][0]["text"], "println! borrows t immutably until it returns.");
+    assert_eq!(tip["items"][1]["text"], "first_len borrows t immutably until it returns.");
+    assert_eq!(tip["pieces"], serde_json::json!([[[37,4,51]], [[37,37,50]]]));
     let sign = explanation("if_exit_borrow_end", "t@L37:call:");
     assert_eq!(sign["items"][0]["text"], "println!");
     assert_eq!(sign["items"][1]["text"], "first_len");
     assert_eq!(sign["pieces"], serde_json::json!([[[37,4,12]], [[37,37,46]]]));
+  }
+
+  const ORDER_CASES: &str = "../../core.artifacts/round5/order/controls/order";
+  const CALL_CASES: &str = "../../core.artifacts/round5/order/more/calls";
+
+  fn actions(file: &str, start: &str) -> Vec<String> {
+    explanation(file, start)["items"].as_array().unwrap().iter()
+      .map(|s|s["text"].as_str().unwrap().to_owned()).collect()
+  }
+
+  #[test]
+  fn test_then_take_and_compute_then_replace() {
+    let steps = actions(ORDER_CASES, "o@b3_p0@L2:dot:");
+    assert_eq!(steps, ["o is read.", "The value inside Some moves into s.", "o goes out of scope."]);
+    let steps = actions(ORDER_CASES, "s@b4_p1@L6:dot:");
+    assert_eq!(steps, [
+      "clone borrows s immutably until it returns.",
+      "The String that s owned is dropped here.",
+      "clone moves a String into s."
+    ]);
+    let steps = actions(CALL_CASES, "v@L10:dot:");
+    assert_eq!(steps[0], "String::new moves a String into v.");
+    assert_eq!(steps[1], "v moves into drop.");
+    assert!(steps[2].starts_with("v goes out of scope."));
+    let steps = actions(CALL_CASES, "the_temporary_[String;_2]@L17:dot:");
+    assert_eq!(steps.len(), 2);
+    assert!(steps[0].contains("is assigned"));
+    assert!(steps[1].starts_with("k borrows "));
+  }
+
+  #[test]
+  fn two_successive_values_keep_both_moves_and_both_drops() {
+    let t = explanation(ORDER_CASES, "t@L11:dot:");
+    assert_eq!(t["pieces"], serde_json::json!([[[11,4,11]],[[11,17,30]],[[11,32,39]]]));
+    assert_eq!(t["items"], serde_json::json!([
+      {"text":"t moves into drop.","pieces":[1]},
+      {"text":"String::new moves a String into t.","pieces":[2]},
+      {"text":"t moves into drop.","pieces":[3]}
+    ]));
+    let steps = actions(ORDER_CASES,"s@b7_p3@L15:dot:");
+    assert_eq!(steps, [
+      "s moves into accept.", "String::from moves a String into s.", "s moves into accept."
+    ]);
+    let steps = actions("edition2024/assignment_replacements_p4", "pair.right@L66:dot:");
+    assert_eq!(steps, [
+      "The Trace that pair.right owned is dropped here.", "one moves into pair.right.",
+      "The Trace that pair.right owned is dropped here.", "three moves into pair.right."
+    ]);
+    // Branches can share a sentence because neither can follow the other.
+    let t = explanation(ORDER_CASES, "s@b9_p5@L24:dot:");
+    assert_eq!(t["items"],serde_json::json!([{"text":"s moves into drop.","pieces":[1,2]}]));
+  }
+
+  #[test]
+  fn a_receiver_precedes_its_argument_and_the_assignment_input_precedes_its_index() {
+    let t = explanation(ORDER_CASES, "v@L42:dot:");
+    assert_eq!(t["items"][0]["text"], "push borrows v mutably.");
+    assert_eq!(t["items"][1]["heading"], "When ? returns early");
+    assert_eq!(t["items"][2]["heading"], "When ? succeeds");
+    let file = "../../core.artifacts/round5/order/controls/assign";
+    let t = explanation(file, "s@b3_p0@L2:dot:");
+    assert_eq!(t["pieces"],serde_json::json!([[[2,38,39]],[[2,16,29]]]));
+    assert_eq!(t["items"][0]["text"],"s moves into names[{ s = String::new(); 0 }].");
+    assert_eq!(t["items"][1]["text"],"String::new moves a String into s.");
+    let names = actions(file, "names@b3_p0@L2:dot:");
+    assert_eq!(names[2], t["items"][0]["text"].as_str().unwrap());
+    assert!(names[1].contains("dropped here"));
+    assert!(names[3].contains("ends here"));
+  }
+
+  #[test]
+  fn formatting_an_argument_borrows_it_when_written() {
+    let earlier = actions(CALL_CASES, "s@b3_p0@L2:dot:");
+    let later = actions(CALL_CASES, "s@b4_p1@L6:dot:");
+    assert_eq!(earlier, [
+      "println! borrows s immutably until it returns.", "len borrows s immutably until it returns."
+    ]);
+    assert_eq!(later,earlier.into_iter().rev().collect::<Vec<_>>());
   }
 
   #[test]

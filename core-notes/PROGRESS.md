@@ -8373,3 +8373,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T23:47:26Z Only end bindings and temporaries on the exits that entered them
 2026-12-25T23:47:26Z 47af122f098a17433556c725d6bee50b4a600407 Only end bindings and temporaries on the exits that entered them
 2026-12-25T23:53:35Z Record the exact reasons behind each dot sentence and measure order against both rustc graphs
+2026-12-25T23:53:35Z 89f90483cecc2d57eaf9d3787f7547626a68bbba Record the exact reasons behind each dot sentence and measure order against both rustc graphs
+2026-12-26T00:04:51Z Measured every dot action pair, #151 order in progress after 89f90483c. Two controls 21→0 reversed by steps and 80 compiler checks match. Larger suite still shows alternatives, early releases and merged drops. No new head yet.
+2026-12-26T00:15:18Z Explain dot actions in visit order and keep successive moves and replacements distinct

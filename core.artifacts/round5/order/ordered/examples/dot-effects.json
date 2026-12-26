@@ -1,0 +1,17 @@
+{
+ "cases": [],
+ "counts": {
+  "end causes": 3,
+  "end dots": 3,
+  "exit causes": 78,
+  "same exit place and piece": 32
+ },
+ "inputs": 2,
+ "pages": {
+  "end causes": 2,
+  "end dots": 2,
+  "exit causes": 2,
+  "same exit place and piece": 2
+ },
+ "plants": {}
+}
