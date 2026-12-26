@@ -1,0 +1,26 @@
+{
+ "stats": {
+  "claims": 21171,
+  "single": 20005,
+  "single certain always": 15434,
+  "several": 833,
+  "several certain always": 440,
+  "single certain sometimes": 1905,
+  "several certain never": 350,
+  "single may always": 1700,
+  "issue group": 333,
+  "issue group certain always": 229,
+  "several certain sometimes": 34,
+  "several certain several points": 9,
+  "single may several points": 54,
+  "issue group certain sometimes": 53,
+  "single certain several points": 665,
+  "single may sometimes": 225,
+  "issue group may always": 26,
+  "issue group may sometimes": 9,
+  "issue group may several points": 1,
+  "imaginary changes": 44,
+  "single certain absent": 22,
+  "issue group certain several points": 15
+ }
+}

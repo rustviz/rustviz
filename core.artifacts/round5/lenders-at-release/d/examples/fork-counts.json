@@ -1,0 +1,12 @@
+{
+ "programs": 0,
+ "stats": {
+  "duplicate caught": 30,
+  "real": 30,
+  "real Arrow Transfer.Back": 6,
+  "real Dot Store": 10,
+  "real Dot Transfer.Back": 12,
+  "real Line State": 2,
+  "real unique": 6
+ }
+}

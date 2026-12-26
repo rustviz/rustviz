@@ -5610,3 +5610,78 @@ fn moving_either_key_leaves_one_string_on_the_same_exit() {
         });
     }
 }
+
+#[test]
+fn lenders_can_end_together_only_when_both_reached_the_use() {
+    use crate::drawing::{Key,project};
+    use rustviz_words::EndCause;
+    for (name,owner,issues,optional) in [
+        ("switched","t",4,true),("choice","t",2,true),
+        ("together","d",4,false),("same","t",2,false)
+    ] {
+        in_body("rare/paired_origins",name,move |t| {
+            let pic=project(t).draw(t).unwrap();
+            let holder=var(t,owner);
+            let mark=pic.columns.iter().find(|c|c.slot==holder).unwrap().dots.iter().find(|dot|
+                dot.causes.iter().any(|r|matches!(r.fact,Key::End(_)))).unwrap();
+            let words=mark.text().words();
+            assert_eq!(words.contains("may end here"),optional,"{name} {words}");
+            assert_eq!(words.contains(" and "),name=="together","{name} {words}");
+            let mut all=std::collections::BTreeMap::new();
+            for r in &mark.causes {
+                let Key::End(i)=r.fact else {continue};
+                let cause=r.data.ending().unwrap();
+                assert_eq!(matches!(cause,EndCause::Sometimes(Some(_))),optional,"{name} {cause:?}");
+                all.insert(i,cause);
+            }
+            assert_eq!(all.len(),issues);
+            let mut links=0;
+            for arrow in &pic.arrows {
+                for r in &arrow.mark.causes {
+                    let Key::End(i)=r.fact else {continue};
+                    if let Some(cause)=all.get(&i) {
+                        assert_eq!(r.data.ending(),Some(*cause));
+                        links+=1;
+                    }
+                }
+            }
+            assert_eq!(links,issues);
+        });
+    }
+}
+
+#[test]
+fn checked_only_borrows_end_on_the_lender_without_a_fictitious_transfer() {
+    use crate::drawing::{Key,project};
+    use rustviz_words::{Event,Fact,EndCause};
+    in_body("rare/paired_origins","guard",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let mut hidden=0;
+        for (i,cause) in t.limits.ends.iter().enumerate() {
+            if !cause.checked_only {continue;}
+            let end=&t.relations.ends[i];
+            let slot=t.borrows[end.loan].place;
+            let lender=pic.columns.iter().find(|c|c.slot==slot).unwrap();
+            let step=lender.dots.iter().flat_map(|m|&m.causes).find(|r|r.fact==Key::End(i)).unwrap();
+            assert!(matches!(&step.data,Fact::Event {what:Event::End {cause:Some(EndCause::Sometimes(Some(_))),..},..}),
+                "{:?}",step.data);
+            assert!(pic.arrows.iter().all(|a|a.mark.causes.iter().all(|r|r.fact!=Key::End(i))));
+            hidden+=1;
+        }
+        assert_eq!(hidden,2);
+    });
+}
+
+#[test]
+fn another_loan_of_the_lender_does_not_erase_the_earlier_alternatives() {
+    use crate::drawing::{Key,project};
+    in_body("field_until_new_target","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let best=var(t,"best");
+        let holder=pic.columns.iter().find(|c|c.slot==best).unwrap();
+        let used=holder.dots.iter().find(|m|m.causes.iter().filter(|r|matches!(r.fact,Key::End(_))).count()==2).unwrap();
+        let words=used.text().words();
+        assert!(words.contains("the immutable borrow of tracks ends here."),"{words}");
+        assert!(!words.contains("may end"),"{words}");
+    });
+}

@@ -168,6 +168,36 @@ impl State {
 }
 
 impl Table {
+    /// A release can be certain on every successor of this point
+    /// while its issue belongs to just one incoming arm. Different
+    /// issues can prove the same end only if the same restriction
+    /// reaches the same holder and ends on this very edge.
+    pub fn release_choice(&self,i:usize)->Option<rustviz_words::Fork> {
+        let r=&self.relations.ends[i];
+        let must=&self.limits.certain[r.at];
+        if must.contains(r.loan) {return None}
+        let loan=&self.borrows[r.loan];
+        let reason=&self.limits.ends[i];
+        let same=|&id:&usize| {
+            let b=&self.borrows[id];
+            loan.place==b.place && loan.how==b.how && loan.through==b.through &&
+                self.limits.future[r.at].get(&id).is_some_and(|ends|ends.iter().any(|&j| {
+                    let other=&self.relations.ends[j];
+                    let why=&self.limits.ends[j];
+                    other.at==r.at && other.edge==r.edge && other.certain==r.certain &&
+                        reason.last==why.last && reason.drop==why.drop && reason.unused_after==why.unused_after
+                }))
+        };
+        if must.0.as_ref().and_then(|p|p.alternatives.get(&loan.place))
+            .is_some_and(|ids|ids.iter().all(same)) {return None;}
+        if reason.checked_only {return self.loan_choice(At::Before(r.at),r.loan)}
+        // A second use of the lender may have introduced a newer
+        // restriction. Follow the equivalent issues ending here
+        // together, even when that new restriction has gone away.
+        let group=self.limits.future[r.at].keys().copied().filter(same).collect::<Vec<_>>();
+        self.issue_choice(r.at,&group)
+    }
+
     /// A single loan can be certain, or all its alternatives can
     /// establish exactly the same claim. A change of lender, mode
     /// or holder cannot be used as evidence for that second case.

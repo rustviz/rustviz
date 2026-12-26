@@ -1,0 +1,15 @@
+{
+ "programs": 1,
+ "stats": {
+  "checked only": 12,
+  "checked only Arrow Transfer.Back": 4,
+  "checked only Dot Transfer.Back": 8,
+  "checked only unique": 2,
+  "duplicate caught": 8,
+  "errors": 12,
+  "extra edge caught": 24,
+  "real": 8,
+  "real Dot Store": 8,
+  "real unique": 4
+ }
+}

@@ -166,8 +166,8 @@ pub enum Duration {
 pub enum EndCause {
     Every,
     Last { holder: Keeper, branch: bool },
-    /// Another way leaves the row with the loan in force. That way is
-    /// the reason. The choice between the two is only for the checks.
+    /// Another way keeps this loan or reaches the release without
+    /// it. The choice between the two is only for the checks.
     Sometimes(Option<Fork>),
 }
 impl Serialize for EndCause {

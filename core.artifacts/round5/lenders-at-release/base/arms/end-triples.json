@@ -1,0 +1,19 @@
+{
+ "stats": {
+  "programs": 96,
+  "issues": 304,
+  "correct": 32,
+  "certain programs": 32,
+  "refused missing": 96,
+  "refused swapped": 96,
+  "refused and": 96,
+  "refused changed mode": 96,
+  "refused wrong verb": 96,
+  "refused no source": 96,
+  "refused wrong words": 96,
+  "wrong": 64,
+  "certainty": 64,
+  "hover": 64,
+  "subject": 64
+ }
+}

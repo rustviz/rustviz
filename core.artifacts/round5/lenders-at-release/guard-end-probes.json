@@ -1,0 +1,642 @@
+[
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "#won s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => { s.push('!'); let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    144,
+    155,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "%won s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len(); s.push('!'); } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "#won t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => { t.push('!'); let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "%won t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len(); t.push('!'); } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "#lost s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => { s.push('!'); let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    178,
+    189,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "%lost s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len(); s.push('!'); } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "#lost t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => { t.push('!'); let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    178,
+    189,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "%lost t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len(); t.push('!'); } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "#none s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => { s.push('!'); let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    209,
+    220,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "%none s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len(); s.push('!'); } } }\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "#none t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => { t.push('!'); let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    209,
+    220,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_0",
+  "tall": false,
+  "point": "%none t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len(); t.push('!'); } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "#won s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => { s.push('!'); let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    144,
+    155,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "%won s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len(); s.push('!'); }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "#won t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => { t.push('!'); let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "%won t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len(); t.push('!'); }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "#lost s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => { s.push('!'); let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    178,
+    189,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "%lost s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len(); s.push('!'); }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "#lost t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => { t.push('!'); let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    178,
+    189,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "%lost t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len(); t.push('!'); }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "#none s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => { s.push('!'); let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    209,
+    220,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "%none s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len(); s.push('!'); }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "#none t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => { t.push('!'); let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    209,
+    220,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_direct_1",
+  "tall": true,
+  "point": "%none t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = &s; r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len(); t.push('!'); }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "#won s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => { s.push('!'); let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    148,
+    159,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "%won s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len(); s.push('!'); } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "#won t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => { t.push('!'); let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "%won t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len(); t.push('!'); } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "#lost s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => { s.push('!'); let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    182,
+    193,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "%lost s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len(); s.push('!'); } None => {  let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "#lost t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => { t.push('!'); let _ = r.len();  } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    182,
+    193,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "%lost t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len(); t.push('!'); } None => {  let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "#none s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => { s.push('!'); let _ = r.len();  } } }\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    213,
+    224,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "%none s",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len(); s.push('!'); } } }\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "#none t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => { t.push('!'); let _ = r.len();  } } }\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    213,
+    224,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_0",
+  "tall": false,
+  "point": "%none t",
+  "source": "fn id(s:&String)->&String {s} fn f(y:Option<i32>,mut s:String,mut t:String) { let mut r = &t; match y { Some(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  } Some(_) => {  let _ = r.len();  } None => {  let _ = r.len(); t.push('!'); } } }\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "#won s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => { s.push('!'); let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    148,
+    159,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "%won s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len(); s.push('!'); }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "#won t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => { t.push('!'); let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "%won t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len(); t.push('!'); }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "#lost s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => { s.push('!'); let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    182,
+    193,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "%lost s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len(); s.push('!'); }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "#lost t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => { t.push('!'); let _ = r.len();  }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    182,
+    193,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "%lost t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len(); t.push('!'); }\nNone => {  let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "#none s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => { s.push('!'); let _ = r.len();  }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    213,
+    224,
+    "s.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "%none s",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len(); s.push('!'); }\n}\n}\n",
+  "inserted": "s.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "#none t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => { t.push('!'); let _ = r.len();  }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `t` as mutable because it is also borrowed as immutable",
+    213,
+    224,
+    "t.push('!')"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "guard_call_1",
+  "tall": true,
+  "point": "%none t",
+  "source": "fn id(s:&String)->&String {s}\nfn f(y:Option<i32>,mut s:String,mut t:String) {\nlet mut r = &t;\nmatch y {\nSome(_) if { r = id(&s); r.len() > 3 } => {  let _ = r.len();  }\nSome(_) => {  let _ = r.len();  }\nNone => {  let _ = r.len(); t.push('!'); }\n}\n}\n",
+  "inserted": "t.push('!');",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

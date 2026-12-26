@@ -1,0 +1,1933 @@
+{
+ "stats": {
+  "claims": 26,
+  "single": 18,
+  "single may sometimes": 18,
+  "issue group": 7,
+  "issue group certain always": 7,
+  "several": 1,
+  "several certain always": 1
+ },
+ "cases": {
+  "paired_origins": [
+   {
+    "mid": "t@b9_p1>x@b9_p2@L26:arrow:mutable_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      9,
+      22,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b9_p1>y@b9_p2@L26:arrow:mutable_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      9,
+      22,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b10_p2>x@b10_p3@L32:arrow:mutable_die",
+    "index": 0,
+    "family": "issue group",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "t",
+      "var": "t"
+     },
+     "loans": [
+      0,
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      10,
+      19,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       1,
+       3,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "x@b7_p0@L11:dot:return",
+    "index": 0,
+    "family": "issue group",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "d",
+      "var": "d"
+     },
+     "loans": [
+      0,
+      6
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      7,
+      104,
+      [
+       0,
+       6
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       6
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "y@b7_p0@L11:dot:return",
+    "index": 0,
+    "family": "issue group",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "d",
+      "var": "d"
+     },
+     "loans": [
+      1,
+      5
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      7,
+      104,
+      [
+       1,
+       5
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       1
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       5
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "x@b8_p1@L19:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      36,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "x@b8_p1@L19:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      5
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      37,
+      [
+       5
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       5
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "y@b8_p1@L19:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      4
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      36,
+      [
+       4
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       4
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "y@b8_p1@L19:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      1
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      37,
+      [
+       1
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       1
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "x@b9_p2@L26:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      9,
+      22,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "y@b9_p2@L26:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      9,
+      22,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b9_p1@L26:dot:borrow+return",
+    "index": 1,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      9,
+      22,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b9_p1@L26:dot:borrow+return",
+    "index": 2,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      9,
+      22,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "x@b10_p3@L32:dot:return",
+    "index": 0,
+    "family": "issue group",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "t",
+      "var": "t"
+     },
+     "loans": [
+      0,
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      10,
+      19,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       1,
+       3,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b10_p2@L32:dot:borrow+return",
+    "index": 1,
+    "family": "issue group",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "t",
+      "var": "t"
+     },
+     "loans": [
+      0,
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      10,
+      19,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       1,
+       3,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "d>x@b7_p0@L11:arrow:static_die",
+    "index": 0,
+    "family": "issue group",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "d",
+      "var": "d"
+     },
+     "loans": [
+      0,
+      6
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      7,
+      104,
+      [
+       0,
+       6
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       6
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "d>y@b7_p0@L11:arrow:static_die",
+    "index": 0,
+    "family": "issue group",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "d",
+      "var": "d"
+     },
+     "loans": [
+      1,
+      5
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      7,
+      104,
+      [
+       1,
+       5
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       1
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       5
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "d@L11:dot:return",
+    "index": 0,
+    "family": "several",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "d",
+      "var": "d"
+     },
+     "loans": [
+      0,
+      1,
+      5,
+      6
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      },
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      7,
+      104,
+      [
+       0,
+       1,
+       5,
+       6
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "always",
+    "paths": [
+     {
+      "ids": [
+       0,
+       1
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     },
+     {
+      "ids": [
+       5,
+       6
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0>x@b8_p1@L19:arrow:mutable_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      36,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0>x@b8_p1@L19:arrow:mutable_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      5
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      37,
+      [
+       5
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       5
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0>y@b8_p1@L19:arrow:mutable_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      4
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      36,
+      [
+       4
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       4
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0>y@b8_p1@L19:arrow:mutable_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      1
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      37,
+      [
+       1
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       1
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0@L19:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      36,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0@L19:dot:return",
+    "index": 1,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      4
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      36,
+      [
+       4
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       4
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0@L19:dot:return",
+    "index": 1,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      1
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      37,
+      [
+       1
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       }
+      ]
+     },
+     {
+      "ids": [
+       1
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b8_p0@L19:dot:return",
+    "index": 2,
+    "family": "single",
+    "certainty": "may",
+    "claim": {
+     "branch": false,
+     "how": "Mutable",
+     "last": null,
+     "loans": [
+      5
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     ]
+    },
+    "times": [
+     [
+      8,
+      37,
+      [
+       5
+      ]
+     ]
+    ],
+    "normal": "sometimes",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       1,
+       2,
+       3,
+       5,
+       6
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       }
+      ]
+     },
+     {
+      "ids": [
+       5
+      ],
+      "route": [
+       0,
+       1,
+       2,
+       4,
+       5,
+       6
+      ],
+      "missing": []
+     }
+    ]
+   }
+  ]
+ }
+}

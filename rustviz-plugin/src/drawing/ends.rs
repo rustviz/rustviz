@@ -1,4 +1,4 @@
-//! Does any way leave this row with the loan still in force? One answer
+//! Does each way reach the end and release this loan here? One answer
 //! for a loan and a drawn row, for both of its dots and their arrow.
 //! Rows never go back up, so a way that has left does not come back.
 use super::{graph_lines::lines::Visit,ledger::*};
@@ -158,6 +158,9 @@ impl Question<'_> {
                 let ended=end.edge.map_or(ended,|e|trails.cross(ended,e));
                 return EndCause::Sometimes(trails.split(ended,kept));
             }
+        }
+        if let Some(choice)=self.releases.iter().find_map(|r|t.release_choice(r.id)) {
+            return EndCause::Sometimes(Some(choice))
         }
         let holder=|r:&Release|t.limits.ends[r.id].named(t);
         let Some(last)=holder(&self.releases[0]) else {return EndCause::Every};

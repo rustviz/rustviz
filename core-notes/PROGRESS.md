@@ -8468,3 +8468,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T08:10:22Z 131c nested enum field cases 48/72 undrawn to 72/72 drawn, V5 0, validating individual types and joint guarantees against tags and rendered triangles. Incoming #190 read.
 2026-12-26T08:18:07Z 131/c enum sibling drop proof and mixed triangles 72/72 checked. V5 145/16 (+3/+4 shared dot moved vs dropped). Starting #189 143.
 2026-12-26T08:18:07Z Count the surviving variants at each scope exit
+2026-12-26T08:18:07Z 3cb0f3f26d53a43c0f0022ceab5e93e05a8272dc Count the surviving variants at each scope exit
+2026-12-26T08:38:59Z 132/d #189 joint release 350+34→0, 440 preserved, 1/9 multi misses. V5 150 (+5 ambiguous Some), extra16. 415 tests, 1776 compiler probes.
+2026-12-26T08:38:59Z Prove that the borrow reaches the point where it ends

@@ -1,0 +1,5 @@
+Checked 20 pages in 0.80s -> 10 findings across 4 pages
+Sentences parsed: 1957 (to-the-caller extensions: 2); unparsed: 0 (0 distinct)
+       6  story_end_without_borrow (1 pages)
+       3  story_until_no_end (3 pages)
+       1  story_certainty_flip (1 pages)

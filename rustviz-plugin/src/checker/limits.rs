@@ -110,6 +110,11 @@ pub(crate) struct EndReason {
     /// obtained by looking inside this value need not outlive it.
     pub drop: Option<Slot>,
     pub visible: bool,
+    /// Only a borrow-checker edge carries the loan from its issue to
+    /// this release. Its restriction is real, but a transfer of the
+    /// reference along the drawn path would need an ordinary edge.
+    #[serde(skip_serializing_if="std::ops::Not::not")]
+    pub checked_only:bool,
     /// Other loans of this place that reach the next gap on this exit.
     pub continuing: BTreeSet<usize>,
 }
@@ -224,12 +229,16 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
         let visible=source.release(r);
         let continuing=continuing(g,source,steps,flow,borrows,r);
-        ends.push(EndReason {last,unused_after,drop,visible,continuing});
-        if !borrows[id].tracked { continue; }
-        g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
-            future[n].entry(id).or_default().insert(i);
-            steps[n].loan != Some(id)
-        });
+        let mut checked_only=borrows[id].tracked;
+        if borrows[id].tracked {
+            g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
+                future[n].entry(id).or_default().insert(i);
+                let made=steps[n].loan==Some(id);
+                if made {checked_only=false;}
+                !made
+            });
+        }
+        ends.push(EndReason {last,unused_after,drop,visible,continuing,checked_only});
     }
     // A two-phase reservation is worth distinguishing only if the
     // interval before activation actually includes a read of the place.

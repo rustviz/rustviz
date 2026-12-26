@@ -1,0 +1,12 @@
+{
+ "stats": {
+  "claims": 480,
+  "issue group": 192,
+  "issue group certain always": 96,
+  "single": 224,
+  "single certain sometimes": 224,
+  "several": 64,
+  "several certain never": 64,
+  "issue group certain sometimes": 96
+ }
+}

@@ -413,9 +413,17 @@ pub(super) enum Sample {
     Edge(usize,usize),
 }
 
+/// Borrow checker's states can include imaginary edges. An event
+/// in the drawing needs two normal paths to its operation.
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Paths { Checked, Normal }
+
 impl Table {
     fn witness(&self,inputs:&[At],test:impl Fn(&Values,Option<&Output>)->(bool,bool))->Option<rustviz_words::Fork> {
-        self.witness_by(inputs,|sample|match sample {
+        self.on_paths(inputs,Paths::Checked,test)
+    }
+    fn on_paths(&self,inputs:&[At],paths:Paths,test:impl Fn(&Values,Option<&Output>)->(bool,bool))->Option<rustviz_words::Fork> {
+        self.fork_between(inputs,paths,|sample|match sample {
             Sample::Input(at)=>test(self.flow.values(&self.graph,at),None),
             Sample::Edge(bb,_)=>{
                 let out=&self.flow.after[&bb];
@@ -428,7 +436,11 @@ impl Table {
     /// A pair of opposite, single-valued inputs is the evidence for
     /// uncertainty here. Keep the path from each input to this exact
     /// point. A cut can select just a subset of the incoming ways.
-    pub(super) fn witness_by(&self,inputs:&[At],mut test:impl FnMut(Sample)->(bool,bool))->Option<rustviz_words::Fork> {
+    pub(super) fn witness_by(&self,inputs:&[At],test:impl FnMut(Sample)->(bool,bool))->Option<rustviz_words::Fork> {
+        self.fork_between(inputs,Paths::Checked,test)
+    }
+
+    fn fork_between(&self,inputs:&[At],paths:Paths,mut test:impl FnMut(Sample)->(bool,bool))->Option<rustviz_words::Fork> {
         let flow=&self.flow;
         let g=&self.graph;
         let forks=&self.source.forks;
@@ -451,7 +463,7 @@ impl Table {
             let bb=g.at(n).block.index();
             if let At::Entering(id,_)=at {
                 let cut=&self.source.ops.cuts[id.0];
-                let prev=cut.ways.iter().map(|&w|g.at(g.edges[w].from)).chain(cut.analysis.iter().copied());
+                let prev=cut.ways.iter().map(|&w|g.at(g.edges[w].from)).chain(cut.analysis.iter().copied().filter(|_|paths==Paths::Checked));
                 let last=links.len();
                 links.push((bb,None));
                 for loc in prev {
@@ -469,9 +481,14 @@ impl Table {
         while let Some(i)=queue.pop_front() {
             if ends.iter().all(Option::is_some) {break;}
             budget::Work::Graph.charge(1);
-            for &prev in &forks.incoming[links[i].0] {
-                let answer=test(Sample::Edge(prev,links[i].0));
+            let block=links[i].0;
+            let add=|prev| {
+                let answer=test(Sample::Edge(prev,block));
                 enter(prev,Some(i),answer,&mut links,&mut queue,&mut ends);
+            };
+            match paths {
+                Paths::Checked=>forks.incoming[block].iter().copied().for_each(add),
+                Paths::Normal=>g.previous_blocks(block).for_each(add),
             }
         }
         let trace=|mut end:Option<usize>| {
@@ -483,7 +500,11 @@ impl Table {
             }
             path
         };
-        forks.checked(&trace(ends[0]),&trace(ends[1]))
+        let [left,right]=ends.map(trace);
+        match paths {
+            Paths::Checked=>forks.checked(&left,&right),
+            Paths::Normal=>forks.normal(g,&left,&right),
+        }
     }
 
     pub fn value_choice(&self,s:Slot,inputs:&[At])->Option<rustviz_words::Fork> {
@@ -528,13 +549,22 @@ impl Table {
     }
 
     pub fn loan_choice(&self,at:At,id:usize)->Option<rustviz_words::Fork> {
-        self.witness(&[at],|_,out| {
+        self.loan_fork(at,&[id],Paths::Checked)
+    }
+
+    pub(super) fn issue_choice(&self,n:Point,ids:&[usize])->Option<rustviz_words::Fork> {
+        self.loan_fork(At::Before(n),ids,Paths::Normal)
+    }
+
+    fn loan_fork(&self,at:At,ids:&[usize],paths:Paths)->Option<rustviz_words::Fork> {
+        self.on_paths(&[at],paths,|_,out| {
             let Some(out)=out else {return (true,true);};
-            let active=out.loans.contains(&id);
+            let active=ids.iter().any(|id|out.loans.contains(id));
             // The issuing instruction is conclusive on an imaginary
             // pattern arm too, even if that arm has no drawing nodes.
-            let certain=out.block==self.borrows[id].made.block.index() ||
-                out.point.is_some_and(|n|self.limits.certain[n].contains(id));
+            let certain=ids.iter().any(|&id|out.loans.contains(&id) &&
+                (out.block==self.borrows[id].made.block.index() ||
+                    out.point.is_some_and(|n|self.limits.certain[n].contains(id))));
             (active,!active || !certain)
         })
     }

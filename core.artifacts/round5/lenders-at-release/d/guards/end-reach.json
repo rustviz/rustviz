@@ -1,0 +1,180 @@
+{
+ "stats": {
+  "releases": 66,
+  "path arrow": 16,
+  "no drawn path dot": 8,
+  "no drawn path dot normal absent checked some": 8,
+  "other origin hidden": 34,
+  "path hidden": 8
+ },
+ "cases": {
+  "guard_call_0": [
+   {
+    "body": 4,
+    "index": 2,
+    "loan": 2,
+    "status": "no drawn path",
+    "marks": [
+     "s@b4_p1@L1:dot:borrow+owner_go_out_of_scope+parameter+return"
+    ],
+    "issue": [
+     6,
+     6
+    ],
+    "at": [
+     4,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   },
+   {
+    "body": 4,
+    "index": 13,
+    "loan": 0,
+    "status": "no drawn path",
+    "marks": [
+     "t@L1:dot:borrow+owner_go_out_of_scope+parameter+return"
+    ],
+    "issue": [
+     0,
+     1
+    ],
+    "at": [
+     5,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   }
+  ],
+  "guard_call_1": [
+   {
+    "body": 4,
+    "index": 2,
+    "loan": 2,
+    "status": "no drawn path",
+    "marks": [
+     "s@b4_p1@L7:dot:return"
+    ],
+    "issue": [
+     6,
+     6
+    ],
+    "at": [
+     4,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   },
+   {
+    "body": 4,
+    "index": 13,
+    "loan": 0,
+    "status": "no drawn path",
+    "marks": [
+     "t@L6:dot:return"
+    ],
+    "issue": [
+     0,
+     1
+    ],
+    "at": [
+     5,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   }
+  ],
+  "guard_direct_0": [
+   {
+    "body": 4,
+    "index": 2,
+    "loan": 2,
+    "status": "no drawn path",
+    "marks": [
+     "s@b4_p1@L1:dot:borrow+owner_go_out_of_scope+parameter+return"
+    ],
+    "issue": [
+     6,
+     4
+    ],
+    "at": [
+     4,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   },
+   {
+    "body": 4,
+    "index": 11,
+    "loan": 0,
+    "status": "no drawn path",
+    "marks": [
+     "t@L1:dot:borrow+owner_go_out_of_scope+parameter+return"
+    ],
+    "issue": [
+     0,
+     1
+    ],
+    "at": [
+     5,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   }
+  ],
+  "guard_direct_1": [
+   {
+    "body": 4,
+    "index": 2,
+    "loan": 2,
+    "status": "no drawn path",
+    "marks": [
+     "s@b4_p1@L7:dot:return"
+    ],
+    "issue": [
+     6,
+     4
+    ],
+    "at": [
+     4,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   },
+   {
+    "body": 4,
+    "index": 11,
+    "loan": 0,
+    "status": "no drawn path",
+    "marks": [
+     "t@L6:dot:return"
+    ],
+    "issue": [
+     0,
+     1
+    ],
+    "at": [
+     5,
+     3
+    ],
+    "kind": "dot",
+    "normal": "absent",
+    "checked": "some"
+   }
+  ]
+ }
+}

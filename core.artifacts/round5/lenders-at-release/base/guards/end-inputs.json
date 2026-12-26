@@ -1,0 +1,2686 @@
+{
+ "stats": {
+  "claims": 44,
+  "single": 40,
+  "single certain several points": 12,
+  "single may always": 12,
+  "single certain always": 8,
+  "imaginary changes": 16,
+  "single certain absent": 8,
+  "several": 4,
+  "several certain never": 4
+ },
+ "cases": {
+  "guard_call_0": [
+   {
+    "mid": "r>t@L1:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      6,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      60,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "r>s@b4_p1@L1:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      47,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      60,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "s@b4_p1@L1:dot:borrow+owner_go_out_of_scope+parameter+return",
+    "index": 2,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      47,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      60,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "t@L1:dot:borrow+owner_go_out_of_scope+parameter+return",
+    "index": 2,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      6,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      60,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "r@L1:dot:acquire+borrow+return",
+    "index": 1,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      6,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      60,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "r@L1:dot:acquire+borrow+return",
+    "index": 3,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      60,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      47,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   }
+  ],
+  "guard_call_1": [
+   {
+    "mid": "r>t@L7:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r>s@b4_p1@L7:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r>t@L6:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      60,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r>s@b4_p1@L6:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      60,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "s@b4_p1@L7:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "s@b4_p1@L6:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      60,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@L7:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@L6:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      60,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r@L7:dot:borrow+return",
+    "index": 1,
+    "family": "several",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0,
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      },
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "normal": "never",
+    "checked": "never",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "r@L6:dot:borrow+return",
+    "index": 1,
+    "family": "several",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0,
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      },
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      60,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "normal": "never",
+    "checked": "never",
+    "paths": [
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       8,
+       10,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "guard_direct_0": [
+   {
+    "mid": "r>t@L1:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      6,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      54,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "r>s@b4_p1@L1:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      40,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      54,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "s@b4_p1@L1:dot:borrow+owner_go_out_of_scope+parameter+return",
+    "index": 2,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      40,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      54,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "t@L1:dot:borrow+owner_go_out_of_scope+parameter+return",
+    "index": 2,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      6,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      54,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "r@L1:dot:acquire+borrow+return",
+    "index": 1,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": null,
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      6,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ],
+     [
+      4,
+      54,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   },
+   {
+    "mid": "r@L1:dot:acquire+borrow+return",
+    "index": 3,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      54,
+      [
+       2
+      ]
+     ],
+     [
+      4,
+      40,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "several points",
+    "checked": "several points",
+    "paths": []
+   }
+  ],
+  "guard_direct_1": [
+   {
+    "mid": "r>t@L7:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r>s@b4_p1@L7:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r>t@L6:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      54,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r>s@b4_p1@L6:arrow:static_die",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      54,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "s@b4_p1@L7:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "s@b4_p1@L6:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      54,
+      [
+       2
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@L7:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "always",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "t@L6:dot:return",
+    "index": 0,
+    "family": "single",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      54,
+      [
+       0
+      ]
+     ]
+    ],
+    "normal": "absent",
+    "checked": "sometimes",
+    "paths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     },
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": []
+     }
+    ]
+   },
+   {
+    "mid": "r@L7:dot:borrow+return",
+    "index": 1,
+    "family": "several",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0,
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      },
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      10,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "normal": "never",
+    "checked": "never",
+    "paths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       4
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "r@L6:dot:borrow+return",
+    "index": 1,
+    "family": "several",
+    "certainty": "certain",
+    "claim": {
+     "branch": false,
+     "how": "Shared",
+     "last": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "loans": [
+      0,
+      2
+     ],
+     "of": [
+      {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      },
+      {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     ]
+    },
+    "times": [
+     [
+      4,
+      54,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "normal": "never",
+    "checked": "never",
+    "paths": [
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ],
+    "checkedPaths": [
+     {
+      "ids": [
+       0
+      ],
+      "route": [
+       0,
+       2,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      ]
+     },
+     {
+      "ids": [
+       2
+      ],
+      "route": [
+       0,
+       2,
+       6,
+       7,
+       9,
+       3,
+       5
+      ],
+      "missing": [
+       {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

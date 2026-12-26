@@ -431,7 +431,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let at=site.at;
     let loan=t.ending_loan(r).unwrap();
     let ending=match t.limits.ends[i].last.as_slice() {
-        [from] if *from!=s => Event::Transfer(Passage::Back {
+        [from] if *from!=s && !t.limits.ends[i].checked_only => Event::Transfer(Passage::Back {
             from:Located::new(Tip::Column(*from,at),None),to:Located::new(Tip::Column(s,at),loan),
         }),
         _=>Event::End {cause:None,loan},

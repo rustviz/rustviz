@@ -1,0 +1,16 @@
+{
+ "programs": 8,
+ "stats": {
+  "checked only": 12,
+  "checked only Line State": 12,
+  "checked only unique": 12,
+  "duplicate caught": 874,
+  "extra edge caught": 24,
+  "real": 874,
+  "real Arrow Transfer.Back": 208,
+  "real Dot Store": 182,
+  "real Dot Transfer.Back": 416,
+  "real Line State": 68,
+  "real unique": 138
+ }
+}
