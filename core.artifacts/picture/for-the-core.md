@@ -1,5 +1,11 @@
 # Questions for the core from the painted page
 
+## 26 December, 08:29 UTC · 134 · Loan ends omitted from the events
+
+In [unused.rs](controls/unused.rs) L2, body 3 loan 0 begins at point 2. On the edge to point 3 the release says visible and unused_after, active during the assignment but inactive before and after. Both the named holder and the lending arrow exist. No End or Back for this loan reaches any dot or arrow. L3 introduces another exclusive borrower. Compare the plain initializer on L8 and the later use on L15. The first row is a particularly misleading case of two successive exclusive borrows. Please keep the explanation through selection of the named receipt and the first and last uses of a pattern binding.
+
+[All instances](unused-ends.tsv), including main `rv3_issues__1649_or_pattern_ref_then_mut_use` L3, loan 2, points 7→8 and loan 0, points 4→5. In `rv3_issues__1640_for_collect_copied_head_borrow` L2, body 3 loan 0 begins at 15 and ends at 52→59. The temporary Vec regains its solid line at L6. Nothing names the end of **v**'s loan. The end mentioned at L3 is the inner reborrow. This may be a deliberate omission at the loop exit. Please decide separately. Details and counts in [picture.md](picture.md), check `releases`.
+
 ## 26 December, 08:25 UTC · 126 and 128 · Source pieces shared across alternatives
 
 In [choices.rs](controls/choices.rs) body 3 L2 compare **t.1** giving to **x** or **y** at points 9 and 4, and **x** receiving from **t.1** or **t.2** at 9 and 6. Neither pair can coexist. The body 4 binding on L7 is the same shape at 7 and 4. Compare the actual sequence in body 5. The numbers separate occurrences in the code but both are spoken of as certain. On L17 body 6, both alternatives for the payload test at points 4 (bb2[0]) and 6 (bb5[0]) have the same single source piece and no visible number. The parent read can precede either. Please preserve the path condition when selecting the named actions and constructing their groups.

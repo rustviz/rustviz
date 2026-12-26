@@ -1,5 +1,17 @@
 # What the reader sees
 
+## 08:29 UTC · 134 · Two exclusive borrows with no end between them
+
+In [unused.rs](controls/unused.rs) the first two functions differ by the way they introduce **a**. Both introduce the next exclusive borrower on the following line. Point at **s** and the first loan. Only the second function shows how that loan ends before the next one. The third function actually uses **a** and serves as a control.
+
+A place can regain the right permissions in the core even if the explanation for getting them back never reaches a mark. Matching an arrow to its two dots and reading back the claims misses a missing action. `releases` finds named loans with a drawn introduction and an explicit visible end for lack of later use in the compiler comparison. It retains the same body and loan through all subsequent transfers, including cases with several possible end points. It asks for **at least one** painted, explained return or end of this loan anywhere on the page. A stricter check of the row or of each alternative may find more.
+
+On all three suites before and after the change to reference destinations the counts are identical.
+
+* Ends at creation 11 / 0 / 28, missing 11 (6) / 0 / 28 (24). These include unused bindings inside tuples, nested returns and patterns with guards.
+* Later ends 3,438 / 60 / 1,149, missing 1 (1) / 0 / 0. This last case has a visible change of line state alone. Caught hiding the only explained end or all its alternatives on 1,175 / 23 / 837 pages. There was no visible end in the first group to remove.
+* [All 40 sites](unused-ends.tsv) and [the question for the core](for-the-core.md). Open. The page receives no such end to place. The captions are unchanged.
+
 ## 08:25 UTC · 126 and 128 · Two bullets that cannot both be true on one path
 
 On L2 of [choices.rs](controls/choices.rs) the dot for **x** lists two moves into that binding. At **t.1** the two moves have different destinations. On L17, pointing at **r** reports the read of **r** and a read of the content of each variant. No value of **r** has both contents. The three bullets have the same underline.

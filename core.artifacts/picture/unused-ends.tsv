@@ -1,0 +1,41 @@
+suite	page	line	body	mark	loan	creation	from	to	arrow
+generated	crash_hunt__src__ch_g030_res_str_guard_if_let_native_same_variant_multiline	24	34	opt>o@L24:arrow:static_borrow	4	72=bb20[1]	72=bb20[1]	73=bb20[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g031_res_str_guard_if_let_native_same_variant_oneline	19	34	opt>o@L19:arrow:static_borrow	4	72=bb20[1]	72=bb20[1]	73=bb20[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g032_res_str_guard_if_let_native_single_arm_multiline	24	34	opt>o@L24:arrow:static_borrow	4	72=bb18[1]	72=bb18[1]	73=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g033_res_str_guard_if_let_native_single_arm_oneline	19	34	opt>o@L19:arrow:static_borrow	4	72=bb18[1]	72=bb18[1]	73=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g034_res_str_guard_if_let_native_or_pat_multiline	24	34	opt>o@L24:arrow:static_borrow	8	82=bb24[1]	82=bb24[1]	83=bb24[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g034_res_str_guard_if_let_native_or_pat_multiline	24	34	opt>o@L24:arrow:static_borrow#2	4	89=bb21[1]	89=bb21[1]	90=bb21[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g035_res_str_guard_if_let_native_or_pat_oneline	19	34	opt>o@L19:arrow:static_borrow	8	82=bb24[1]	82=bb24[1]	83=bb24[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g035_res_str_guard_if_let_native_or_pat_oneline	19	34	opt>o@L19:arrow:static_borrow#2	4	89=bb21[1]	89=bb21[1]	90=bb21[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g080_res_pair_guard_guard_if_let_native_same_variant_multiline	24	34	opt>o@L24:arrow:static_borrow	4	84=bb20[1]	84=bb20[1]	85=bb20[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g081_res_pair_guard_guard_if_let_native_same_variant_oneline	19	34	opt>o@L19:arrow:static_borrow	4	84=bb20[1]	84=bb20[1]	85=bb20[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g082_res_pair_guard_guard_if_let_native_single_arm_multiline	24	34	opt>o@L24:arrow:static_borrow	4	84=bb18[1]	84=bb18[1]	85=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g083_res_pair_guard_guard_if_let_native_single_arm_oneline	19	34	opt>o@L19:arrow:static_borrow	4	84=bb18[1]	84=bb18[1]	85=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g120_opt_str_guard_if_let_native_same_variant_multiline	24	34	opt>o@L24:arrow:static_borrow	4	68=bb18[1]	68=bb18[1]	69=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g121_opt_str_guard_if_let_native_same_variant_oneline	19	34	opt>o@L19:arrow:static_borrow	4	68=bb18[1]	68=bb18[1]	69=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g122_opt_str_guard_if_let_native_single_arm_multiline	24	34	opt>o@L24:arrow:static_borrow	4	68=bb16[1]	68=bb16[1]	69=bb16[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g123_opt_str_guard_if_let_native_single_arm_oneline	19	34	opt>o@L19:arrow:static_borrow	4	68=bb16[1]	68=bb16[1]	69=bb16[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g170_either_str_guard_if_let_native_same_variant_multiline	24	34	opt>o@L24:arrow:static_borrow	4	71=bb20[1]	71=bb20[1]	72=bb20[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g171_either_str_guard_if_let_native_same_variant_oneline	19	34	opt>o@L19:arrow:static_borrow	4	71=bb20[1]	71=bb20[1]	72=bb20[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g172_either_str_guard_if_let_native_single_arm_multiline	24	34	opt>o@L24:arrow:static_borrow	4	71=bb18[1]	71=bb18[1]	72=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g173_either_str_guard_if_let_native_single_arm_oneline	19	34	opt>o@L19:arrow:static_borrow	4	71=bb18[1]	71=bb18[1]	72=bb18[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g174_either_str_guard_if_let_native_or_pat_multiline	24	34	opt>o@L24:arrow:static_borrow	8	81=bb24[1]	81=bb24[1]	82=bb24[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g174_either_str_guard_if_let_native_or_pat_multiline	24	34	opt>o@L24:arrow:static_borrow#2	4	88=bb21[1]	88=bb21[1]	89=bb21[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g175_either_str_guard_if_let_native_or_pat_oneline	19	34	opt>o@L19:arrow:static_borrow	8	81=bb24[1]	81=bb24[1]	82=bb24[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g175_either_str_guard_if_let_native_or_pat_oneline	19	34	opt>o@L19:arrow:static_borrow#2	4	88=bb21[1]	88=bb21[1]	89=bb21[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g220_arr_slice_guard_if_let_native_same_variant_multiline	24	34	opt>o@L24:arrow:static_borrow	3	48=bb16[1]	48=bb16[1]	49=bb16[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g221_arr_slice_guard_if_let_native_same_variant_oneline	19	34	opt>o@L19:arrow:static_borrow	3	48=bb16[1]	48=bb16[1]	49=bb16[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g222_arr_slice_guard_if_let_native_single_arm_multiline	24	34	opt>o@L24:arrow:static_borrow	4	48=bb16[1]	48=bb16[1]	49=bb16[2]	o borrows the value inside Some immutably.
+generated	crash_hunt__src__ch_g223_arr_slice_guard_if_let_native_single_arm_oneline	19	34	opt>o@L19:arrow:static_borrow	4	48=bb16[1]	48=bb16[1]	49=bb16[2]	o borrows the value inside Some immutably.
+main	edition2024__rv3_1969_00067	32	8	p.b>r2@L32:arrow:static_borrow	6	205=bb27[4]	205=bb27[4]	206=bb27[5]	r2 borrows p.b immutably.
+main	known_bugs__1585_unused_ref_binding_nested_return	15	6	s>a@L15:arrow:static_borrow	0	10=bb2[4]	10=bb2[4]	11=bb2[5]	a borrows s immutably.
+main	known_bugs__1585_unused_ref_binding_nested_return	25	7	p.a>a2@L25:arrow:static_borrow	0	5=bb1[2]	5=bb1[2]	6=bb1[3]	a2 borrows p.a immutably.
+main	known_bugs__1585_unused_ref_binding_nested_return	36	8	t>a3@L36:arrow:mutable_borrow	0	10=bb2[4]	10=bb2[4]	11=bb2[5]	a3 borrows t mutably.
+main	known_bugs__1585_unused_ref_binding_nested_return	51	9	s5>a5@L51:arrow:static_borrow	0	10=bb2[4]	10=bb2[4]	11=bb2[5]	a5 borrows s5 immutably.
+main	rv3_issues__1585_unused_ref_binding_nested_return	4	3	s>a@L4:arrow:static_borrow	0	10=bb2[4]	10=bb2[4]	11=bb2[5]	a borrows s immutably.
+main	rv3_issues__1585_unused_ref_binding_nested_return_b	5	6	p.a>a@L5:arrow:static_borrow	0	5=bb1[2]	5=bb1[2]	6=bb1[3]	a borrows p.a immutably.
+main	rv3_issues__1640_for_collect_copied_head_borrow	2	3	the_temporary_Vec<&i32>>v@L2:arrow:mutable_borrow	0	15=bb3[1]	52=bb13[0]	59=bb15[0]	v borrows the temporary Vec&lt;&amp;i32&gt; mutably.
+main	rv3_issues__1649_or_pattern_ref_then_mut_use	3	3	t.0>a@L3:arrow:static_borrow	2	7=bb3[1]	7=bb3[1]	8=bb3[2]	a borrows t.0 immutably.
+main	rv3_issues__1649_or_pattern_ref_then_mut_use	3	3	t.1>a@L3:arrow:static_borrow	0	4=bb2[1]	4=bb2[1]	5=bb2[2]	a borrows t.1 immutably.
+main	rv3_issues__1768_or_pattern_ref_nested_return	3	3	t8.0>a8@L3:arrow:static_borrow	1	7=bb3[1]	7=bb3[1]	8=bb3[2]	a8 borrows t8.0 immutably.
+main	rv3_issues__1768_or_pattern_ref_nested_return	3	3	t8.1>a8@L3:arrow:static_borrow	0	4=bb2[1]	4=bb2[1]	5=bb2[2]	a8 borrows t8.1 immutably.
