@@ -144,6 +144,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [Headers for overloaded dereferences](core.artifacts/round5/target-names/README.md) use “what pair points to” or “what pair transitively points to”. All 24 main targets remain in the evidence. One header groups two transitive targets under the same restriction. The words alone still cannot distinguish those two. Seventeen headers changed on 12 pages and one more now exceeds 45 words, bringing the count to 174. The checks caught all 231 planted errors. All 284 compiler trials and 402 active tests agreed.
 
+[Marked helper bindings](core.artifacts/round5/skipped/README.md) stay in the source without columns or colors. The comparison accounts for all 189 removals on 12 main pages, including 35 colored words and seven drop marks. The reverse count of missing drop marks rises from 21 to 28. The seven additional omissions are the exact marked locals. The other end of each move and borrow keeps its explanation. Both targeted repository checks, all 404 active library tests and 228 compiler trials passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

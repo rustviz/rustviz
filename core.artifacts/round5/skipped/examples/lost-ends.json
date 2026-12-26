@@ -1,0 +1,274 @@
+{
+ "stats": {
+  "pages": 3,
+  "bindings": 11,
+  "captures": 2,
+  "marked lets": 10,
+  "omissions": 87,
+  "removed": 152
+ },
+ "errors": {
+  "changed claims or labels": 4
+ },
+ "cases": {
+  "adjacent": {
+   "roots": [
+    [
+     [
+      3,
+      2,
+      null
+     ],
+     [
+      1,
+      [
+       "second"
+      ],
+      [
+       32,
+       38
+      ]
+     ]
+    ],
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      8,
+      [
+       "one"
+      ],
+      [
+       177,
+       180
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "inside": {
+   "roots": [
+    [
+     [
+      3,
+      4,
+      null
+     ],
+     [
+      3,
+      [
+       "tucked"
+      ],
+      [
+       44,
+       50
+      ]
+     ]
+    ],
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      8,
+      [
+       "owner"
+      ],
+      [
+       175,
+       180
+      ]
+     ]
+    ],
+    [
+     [
+      9,
+      3,
+      null
+     ],
+     [
+      29,
+      [
+       "input"
+      ],
+      [
+       568,
+       573
+      ]
+     ]
+    ],
+    [
+     [
+      11,
+      2,
+      null
+     ],
+     [
+      36,
+      [
+       "worker"
+      ],
+      [
+       736,
+       742
+      ]
+     ]
+    ],
+    [
+     [
+      10,
+      1,
+      0
+     ],
+     [
+      29,
+      [
+       "input"
+      ],
+      [
+       568,
+       573
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {},
+   "changed": [
+    [
+     "future@L31:dot:move+return",
+     "future@L31:dot:move"
+    ]
+   ]
+  },
+  "projected": {
+   "roots": [
+    [
+     [
+      6,
+      1,
+      null
+     ],
+     [
+      3,
+      [
+       "data"
+      ],
+      [
+       63,
+       67
+      ]
+     ]
+    ],
+    [
+     [
+      9,
+      5,
+      null
+     ],
+     [
+      14,
+      [
+       "out"
+      ],
+      [
+       356,
+       359
+      ]
+     ]
+    ],
+    [
+     [
+      9,
+      6,
+      null
+     ],
+     [
+      14,
+      [
+       "n"
+      ],
+      [
+       361,
+       362
+      ]
+     ]
+    ],
+    [
+     [
+      10,
+      2,
+      null
+     ],
+     [
+      20,
+      [
+       "r"
+      ],
+      [
+       500,
+       501
+      ]
+     ]
+    ],
+    [
+     [
+      11,
+      2,
+      null
+     ],
+     [
+      27,
+      [
+       "a"
+      ],
+      [
+       639,
+       644
+      ]
+     ]
+    ],
+    [
+     [
+      7,
+      1,
+      0
+     ],
+     [
+      3,
+      [
+       "data"
+      ],
+      [
+       63,
+       67
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {},
+   "changed": [
+    [
+     "call@L10:dot:borrow+return",
+     "call@L10:dot:borrow+return"
+    ],
+    [
+     "t@L30:dot:acquire+return",
+     "t@L30:dot:acquire+return"
+    ],
+    [
+     "view@L23:dot:borrow+return",
+     "view@L23:dot:borrow+return"
+    ]
+   ]
+  }
+ }
+}

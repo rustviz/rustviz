@@ -158,6 +158,8 @@ impl std::ops::Deref for Reason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Omission {
+    /// Written binding deliberately left out of the trace by the author.
+    Skipped,
     /// No column of its own and no conditional sentence for a
     /// part on its parent's dot.
     ConditionalPart,

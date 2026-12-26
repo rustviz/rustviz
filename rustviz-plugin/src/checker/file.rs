@@ -164,6 +164,10 @@ impl Source {
     pub fn has(&self, span: Span) -> bool {
         (self.start..=self.end).contains(&span.lo())
     }
+    pub(super) fn skip_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.tokens.markers.iter().filter_map(|(&row, &(_, kind))|
+            (kind == SkipKind::Skip).then_some(row))
+    }
     pub fn marked(&self, row: usize) -> bool {
         self.tokens.markers.contains_key(&row)
     }

@@ -201,6 +201,7 @@ pub(crate) struct BodySource {
     pub first: usize,
     pub last: usize,
     pub bindings: BTreeMap<Slot,Binding>,
+    pub skipped: BTreeSet<Slot>,
     pub parameters: BTreeSet<Point>,
     pub sites: Vec<Site>,
     /// Lexical positions between statements, including a block's
@@ -1123,7 +1124,13 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     }
     let (receivers,write_targets)=targets.name(&syntax,vars,&bindings);
     let file=tcx.sess.source_map().lookup_source_file(span.lo());
-    let mut source=BodySource {file,receivers,write_targets,fields:syntax.fields,struct_bases:syntax.struct_bases,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut skipped=BTreeSet::new();
+    if !names.skip_rows.is_empty() {
+        let table=names.body_binding_names(&tcx,d);
+        let roots=bindings.iter().map(|(&s,b)|(s,b.id)).chain(syntax.tokens.captured_bindings());
+        skipped.extend(roots.filter_map(|(s,id)|table.skipped.contains(&id).then_some(s)));
+    }
+    let mut source=BodySource {file,skipped,receivers,write_targets,fields:syntax.fields,struct_bases:syntax.struct_bases,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

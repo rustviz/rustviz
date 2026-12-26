@@ -104,7 +104,7 @@ pub(crate) fn render_crate(
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut a_line_map = rustviz_page::code::CodeLines::new(a_map);
   let mut drawing_columns = checker::columns::DrawingColumns::default();
-  let sources = crate::checker::Sources::default();
+  let sources = crate::checker::Sources::for_file(&file);
   let mut rap_hash_num: usize = 1;
   use crate::{checker,drawing};
   use rustviz_page::plan::Body;
@@ -248,7 +248,7 @@ pub(crate) fn render_crate(
     // visited), so moves into / out of it still appear.
     // (A `hide` marker's lines are in `hidden_source_lines` already,
     // from the pass above the loop.)
-    if !closure && file.marked(fn_start_line) {
+    if !closure && (file.hides(fn_start_line) || sources.skips_item(tcx,def_id,fn_start_line)) {
       untraced.insert(def_id);
       continue;
     }

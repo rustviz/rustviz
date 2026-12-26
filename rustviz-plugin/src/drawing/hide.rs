@@ -67,6 +67,10 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
 
 fn storage(t:&Table,place:Slot,n:Point) -> Option<Reason> {
     use Reason::*;
+    if !t.source.skipped.is_empty() &&
+        t.source.skipped.contains(&super::family(t,super::owner(t,place))) {
+        return Some(Skipped);
+    }
     let v=&t.vars[place];
     if v.temporary() {
         if t.source.implicit(n,&t.vars[v.root()]) {
@@ -75,6 +79,17 @@ fn storage(t:&Table,place:Slot,n:Point) -> Option<Reason> {
         if t.temporaries.hidden(v) { return Some(Temporary); }
     }
     None
+}
+
+/// A release has a witness on each side of a return arrow. An author
+/// can omit the lender while keeping the holder's last use.
+pub(super) fn holder_only(t:&Table,e:&Entry,reason:Reason)->bool {
+    if reason!=Reason::Skipped {return false;}
+    e.facts.iter().any(|r| {
+        let Appearance::Transfer(_,_,p @ rustviz_words::Passage::Back {..})=appearance(r)
+            else {return false};
+        matches!(*p.ends().0,Tip::Column(s,n) if storage(t,s,n).is_none())
+    })
 }
 
 /// A passage has its own two marks. The omission belongs to the

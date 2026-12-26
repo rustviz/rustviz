@@ -132,6 +132,13 @@ impl Tokens {
         slots
     }
 
+    pub(super) fn captured_bindings(&self) -> impl Iterator<Item = (Slot, HirId)> + '_ {
+        self.captures.iter().filter_map(|(&slot, access)| match access.root {
+            Root::Local(id) => Some((slot, id)),
+            Root::Static(_) => None,
+        })
+    }
+
     pub(super) fn capture(&mut self, s: Slot, root: HirId, fields: Vec<usize>) {
         self.captures.insert(
             s,

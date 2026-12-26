@@ -93,19 +93,22 @@ def selection(source, lines, report, counts):
     source_lines = data.decode().split("\n")
     rendered_source = []
     markers = re.compile(r"//\s*rustviz\s*:\s*(?:skip|hide)(?=\s|$)")
-    for line in source_lines:
-        shown = columns(line)
-        shown = "".join(
+
+    def rendered(line):
+        return "".join(
             (
                 chr(0x2400 + ord(c))
                 if ord(c) < 32 and c not in "\n\r\t"
                 else "�" if c in "\ufffe\uffff" else c
             )
-            for c in shown
-        )
-        choices = {shown.rstrip()}
-        for m in markers.finditer(shown):
-            choices.add(shown[: m.start()].rstrip())
+            for c in columns(line)
+        ).rstrip()
+
+    for line in source_lines:
+        choices = {rendered(line): len(line.encode())}
+        for m in markers.finditer(line):
+            prefix = line[: m.start()].rstrip()
+            choices[rendered(prefix)] = len(prefix.encode())
         rendered_source.append(choices)
     projected = {}
     prev = 0
@@ -123,7 +126,12 @@ def selection(source, lines, report, counts):
                 counts["skipped source rows"] += pos - prev
             if raw != columns(source_lines[pos]).rstrip():
                 counts["directives or XML pictures"] += 1
-        projected[pos] = number
+        # A span crossing a stripped directive ends at the last byte of
+        # the visible prefix on that row. Retain the whole input when a
+        # marker occurs inside a string or an ordinary comment.
+        projected[pos] = number, (
+            rendered_source[pos].get(raw) if pos < len(rendered_source) else None
+        )
         prev = pos + 1
 
     def expected(span):
@@ -135,8 +143,8 @@ def selection(source, lines, report, counts):
             if n not in projected:
                 continue
             line_start = offsets[n]
-            row = projected[n]
-            end = offsets[n + 1] - 1 if n + 1 < len(offsets) else len(data)
+            row, size = projected[n]
+            end = line_start + size if size is not None else len(data)
             chosen = data[max(lo, line_start) : min(hi, end)].decode("utf-8")
             text = chosen.strip()
             if not text:

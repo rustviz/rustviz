@@ -1,0 +1,449 @@
+{
+ "stats": {
+  "pages": 12,
+  "bindings": 18,
+  "captures": 2,
+  "marked lets": 17,
+  "omissions": 112,
+  "removed": 189
+ },
+ "errors": {
+  "changed claims or labels": 4
+ },
+ "cases": {
+  "closure_with_cond": {
+   "roots": [
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      11,
+      [
+       "cond"
+      ],
+      [
+       378,
+       382
+      ]
+     ]
+    ],
+    [
+     [
+      5,
+      1,
+      0
+     ],
+     [
+      11,
+      [
+       "cond"
+      ],
+      [
+       378,
+       382
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {},
+   "changed": [
+    [
+     "f@L17:dot:borrow+return",
+     "f@L17:dot:borrow+return"
+    ]
+   ]
+  },
+  "cond_with_closure": {
+   "roots": [
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      10,
+      [
+       "cond"
+      ],
+      [
+       303,
+       307
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "cond_with_for_loop": {
+   "roots": [
+    [
+     [
+      5,
+      2,
+      null
+     ],
+     [
+      11,
+      [
+       "cond"
+      ],
+      [
+       368,
+       372
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "cond_with_move_closure": {
+   "roots": [
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      9,
+      [
+       "cond"
+      ],
+      [
+       290,
+       294
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "if_inside_for": {
+   "roots": [
+    [
+     [
+      5,
+      4,
+      null
+     ],
+     [
+      11,
+      [
+       "cond"
+      ],
+      [
+       393,
+       397
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "inline__tooltip_explicit_skip_cannot_hide_either_visible_endpoint": {
+   "roots": [
+    [
+     [
+      3,
+      2,
+      null
+     ],
+     [
+      3,
+      [
+       "concealed"
+      ],
+      [
+       62,
+       71
+      ]
+     ]
+    ],
+    [
+     [
+      3,
+      4,
+      null
+     ],
+     [
+      5,
+      [
+       "opt"
+      ],
+      [
+       133,
+       136
+      ]
+     ]
+    ],
+    [
+     [
+      3,
+      21,
+      null
+     ],
+     [
+      8,
+      [
+       "secret"
+      ],
+      [
+       234,
+       240
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {},
+   "changed": [
+    [
+     "r@L7:dot:borrow+return",
+     "r@L7:dot:borrow"
+    ],
+    [
+     "holder@L10:dot:duplicate+return",
+     "holder@L10:dot:duplicate"
+    ]
+   ]
+  },
+  "inline__tooltip_skip_is_a_source_comment_on_a_binding": {
+   "roots": [
+    [
+     [
+      3,
+      3,
+      null
+     ],
+     [
+      4,
+      [
+       "q"
+      ],
+      [
+       117,
+       118
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "match_range_pattern": {
+   "roots": [
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      12,
+      [
+       "n"
+      ],
+      [
+       473,
+       474
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "match_with_closure_arms": {
+   "roots": [
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      11,
+      [
+       "n"
+      ],
+      [
+       376,
+       377
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "match_with_guard": {
+   "roots": [
+    [
+     [
+      4,
+      2,
+      null
+     ],
+     [
+      13,
+      [
+       "n"
+      ],
+      [
+       528,
+       529
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "skip_marker_let": {
+   "roots": [
+    [
+     [
+      3,
+      2,
+      null
+     ],
+     [
+      8,
+      [
+       "q"
+      ],
+      [
+       285,
+       286
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {}
+  },
+  "skipped_var_uncoloured_1313": {
+   "roots": [
+    [
+     [
+      6,
+      2,
+      null
+     ],
+     [
+      8,
+      [
+       "q"
+      ],
+      [
+       281,
+       286
+      ]
+     ]
+    ],
+    [
+     [
+      6,
+      3,
+      null
+     ],
+     [
+      9,
+      [
+       "cond"
+      ],
+      [
+       339,
+       343
+      ]
+     ]
+    ],
+    [
+     [
+      6,
+      4,
+      null
+     ],
+     [
+      10,
+      [
+       "n"
+      ],
+      [
+       377,
+       378
+      ]
+     ]
+    ],
+    [
+     [
+      6,
+      5,
+      null
+     ],
+     [
+      11,
+      [
+       "u"
+      ],
+      [
+       410,
+       411
+      ]
+     ]
+    ],
+    [
+     [
+      6,
+      6,
+      null
+     ],
+     [
+      11,
+      [
+       "v"
+      ],
+      [
+       413,
+       414
+      ]
+     ]
+    ],
+    [
+     [
+      7,
+      1,
+      0
+     ],
+     [
+      10,
+      [
+       "n"
+      ],
+      [
+       377,
+       378
+      ]
+     ]
+    ]
+   ],
+   "visible": [],
+   "marks": {},
+   "changed": [
+    [
+     "c@L20:dot:borrow+return",
+     "c@L20:dot:borrow"
+    ]
+   ]
+  }
+ }
+}

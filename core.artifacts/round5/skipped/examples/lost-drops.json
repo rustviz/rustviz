@@ -1,0 +1,122 @@
+{
+ "inside": [
+  {
+   "prior": [
+    9,
+    10,
+    "Drop",
+    33,
+    {
+     "local": 3,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      3,
+      "exact",
+      "said",
+      [
+       "input@b9_p0@L33:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    9,
+    10,
+    "Drop",
+    33,
+    {
+     "local": 3,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      3,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    29,
+    [
+     "input"
+    ],
+    [
+     568,
+     573
+    ]
+   ]
+  }
+ ],
+ "projected": [
+  {
+   "prior": [
+    6,
+    3,
+    "Drop",
+    11,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      2,
+      "exact",
+      "said",
+      [
+       "data@L11:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    6,
+    3,
+    "Drop",
+    11,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      2,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    3,
+    [
+     "data"
+    ],
+    [
+     63,
+     67
+    ]
+   ]
+  }
+ ]
+}

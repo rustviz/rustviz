@@ -105,6 +105,18 @@ pub(crate) struct Sources<'tcx> {
     writes:events::Writes<'tcx>,
 }
 
+impl Sources<'_> {
+    pub fn for_file(file:&file::Source)->Self {
+        let mut sources=Self::default();
+        sources.names.skip_rows.extend(file.skip_rows());
+        sources
+    }
+    pub fn skips_item(&self,tcx:TyCtxt<'_>,def:LocalDefId,row:usize)->bool {
+        self.names.skip_rows.contains(&row) &&
+            !self.names.body_binding_names(&tcx,def).marked_lets.contains(&row)
+    }
+}
+
 pub(crate) fn read_named<'tcx>(tcx:TyCtxt<'tcx>,def:LocalDefId,sources:&Sources<'tcx>,
                               panel:&rustviz_words::Panel)->Table {
     let names=&sources.names;

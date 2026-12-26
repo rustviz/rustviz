@@ -8444,3 +8444,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T05:52:23Z 92a5e9c6a4cdb83f72f519b7205459c78cc52509 Require a continuation on the borrowing path before promising a return
 2026-12-26T06:00:53Z 124/a #182 checked all 24 restricted targets in headers. 17 changed on 12 pages, approved names, +1 long header. Depths 2 & 3 have the same words on lengths. 284 compiler trials and 402 active tests pass. Next skip binding.
 2026-12-26T06:00:53Z Name dereference targets consistently in headers and retain each depth
+2026-12-26T06:00:53Z e2382dddeb808441ed984a4828809c4cbe803251 Name dereference targets consistently in headers and retain each depth
+2026-12-26T06:15:22Z 125/b #182 let marker. 20 headers and 35 colors removed on 12 pages. All 189 removals accounted for incl 7 explicit drops (missing marks 21→28). Both targeted repo passes, 404 library tests, 228 compiler checks. #183 45 conditional parts hidden on25 confirmed. #184 read.
+2026-12-26T06:15:22Z Apply skip to the marked HIR bindings and keep every visible endpoint

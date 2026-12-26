@@ -678,6 +678,44 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn a_skipped_lender_leaves_the_other_end_of_the_move_and_borrow_visible() {
+    let fixture="inline/tooltip_explicit_skip_cannot_hide_either_visible_endpoint";
+    let page:serde_json::Value=serde_json::from_slice(&render_with_edition(fixture,"--edition=2024")).unwrap();
+    let doc=roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let ids=doc.descendants().filter_map(|e|e.attribute("data-rv-id")).collect::<Vec<_>>();
+    for name in ["opt","secret","concealed"] {
+      assert!(!ids.iter().any(|id|id.contains(name)),"{ids:?}");
+    }
+    for (id,text) in [
+      ("source@L3:dot","source moves into concealed."),
+      ("dest@L4:dot","concealed moves into dest."),
+      ("r@L6:dot","r borrows opt immutably."),
+      ("r@L7:dot","r isn’t used after this, so the immutable borrow of opt ends here."),
+      ("holder@L10:dot","holder isn’t used after this, so the immutable borrow of secret ends here."),
+    ] {
+      let mark=doc.descendants().find(|e|e.attribute("data-rv-id").is_some_and(|i|i.starts_with(id))).unwrap();
+      let words:serde_json::Value=serde_json::from_str(mark.attribute("data-rv-details").unwrap()).unwrap();
+      assert_eq!(words["items"].as_array().unwrap().iter().filter(|w|w["text"]==text).count(),1,"{words}");
+    }
+  }
+
+  #[test]
+  fn a_skip_directive_belongs_to_one_let_and_all_its_bindings_and_captures() {
+    for (fixture,absent,present) in [
+      ("skipped_var_uncoloured_1313",&["q","n","cond","u","v"][..],&["c","s","p","r1"][..]),
+      ("../../core.artifacts/round5/skipped/adjacent",&["second","one₂","v"],&["same","visible","one","one₃","label","other","after","x","z","f"][..]),
+      ("../../core.artifacts/round5/skipped/projected",&["data","data.left","data.right","n","out","a","r"][..],&["name","s","view","b","t","one","two"][..]),
+    ] {
+      let page:serde_json::Value=serde_json::from_slice(&render_with_edition(fixture,"--edition=2024")).unwrap();
+      let doc=roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+      let headers=doc.descendants().filter_map(|e|e.attribute("data-rv-id")?.strip_prefix("hdr:")?.split('@').next())
+        .collect::<Vec<_>>();
+      for name in absent {assert!(!headers.contains(name),"{fixture} {name} {headers:?}");}
+      for name in present {assert!(headers.contains(name),"{fixture} {name} {headers:?}");}
+    }
+  }
+
+  #[test]
   fn a_combining_accent_keeps_the_binding_and_the_original_source_range() {
     let fixture="rare/normalized_identifiers";
     let page:serde_json::Value=serde_json::from_slice(&render_with_edition(fixture,"--edition=2024")).unwrap();

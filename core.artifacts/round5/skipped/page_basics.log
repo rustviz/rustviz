@@ -1,0 +1,31 @@
+   Compiling rustviz-lib v2.1.1 (/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-lib)
+warning: unused imports: `BTreeMap` and `BTreeSet`
+  --> rustviz-lib/tests/page_basics.rs:15:24
+   |
+15 | use std::collections::{BTreeMap, BTreeSet, HashMap};
+   |                        ^^^^^^^^  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `rv_elements` is never used
+  --> rustviz-lib/tests/page_basics.rs:25:4
+   |
+25 | fn rv_elements(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64), (f64, f64))> {
+   |    ^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `rv_elements_by_id` is never used
+  --> rustviz-lib/tests/page_basics.rs:43:4
+   |
+43 | fn rv_elements_by_id(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64), (f64, f64))> {
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: `rustviz-lib` (test "page_basics") generated 3 warnings (run `cargo fix --test "page_basics" -p rustviz-lib` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.43s
+     Running tests/page_basics.rs (target/debug/deps/page_basics-8729d40889bf894f)
+
+running 1 test
+test skipped_variables_are_not_coloured_in_the_code_panel ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 2.64s

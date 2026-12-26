@@ -4,7 +4,7 @@
 use crate::checker::*;
 use rustviz_words::{Event, Fact, How, Method, Passage, Stretch};
 use serde::Serialize;
-use std::marker::PhantomData;
+use std::collections::BTreeMap;
 
 pub(crate) use rustviz_page::plan::{Evidence,Key,Reason,Tip,What};
 
@@ -194,7 +194,7 @@ impl Entry {
     pub fn state(&mut self,site:Evidence,s:rustviz_words::State) {
         self.facts.push(Reason {site,data:Fact::State(Stretch::Here(s))});
     }
-    fn pins(&self,back:bool) -> impl Iterator<Item=Pin<'_>> {
+    fn pins(&self,back:Back) -> impl Iterator<Item=Pin<'_>> {
         self.facts.iter().flat_map(move |why| {
             let pin=|slot,at,tag|Some(Pin {slot,at,tag,why});
             match appearance(why) {
@@ -206,7 +206,11 @@ impl Entry {
                             Tip::Column(s,n) => pin(*s,*n,kind),
                             Tip::Caller|Tip::Expression|Tip::Call(_) => None,
                         };
-                        [named(b,tag),if back {named(a,"gives")}else{None}]
+                        match back {
+                            Back::Both => [named(b,tag),named(a,"gives")],
+                            Back::Holder => [None,named(a,"gives")],
+                            Back::Lender => [named(b,tag),None],
+                        }
                     }
                     Passage::Result {to,..} if to.value.is_component() => [None,None],
                     Passage::Parameter {..}|Passage::Result {..} => match *p.ends().1 {
@@ -221,9 +225,17 @@ impl Entry {
     }
 }
 
-pub(crate) enum Complete {}
-pub(crate) enum Checked {}
-pub(crate) enum Visible {}
+#[derive(Debug)]
+pub(crate) struct Complete;
+#[derive(Debug)]
+pub(crate) struct Checked;
+#[derive(Debug)]
+pub(crate) struct Visible {
+    backs:BTreeMap<Key,Back>,
+}
+
+#[derive(Debug,Clone,Copy)]
+enum Back { Both, Holder, Lender }
 
 /// The request for an arrow is separate from the event on the column.
 /// A passage into a one-use temporary still happens to the lender.
@@ -274,10 +286,10 @@ impl Entry {
 pub(crate) struct Ledger<Phase> {
     pub entries:Vec<Entry>,
     pub arrows:Vec<Directed>,
-    #[serde(skip)] phase:PhantomData<Phase>,
+    #[serde(skip)] phase:Phase,
 }
 impl Ledger<Complete> {
-    pub fn new(entries:Vec<Entry>) -> Self {Self {entries,arrows:vec![],phase:PhantomData}}
+    pub fn new(entries:Vec<Entry>) -> Self {Self {entries,arrows:vec![],phase:Complete}}
     /// Independently enumerate the input rows. Two copies at one point
     /// must not stand in for a missing third operand.
     pub fn check(self,t:&Table) -> Ledger<Checked> {
@@ -314,16 +326,23 @@ impl Ledger<Complete> {
         actual.sort_unstable();
         assert_eq!(expected,actual,"incomplete ledger for {}",t.name);
         let arrows=self.entries.iter().flat_map(|e|e.arrows(t)).collect();
-        Ledger {entries:self.entries,arrows,phase:PhantomData}
+        Ledger {entries:self.entries,arrows,phase:Checked}
     }
 }
 impl Ledger<Checked> {
     pub(super) fn split(self,t:&Table) -> (Ledger<Visible>,super::hide::Hidden) {
         let mut hidden=super::hide::Hidden::default();
         let mut entries=vec![];
+        let mut backs=BTreeMap::new();
         for entry in self.entries {
-            if let Some(reason)=super::hide::hidden(t,&entry) {hidden.put(reason,entry);}
-            else {entries.push(entry);}
+            if let Some(reason)=super::hide::hidden(t,&entry) {
+                if !super::hide::holder_only(t,&entry,reason) {
+                    hidden.put(reason,entry);
+                    continue;
+                }
+                backs.insert(entry.fact,Back::Holder);
+            }
+            entries.push(entry);
         }
         let omitted=hidden.entries.iter().map(|(reason,e)|(e.fact,*reason)).collect::<std::collections::BTreeMap<_,_>>();
         let mut arrows=vec![];
@@ -331,18 +350,17 @@ impl Ledger<Checked> {
             let cause=omitted.get(&arrow.site.fact).copied()
                 .or_else(||super::hide::arrow(t,&arrow.transfer));
             if let Some(reason)=cause {hidden.arrows.push((reason,arrow));}
-            else {arrows.push(arrow);}
+            else {
+                if matches!(arrow.what,What::Back {..}) {backs.insert(arrow.site.fact,Back::Both);}
+                arrows.push(arrow);
+            }
         }
-        (Ledger {entries,arrows,phase:PhantomData},hidden)
+        (Ledger {entries,arrows,phase:Visible {backs}},hidden)
     }
 }
 
 impl Ledger<Visible> {
-    /// The release is an event on the lender. Its opposite endpoint
-    /// only has a dot when the return arrow itself is visible.
     pub fn pins(&self)->impl Iterator<Item=Pin<'_>> {
-        let backs=self.arrows.iter().filter(|a|matches!(a.what,What::Back {..}))
-            .map(|a|a.site.fact).collect::<std::collections::BTreeSet<_>>();
-        self.entries.iter().flat_map(move |e| e.pins(backs.contains(&e.fact)))
+        self.entries.iter().flat_map(|e|e.pins(self.phase.backs.get(&e.fact).copied().unwrap_or(Back::Lender)))
     }
 }

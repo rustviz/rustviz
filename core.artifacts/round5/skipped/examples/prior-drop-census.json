@@ -1,0 +1,46 @@
+{
+ "all Drop": [
+  13,
+  2
+ ],
+ "unwind Drop": [
+  9,
+  2
+ ],
+ "normal Drop": [
+  4,
+  2
+ ],
+ "place local": [
+  4,
+  2
+ ],
+ "said": [
+  3,
+  2
+ ],
+ "said / local": [
+  3,
+  2
+ ],
+ "rejected empty claim": [
+  3,
+  2
+ ],
+ "rejected empty hover": [
+  3,
+  2
+ ],
+ "rejected other place": [
+  3,
+  2
+ ],
+ "hidden Desugaring(Await)": [
+  1,
+  1
+ ],
+ "hidden Desugaring(Await) / local": [
+  1,
+  1
+ ]
+}

@@ -1,0 +1,3146 @@
+[
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){let v=&s; let pass=s; \n let t=pass; drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\n    let v=&s;\n    let pass=s;\n    \n let t=pass;\n    drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){let v=&s; let pass=s; // rustviz: skip\n let t=pass; drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\n    let v=&s;\n    let pass=s; // rustviz: skip\n let t=pass;\n    drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(s:String){ let pass=s; \nlet v=&s; let t=pass; drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    35,
+    37,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(s:String){\n     let pass=s;\n    \nlet v=&s;\n    let t=pass;\n    drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    44,
+    46,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\nlet v=&s; let t=pass; drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    51,
+    53,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\nlet v=&s;\n    let t=pass;\n    drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    56,
+    58,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(s:String){ let pass=s; \n let t=pass;let v=&s; drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    47,
+    49,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(s:String){\n     let pass=s;\n    \n let t=pass;\n    let v=&s;\n    drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    61,
+    63,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\n let t=pass;let v=&s; drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    63,
+    65,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\n let t=pass;\n    let v=&s;\n    drop(t);}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    73,
+    75,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(s:String){ let pass=s; \n let t=pass; drop(t);let v=&s;}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    56,
+    58,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(s:String){\n     let pass=s;\n    \n let t=pass;\n    drop(t);\n    let v=&s;}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    74,
+    76,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\n let t=pass; drop(t);let v=&s;}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    72,
+    74,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\n let t=pass;\n    drop(t);\n    let v=&s;}",
+  "inserted": "let v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    86,
+    88,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){let v=&pass; let pass=s; \n let t=pass; drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `pass` in this scope",
+    22,
+    26,
+    "pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\n    let v=&pass;\n    let pass=s;\n    \n let t=pass;\n    drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `pass` in this scope",
+    27,
+    31,
+    "pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){let v=&pass; let pass=s; // rustviz: skip\n let t=pass; drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `pass` in this scope",
+    22,
+    26,
+    "pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\n    let v=&pass;\n    let pass=s; // rustviz: skip\n let t=pass;\n    drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `pass` in this scope",
+    27,
+    31,
+    "pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(s:String){ let pass=s; \nlet v=&pass; let t=pass; drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(s:String){\n     let pass=s;\n    \nlet v=&pass;\n    let t=pass;\n    drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\nlet v=&pass; let t=pass; drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\nlet v=&pass;\n    let t=pass;\n    drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(s:String){ let pass=s; \n let t=pass;let v=&pass; drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    47,
+    52,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(s:String){\n     let pass=s;\n    \n let t=pass;\n    let v=&pass;\n    drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    61,
+    66,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\n let t=pass;let v=&pass; drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    63,
+    68,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\n let t=pass;\n    let v=&pass;\n    drop(t);}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    73,
+    78,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(s:String){ let pass=s; \n let t=pass; drop(t);let v=&pass;}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    56,
+    61,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(s:String){\n     let pass=s;\n    \n let t=pass;\n    drop(t);\n    let v=&pass;}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    74,
+    79,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\n let t=pass; drop(t);let v=&pass;}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    72,
+    77,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\n let t=pass;\n    drop(t);\n    let v=&pass;}",
+  "inserted": "let v=&pass;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `pass`",
+    86,
+    91,
+    "&pass"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){let v=&t; let pass=s; \n let t=pass; drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    22,
+    23,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\n    let v=&t;\n    let pass=s;\n    \n let t=pass;\n    drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    27,
+    28,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){let v=&t; let pass=s; // rustviz: skip\n let t=pass; drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    22,
+    23,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\n    let v=&t;\n    let pass=s; // rustviz: skip\n let t=pass;\n    drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    27,
+    28,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(s:String){ let pass=s; \nlet v=&t; let t=pass; drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    36,
+    37,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(s:String){\n     let pass=s;\n    \nlet v=&t;\n    let t=pass;\n    drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    45,
+    46,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\nlet v=&t; let t=pass; drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    52,
+    53,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\nlet v=&t;\n    let t=pass;\n    drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `t` in this scope",
+    57,
+    58,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(s:String){ let pass=s; \n let t=pass;let v=&t; drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(s:String){\n     let pass=s;\n    \n let t=pass;\n    let v=&t;\n    drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\n let t=pass;let v=&t; drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\n let t=pass;\n    let v=&t;\n    drop(t);}",
+  "inserted": "let v=&t;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(s:String){ let pass=s; \n let t=pass; drop(t);let v=&t;}",
+  "inserted": "let v=&t;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t`",
+    56,
+    58,
+    "&t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper plain",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(s:String){\n     let pass=s;\n    \n let t=pass;\n    drop(t);\n    let v=&t;}",
+  "inserted": "let v=&t;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t`",
+    74,
+    76,
+    "&t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(s:String){ let pass=s; // rustviz: skip\n let t=pass; drop(t);let v=&t;}",
+  "inserted": "let v=&t;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t`",
+    72,
+    74,
+    "&t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "through a helper marked",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(s:String){\n     let pass=s; // rustviz: skip\n let t=pass;\n    drop(t);\n    let v=&t;}",
+  "inserted": "let v=&t;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t`",
+    86,
+    88,
+    "&t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut opt=s; \nopt.clear(); let r=&opt; drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \nopt.clear();\n    let r=&opt;\n    drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\nopt.clear(); let r=&opt; drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\nopt.clear();\n    let r=&opt;\n    drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut opt=s; \n let r=&opt;opt.clear(); drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `opt` as mutable because it is also borrowed as immutable",
+    47,
+    58,
+    "opt.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \n let r=&opt;opt.clear();\n    drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `opt` as mutable because it is also borrowed as immutable",
+    56,
+    67,
+    "opt.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\n let r=&opt;opt.clear(); drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `opt` as mutable because it is also borrowed as immutable",
+    63,
+    74,
+    "opt.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\n let r=&opt;opt.clear();\n    drop(r);}",
+  "inserted": "opt.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `opt` as mutable because it is also borrowed as immutable",
+    68,
+    79,
+    "opt.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut opt=s; \n let r=&opt; drop(r);opt.clear();}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \n let r=&opt;\n    drop(r);opt.clear();}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\n let r=&opt; drop(r);opt.clear();}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\n let r=&opt;\n    drop(r);opt.clear();}",
+  "inserted": "opt.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut opt=s; \nlet _v=&opt; let r=&opt; drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \nlet _v=&opt;\n    let r=&opt;\n    drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\nlet _v=&opt; let r=&opt; drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\nlet _v=&opt;\n    let r=&opt;\n    drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut opt=s; \n let r=&opt;let _v=&opt; drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \n let r=&opt;\n    let _v=&opt;\n    drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\n let r=&opt;let _v=&opt; drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\n let r=&opt;\n    let _v=&opt;\n    drop(r);}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut opt=s; \n let r=&opt; drop(r);let _v=&opt;}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \n let r=&opt;\n    drop(r);\n    let _v=&opt;}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\n let r=&opt; drop(r);let _v=&opt;}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\n let r=&opt;\n    drop(r);\n    let _v=&opt;}",
+  "inserted": "let _v=&opt;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut opt=s; \nlet _v=&s; let r=&opt; drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    42,
+    44,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \nlet _v=&s;\n    let r=&opt;\n    drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    51,
+    53,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\nlet _v=&s; let r=&opt; drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    58,
+    60,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\nlet _v=&s;\n    let r=&opt;\n    drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    63,
+    65,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut opt=s; \n let r=&opt;let _v=&s; drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    54,
+    56,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \n let r=&opt;\n    let _v=&s;\n    drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    68,
+    70,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\n let r=&opt;let _v=&s; drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    70,
+    72,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\n let r=&opt;\n    let _v=&s;\n    drop(r);}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    80,
+    82,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut opt=s; \n let r=&opt; drop(r);let _v=&s;}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    63,
+    65,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut opt=s;\n    \n let r=&opt;\n    drop(r);\n    let _v=&s;}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    81,
+    83,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut opt=s; // rustviz: skip\n let r=&opt; drop(r);let _v=&s;}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    79,
+    81,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "lender marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut opt=s; // rustviz: skip\n let r=&opt;\n    drop(r);\n    let _v=&s;}",
+  "inserted": "let _v=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    93,
+    95,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){s.clear(); let r=&mut s; \n r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    s.clear();\n    let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){s.clear(); let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    s.clear();\n    let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){ let r=&mut s; \ns.clear(); r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    35,
+    36,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \ns.clear();\n    r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    44,
+    45,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\ns.clear(); r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    51,
+    52,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\ns.clear();\n    r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    56,
+    57,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a');s.clear(); let v=&*r; drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    48,
+    49,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');s.clear();\n    let v=&*r;\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    57,
+    58,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a');s.clear(); let v=&*r; drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    64,
+    65,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');s.clear();\n    let v=&*r;\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    69,
+    70,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a'); let v=&*r;s.clear(); drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    59,
+    60,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let v=&*r;s.clear();\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    72,
+    73,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r;s.clear(); drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    75,
+    76,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;s.clear();\n    drop(v);}",
+  "inserted": "s.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    84,
+    85,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a'); let v=&*r; drop(v);s.clear();}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    drop(v);s.clear();}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r; drop(v);s.clear();}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    drop(v);s.clear();}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let _q=&s; let r=&mut s; \n r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let _q=&s;\n    let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let _q=&s; let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let _q=&s;\n    let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){ let r=&mut s; \nlet _q=&s; r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    42,
+    44,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \nlet _q=&s;\n    r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    51,
+    53,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\nlet _q=&s; r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    58,
+    60,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\nlet _q=&s;\n    r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    63,
+    65,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a');let _q=&s; let v=&*r; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    55,
+    57,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let _q=&s;\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    69,
+    71,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a');let _q=&s; let v=&*r; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    71,
+    73,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let _q=&s;\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    81,
+    83,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a'); let v=&*r;let _q=&s; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    66,
+    68,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    let _q=&s;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    84,
+    86,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r;let _q=&s; drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    82,
+    84,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    let _q=&s;\n    drop(v);}",
+  "inserted": "let _q=&s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    96,
+    98,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a'); let v=&*r; drop(v);let _q=&s;}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    drop(v);\n    let _q=&s;}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r; drop(v);let _q=&s;}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    drop(v);\n    let _q=&s;}",
+  "inserted": "let _q=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let _q=&*r; let r=&mut s; \n r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `r` in this scope",
+    28,
+    29,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let _q=&*r;\n    let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `r` in this scope",
+    33,
+    34,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let _q=&*r; let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `r` in this scope",
+    28,
+    29,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let _q=&*r;\n    let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `r` in this scope",
+    33,
+    34,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){ let r=&mut s; \nlet _q=&*r; r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \nlet _q=&*r;\n    r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\nlet _q=&*r; r.push('a'); let v=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\nlet _q=&*r;\n    r.push('a');\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a');let _q=&*r; let v=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let _q=&*r;\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a');let _q=&*r; let v=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let _q=&*r;\n    let v=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a'); let v=&*r;let _q=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    let _q=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r;let _q=&*r; drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    let _q=&*r;\n    drop(v);}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(mut s:String){ let r=&mut s; \n r.push('a'); let v=&*r; drop(v);let _q=&*r;}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference plain",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(mut s:String){\n     let r=&mut s;\n    \n r.push('a');\n    let v=&*r;\n    drop(v);\n    let _q=&*r;}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(mut s:String){ let r=&mut s; // rustviz: skip\n r.push('a'); let v=&*r; drop(v);let _q=&*r;}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "hidden reference marked",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(mut s:String){\n     let r=&mut s; // rustviz: skip\n r.push('a');\n    let v=&*r;\n    drop(v);\n    let _q=&*r;}",
+  "inserted": "let _q=&*r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut d=s; \nd.clear(); let c=||d.len(); let n=c();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut d=s;\n    \nd.clear();\n    let c=||d.len();\n    let n=c();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut d=s; // rustviz: skip\nd.clear(); let c=||d.len(); let n=c();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut d=s; // rustviz: skip\nd.clear();\n    let c=||d.len();\n    let n=c();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut d=s; \n let c=||d.len();d.clear(); let n=c();}",
+  "inserted": "d.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d` as mutable because it is also borrowed as immutable",
+    50,
+    59,
+    "d.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut d=s;\n    \n let c=||d.len();d.clear();\n    let n=c();}",
+  "inserted": "d.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d` as mutable because it is also borrowed as immutable",
+    59,
+    68,
+    "d.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut d=s; // rustviz: skip\n let c=||d.len();d.clear(); let n=c();}",
+  "inserted": "d.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d` as mutable because it is also borrowed as immutable",
+    66,
+    75,
+    "d.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut d=s; // rustviz: skip\n let c=||d.len();d.clear();\n    let n=c();}",
+  "inserted": "d.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d` as mutable because it is also borrowed as immutable",
+    71,
+    80,
+    "d.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut d=s; \n let c=||d.len(); let n=c();d.clear();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut d=s;\n    \n let c=||d.len();\n    let n=c();d.clear();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut d=s; // rustviz: skip\n let c=||d.len(); let n=c();d.clear();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut d=s; // rustviz: skip\n let c=||d.len();\n    let n=c();d.clear();}",
+  "inserted": "d.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut d=s; \nlet _v=d.len(); let c=||d.len(); let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut d=s;\n    \nlet _v=d.len();\n    let c=||d.len();\n    let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut s:String){let mut d=s; // rustviz: skip\nlet _v=d.len(); let c=||d.len(); let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut s:String){\n    let mut d=s; // rustviz: skip\nlet _v=d.len();\n    let c=||d.len();\n    let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut d=s; \n let c=||d.len();let _v=d.len(); let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut d=s;\n    \n let c=||d.len();\n    let _v=d.len();\n    let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut s:String){let mut d=s; // rustviz: skip\n let c=||d.len();let _v=d.len(); let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut s:String){\n    let mut d=s; // rustviz: skip\n let c=||d.len();\n    let _v=d.len();\n    let n=c();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut d=s; \n let c=||d.len(); let n=c();let _v=d.len();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut d=s;\n    \n let c=||d.len();\n    let n=c();\n    let _v=d.len();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut s:String){let mut d=s; // rustviz: skip\n let c=||d.len(); let n=c();let _v=d.len();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "closure marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut s:String){\n    let mut d=s; // rustviz: skip\n let c=||d.len();\n    let n=c();\n    let _v=d.len();}",
+  "inserted": "let _v=d.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \nlet _z=&pair; let c=a; drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    51,
+    56,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \nlet _z=&pair;\n    let c=a;\n    drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    60,
+    65,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\nlet _z=&pair; let c=a; drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    67,
+    72,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\nlet _z=&pair;\n    let c=a;\n    drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    72,
+    77,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \n let c=a;let _z=&pair; drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    60,
+    65,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \n let c=a;\n    let _z=&pair;\n    drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    74,
+    79,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\n let c=a;let _z=&pair; drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    76,
+    81,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\n let c=a;\n    let _z=&pair;\n    drop(c);}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    86,
+    91,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \n let c=a; drop(c);let _z=&pair;}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    69,
+    74,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \n let c=a;\n    drop(c);\n    let _z=&pair;}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    87,
+    92,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\n let c=a; drop(c);let _z=&pair;}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    85,
+    90,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\n let c=a;\n    drop(c);\n    let _z=&pair;}",
+  "inserted": "let _z=&pair;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `pair`",
+    99,
+    104,
+    "&pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \nlet _z=&a; let c=a; drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \nlet _z=&a;\n    let c=a;\n    drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\nlet _z=&a; let c=a; drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\nlet _z=&a;\n    let c=a;\n    drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \n let c=a;let _z=&a; drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    60,
+    62,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \n let c=a;\n    let _z=&a;\n    drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    74,
+    76,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\n let c=a;let _z=&a; drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    76,
+    78,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\n let c=a;\n    let _z=&a;\n    drop(c);}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    86,
+    88,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \n let c=a; drop(c);let _z=&a;}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    69,
+    71,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \n let c=a;\n    drop(c);\n    let _z=&a;}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    87,
+    89,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\n let c=a; drop(c);let _z=&a;}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    85,
+    87,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\n let c=a;\n    drop(c);\n    let _z=&a;}",
+  "inserted": "let _z=&a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `a`",
+    99,
+    101,
+    "&a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \nlet _z=&b; let c=a; drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \nlet _z=&b;\n    let c=a;\n    drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\nlet _z=&b; let c=a; drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\nlet _z=&b;\n    let c=a;\n    drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \n let c=a;let _z=&b; drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \n let c=a;\n    let _z=&b;\n    drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\n let c=a;let _z=&b; drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\n let c=a;\n    let _z=&b;\n    drop(c);}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; \n let c=a; drop(c);let _z=&b;}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair;\n    \n let c=a;\n    drop(c);\n    let _z=&b;}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){let (a,b)=pair; // rustviz: skip\n let c=a; drop(c);let _z=&b;}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple pattern marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(pair:(String,String)){\n    let (a,b)=pair; // rustviz: skip\n let c=a;\n    drop(c);\n    let _z=&b;}",
+  "inserted": "let _z=&b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){let mut d=p; \nd.0.clear(); let c=||d.0.len(); let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p;\n    \nd.0.clear();\n    let c=||d.0.len();\n    let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){let mut d=p; // rustviz: skip\nd.0.clear(); let c=||d.0.len(); let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p; // rustviz: skip\nd.0.clear();\n    let c=||d.0.len();\n    let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){let mut d=p; \n let c=||d.0.len();d.0.clear(); let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d.0` as mutable because it is also borrowed as immutable",
+    61,
+    72,
+    "d.0.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p;\n    \n let c=||d.0.len();d.0.clear();\n    let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d.0` as mutable because it is also borrowed as immutable",
+    70,
+    81,
+    "d.0.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){let mut d=p; // rustviz: skip\n let c=||d.0.len();d.0.clear(); let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d.0` as mutable because it is also borrowed as immutable",
+    77,
+    88,
+    "d.0.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p; // rustviz: skip\n let c=||d.0.len();d.0.clear();\n    let n=c();}",
+  "inserted": "d.0.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `d.0` as mutable because it is also borrowed as immutable",
+    82,
+    93,
+    "d.0.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){let mut d=p; \n let c=||d.0.len(); let n=c();d.0.clear();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p;\n    \n let c=||d.0.len();\n    let n=c();d.0.clear();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){let mut d=p; // rustviz: skip\n let c=||d.0.len(); let n=c();d.0.clear();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p; // rustviz: skip\n let c=||d.0.len();\n    let n=c();d.0.clear();}",
+  "inserted": "d.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){let mut d=p; \nd.1.clear(); let c=||d.0.len(); let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p;\n    \nd.1.clear();\n    let c=||d.0.len();\n    let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){let mut d=p; // rustviz: skip\nd.1.clear(); let c=||d.0.len(); let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p; // rustviz: skip\nd.1.clear();\n    let c=||d.0.len();\n    let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){let mut d=p; \n let c=||d.0.len();d.1.clear(); let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p;\n    \n let c=||d.0.len();d.1.clear();\n    let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){let mut d=p; // rustviz: skip\n let c=||d.0.len();d.1.clear(); let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p; // rustviz: skip\n let c=||d.0.len();d.1.clear();\n    let n=c();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){let mut d=p; \n let c=||d.0.len(); let n=c();d.1.clear();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field plain",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p;\n    \n let c=||d.0.len();\n    let n=c();d.1.clear();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){let mut d=p; // rustviz: skip\n let c=||d.0.len(); let n=c();d.1.clear();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "destructuring a field marked",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:(String,String)){\n    let mut d=p; // rustviz: skip\n let c=||d.0.len();\n    let n=c();d.1.clear();}",
+  "inserted": "d.1.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

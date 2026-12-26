@@ -1,0 +1,416 @@
+{
+ "inline__tooltip_explicit_skip_cannot_hide_either_visible_endpoint": [
+  {
+   "prior": [
+    3,
+    8,
+    "Drop",
+    11,
+    {
+     "local": 21,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      0,
+      "exact",
+      "said",
+      [
+       "secret@L11:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    3,
+    8,
+    "Drop",
+    11,
+    {
+     "local": 21,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      0,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    8,
+    [
+     "secret"
+    ],
+    [
+     234,
+     240
+    ]
+   ]
+  },
+  {
+   "prior": [
+    3,
+    9,
+    "Drop",
+    11,
+    {
+     "local": 4,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      1,
+      "exact",
+      "said",
+      [
+       "opt@L11:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    3,
+    9,
+    "Drop",
+    11,
+    {
+     "local": 4,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      1,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    5,
+    [
+     "opt"
+    ],
+    [
+     133,
+     136
+    ]
+   ]
+  }
+ ],
+ "inline__tooltip_skip_is_a_source_comment_on_a_binding": [
+  {
+   "prior": [
+    3,
+    3,
+    "Drop",
+    6,
+    {
+     "local": 3,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      0,
+      "exact",
+      "said",
+      [
+       "q@L6:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    3,
+    3,
+    "Drop",
+    6,
+    {
+     "local": 3,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      0,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    4,
+    [
+     "q"
+    ],
+    [
+     117,
+     118
+    ]
+   ]
+  }
+ ],
+ "skip_marker_let": [
+  {
+   "prior": [
+    3,
+    6,
+    "Drop",
+    10,
+    {
+     "local": 2,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      0,
+      "exact",
+      "said",
+      [
+       "q@L10:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    3,
+    6,
+    "Drop",
+    10,
+    {
+     "local": 2,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      0,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    8,
+    [
+     "q"
+    ],
+    [
+     285,
+     286
+    ]
+   ]
+  }
+ ],
+ "skipped_var_uncoloured_1313": [
+  {
+   "prior": [
+    6,
+    24,
+    "Drop",
+    22,
+    {
+     "local": 6,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      6,
+      "exact",
+      "said",
+      [
+       "v@L22:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    6,
+    24,
+    "Drop",
+    22,
+    {
+     "local": 6,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      6,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    11,
+    [
+     "v"
+    ],
+    [
+     413,
+     414
+    ]
+   ]
+  },
+  {
+   "prior": [
+    6,
+    25,
+    "Drop",
+    22,
+    {
+     "local": 5,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      7,
+      "exact",
+      "said",
+      [
+       "u@L22:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    6,
+    25,
+    "Drop",
+    22,
+    {
+     "local": 5,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      7,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    11,
+    [
+     "u"
+    ],
+    [
+     410,
+     411
+    ]
+   ]
+  },
+  {
+   "prior": [
+    6,
+    26,
+    "Drop",
+    22,
+    {
+     "local": 2,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      8,
+      "exact",
+      "said",
+      [
+       "q@L22:dot:owner_go_out_of_scope"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "current": [
+    6,
+    26,
+    "Drop",
+    22,
+    {
+     "local": 2,
+     "projection": []
+    },
+    "local",
+    "missing mark",
+    [
+     [
+      8,
+      "exact",
+      "missing mark",
+      [],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   "directive": [
+    8,
+    [
+     "q"
+    ],
+    [
+     281,
+     286
+    ]
+   ]
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "programs": 0,
+ "stats": {
+  "duplicate caught": 2,
+  "real": 2,
+  "real Dot Store": 1,
+  "real Dot Transfer.Result": 1,
+  "real unique": 2
+ }
+}
