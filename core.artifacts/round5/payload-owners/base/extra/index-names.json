@@ -1,0 +1,357 @@
+{
+ "stats": {
+  "name mentions": 8290,
+  "phrases": 1,
+  "from start": 18,
+  "ambiguous phrases": 1,
+  "different positions": 1,
+  "ambiguous mentions": 18,
+  "marks referring to several": 4,
+  "sentences referring to several": 5,
+  "ambiguity within local": 1
+ },
+ "cases": {
+  "nested_guard_bindings": [
+   {
+    "body": 3,
+    "text": "an element of a",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "a>x@L8:arrow:move",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a>x@L8:arrow:move#2",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a>y@L8:arrow:move#3",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a>y@L8:arrow:move#4",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a@L10-11:line:full_privilege_uninit",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a@L8:dot:move",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a@L8:dot:move",
+        1,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "x@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use",
+        2,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "y@L8:dot:acquire+move+no_drop+owner_go_out_of_scope+use",
+        1,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ],
+      "marks": [
+       [
+        "a>x@L8:arrow:move#3",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a>x@L8:arrow:move#4",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a>y@L8:arrow:move",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a>y@L8:arrow:move#2",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a@L10-11:line:full_privilege_uninit",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a@L8:dot:move",
+        0,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "a@L8:dot:move",
+        1,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "x@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use",
+        2,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "y@L8:dot:acquire+move+no_drop+owner_go_out_of_scope+use",
+        1,
+        "a",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

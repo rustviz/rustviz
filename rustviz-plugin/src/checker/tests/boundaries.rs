@@ -1466,11 +1466,11 @@ fn the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs() {
         }
         let sent=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
             if pic.columns[c].slot==xs[1].slot)).unwrap();
-        assert_eq!(sent.mark.text().words(),"The value inside Some moves into x₂.");
-        for (i,name) in [(2,"x₃"),(3,"x₄")] {
+        assert_eq!(sent.mark.text().words(),"The value inside Some in a moves into x₂.");
+        for (i,owner,name) in [(2,"b","x₃"),(3,"c","x₄")] {
             let a=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
                 if pic.columns[c].slot==xs[i].slot)).unwrap();
-            assert_eq!(a.mark.text().words(),format!("The value inside Some is copied into {name}."));
+            assert_eq!(a.mark.text().words(),format!("The value inside Some in {owner} is copied into {name}."));
         }
         let dropped=pic.arrows.iter().find(|a|matches!(a.from,End::Dot(c,_)
             if pic.columns[c].slot==xs[3].slot)).unwrap();
@@ -5684,4 +5684,66 @@ fn another_loan_of_the_lender_does_not_erase_the_earlier_alternatives() {
         assert!(words.contains("the immutable borrow of tracks ends here."),"{words}");
         assert!(!words.contains("may end"),"{words}");
     });
+}
+
+#[test]
+fn a_pattern_names_the_owner_at_both_ends_of_each_transfer() {
+    use crate::drawing::{End,project};
+    for (body,to,owners) in [
+        ("pick","body",["row.a","row.b"]),
+        ("options","x",["pair.0","pair.1"]),
+        ("nested","x",["pair.0","pair.1"]),
+        ("fixed","s",["arr[0]","arr[1]"]),
+    ] {
+        in_body("rare/payload_owners",body,move |t|{
+            let pic=project(t).draw(t).unwrap();
+            let mut seen=BTreeSet::new();
+            for a in &pic.arrows {
+                let (End::Dot(from,i),End::Dot(target,j))=(a.from,a.to) else {continue};
+                if t.vars[pic.columns[target].slot].label!=to {continue}
+                let source=&pic.columns[from];
+                let words=a.mark.text().words();
+                let matches:Vec<_>=owners.into_iter().filter(|o|words.contains(*o)).collect();
+                let [owner]=matches[..] else {panic!("{words}")};
+                assert!(seen.insert(owner));
+                if body!="fixed" {assert_eq!(t.vars[source.slot].label,owner)}
+                for dot in [&source.dots[i],&pic.columns[target].dots[j]] {
+                    assert!(dot.text().words().contains(owner),"{body}: {:?}",dot.text().words());
+                }
+            }
+            assert_eq!(seen,BTreeSet::from(owners));
+        });
+    }
+}
+
+#[test]
+fn a_known_offset_is_distinct_from_an_index_computed_at_run_time() {
+    for (body,expected) in [
+        ("ends",vec!["first reborrows xs[0]","element 2 from the end of xs","the last element of xs"]),
+        ("dynamic",vec!["x borrows an element of arr immutably."]),
+        ("single",vec!["The value inside Some moves into x."]),
+    ] {
+        in_body("rare/payload_owners",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            for name in expected {
+                assert_eq!(pic.arrows.iter().filter(|a|a.mark.text().words().contains(name)).count(),1,"{name}");
+            }
+        });
+    }
+}
+
+#[test]
+fn omitted_fields_still_distinguish_siblings_in_the_same_variant() {
+    for (body,part) in [
+        ("only_a","the field body of the value inside Text in the field a of the value inside Pair"),
+        ("only_b","the field body of the value inside Text in the field b of the value inside Pair"),
+        ("whole","the field 0 of the value inside Pair"),
+        ("first_only","the field 0 of the value inside Pair"),
+    ] {
+        in_body("rare/payload_owners",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let arrows:Vec<_>=pic.arrows.iter().map(|a|a.mark.text().words().to_lowercase()).collect();
+            assert!(arrows.iter().any(|s|s.contains(&part.to_lowercase())),"{body} {arrows:?}");
+        });
+    }
 }

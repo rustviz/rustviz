@@ -1,0 +1,15 @@
+{
+ "stats": {
+  "name mentions": 437357,
+  "phrases": 99,
+  "from start": 622,
+  "ambiguous phrases": 49,
+  "different positions": 48,
+  "ambiguous mentions": 442,
+  "marks referring to several": 70,
+  "sentences referring to several": 27,
+  "ambiguity within local": 49,
+  "from end": 49,
+  "minimum length only": 1
+ }
+}

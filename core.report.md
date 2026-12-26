@@ -162,6 +162,8 @@ The original [comparison of cleanup instructions](core.artifacts/round5/cleanup/
 
 [Borrow endings on alternative inputs](core.artifacts/round5/lenders-at-release/README.md) now preserve the 440 proven joint endings at one instruction. There were 350 that could never occur together and 34 that only sometimes could. Both counts are now zero. Of nine multi-instruction groups, one still combines two different ways through a loop. The guard controls kept all 12 restrictions that arrive only through compiler checks, on the lender dots. Removing the unsupported transfers cost 11 arrows. There were 1,776 inserted uses, 96 generated drawings with 304 issues and 4,032 refused faults. All 415 active tests passed. V5 went from 145 to 150 main findings and stayed at 16 on 78 extra pages. The five additional findings involve unnamed owners of two different Some payloads.
 
+[Naming the owner of a variant](core.artifacts/round5/payload-owners/README.md) distinguishes all 112 ambiguous names, the two fields of a tuple variant, and fixed positions in a pattern. All 406 inserted uses and 144 transfers in 96 further programs agreed. The main reader went from 150 findings to 146. The strict comparison still records a change of order on one extra dot, where the four possible transfers now follow pattern order. They still need “may”.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

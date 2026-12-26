@@ -1,0 +1,1179 @@
+{
+ "stats": {
+  "name mentions": 437357,
+  "phrases": 152,
+  "from start": 622,
+  "from end": 49,
+  "ambiguous phrases": 6,
+  "minimum length only": 6,
+  "ambiguous mentions": 51,
+  "marks referring to several": 2,
+  "sentences referring to several": 2,
+  "ambiguity within local": 6
+ },
+ "cases": {
+  "learner__slices_command_patterns": [
+   {
+    "body": 3,
+    "text": "parts[0]",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 1,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "cmd@L8:dot:acquire+borrow",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "parts>cmd@L8:arrow:static_borrow",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "parts@L8:dot:borrow+test",
+        1,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "parts@L4:dot:borrow+test+use",
+        7,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "parts@L4:dot:borrow+test+use",
+        7,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 3,
+    "text": "parts[1]",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ],
+      "marks": [
+       [
+        "name@L3:dot:acquire+borrow",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "parts>name@L3:arrow:static_borrow",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "parts@L3:dot:borrow+test",
+        2,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 1
+        }
+       }
+      ],
+      "marks": [
+       [
+        "old@b3_p0@L4-5:bracket:partial_privilege",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "old@b3_p0@L4-5:line:partial_privilege",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "old@b3_p0@L4:dot:acquire+borrow+use",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "parts>old@b3_p0@L4:arrow:static_borrow",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "parts@L4:dot:borrow+test+use",
+        2,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 3,
+    "text": "what parts[0] points to",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "parts@L3:call:pass_by_static_reference",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          "deref"
+         ]
+        }
+       ],
+       [
+        "parts@L3:dot:borrow+test",
+        1,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          "deref"
+         ]
+        }
+       ],
+       [
+        "parts@L4:dot:borrow+test+use",
+        6,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          "deref"
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "parts@L4:call:pass_by_static_reference",
+        0,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          },
+          "deref"
+         ]
+        }
+       ],
+       [
+        "parts@L4:dot:borrow+test+use",
+        1,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          },
+          "deref"
+         ]
+        }
+       ],
+       [
+        "parts@L4:dot:borrow+test+use",
+        6,
+        "parts",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          },
+          "deref"
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ],
+  "learner__slices_double_ends": [
+   {
+    "body": 3,
+    "text": "values[0]",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "first>values@L3:arrow:mutable_die",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "first@L2-3:bracket:partial_privilege",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "first@L2-3:line:partial_privilege",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "first@L2:dot:acquire",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "first@L3:dot:acquire+return+test",
+        1,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "first@L3:dot:acquire+return+test",
+        2,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values>first@L2:arrow:mutable_borrow",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values@L2-3:branch_line:revoked_privilege",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values@L2:dot:borrow",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values@L3:dot:return",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 1,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "only>values@L6:arrow:mutable_die",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "only@L5-6:bracket:partial_privilege",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "only@L5-6:line:partial_privilege",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "only@L5:dot:acquire",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "only@L6:dot:acquire+return+test",
+        1,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "only@L6:dot:acquire+return+test",
+        2,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values>only@L5:arrow:mutable_borrow",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values@L5-6:line:revoked_privilege",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values@L5:dot:borrow",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "values@L6:dot:return",
+        0,
+        "values",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ],
+  "learner__slices_patterns": [
+   {
+    "body": 3,
+    "text": "words[0]",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "first@L5:dot:acquire+borrow",
+        0,
+        "words",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "words@b3_p0>first@L5:arrow:static_borrow",
+        0,
+        "words",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "words@b3_p0@L5:dot:borrow+test",
+        1,
+        "words",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 1,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "one@b3_p0@L4:dot:acquire+borrow",
+        0,
+        "words",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "words@b3_p0>one@b3_p0@L4:arrow:static_borrow",
+        0,
+        "words",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "words@b3_p0@L4:dot:borrow+test",
+        1,
+        "words",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ],
+  "shapes__v13_s27_slice_pattern_first_last": [
+   {
+    "body": 3,
+    "text": "v[0]",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "first@L5:dot:acquire+borrow",
+        0,
+        "v",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "v@b3_p0>first@L5:arrow:static_borrow",
+        0,
+        "v",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "v@b3_p0@L5:dot:borrow+test",
+        1,
+        "v",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 1,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "only@L6:dot:acquire+borrow",
+        0,
+        "v",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "v@b3_p0>only@L6:arrow:static_borrow",
+        0,
+        "v",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "v@b3_p0@L6:dot:borrow+test",
+        1,
+        "v",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 1,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

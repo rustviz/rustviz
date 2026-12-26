@@ -1,0 +1,625 @@
+{
+ "stats": {
+  "name mentions": 504,
+  "from start": 15,
+  "from end": 10,
+  "phrases": 3,
+  "ambiguous phrases": 3,
+  "different positions": 3,
+  "ambiguous mentions": 25,
+  "marks referring to several": 5,
+  "sentences referring to several": 3,
+  "ambiguity within local": 3
+ },
+ "cases": {
+  "payload_owners": [
+   {
+    "body": 20,
+    "text": "the value inside Some",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "arr@b20_p0>s@L33:arrow:move",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33-36:line:full_privilege_uninit",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33:dot:move+test",
+        1,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "s@L33:dot:acquire",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ],
+      "marks": [
+       [
+        "arr@b20_p0>s@L33:arrow:move#2",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33-36:line:full_privilege_uninit",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33:dot:move+test",
+        2,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "s@L33:dot:acquire",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 20,
+    "text": "an element of arr",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ],
+      "marks": [
+       [
+        "arr@b20_p0@L33:dot:move+test",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "arr@b20_p0@L33:dot:move+test",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 22,
+    "text": "an element of what xs points to",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": true,
+         "min_length": 3,
+         "offset": 2
+        }
+       }
+      ],
+      "marks": [
+       [
+        "before@L38-39:bracket:partial_privilege",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 2
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "before@L38-39:line:partial_privilege",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 2
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "before@L38:dot:acquire",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 2
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "xs>before@L38:arrow:static_borrow",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 2
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "xs@L38:dot:borrow+test",
+        3,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 2
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "first@L38-39:bracket:partial_privilege",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "first@L38-39:line:partial_privilege",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "first@L38:dot:acquire",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "xs>first@L38:arrow:static_borrow",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "xs@L38:dot:borrow+test",
+        1,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 3,
+            "offset": 0
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "constant_index": {
+         "from_end": true,
+         "min_length": 3,
+         "offset": 1
+        }
+       }
+      ],
+      "marks": [
+       [
+        "last@L38-39:bracket:partial_privilege",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "last@L38-39:line:partial_privilege",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "last@L38:dot:acquire",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "xs>last@L38:arrow:static_borrow",
+        0,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ],
+       [
+        "xs@L38:dot:borrow+test",
+        2,
+        "xs",
+        {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "constant_index": {
+            "from_end": true,
+            "min_length": 3,
+            "offset": 1
+           }
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

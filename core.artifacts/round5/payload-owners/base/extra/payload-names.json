@@ -1,0 +1,168 @@
+{
+ "stats": {
+  "name mentions": 8290,
+  "phrases": 87,
+  "with variant": 287,
+  "variant spoken": 287,
+  "ambiguous phrases": 1,
+  "ambiguous mentions": 5,
+  "marks referring to several": 1,
+  "sentences referring to several": 0,
+  "ambiguity within local": 1
+ },
+ "cases": {
+  "intact_drop_fields": [
+   {
+    "body": 14,
+    "text": "the value inside Some",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ],
+      "marks": [
+       [
+        "first@b14_p1@L49:dot:acquire",
+        0,
+        "u",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "u@b14_p5>first@b14_p1@L49:arrow:move",
+        0,
+        "u",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "u@b14_p5@L49:dot:move+test",
+        2,
+        "u",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "u@b14_p5@L52-54:line:full_privilege_uninit",
+        0,
+        "u",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ],
+      "marks": [
+       [
+        "u@b14_p5@L49:dot:move+test",
+        1,
+        "u",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

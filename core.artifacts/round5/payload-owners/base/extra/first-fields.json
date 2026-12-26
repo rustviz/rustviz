@@ -1,0 +1,1203 @@
+{
+ "stats": {
+  "first field": 214,
+  "as whole": 214,
+  "declared multiple": 62,
+  "multiple variants": 73,
+  "projected before variant": 117,
+  "with known sibling": 9
+ },
+ "cases": {
+  "enum_sibling_drops": [
+   [
+    "k@b25_p0@L4:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "k@b25_p0@L4:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "k@b26_p1@L9:dot:acquire+move+owner_go_out_of_scope",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "k@b42_p2@L19:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "k@b42_p2@L19:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Bytes",
+     "var": "v"
+    }
+   ],
+   [
+    "k@b43_p3@L23:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "k@b44_p4@L27:dot:acquire+move+owner_go_out_of_scope",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "k\u2082@L10:dot:acquire+move+owner_go_out_of_scope",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "k\u2083@L11:dot:acquire+move+owner_go_out_of_scope",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 4
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside E",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b25_p0>k@b25_p0@L4:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b25_p0>k@b25_p0@L4:arrow:move#2",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b25_p0@L4-6:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b25_p0@L4-6:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b25_p0@L4:dot:move+owner_go_out_of_scope+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b25_p0@L4:dot:move+owner_go_out_of_scope+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1>k@b26_p1@L9:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1>k\u2082@L10:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1>k\u2083@L11:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 4
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside E",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1@L10:dot:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1@L11:dot:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 4
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside E",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1@L13-14:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1@L13-14:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside C",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1@L13-14:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 4
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside E",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b26_p1@L9:dot:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside A",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b42_p2>k@b42_p2@L19:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b42_p2>k@b42_p2@L19:arrow:move#2",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Bytes",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b42_p2@L19-21:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b42_p2@L19-21:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Bytes",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b42_p2@L19:dot:move+owner_go_out_of_scope+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b42_p2@L19:dot:move+owner_go_out_of_scope+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Bytes",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b43_p3>k@b43_p3@L23:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b43_p3@L23-25:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b43_p3@L23:dot:move+owner_go_out_of_scope+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b44_p4>k@b44_p4@L27:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ],
+   [
+    "v@b44_p4@L27:dot:move+owner_go_out_of_scope+parameter+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Text",
+     "var": "v"
+    }
+   ]
+  ],
+  "intact_drop_fields": [
+   [
+    "item@b29_p4>name@b29_p2@L81:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b29_p4@L81:dot:move+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b29_p4@L84-86:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b30_p5>name@b30_p3@L89:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b30_p5@L89:dot:move+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b30_p5@L92-94:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b30_p5@L94-95:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b31_p6>name@b31_p4@L99:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b31_p6@L101-102:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "item@b31_p6@L99:dot:move+use",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "name@b29_p2@L81:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "name@b30_p3@L89:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "name@b31_p4@L99:dot:acquire+move+no_drop+owner_go_out_of_scope+use",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "item"
+    }
+   ],
+   [
+    "one@L61:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "u"
+    }
+   ],
+   [
+    "the_temporary_closure@b26_p1@L64-66:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "u"
+    }
+   ],
+   [
+    "u@b26_p7>one@L61:arrow:move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "u"
+    }
+   ],
+   [
+    "u@b26_p7@L61:dot:move+test",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "u"
+    }
+   ],
+   [
+    "u@b26_p7@L64-66:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside First",
+     "var": "u"
+    }
+   ]
+  ],
+  "two_question_exits": [
+   [
+    "t>x@L8:arrow:move#2",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "t>x@L8:arrow:move#3",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "t@L11-14:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "t@L15-16:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "t@L8-9:line:full_privilege_uninit",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "t@L8:dot:move+use",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "t@L8:dot:move+use#2",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "x@L8:dot:acquire+borrow+use",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ],
+   [
+    "x@L8:dot:acquire+borrow+use#2",
+    {
+     "place": {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "t"
+    }
+   ]
+  ]
+ }
+}

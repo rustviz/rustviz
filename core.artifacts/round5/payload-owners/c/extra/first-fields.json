@@ -1,0 +1,10 @@
+{
+ "stats": {
+  "first field": 214,
+  "as whole": 152,
+  "explicit field": 62,
+  "multiple variants": 73,
+  "projected before variant": 117
+ },
+ "cases": {}
+}

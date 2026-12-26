@@ -1,0 +1,683 @@
+{
+ "stats": {
+  "dot": 288,
+  "rejected prefix erased": 432,
+  "rejected wrong place": 432,
+  "rejected wrong hover": 432,
+  "arrow": 144
+ },
+ "pages": {
+  "owner_struct_own_ab_xy_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_own_ab_xy_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_own_ab_yx_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_own_ab_yx_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_own_ba_xy_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_own_ba_xy_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_own_ba_yx_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_own_ba_yx_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_mut_ab_xy_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_mut_ab_xy_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_mut_ab_yx_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_mut_ab_yx_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_mut_ba_xy_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_mut_ba_xy_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_mut_ba_yx_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_mut_ba_yx_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_shared_ab_xy_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_shared_ab_xy_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_shared_ab_yx_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_shared_ab_yx_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_shared_ba_xy_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_shared_ba_xy_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_struct_shared_ba_yx_1": {
+   "dot": 2,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "arrow": 1
+  },
+  "owner_struct_shared_ba_yx_2": {
+   "dot": 4,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "arrow": 2
+  },
+  "owner_enum_own_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_own_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_own_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_own_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_own_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_own_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_own_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_own_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_mut_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_mut_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_mut_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_mut_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_mut_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_mut_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_mut_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_mut_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_shared_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_shared_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_shared_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_shared_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_shared_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_shared_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_enum_shared_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_enum_shared_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_own_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_own_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_own_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_own_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_own_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_own_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_own_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_own_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_mut_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_mut_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_mut_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_mut_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_mut_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_mut_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_mut_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_mut_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_shared_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_shared_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_shared_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_shared_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_shared_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_shared_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_tuple_shared_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_tuple_shared_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_own_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_own_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_own_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_own_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_own_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_own_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_own_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_own_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_mut_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_mut_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_mut_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_mut_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_mut_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_mut_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_mut_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_mut_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_shared_ab_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_shared_ab_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_shared_ab_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_shared_ab_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_shared_ba_xy_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_shared_ba_xy_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  },
+  "owner_array_shared_ba_yx_1": {
+   "arrow": 1,
+   "rejected prefix erased": 3,
+   "rejected wrong place": 3,
+   "rejected wrong hover": 3,
+   "dot": 2
+  },
+  "owner_array_shared_ba_yx_2": {
+   "arrow": 2,
+   "rejected prefix erased": 6,
+   "rejected wrong place": 6,
+   "rejected wrong hover": 6,
+   "dot": 4
+  }
+ }
+}

@@ -1,0 +1,270 @@
+{
+ "stats": {
+  "changed": 168,
+  "claims represented": 313,
+  "regrouped": 3,
+  "printed more": 4,
+  "order of represented claims changed": 1,
+  "differences beyond spelling": 1
+ },
+ "examples": [
+  [
+   "nested_guard_bindings",
+   "a@L8:dot:move",
+   "a@L8:dot:move",
+   "claim",
+   [
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    },
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    },
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    },
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    }
+   ],
+   [
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    },
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    },
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    },
+    {
+     "claim": {
+      "Moves": {
+       "to": {
+        "Place": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       },
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          }
+         ]
+        },
+        "var": "a"
+       }
+      }
+     }
+    }
+   ]
+  ]
+ ]
+}

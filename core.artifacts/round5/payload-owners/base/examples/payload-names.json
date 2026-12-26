@@ -1,0 +1,1350 @@
+{
+ "stats": {
+  "name mentions": 504,
+  "with variant": 97,
+  "variant spoken": 97,
+  "phrases": 11,
+  "ambiguous phrases": 5,
+  "ambiguous mentions": 58,
+  "marks referring to several": 10,
+  "sentences referring to several": 7,
+  "ambiguity within local": 4,
+  "several locals": 1
+ },
+ "cases": {
+  "payload_owners": [
+   {
+    "body": 20,
+    "text": "the value inside Some",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ],
+      "marks": [
+       [
+        "arr@b20_p0>s@L33:arrow:move",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33-36:line:full_privilege_uninit",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33:dot:move+test",
+        1,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "s@L33:dot:acquire",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 0
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ],
+      "marks": [
+       [
+        "arr@b20_p0>s@L33:arrow:move#2",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33-36:line:full_privilege_uninit",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "arr@b20_p0@L33:dot:move+test",
+        2,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "s@L33:dot:acquire",
+        0,
+        "arr",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "constant_index": {
+            "from_end": false,
+            "min_length": 2,
+            "offset": 1
+           }
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 14,
+    "text": "the field body of the value inside Text",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ],
+      "marks": [
+       [
+        "body@L5:dot:acquire",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "r>row.a@L9:arrow:static_die",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "r@L9:dot:borrow+return",
+        1,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.a>body@L5:arrow:static_borrow",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.a@L5:dot:borrow",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.a@L8-9:line:partial_privilege",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.a@L9:dot:return",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ],
+      "marks": [
+       [
+        "body@L6:dot:acquire+duplicate",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "r>row.b@L9:arrow:static_die",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "r@L9:dot:borrow+return",
+        1,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.b>body@L6:arrow:static_borrow",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.b@L6:dot:borrow",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.b@L8-9:line:partial_privilege",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row.b@L9:dot:return",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "row@L8-9:line:partial_privilege",
+        0,
+        "row",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 0
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 16,
+    "text": "the value inside Some",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [],
+      "marks": [
+       [
+        "left>x@b16_p1@L17:arrow:move",
+        0,
+        "left",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "left@L17-20:line:full_privilege_uninit",
+        0,
+        "left",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "left@L17:dot:move+owner_go_out_of_scope+test",
+        1,
+        "left",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b16_p1@L17:dot:acquire",
+        0,
+        "left",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 2,
+      "projection": [],
+      "marks": [
+       [
+        "right>y@L18:arrow:move",
+        0,
+        "right",
+        {
+         "local": 2,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "right@L18-20:line:full_privilege_uninit",
+        0,
+        "right",
+        {
+         "local": 2,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "right@L18:dot:move+owner_go_out_of_scope+test",
+        1,
+        "right",
+        {
+         "local": 2,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "y@L18:dot:acquire",
+        0,
+        "right",
+        {
+         "local": 2,
+         "projection": [
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 15,
+    "text": "the value inside Some",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ],
+      "marks": [
+       [
+        "pair@b15_p0.0>x@b15_p0@L12:arrow:static_borrow",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b15_p0.0@L12-13:line:partial_privilege",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b15_p0.0@L12:dot:borrow+test",
+        1,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b15_p0.0@L13:dot:return",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b15_p0>pair@b15_p0.0@L13:arrow:static_die",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b15_p0@L12:dot:acquire",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b15_p0@L13:dot:borrow+return",
+        1,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ],
+      "marks": [
+       [
+        "pair@b15_p0.1>x@b15_p0@L12:arrow:static_borrow",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b15_p0.1@L12-13:line:partial_privilege",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b15_p0.1@L12:dot:borrow+test",
+        1,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b15_p0.1@L13:dot:return",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b15_p0@L12-13:line:partial_privilege",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b15_p0>pair@b15_p0.1@L13:arrow:static_die",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b15_p0@L12:dot:acquire",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b15_p0@L13:dot:borrow+return",
+        1,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "body": 17,
+    "text": "the value inside Some",
+    "owners": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ],
+      "marks": [
+       [
+        "pair@b17_p1.0>x@b17_p2@L22:arrow:move",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b17_p1.0@L22-25:line:full_privilege_uninit",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b17_p1.0@L22:dot:move+test",
+        2,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b17_p1@L22-25:line:full_privilege_uninit",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b17_p2@L22:dot:acquire",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ],
+      "marks": [
+       [
+        "pair@b17_p1.0@L22:dot:move+test",
+        1,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ],
+      "marks": [
+       [
+        "pair@b17_p1.1>x@b17_p2@L22:arrow:move",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b17_p1.1@L22-25:line:full_privilege_uninit",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b17_p1.1@L22:dot:move+test",
+        2,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "pair@b17_p1@L22-25:line:full_privilege_uninit",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ],
+       [
+        "x@b17_p2@L22:dot:acquire",
+        0,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ],
+      "marks": [
+       [
+        "pair@b17_p1.1@L22:dot:move+test",
+        1,
+        "pair",
+        {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          },
+          {
+           "downcast": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

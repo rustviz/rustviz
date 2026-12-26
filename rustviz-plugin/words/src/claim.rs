@@ -39,6 +39,20 @@ impl Name {
         Self { text: format!("the value inside {}", self.text), ..self.clone() }
     }
 
+    pub fn within(&self, owner:&Self) -> Self {
+        Self { text: format!("{} in {owner}",self.text), ..self.clone() }
+    }
+
+    pub fn fixed_element(&self,offset:u64,from_end:bool,direct:bool)->Self {
+        let text=match (from_end,offset) {
+            (false,i) if direct=>format!("{}[{i}]",self.text),
+            (false,i)=>format!("the element at index {i} of {}",self.text),
+            (true,1)=>format!("the last element of {}",self.text),
+            (true,n)=>format!("element {n} from the end of {}",self.text),
+        };
+        Self {text,..self.clone()}
+    }
+
     pub fn part_of(&self) -> Self {
         Self { text: format!("part of {}", self.text), ..self.clone() }
     }

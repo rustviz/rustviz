@@ -8471,3 +8471,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T08:18:07Z 3cb0f3f26d53a43c0f0022ceab5e93e05a8272dc Count the surviving variants at each scope exit
 2026-12-26T08:38:59Z 132/d #189 joint release 350+34→0, 440 preserved, 1/9 multi misses. V5 150 (+5 ambiguous Some), extra16. 415 tests, 1776 compiler probes.
 2026-12-26T08:38:59Z Prove that the borrow reaches the point where it ends
+2026-12-26T08:38:59Z 764b19e6ffdfdd5b9ce35f587ac21c2ab667f831 Prove that the borrow reaches the point where it ends
+2026-12-26T08:56:30Z 133/c names 112 ambiguous → 0. 158 first with sibling and 182 declared → 0. 406 probes and 432/432 dot/arrow checks. 418 tests. Reader 146 (-4) and 16, 1 strict extra order change documented.
+2026-12-26T08:56:30Z Name the owner and position of each selected payload

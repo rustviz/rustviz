@@ -1,0 +1,6 @@
+Checked 79 pages in 1.15s -> 16 findings across 4 pages
+Sentences parsed: 7093 (to-the-caller extensions: 44); unparsed: 0 (0 distinct)
+      10  hover_duplicate_sentence (2 pages)
+       4  agree_drop_triangle (2 pages)
+       1  story_until_no_end (1 pages)
+       1  hover_contradict_drop (1 pages)

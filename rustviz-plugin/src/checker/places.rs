@@ -223,6 +223,8 @@ pub(super) struct Places<'tcx> {
     pub vars: Vec<Variable>,
     pub slots: std::collections::HashMap<Place<'tcx>, Slot>,
     paths: BTreeMap<PlaceId, Slot>,
+    /// Field count from the declaration, including fields never used.
+    variants: BTreeMap<Slot,usize>,
     statics: std::collections::HashMap<(DefId,Vec<Part>), Slot>,
     types: std::collections::HashMap<Ty<'tcx>, Rc<Type>>,
 }
@@ -416,7 +418,7 @@ impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>,
                sources:&Sources<'tcx>) -> Self {
         let names_in_body=&sources.names;
-        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), statics: Default::default(), types: Default::default() };
+        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), variants: Default::default(), statics: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         let mut captures = Vec::new();
         for info in &body.var_debug_info {
@@ -566,7 +568,8 @@ impl<'tcx> Places<'tcx> {
     /// A projected name depends on its parent, including the ordinal
     /// of an unnamed owner. The variant itself has its own spelling.
     fn projected_name(&self, v:&Variable, place:Place<'tcx>) -> String {
-        let parent=&self.vars[v.parent.unwrap()];
+        let id=v.parent.unwrap();
+        let parent=&self.vars[id];
         match v.key.projection.last().unwrap() {
             Part::Field(_) => {
                 let label=v.label.rsplit('.').next().unwrap();
@@ -575,14 +578,28 @@ impl<'tcx> Places<'tcx> {
                     let home=&self.vars[v.captured.unwrap_or_else(||v.root())];
                     let suffix=v.label.strip_prefix(&home.label).expect("member path");
                     format!("{}{suffix}",home.name.text)
-                } else if matches!(parent.key.projection.last(),Some(Part::Downcast(_))) && label=="0" {
+                } else if label=="0" && self.variants.get(&id)==Some(&1) {
                     parent.name.text.clone()
                 } else {
                     format!("the field {label} of {}",parent.name.text)
                 }
             }
             Part::Deref if !parent.static_address()=>parent.dereferenced(&self.vars,false),
-            Part::Index(_)|Part::ConstantIndex{..}=>format!("an element of {}",parent.name.text),
+            Part::Index(_)=>format!("an element of {}",parent.name.text),
+            // Pattern positions carry a fixed offset. A suffix is
+            // one-based from the end even for a dynamically sized slice.
+            Part::ConstantIndex {offset,from_end,..}=>{
+                // With a reference to a slice Rust spells the index
+                // on the reference, omitting the dereference.
+                let root=match (parent.key.projection.last(),parent.parent) {
+                    (Some(Part::Deref),Some(b)) if self.vars[b].ty.reference.is_some()=>b,
+                    _=>id,
+                };
+                let base=&self.vars[root];
+                let direct=base.name.var.is_some() && (base.parent.is_none() || base.field || base.captured==Some(root));
+                let owner=if direct {base} else {parent};
+                owner.name.fixed_element(*offset,*from_end,direct).text
+            }
             Part::Subslice{..}=>{
                 if matches!(place.ty(self.body,self.tcx).ty.kind(),ty::Array(..)) { parent.name.part_of().text }
                 else { parent.name.slice_of().text }
@@ -594,7 +611,7 @@ impl<'tcx> Places<'tcx> {
 
     /// Names are body-local, in source order as for shadowing. A scratch
     /// operand without a lifetime of its own does not take a number.
-    pub fn number_temporaries(&mut self, temporaries:&Temporaries) {
+    pub fn finish_names(&mut self, temporaries:&Temporaries) {
         let mut order:Vec<_>=temporaries.life.keys().filter_map(|&s|{
             let v=&self.vars[s];
             (v.parent.is_none() && v.temporary()).then_some((v.row,v.span.lo(),s))
@@ -611,13 +628,36 @@ impl<'tcx> Places<'tcx> {
                 changed.insert(s);
             }
         }
-        if changed.is_empty() { return; }
-        // Interning always puts a parent before its projections.
+
+        // A variant identifies its payload only within one owner.
+        // Each distinct downcast is interned once. An alias made for
+        // a guard or a static names the same place as its written form.
+        let mut variants=BTreeMap::new();
+        for &s in self.variants.keys() {
+            let v=&self.vars[s];
+            if v.written.is_none() {
+                *variants.entry(v.name.text.clone()).or_insert(0)+=1;
+            }
+        }
+        if changed.is_empty() && variants.is_empty() {return}
+        // Interning always puts a parent and a written place before
+        // their dependents. Propagate through fields and indirections.
         for s in self.body.local_decls.len()..self.vars.len() {
             let v=&self.vars[s];
-            if v.temporary() && changed.contains(&v.root()) {
-                self.vars[s].name.text=self.projected_name(v,self.raw[s]);
-            }
+            let parent=v.parent.unwrap();
+            let name=if let Some(alias)=v.written {
+                if !changed.contains(&alias) {continue}
+                self.vars[alias].name.text.clone()
+            } else if self.variants.contains_key(&s) {
+                // A pattern can select just a, leaving b unnamed. Even
+                // the only inner variant must say which field it is in.
+                if self.vars[parent].parent.is_none() && variants[&v.name.text]==1 {continue}
+                v.name.within(&self.vars[parent].name).text
+            } else if changed.contains(&parent) {
+                self.projected_name(v,self.raw[s])
+            } else {continue};
+            self.vars[s].name.text=name;
+            changed.insert(s);
         }
     }
 
@@ -674,6 +714,7 @@ impl<'tcx> Places<'tcx> {
             v.parent = Some(slot);
             v.binding = None;
             v.field = false;
+            let mut arity=None;
             let part = match e {
                 Projection::Field(field, _) => {
                     v.can_move_out &= !v.ty.has_destructor;
@@ -708,7 +749,8 @@ impl<'tcx> Places<'tcx> {
                 Projection::Downcast(_, i) => {
                     if let ty::Adt(def, _) = *base_ty.ty.kind() {
                         if let Some(variant) = def.variants().get(i) {
-                            v.name.text = format!("the value inside {}", names::definition(tcx,variant.def_id,variant.name));
+                            arity=Some(variant.fields.len());
+                            v.name.text = Name::from(names::definition(tcx,variant.def_id,variant.name)).inside().text;
                         }
                     }
                     Part::Downcast(i.index())
@@ -756,6 +798,7 @@ impl<'tcx> Places<'tcx> {
             v.name.place = Some(v.key.source());
             v.ty = ty;
             slot = self.add(current, v);
+            if let Some(n)=arity {self.variants.insert(slot,n);}
         }
         slot
     }

@@ -1,0 +1,158 @@
+{
+ "stats": {
+  "projected before variant": 68,
+  "first field": 93,
+  "as whole": 60,
+  "explicit field": 33,
+  "with known sibling": 8,
+  "multiple variants": 28
+ },
+ "cases": {
+  "payload_owners": [
+   [
+    "one@b39_p0>p@b39_p2@L61:arrow:mutable_die",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ],
+   [
+    "one@b39_p0@L60-61:bracket:partial_privilege",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ],
+   [
+    "one@b39_p0@L60-61:line:partial_privilege",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ],
+   [
+    "one@b39_p0@L60:dot:acquire",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ],
+   [
+    "one@b39_p0@L61:dot:borrow+return",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ],
+   [
+    "p@b39_p2>one@b39_p0@L60:arrow:mutable_borrow",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ],
+   [
+    "p@b39_p2@L60:dot:borrow+move",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ],
+   [
+    "p@b39_p2@L61:dot:return",
+    {
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "the value inside Pair",
+     "var": "p"
+    }
+   ]
+  ]
+ }
+}

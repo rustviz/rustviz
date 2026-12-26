@@ -1,0 +1,11 @@
+---- checker::tests::boundaries::the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs stdout ----
+
+thread 'rustc' (8451) panicked at rustviz-plugin/src/checker/tests/boundaries.rs:1469:9:
+assertion `left == right` failed
+  left: "The value inside Some in a moves into x₂."
+ right: "The value inside Some moves into x₂."
+
+---- code_boundaries::rejects_new_files_calls_and_prose stdout ----
+
+thread 'code_boundaries::rejects_new_files_calls_and_prose' (23944) panicked at rustviz-plugin/src/../checks/boundaries.rs:150:5:
+src/checker/places.rs compiler 0 -> 0, strings 9 -> 12

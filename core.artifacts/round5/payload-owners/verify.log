@@ -1,0 +1,18 @@
+406 compiles 214 refusals 0 unexpected []
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/133/c/examples Counter({'claims represented': 119, 'changed': 91, 'regrouped': 6, 'printed more': 6, 'differences beyond spelling': 0})
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/133/c/extra Counter({'claims represented': 313, 'changed': 168, 'printed more': 4, 'regrouped': 3, 'order of represented claims changed': 1, 'differences beyond spelling': 1})
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/133/c/main Counter({'claims represented': 4369, 'changed': 2974, 'printed more': 33, 'regrouped': 31, 'differences beyond spelling': 0})
+Traceback (most recent call last):
+  File "/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/core.artifacts/tools/name_changes.py", line 89, in <module>
+    assert all([compare(d) for d in map(Path, sys.argv[1:])])
+           ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+Review all order differences
+96 {'ok': 96} 1.54
+{'header': 372, 'line': 656, 'bracket': 96, 'arrow': 480, 'dot': 996, 'fn': 144}
+96 Counter({'rejected prefix erased': 432, 'rejected wrong place': 432, 'rejected wrong hover': 432, 'dot': 288, 'arrow': 144})
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/133/c/paths
+Checked 96 pages in 0.92s -> 0 findings across 0 pages
+Sentences parsed: 3244 (to-the-caller extensions: 0); unparsed: 0 (0 distinct)
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/133/c/paths 96 0 Counter({'name mentions': 4412, 'with variant': 1076, 'variant spoken': 1076, 'phrases': 144})
+Counter({'inputs': 4156, 'sentences': 3244, 'items': 3096, 'triggers': 2744, 'captions': 2600, 'refused missing': 2600, 'refused twice': 2600, 'silent': 816, 'refused rotated items': 400, 'joined conclusions': 148, 'signs': 144, 'sign names': 144, 'pages': 96, 'refused changed piece': 72, 'errors': 0})
