@@ -315,7 +315,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "arm_local_lender_outer_holder_1498",
         note: "o had no String before; and a condition should name the pattern, not a line",
-        says: &[("vr@L12-13:line", NoUse("vr")), ("vr@L46-47:line", NoUse("vr")), ("x2@L10:dot", Drops("x2")), ],
+        says: &[("x2@L10:dot", Drops("x2")), ],
         denies: &[("tp@L37:dot", Drops("tp")), ],
         absent_marks: &["x2@L9", "x2@L11", "x2@L18", "x2@L23", "s4@L42", "s4@L47"],
         lines: &[Usable("vr", 8, 12), Unusable("vr", 12, 13), Unusable("vr", 46, 47), Unusable("vr", 71, 72), Notch("x2", 21), Notch("vr", 13), NoNotch("o", 13)],

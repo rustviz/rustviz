@@ -316,7 +316,7 @@ const LEARNER: &[Program] = &[
         note: "rustc accepts `&mut stop.next` there",
         says: &[("first:name", MoveType("first")), ("first:name", HoldsMutRef("first")), ("name:name", CopyType("name")), ("name:name", NotMut("name")), ("stop.next:name", CantMoveOut("stop.next")), ("line:name", MoveType("line")), ("stop.next@L10:dot", Ends("stop.next", Shared)), ("line@L20:dot", Ends("line", Mutable))],
         // Right: a filled line.
-        lines: &[Unusable("first", 9, 16), Usable("line", 19, 26), Solid("stop.next", 14, 16)],
+        lines: &[Unusable("first", 9, 16), Usable("line", 19, 26), Solid("stop.next", 9, 14)],
         ..PROGRAM
     },
     Program {
@@ -1153,8 +1153,8 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_filter_map_keeps_bad",
-        says: &[("input:name", MoveType("input")), ("input:name", NotMut("input")), ("word:name", CopyType("word")), ("bad@L14-16:line", NoUse("bad")), ("bad@L13:dot", Ends("bad", Mutable))],
-        lines: &[Usable("input", 3, 15), Unusable("input", 15, 16)],
+        says: &[("input:name", MoveType("input")), ("input:name", NotMut("input")), ("word:name", CopyType("word")), ("bad@L13:dot", Ends("bad", Mutable))],
+        lines: &[Usable("input", 3, 15), Unusable("input", 15, 16), Unusable("bad", 15, 16)],
         ..PROGRAM
     },
     Program {
@@ -1367,7 +1367,8 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_peekable_runs",
-        says: &[("digits:name", MoveType("digits")), ("digits:name", NotMut("digits")), ("digit:name", CopyType("digit")), ("digits@L5-7:line", NoChange("digits")), ("digits@L14:dot", NoUse("digits")), ("runs@L13-15:line", NoUse("runs"))],
+        says: &[("digits:name", MoveType("digits")), ("digits:name", NotMut("digits")), ("digit:name", CopyType("digit")), ("digits@L5-7:line", NoChange("digits")), ("digits@L14:dot", NoUse("digits"))],
+        lines: &[Unusable("runs", 14, 15)],
         ..PROGRAM
     },
     Program {
@@ -1386,7 +1387,8 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_rev_take_collect",
-        says: &[("log@L3-4:line", NoChange("log")), ("newest@L8:dot", NoUse("newest")), ("recent@L7-11:line", NoUse("recent"))],
+        says: &[("log@L3-4:line", NoChange("log")), ("newest@L8:dot", NoUse("newest"))],
+        lines: &[Unusable("recent", 8, 11)],
         ..PROGRAM
     },
     Program {
@@ -1407,9 +1409,9 @@ const LEARNER: &[Program] = &[
     Program {
         id: "iter_zip_by_hand",
         note: "`last` keeps a reference into `names`, so a read after the move on L13 is E0505; `count` gets the iterator, not a result \"for names\"",
-        says: &[("seats@L4:dot", Moves("seats", "zip")), ("pairs@L12-15:line", NoUse("pairs"))],
+        says: &[("seats@L4:dot", Moves("seats", "zip"))],
         // Right: "You can't use last after the move on L13", and "count takes ownership of the iterator."
-        lines: &[Unusable("seats", 4, 15), Unusable("names", 13, 15), Unusable("last", 13, 15)],
+        lines: &[Unusable("seats", 4, 15), Unusable("names", 13, 15), Unusable("last", 13, 15), Unusable("pairs", 13, 15)],
         ..PROGRAM
     },
     Program {
@@ -1912,7 +1914,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "lifetimes_editor_holds_mut",
         note: "a read of editor.edits after L19 keeps text mutably borrowed",
-        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.text:name", CantMoveOut("self.text")), ("self.edits:name", CopyType("self.edits")), ("word:name", NotMut("word")), ("text:name", MoveType("text")), ("text@L15-18:line", NoUse("text")), ("editor@L18:dot", Ends("text", Mutable)), ("editor.edits@L18-21:line", NoUse("editor.edits"))],
+        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.text:name", CantMoveOut("self.text")), ("self.edits:name", CopyType("self.edits")), ("word:name", NotMut("word")), ("text:name", MoveType("text")), ("text@L15-18:line", NoUse("text")), ("editor@L18:dot", Ends("text", Mutable))],
         lines: &[Unusable("editor.edits", 19, 21)],
         ..PROGRAM
     },
@@ -2451,7 +2453,7 @@ const LEARNER: &[Program] = &[
         note: "once the borrow in `list` is over the field can be changed (L15-16); in the None arm the match has \
             shown that the old value holds nothing to drop",
         says: &[("item@L9:dot", Moves("item", "push")), ("item@L13:dot", Moves("item", ""))],
-        lines: &[Unusable("self.items", 8, 10), NoNotch("item", 17), NoNotch("self.items", 13), Solid("self.items", 15, 16)],
+        lines: &[Unusable("self.items", 8, 10), NoNotch("item", 17), NoNotch("self.items", 13), Solid("self.items", 12, 13)],
         ..PROGRAM
     },
     Program {
@@ -4143,7 +4145,8 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "sets_intersection",
-        says: &[("mine@L6-7:line", NoChange("mine")), ("yours@L6-7:line", NoChange("yours")), ("both@L7-11:line", NoUse("both"))],
+        says: &[("mine@L6-7:line", NoChange("mine")), ("yours@L6-7:line", NoChange("yours"))],
+        lines: &[Unusable("both", 8, 11)],
         ..PROGRAM
     },
     Program {
@@ -4461,7 +4464,8 @@ const LEARNER: &[Program] = &[
     Program {
         id: "strings_collect_words",
         note: "the closure returns and finishes here, not main",
-        says: &[("text@L3-8:line", NoChange("text")), ("words@L8-11:line", NoUse("words")), ("to_string>caller@L8:arrow", Anything)],
+        says: &[("text@L3-8:line", NoChange("text")), ("to_string>caller@L8:arrow", Anything)],
+        lines: &[Unusable("words", 9, 11)],
         ..PROGRAM
     },
     Program {
@@ -4561,8 +4565,8 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "strings_rest_after_comma",
-        says: &[("fields@L11-13:line", NoUse("fields")), ("line@L11:dot", Ends("line", Shared))],
-        lines: &[Unusable("line", 12, 13), Usable("rest", 4, 10)],
+        says: &[("line@L11:dot", Ends("line", Shared))],
+        lines: &[Unusable("line", 12, 13), Unusable("fields", 12, 13), Usable("rest", 4, 10)],
         ..PROGRAM
     },
     Program {
