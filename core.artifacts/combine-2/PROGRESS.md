@@ -28,3 +28,17 @@
 - [x] Step 3: Measurements vs. `j10052-g1/merged`, `j10192-g1/work/c1`, and `j10217-g1/work/q4` — 0 interaction regressions, `P1–P9` 18/15, `strict_judge` remaining 1,701/781, `move_lines` 21/15, `reader_check` v5 non-unparsed 142/79, `event_coverage` 0 errors across all 3 suites
 - [x] Step 4: Apply `tests.patch` (`feb8bfa2c`), update 1 25-Dec-decided expectation (`1de26e8d5`), audit all 115 assertions (57 gone, 58 left, 5 new; 15 test-at-fault, 48 real page gaps + 1 open question)
 - [x] Step 5: Write `core.artifacts/combine-2/combine.md` and finalize `PROGRESS.md`
+
+## Follow-up on `origin/cx/core-night` (`2bf073b19`, 2026-12-26 05:06 UTC)
+- Fast-forwarded cleanly from `a83bc085b` to `origin/cx/core-night` (`2bf073b19`), built driver into `$RUNDIR/core-night/bin/`, and ran all 19 `rustviz-lib/tests` targets (with `RV3_ISSUES_STRICT=1` for `rv3_issues`).
+- Audited every failing assertion against `design.md`, `wordings.md`, `wordings-next.md`, and coordinator inbox notes 153, 168, and 176.
+- Made 6 small test-only commits on top of `2bf073b19` (nothing pushed; zero product edits):
+  - `319612bc3` (`pages.rs`: 55-word ceiling for joined `&T` + index headers per Note 176)
+  - `9ebc59ac5` (`learner.rs`: `moves_nested_struct_field` `CantMoveOut` per `design.md` §3 & `wordings.md` §16)
+  - `123c53a5a` (`learner.rs`, `regressions/p03.rs`: reference-field & borrow-holder lines end at last use / lender invalidation per `design.md` §11 rule 4)
+  - `ac43cd848` (`learner.rs`: lines inside unfinished expressions stay without words per Note 168; call-local ends on call row per `design.md` §4)
+  - `aa641eccb` (`regressions/p05.rs`: `book/c5_04_struct_update` arrows on `..user1` L15 per `design.md` §13)
+  - `351ffb3c8` (`fixture_facts.rs`, `regressions/p02.rs`: `vec![...]` moves through `vec!` call sign per `design.md` §11 table)
+- Re-verified `pages` (2 real page bugs), `learner` (13 real page bugs), `fixture_facts` (4 real page bugs), `regressions` (4 real page bugs), alongside `book` (1), `page_basics` (1), `rv3_issues` (1 case / 2 assertions), and `user_macros` (1 open question).
+- Audited all 61 rules of `drawing.rs` and `drawing_routes.rs` against `j11080-g1/core.artifacts/picture/` (26 Chromium checks) and wrote proposal (nothing deleted).
+- Report written to `core.artifacts/combine-2/tests-3.md`.
