@@ -132,6 +132,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [The receiving dot now names a possible copy](core.artifacts/round5/copies/README.md) in 28 places. Six shared references kept their value and lost a redundant arrow. The fixture suite's disputed expectations fell from 14 to 11, with learner at 32 and regressions at ten. Fourteen M1 cases still state only the type where the assignment is certain and the input varies. All 192 inserted uses agreed and 394 active unit tests passed. A raw comparison of an opaque cast still counts a difference between a printed type and its compiler ID. I checked both against the same compiler operand.
 
+[Lifetime constraints](core.artifacts/round5/constraints/README.md) can keep a borrow active even if the named binding received its value earlier or a reference field moved out. Rust agreed on all 520 inserted uses. The new proof distinguishes all 72 cases on main and five extra. The sentences now explain all 35 mutable ones. The 42 shared ones still need wording. Two main lines split in four where the reason changed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

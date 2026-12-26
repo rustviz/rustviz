@@ -1,0 +1,250 @@
+{
+ "stats": {
+  "restrictions": 28,
+  "certain holders": 31,
+  "certain tied": 7,
+  "tied Mutable": 6,
+  "tied reference": 7,
+  "certain earlier": 6,
+  "certain earlier reference": 6,
+  "disagree": 7,
+  "tied Shared": 1
+ },
+ "cases": {
+  "constraints": [
+   {
+    "mid": "b@b3_p0@L4-5:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "h",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "b is borrowed mutably by h. Until L5, you can\u2019t use b."
+    ],
+    "kind": "reference",
+    "stores": [
+     4
+    ],
+    "issued": 8,
+    "before": true,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 13,
+      "via": [
+       3,
+       9,
+       4,
+       8,
+       6,
+       7
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@b4_p1@L10-11:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "h",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by h. Until L11, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     4
+    ],
+    "issued": 8,
+    "before": true,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 13,
+      "via": [
+       3,
+       9,
+       4,
+       8,
+       6,
+       7
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@b7_p2@L26-27:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "h",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "b is borrowed mutably by s and h. Until L28, you can\u2019t use b."
+    ],
+    "kind": "reference",
+    "stores": [
+     4
+    ],
+    "issued": 8,
+    "before": true,
+    "reasons": [
+     {
+      "body": 7,
+      "point": 13,
+      "via": [
+       3,
+       12,
+       4,
+       11,
+       9,
+       10
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "later": [
+   {
+    "mid": "x@b3_p0@L5-6:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "r",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "x is borrowed mutably by r. Until L6, you can\u2019t use x."
+    ],
+    "kind": "reference",
+    "stores": [
+     1,
+     10
+    ],
+    "issued": 1,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 19,
+      "via": [
+       2,
+       9
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "y@b3_p0@L4-5:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "p",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "y is borrowed mutably by r and p. Until L6, you can\u2019t use y."
+    ],
+    "kind": "reference",
+    "stores": [
+     4
+    ],
+    "issued": 8,
+    "before": true,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 13,
+      "via": [
+       4,
+       12,
+       5,
+       11,
+       9,
+       3,
+       10
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "y@b4_p1@L12-13:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "p",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "y is borrowed mutably by r and p. Until L14, you can\u2019t use y."
+    ],
+    "kind": "reference",
+    "stores": [
+     4
+    ],
+    "issued": 8,
+    "before": true,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 13,
+      "via": [
+       4,
+       12,
+       5,
+       11,
+       9,
+       3,
+       10
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "y@b4_p1@L13-14:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "p",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "y is borrowed mutably by p. Until L14, you can\u2019t use y."
+    ],
+    "kind": "reference",
+    "stores": [
+     4
+    ],
+    "issued": 8,
+    "before": true,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 20,
+      "via": [
+       4,
+       12,
+       5,
+       11,
+       9,
+       3,
+       10
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ]
+ }
+}

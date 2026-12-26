@@ -11,6 +11,9 @@ pub(crate) struct Limit {
     pub loan: usize,
     pub mode: Mode,
     pub by: Vec<Slot>,
+    /// At least one named binding keeps the restriction in force
+    /// without necessarily holding the borrowed reference.
+    pub indirect: bool,
     /// Index into Relations.ends, unique even when two arms end on one row.
     pub end: Option<usize>,
 }
@@ -378,8 +381,17 @@ impl Table {
                 Some(How::Mutable) => Mode::Exclusive,
             };
             let end = self.common_end(n,loan);
-            let by = self.limits.by[n].get(&loan).into_iter().flatten().copied().collect();
-            Some(Limit { loan, mode, end, by })
+            let by = self.limits.by[n].get(&loan).into_iter().flatten().copied().collect::<Vec<_>>();
+            let indirect = self.routes.shared_again.contains_key(&loan) ||
+                self.relations.tied[n].iter().any(|k| k.loan==loan && by.contains(&k.by)) ||
+                by.iter().any(|&s| {
+                    // The origin in an aggregate's type can be live for
+                    // a sibling after its reference field has moved.
+                    self.flow.certainty(&self.graph,s,at).partial &&
+                        !self.reaching.get(&self.graph,at).contents(&self.vars[s].key)
+                            .any(|r|r.loan==loan && !r.detached)
+                });
+            Some(Limit { loan, mode, end, by, indirect })
         })
     }
 

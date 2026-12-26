@@ -1,0 +1,177 @@
+{
+ "stats": {
+  "restrictions": 149,
+  "certain holders": 145,
+  "possible holders": 7,
+  "kept": 5,
+  "certain tied": 5,
+  "tied Mutable": 4,
+  "tied reference": 5,
+  "kept evidence": 5,
+  "kept claim": 5,
+  "refused change": 24,
+  "pass": 4,
+  "tied Shared": 1,
+  "disagree": 1
+ },
+ "cases": {
+  "fixed_bindings": [
+   {
+    "mid": "v@L15-16:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 8,
+    "name": "replaceable",
+    "indirect": true,
+    "how": "Mutable",
+    "labels": [
+     "The mutable borrow of v is kept alive by shared and replaceable. Until L16, you can\u2019t use v."
+    ],
+    "kind": "reference",
+    "stores": [
+     24,
+     50
+    ],
+    "issued": 12,
+    "before": false,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 53,
+      "via": [
+       2,
+       10,
+       4,
+       12,
+       13
+      ],
+      "indirect": true
+     }
+    ]
+   },
+   {
+    "mid": "r@L15-16:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 8,
+    "name": "replaceable",
+    "indirect": true,
+    "how": "Shared",
+    "labels": [
+     "What r points to is borrowed immutably by shared and replaceable. Until L16, you can only read what r points to or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     24,
+     50
+    ],
+    "issued": 21,
+    "before": false,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 53,
+      "via": [
+       4,
+       12,
+       13
+      ],
+      "indirect": true
+     }
+    ]
+   }
+  ],
+  "swap_ties_lifetimes": [
+   {
+    "mid": "a@L9-10:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "x",
+    "indirect": true,
+    "how": "Mutable",
+    "labels": [
+     "The mutable borrow of a is kept alive by x and y. Until L11, you can\u2019t use a."
+    ],
+    "kind": "reference",
+    "stores": [
+     7,
+     29
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 39,
+      "via": [
+       2,
+       10
+      ],
+      "indirect": true
+     }
+    ]
+   },
+   {
+    "mid": "b@L9-10:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "y",
+    "indirect": true,
+    "how": "Mutable",
+    "labels": [
+     "The mutable borrow of b is kept alive by x and y. Until L11, you can\u2019t use b."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     33
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 39,
+      "via": [
+       3,
+       11
+      ],
+      "indirect": true
+     }
+    ]
+   },
+   {
+    "mid": "b@L10-11:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "y",
+    "indirect": true,
+    "how": "Mutable",
+    "labels": [
+     "The mutable borrow of b is kept alive by y. Until L11, you can\u2019t use b."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     33
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 45,
+      "via": [
+       3,
+       11
+      ],
+      "indirect": true
+     }
+    ]
+   }
+  ]
+ }
+}

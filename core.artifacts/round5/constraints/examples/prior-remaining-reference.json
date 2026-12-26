@@ -1,0 +1,36 @@
+{
+ "stats": {
+  "at field": 4,
+  "after sibling": 1,
+  "after reference field": 1,
+  "marks": 1,
+  "kept": 0
+ },
+ "cases": {
+  "constraints": [
+   {
+    "body": 5,
+    "loan": 0,
+    "local": 2,
+    "moved": [
+     8,
+     0,
+     "&'?3 mut std::string::String"
+    ],
+    "last": [
+     13,
+     1,
+     "Copy",
+     "i32"
+    ],
+    "marks": [
+     [
+      12,
+      "x@b5_p0@L14-16:line:revoked_privilege",
+      false
+     ]
+    ]
+   }
+  ]
+ }
+}

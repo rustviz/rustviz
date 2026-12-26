@@ -1,0 +1,62 @@
+{
+ "added": [
+  4,
+  1
+ ],
+ "added Line": [
+  4,
+  1
+ ],
+ "after": [
+  582333,
+  4706
+ ],
+ "before": [
+  582331,
+  4706
+ ],
+ "changed timeline_panel": [
+  14,
+  14
+ ],
+ "identical": [
+  582259,
+  4706
+ ],
+ "pages": [
+  4706,
+  4706
+ ],
+ "paired": [
+  70,
+  24
+ ],
+ "paired Line": [
+  70,
+  24
+ ],
+ "paired claims": [
+  70,
+  24
+ ],
+ "paired labels": [
+  32,
+  13
+ ],
+ "paired reason": [
+  70,
+  24
+ ],
+ "removed": [
+  2,
+  1
+ ],
+ "removed Line": [
+  2,
+  1
+ ],
+ "renamed": [
+  0,
+  0
+ ]
+}

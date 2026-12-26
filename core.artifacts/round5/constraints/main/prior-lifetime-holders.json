@@ -1,0 +1,2537 @@
+{
+ "stats": {
+  "restrictions": 9875,
+  "certain holders": 10508,
+  "possible holders": 1050,
+  "kept": 131,
+  "certain tied": 72,
+  "tied Shared": 41,
+  "tied reference": 64,
+  "disagree": 72,
+  "tied Mutable": 31,
+  "certain earlier": 25,
+  "certain earlier reference": 21,
+  "tied aggregate": 8,
+  "certain earlier aggregate": 4
+ },
+ "cases": {
+  "alias_d_redirect": [
+   {
+    "mid": "a@L13-14:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 5,
+    "name": "first",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "a is borrowed immutably by first and second. You can only read a or borrow it immutably here."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     43
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 46,
+      "via": [
+       2,
+       19,
+       23,
+       33,
+       30,
+       46,
+       25,
+       27,
+       21
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L13-14:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 5,
+    "name": "first",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by q, first and second. You can only read b or borrow it immutably here."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     43
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 46,
+      "via": [
+       3,
+       20,
+       37,
+       35,
+       46,
+       25,
+       27,
+       21
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "init@L13-14:line:partial_privilege",
+    "loan": 3,
+    "may": false,
+    "holder": 5,
+    "name": "first",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "init is borrowed immutably by first and second. You can only read init or borrow it immutably here."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     43
+    ],
+    "issued": 16,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 46,
+      "via": [
+       5,
+       22,
+       32,
+       29,
+       46,
+       25,
+       27,
+       21
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "q@L13-14:line:partial_privilege",
+    "loan": 8,
+    "may": false,
+    "holder": 5,
+    "name": "first",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "q is borrowed immutably by first and second. You can only read q or borrow it immutably here."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     43
+    ],
+    "issued": 29,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 46,
+      "via": [
+       10,
+       36,
+       11,
+       34,
+       46,
+       25,
+       27,
+       21
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "aliasing2": [
+   {
+    "mid": "x@L7-8:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 5,
+    "name": "b",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "x is borrowed mutably by a and b. Until L9, you can\u2019t use x."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     19
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 22,
+      "via": [
+       2,
+       27,
+       30
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "x@L8-9:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 5,
+    "name": "b",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "x is borrowed mutably by b. Until L9, you can\u2019t use x."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     19
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 60,
+      "via": [
+       2,
+       27,
+       30
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "z@L7-8:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 3,
+    "name": "a",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "z is borrowed mutably by a and b. Until L9, you can\u2019t use z."
+    ],
+    "kind": "reference",
+    "stores": [
+     7
+    ],
+    "issued": 10,
+    "before": true,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 22,
+      "via": [
+       3,
+       28,
+       34,
+       32,
+       30,
+       27
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "borrow_end_nll": [
+   {
+    "mid": "p@L20-21:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "other",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "p is borrowed immutably by other. Until L21, you can only read p or borrow it immutably."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     11,
+     25
+    ],
+    "issued": 9,
+    "before": false,
+    "reasons": [
+     {
+      "body": 6,
+      "point": 66,
+      "via": [
+       6,
+       41,
+       7,
+       40,
+       8,
+       39
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "q@L19-20:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 6,
+    "name": "hold",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "q is borrowed immutably by other and hold. Until L21, you can only read q or borrow it immutably."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     16
+    ],
+    "issued": 21,
+    "before": true,
+    "reasons": [
+     {
+      "body": 6,
+      "point": 28,
+      "via": [
+       9,
+       45,
+       10,
+       44,
+       11,
+       43,
+       39,
+       42
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "a@L32-33:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "o",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "a is borrowed immutably by o. Until L33, you can only read a or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     7,
+     16
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 7,
+      "point": 57,
+      "via": [
+       6,
+       34
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L31-32:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "h",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by o and h. Until L33, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 14,
+    "before": true,
+    "reasons": [
+     {
+      "body": 7,
+      "point": 19,
+      "via": [
+       7,
+       37,
+       8,
+       36,
+       34,
+       35
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "c@L44-45:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "o2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "c is borrowed mutably by o2. Until L45, you can\u2019t use c."
+    ],
+    "kind": "reference",
+    "stores": [
+     7,
+     16
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 8,
+      "point": 25,
+      "via": [
+       6,
+       12
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "d@L43-44:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "h2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "d is borrowed mutably by o2 and h2. Until L45, you can\u2019t use d."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 14,
+    "before": true,
+    "reasons": [
+     {
+      "body": 8,
+      "point": 19,
+      "via": [
+       7,
+       15,
+       8,
+       14,
+       12,
+       13
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "x@L58-59:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 5,
+    "name": "rb",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "x is borrowed mutably by m and rb. Until L60, you can\u2019t use x."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     25
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 9,
+      "point": 28,
+      "via": [
+       6,
+       39,
+       42
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "x@L59-60:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 5,
+    "name": "rb",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "x is borrowed mutably by rb. Until L60, you can\u2019t use x."
+    ],
+    "kind": "reference",
+    "stores": [
+     13,
+     25
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 9,
+      "point": 66,
+      "via": [
+       6,
+       39,
+       42
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "z@L58-59:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 3,
+    "name": "m",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "z is borrowed mutably by m and rb. Until L60, you can\u2019t use z."
+    ],
+    "kind": "reference",
+    "stores": [
+     7
+    ],
+    "issued": 10,
+    "before": true,
+    "reasons": [
+     {
+      "body": 9,
+      "point": 28,
+      "via": [
+       7,
+       40,
+       47,
+       45,
+       42,
+       39
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "u@L70-71:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "m1",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "u is borrowed mutably by m1 and m2. Until L72, you can\u2019t use u."
+    ],
+    "kind": "reference",
+    "stores": [
+     7,
+     29
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 10,
+      "point": 39,
+      "via": [
+       6,
+       16
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "w@L70-71:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "m2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "w is borrowed mutably by m1 and m2. Until L72, you can\u2019t use w."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     33
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 10,
+      "point": 39,
+      "via": [
+       7,
+       17
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "w@L71-72:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "m2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "w is borrowed mutably by m2. Until L72, you can\u2019t use w."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     33
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 10,
+      "point": 45,
+      "via": [
+       7,
+       17
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "borrow_end_nll_call_deref": [
+   {
+    "mid": "p@L19-20:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "o",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "p is borrowed immutably by o. Until L20, you can only read p or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     11,
+     27
+    ],
+    "issued": 9,
+    "before": false,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 69,
+      "via": [
+       6,
+       38,
+       7,
+       37,
+       91,
+       36
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "q@L18-19:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 6,
+    "name": "h",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "q is borrowed immutably by o and h. Until L20, you can only read q or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     16
+    ],
+    "issued": 22,
+    "before": true,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 31,
+      "via": [
+       8,
+       43,
+       9,
+       42,
+       92,
+       41,
+       10,
+       40,
+       36,
+       39
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "a@L31-32:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "o",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "a is borrowed immutably by o. Until L32, you can only read a or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     9,
+     22
+    ],
+    "issued": 8,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 63,
+      "via": [
+       6,
+       35,
+       87,
+       34
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L30-31:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 5,
+    "name": "h",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by o and h. Until L32, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     13
+    ],
+    "issued": 18,
+    "before": true,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 25,
+      "via": [
+       7,
+       39,
+       88,
+       38,
+       8,
+       37,
+       34,
+       36
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "borrow_struct_moved_holder": [
+   {
+    "mid": "p@L83-84:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "other",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "p is borrowed immutably by other. Until L84, you can only read p or borrow it immutably."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     11,
+     25
+    ],
+    "issued": 9,
+    "before": false,
+    "reasons": [
+     {
+      "body": 21,
+      "point": 66,
+      "via": [
+       6,
+       42,
+       7,
+       41,
+       8,
+       40
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "q@L82-83:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 6,
+    "name": "hold",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "q is borrowed immutably by other and hold. Until L84, you can only read q or borrow it immutably."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     16
+    ],
+    "issued": 21,
+    "before": true,
+    "reasons": [
+     {
+      "body": 21,
+      "point": 28,
+      "via": [
+       9,
+       46,
+       10,
+       45,
+       11,
+       44,
+       40,
+       43
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "coerced_reborrow_end_1369": [
+   {
+    "mid": "d8@L69-70:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "s8",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "d8 is borrowed immutably by gx8 and s8. Until L70, you can only read d8 or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     12
+    ],
+    "issued": 18,
+    "before": true,
+    "reasons": [
+     {
+      "body": 13,
+      "point": 23,
+      "via": [
+       9,
+       34,
+       10,
+       33,
+       29,
+       32,
+       8,
+       30
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "destructure_cycle_1343": [
+   {
+    "mid": "u@L21-22:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 37,
+    "name": "m1",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "u is borrowed mutably by m1 and m2. Until L23, you can\u2019t use u."
+    ],
+    "kind": "reference",
+    "stores": [
+     152,
+     174
+    ],
+    "issued": 152,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 184,
+      "via": [
+       16,
+       58
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "w@L21-22:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 38,
+    "name": "m2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "w is borrowed mutably by m1 and m2. Until L23, you can\u2019t use w."
+    ],
+    "kind": "reference",
+    "stores": [
+     155,
+     178
+    ],
+    "issued": 155,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 184,
+      "via": [
+       17,
+       59
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "w@L22-23:line:revoked_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 38,
+    "name": "m2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "w is borrowed mutably by m2. Until L23, you can\u2019t use w."
+    ],
+    "kind": "reference",
+    "stores": [
+     155,
+     178
+    ],
+    "issued": 155,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 190,
+      "via": [
+       17,
+       59
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "edition2024__fork_edge_places_1884": [
+   {
+    "mid": "s@b10_p1@L23-25:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 6,
+    "name": "q",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "What s points to is borrowed immutably by r and q. Until L27, you can only read what s points to or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     4,
+     13
+    ],
+    "issued": 1,
+    "before": false,
+    "reasons": [
+     {
+      "body": 10,
+      "point": 19,
+      "via": [
+       4,
+       10,
+       11
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "s@b10_p1@L25-27:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 6,
+    "name": "q",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "What s points to is borrowed immutably by q. Until L27, you can only read what s points to or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     4,
+     13
+    ],
+    "issued": 1,
+    "before": false,
+    "reasons": [
+     {
+      "body": 10,
+      "point": 32,
+      "via": [
+       4,
+       10,
+       11
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "known_bugs__1625_repoint_live_reborrow": [
+   {
+    "mid": "y@L8-9:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "a",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "y is borrowed mutably by r and a. Until L10, you can\u2019t use y."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     20
+    ],
+    "issued": 14,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 19,
+      "via": [
+       4,
+       9,
+       5,
+       8,
+       6,
+       3,
+       7
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "y@L9-10:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "a",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "y is borrowed mutably by a. Until L10, you can\u2019t use y."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     20
+    ],
+    "issued": 14,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 20,
+      "via": [
+       4,
+       9,
+       5,
+       8,
+       6,
+       3,
+       7
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "new@L21-22:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "first",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "new is borrowed mutably by cursor and first. Until L23, you can\u2019t use new."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     26
+    ],
+    "issued": 16,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 25,
+      "via": [
+       4,
+       12,
+       5,
+       11,
+       13,
+       10,
+       6,
+       9,
+       7,
+       3,
+       8
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "new@L22-23:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "first",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "new is borrowed mutably by first. Until L23, you can\u2019t use new."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     26
+    ],
+    "issued": 16,
+    "before": false,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 26,
+      "via": [
+       4,
+       12,
+       5,
+       11,
+       13,
+       10,
+       6,
+       9,
+       7,
+       3,
+       8
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "nrfix2_twophase_repoint": [
+   {
+    "mid": "k@L36-38:line:revoked_privilege",
+    "loan": 28,
+    "may": false,
+    "holder": 95,
+    "name": "the temporary &mut Vec<usize>\u2084",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "k is borrowed mutably by m and the temporary &mut Vec<usize>\u2084. Until L39, you can\u2019t use k."
+    ],
+    "kind": "reference",
+    "stores": [
+     306
+    ],
+    "issued": 316,
+    "before": true,
+    "reasons": [
+     {
+      "body": 7,
+      "point": 321,
+      "via": [
+       67,
+       154,
+       68,
+       153,
+       150,
+       65,
+       151
+      ],
+      "indirect": false
+     },
+     {
+      "body": 7,
+      "point": 330,
+      "via": [
+       67,
+       154,
+       68,
+       153,
+       150,
+       65,
+       151
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "p4_iterator_review": [
+   {
+    "mid": "v@L53-54:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 13,
+    "name": "item",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "What v points to is borrowed mutably by item and the loop. Until L55, you can\u2019t use what v points to."
+    ],
+    "kind": "reference",
+    "stores": [
+     23,
+     24,
+     29
+    ],
+    "issued": 2,
+    "before": false,
+    "reasons": [
+     {
+      "body": 22,
+      "point": 32,
+      "via": [
+       4,
+       16,
+       5,
+       15,
+       17,
+       22,
+       20,
+       8,
+       18,
+       9,
+       23
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "p4_replay_review": [
+   {
+    "mid": "x@L6-7:line:revoked_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 7,
+    "name": "new",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "x is borrowed mutably by new. Until L7, you can\u2019t use x."
+    ],
+    "kind": "reference",
+    "stores": [
+     20,
+     60
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 60,
+      "via": [
+       2,
+       19,
+       6,
+       23
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "reborrow_outlives_repoint_1182": [
+   {
+    "mid": "b@L13-15:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "first",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "b is borrowed mutably by r and first. Until L15, you can\u2019t use b."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 14,
+    "before": true,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 19,
+      "via": [
+       8,
+       32,
+       9,
+       31,
+       29,
+       7,
+       30
+      ],
+      "indirect": false
+     },
+     {
+      "body": 3,
+      "point": 25,
+      "via": [
+       8,
+       32,
+       9,
+       31,
+       29,
+       7,
+       30
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "d@L24-25:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "part",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "d is borrowed immutably by q and part. Until L25, you can only read d or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     18
+    ],
+    "issued": 22,
+    "before": true,
+    "reasons": [
+     {
+      "body": 4,
+      "point": 27,
+      "via": [
+       9,
+       34,
+       10,
+       33,
+       29,
+       7,
+       32,
+       70,
+       31,
+       8,
+       30
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "o@L36-37:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 6,
+    "name": "n",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "o is borrowed immutably by t and n. Until L37, you can only read o or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     18
+    ],
+    "issued": 22,
+    "before": true,
+    "reasons": [
+     {
+      "body": 7,
+      "point": 27,
+      "via": [
+       8,
+       29,
+       9,
+       28,
+       26,
+       7,
+       27
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "f@L48-49:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "one",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "f is borrowed immutably by u, one and other. Until L50, you can only read f or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 25,
+    "before": true,
+    "reasons": [
+     {
+      "body": 8,
+      "point": 30,
+      "via": [
+       10,
+       48,
+       11,
+       47,
+       42,
+       7,
+       43
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "f@L48-49:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 5,
+    "name": "other",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "f is borrowed immutably by u, one and other. Until L50, you can only read f or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     21
+    ],
+    "issued": 25,
+    "before": true,
+    "reasons": [
+     {
+      "body": 8,
+      "point": 30,
+      "via": [
+       10,
+       48,
+       11,
+       47,
+       42,
+       8,
+       46,
+       106,
+       45,
+       9,
+       44
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "f@L49-50:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "one",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "f is borrowed immutably by u and one. Until L50, you can only read f or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 25,
+    "before": true,
+    "reasons": [
+     {
+      "body": 8,
+      "point": 68,
+      "via": [
+       10,
+       48,
+       11,
+       47,
+       42,
+       7,
+       43
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "h@L60-61:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 5,
+    "name": "kept",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "h is borrowed mutably by w and kept. Until L62, you can\u2019t use h."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 18,
+    "before": true,
+    "reasons": [
+     {
+      "body": 9,
+      "point": 23,
+      "via": [
+       8,
+       31,
+       9,
+       30,
+       28,
+       7,
+       29
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "ref_column_styles_1860": [
+   {
+    "mid": "h@L35-36:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 5,
+    "name": "kept",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "h is borrowed mutably by w and kept. Until L37, you can\u2019t use h."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 18,
+    "before": true,
+    "reasons": [
+     {
+      "body": 5,
+      "point": 23,
+      "via": [
+       8,
+       31,
+       9,
+       30,
+       28,
+       7,
+       29
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "ref_swap_keeps_borrow": [
+   {
+    "mid": "x@L8-9:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "r1",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "x is borrowed immutably by r1 and r2. Until L9, you can only read x or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     7,
+     29
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 39,
+      "via": [
+       6,
+       82
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "y@L8-9:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "r2",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "y is borrowed immutably by r1 and r2. Until L9, you can only read y or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     33
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 39,
+      "via": [
+       7,
+       83
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "a@L17-18:line:partial_privilege",
+    "loan": 5,
+    "may": false,
+    "holder": 30,
+    "name": "p",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "a is borrowed immutably by p and q. Until L18, you can only read a or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     93,
+     103
+    ],
+    "issued": 93,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 109,
+      "via": [
+       34,
+       114
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L16-17:line:partial_privilege",
+    "loan": 6,
+    "may": false,
+    "holder": 32,
+    "name": "t",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by p and t. Until L18, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     99
+    ],
+    "issued": 96,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 105,
+      "via": [
+       35,
+       115,
+       36,
+       117,
+       114,
+       116
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L17-18:line:partial_privilege",
+    "loan": 6,
+    "may": false,
+    "holder": 31,
+    "name": "q",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by p and q. Until L18, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     96,
+     107
+    ],
+    "issued": 96,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 109,
+      "via": [
+       35,
+       115
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "u@L24-25:line:revoked_privilege",
+    "loan": 10,
+    "may": false,
+    "holder": 52,
+    "name": "m1",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "u is borrowed mutably by m1 and m2. Until L26, you can\u2019t use u."
+    ],
+    "kind": "reference",
+    "stores": [
+     163,
+     185
+    ],
+    "issued": 163,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 195,
+      "via": [
+       60,
+       141
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "w@L24-25:line:revoked_privilege",
+    "loan": 11,
+    "may": false,
+    "holder": 53,
+    "name": "m2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "w is borrowed mutably by m1 and m2. Until L26, you can\u2019t use w."
+    ],
+    "kind": "reference",
+    "stores": [
+     166,
+     189
+    ],
+    "issued": 166,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 195,
+      "via": [
+       61,
+       142
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "w@L25-26:line:revoked_privilege",
+    "loan": 11,
+    "may": false,
+    "holder": 53,
+    "name": "m2",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "w is borrowed mutably by m2. Until L26, you can\u2019t use w."
+    ],
+    "kind": "reference",
+    "stores": [
+     166,
+     189
+    ],
+    "issued": 166,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 201,
+      "via": [
+       61,
+       142
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "repoint_review": [
+   {
+    "mid": "c@b14_p2@L53-54:line:revoked_privilege",
+    "loan": 3,
+    "may": false,
+    "holder": 8,
+    "name": "q",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "c is borrowed mutably by r and q. Until L55, you can\u2019t use c."
+    ],
+    "kind": "reference",
+    "stores": [
+     23,
+     37
+    ],
+    "issued": 27,
+    "before": false,
+    "reasons": [
+     {
+      "body": 14,
+      "point": 32,
+      "via": [
+       5,
+       12,
+       6,
+       11,
+       7,
+       10
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "c@b14_p2@L54-55:line:revoked_privilege",
+    "loan": 3,
+    "may": false,
+    "holder": 8,
+    "name": "q",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "c is borrowed mutably by q. Until L55, you can\u2019t use c."
+    ],
+    "kind": "reference",
+    "stores": [
+     23,
+     37
+    ],
+    "issued": 27,
+    "before": false,
+    "reasons": [
+     {
+      "body": 14,
+      "point": 35,
+      "via": [
+       5,
+       12,
+       6,
+       11,
+       7,
+       10
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "a@b16_p7@L71-73:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 4,
+    "name": "r",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "a is borrowed immutably by r and p. Until L74, you can only read a or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     19,
+     42
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 16,
+      "point": 22,
+      "via": [
+       2,
+       14
+      ],
+      "indirect": false
+     },
+     {
+      "body": 16,
+      "point": 25,
+      "via": [
+       2,
+       14
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "a@b16_p7@L73-74:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 4,
+    "name": "r",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "a is borrowed immutably by r. Until L74, you can only read a or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     19,
+     42
+    ],
+    "issued": 10,
+    "before": false,
+    "reasons": [
+     {
+      "body": 16,
+      "point": 35,
+      "via": [
+       2,
+       14
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@b16_p5@L71-73:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 5,
+    "name": "p",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by r and p. Until L74, you can only read b or borrow it immutably."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     13,
+     30
+    ],
+    "issued": 17,
+    "before": false,
+    "reasons": [
+     {
+      "body": 16,
+      "point": 22,
+      "via": [
+       3,
+       17,
+       4,
+       16,
+       14,
+       15
+      ],
+      "indirect": false
+     },
+     {
+      "body": 16,
+      "point": 25,
+      "via": [
+       3,
+       17,
+       4,
+       16,
+       14,
+       15
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "c@b16_p3@L73-74:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "r",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "c is borrowed immutably by r. Until L74, you can only read c or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     19,
+     42
+    ],
+    "issued": 28,
+    "before": false,
+    "reasons": [
+     {
+      "body": 16,
+      "point": 35,
+      "via": [
+       5,
+       19,
+       6,
+       18,
+       15,
+       14
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1625_repoint_with_live_reborrow": [
+   {
+    "mid": "y@L6-7:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "a",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "y is borrowed mutably by r and a. Until L8, you can\u2019t use y."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     20
+    ],
+    "issued": 14,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 19,
+      "via": [
+       4,
+       9,
+       5,
+       8,
+       6,
+       3,
+       7
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "y@L7-8:line:revoked_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 4,
+    "name": "a",
+    "indirect": false,
+    "how": "Mutable",
+    "labels": [
+     "y is borrowed mutably by a. Until L8, you can\u2019t use y."
+    ],
+    "kind": "reference",
+    "stores": [
+     10,
+     20
+    ],
+    "issued": 14,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 20,
+      "via": [
+       4,
+       9,
+       5,
+       8,
+       6,
+       3,
+       7
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1734_boxed_closure_captures_deref_of_ref": [
+   {
+    "mid": "other@L7-8:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "m",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "other is borrowed immutably by r and m. You can only read other or borrow it immutably here."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     15
+    ],
+    "issued": 20,
+    "before": true,
+    "reasons": [
+     {
+      "body": 6,
+      "point": 25,
+      "via": [
+       13,
+       42,
+       14,
+       41,
+       37,
+       9,
+       40,
+       10,
+       39,
+       12,
+       11,
+       38
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "other@L8-9:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "m",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "other is borrowed immutably by m. You can only read other or borrow it immutably here."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     15
+    ],
+    "issued": 20,
+    "before": true,
+    "reasons": [
+     {
+      "body": 6,
+      "point": 88,
+      "via": [
+       13,
+       42,
+       14,
+       41,
+       37,
+       9,
+       40,
+       10,
+       39,
+       12,
+       11,
+       38
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1742_copy_chain_over_four_b": [
+   {
+    "mid": "b@L6-7:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 5,
+    "name": "keep",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by r, keep and k. Until L7, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     14
+    ],
+    "issued": 21,
+    "before": true,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 26,
+      "via": [
+       8,
+       39,
+       9,
+       38,
+       34,
+       36
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L6-7:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 6,
+    "name": "k",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by r, keep and k. Until L7, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     17
+    ],
+    "issued": 21,
+    "before": true,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 26,
+      "via": [
+       8,
+       39,
+       9,
+       38,
+       34,
+       37
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1742_copy_chain_over_four_c": [
+   {
+    "mid": "b@L5-6:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 5,
+    "name": "y",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by y and k. Until L6, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     14
+    ],
+    "issued": 18,
+    "before": true,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 30,
+      "via": [
+       8,
+       33,
+       9,
+       32,
+       29,
+       31
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L5-6:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 9,
+    "name": "k",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by y and k. Until L6, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     28
+    ],
+    "issued": 18,
+    "before": false,
+    "reasons": [
+     {
+      "body": 3,
+      "point": 30,
+      "via": [
+       8,
+       33,
+       9,
+       32,
+       29,
+       35
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1772_copied_out_of_old_holder": [
+   {
+    "mid": "b@L7-8:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 6,
+    "name": "x",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by h and x. Until L8, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     16
+    ],
+    "issued": 21,
+    "before": true,
+    "reasons": [
+     {
+      "body": 6,
+      "point": 28,
+      "via": [
+       10,
+       38,
+       11,
+       37,
+       12,
+       36,
+       32,
+       9,
+       35
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "rv3_release_occurrences": [
+   {
+    "mid": "a@L32-33:line:partial_privilege",
+    "loan": 0,
+    "may": false,
+    "holder": 3,
+    "name": "r",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "a is borrowed immutably by r. Until L33, you can only read a or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     7,
+     16
+    ],
+    "issued": 7,
+    "before": false,
+    "reasons": [
+     {
+      "body": 6,
+      "point": 57,
+      "via": [
+       6,
+       34
+      ],
+      "indirect": false
+     }
+    ]
+   },
+   {
+    "mid": "b@L31-32:line:partial_privilege",
+    "loan": 1,
+    "may": false,
+    "holder": 4,
+    "name": "old",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "b is borrowed immutably by r and old. Until L33, you can only read b or borrow it immutably."
+    ],
+    "kind": "reference",
+    "stores": [
+     10
+    ],
+    "issued": 14,
+    "before": true,
+    "reasons": [
+     {
+      "body": 6,
+      "point": 19,
+      "via": [
+       7,
+       37,
+       8,
+       36,
+       34,
+       35
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ],
+  "skip_field_move_fresh_loop_1869": [
+   {
+    "mid": "t@L10-12:line:partial_privilege",
+    "loan": 2,
+    "may": false,
+    "holder": 17,
+    "name": "o",
+    "indirect": false,
+    "how": "Shared",
+    "labels": [
+     "t is borrowed immutably by other and o. Until L14, you can only read t or borrow it immutably."
+    ],
+    "kind": "aggregate",
+    "stores": [
+     54,
+     66
+    ],
+    "issued": 40,
+    "before": false,
+    "reasons": [
+     {
+      "body": 10,
+      "point": 58,
+      "via": [
+       8,
+       30,
+       9,
+       29,
+       10,
+       28,
+       35,
+       15,
+       31
+      ],
+      "indirect": false
+     },
+     {
+      "body": 10,
+      "point": 64,
+      "via": [
+       8,
+       30,
+       9,
+       29,
+       10,
+       28,
+       35,
+       15,
+       31
+      ],
+      "indirect": false
+     }
+    ]
+   }
+  ]
+ }
+}

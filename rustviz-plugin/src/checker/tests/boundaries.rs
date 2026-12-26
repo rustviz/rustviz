@@ -1801,6 +1801,40 @@ fn borrowing_a_container_still_limits_it_when_its_elements_are_references() {
 }
 
 #[test]
+fn keeping_a_loan_active_is_not_receiving_its_reference() {
+    use rustviz_words::{Stretch,State};
+    let src="../../core.artifacts/round5/constraints/constraints";
+    for (body,row,owner,holder,indirect) in [
+        ("next",5,"b","h",true), ("next",5,"a","h",false),
+        ("shared",11,"b","h",true), ("shared",11,"a","h",false),
+        ("left",15,"x","p",false), ("left",16,"x","p",true),
+        ("direct",21,"x","p",false),
+    ] {
+        in_body(src,body,move |t|{
+            let s=var(t,owner);
+            let at=At::Before(t.source.insertions[&row]);
+            let st=t.state(s,at);
+            assert!(!st.writable && !st.movable && !st.assignable);
+            let limit=st.limits.iter().find(|l|t.borrows[l.loan].place==s).unwrap();
+            assert_eq!(limit.by,[var(t,holder)]);
+            assert_eq!(limit.indirect,indirect,"{body} {owner} L{row}");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            let line=col.lines.iter().flatten().find(|l|l.point()==at).unwrap();
+            let Stretch::Here(State::Lent(borrow))=&line.stretch else {panic!("{body} {line:?}")};
+            assert_eq!(borrow.indirect,indirect);
+            if limit.mode==Mode::Exclusive {
+                assert_eq!(line.mark().text().words().contains("is kept alive by"),indirect);
+            }
+        });
+    }
+    in_body(src,"untied",|t|{
+        let at=At::Before(t.source.insertions[&34]);
+        assert!(t.state(var(t,"b"),at).writable);
+    });
+}
+
+#[test]
 fn the_closure_has_the_permissions_of_its_capture() {
     use rustviz_words::{Stretch,State};
     in_body("learner/threads_scope_move_in_loop","main::{closure#0}",|t| {

@@ -291,7 +291,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
                     let f=group.iter().find_map(|l|t.loan_choice(place,l.loan)).unwrap();
                     rustviz_words::Certainty::Possible(f)
                 } else {rustviz_words::Certainty::Certain};
-                let indirect=group.iter().any(|l| t.routes.shared_again.contains_key(&l.loan));
+                let indirect=group.iter().any(|l|l.indirect);
                 return Status::Lent(rustviz_words::Lending { loan:lo(), by, may, line, indirect });
             }
             _=>{}
