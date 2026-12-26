@@ -46,7 +46,7 @@ pub struct Theme {
     pub tooltip_bg: &'static str,
     pub tooltip_fg: &'static str,
     pub tooltip_border: &'static str,
-    /// Column colours: column hash `h >= 1` uses `columns[(h - 1) % 12]`.
+    /// The base colours used by the column allocator.
     pub columns: [&'static str; 12],
 }
 
@@ -213,16 +213,29 @@ pub const DEFAULT_THEME: &Theme = &LIGHT;
 /// default `preferred-dark-theme`).
 pub const DEFAULT_DARK_THEME: &Theme = &NAVY;
 
-fn declarations(t: &Theme, indent: &str) -> String {
-    t.vars()
+pub(super) const BASE_COLOURS: u64 = LIGHT.columns.len() as u64;
+
+fn declarations(t: &Theme, indent: &str, count: u64) -> String {
+    use std::fmt::Write;
+    let mut vars: String = t.vars()
         .into_iter()
         .map(|(k, v)| format!("{indent}{k}: {v};\n"))
-        .collect()
+        .collect();
+    // Keep the theme's foreground contrast when a name outgrows
+    // the base palette. Later cycles approach the code colour.
+    for n in BASE_COLOURS + 1..=count {
+        let base = (n - 1) % BASE_COLOURS + 1;
+        let weight = 100.0 / (1.0 + 0.6 * ((n - 1) / BASE_COLOURS) as f64);
+        writeln!(vars, "{indent}--rv-c{n}: color-mix(in oklab, var(--rv-c{base}) {weight:.4}%, var(--rv-code));").unwrap();
+    }
+    vars
 }
 
 /// The custom-property declarations of every theme. Must come before
 /// any rule that reads them (it does: it opens the stylesheet).
-pub fn theme_css() -> String {
+pub fn theme_css(count: u64) -> String {
+    let flat = |theme| declarations(theme, "        ", count);
+    let nested = |theme| declarations(theme, "            ", count);
     let mut css = String::from(
         "/* colour themes: every colour below is one of these properties.\n       \
          Pick a theme with data-rv-theme=\"light|rust|coal|navy|ayu\" on\n       \
@@ -230,23 +243,23 @@ pub fn theme_css() -> String {
     );
     // The default theme's block doubles as the `:root` default.
     css.push_str(&format!("    :root,\n    [data-rv-theme=\"{}\"] {{\n", DEFAULT_THEME.name));
-    css.push_str(&declarations(DEFAULT_THEME, "        "));
+    css.push_str(&flat(DEFAULT_THEME));
     css.push_str("    }\n");
     // Matches no element that has (or, inline, sits under) an explicit
     // theme: that element's own declarations win over inherited ones.
     css.push_str("    @media (prefers-color-scheme: dark) {\n        :root:not([data-rv-theme]) {\n");
-    css.push_str(&declarations(DEFAULT_DARK_THEME, "            "));
+    css.push_str(&nested(DEFAULT_DARK_THEME));
     css.push_str("        }\n    }\n");
     // LIGHT is a const. Its occurrences need not have the same address.
     // The selector is identified by its name in both build profiles.
     for t in THEMES.iter().filter(|t| t.name != DEFAULT_THEME.name) {
         css.push_str(&format!("    [data-rv-theme=\"{}\"] {{\n", t.name));
-        css.push_str(&declarations(t, "        "));
+        css.push_str(&flat(t));
         css.push_str("    }\n");
     }
     // Last, and as specific as each rule above: paper is white.
     css.push_str("    @media print {\n        :root,\n        :root:not([data-rv-theme]),\n        [data-rv-theme] {\n");
-    css.push_str(&declarations(DEFAULT_THEME, "            "));
+    css.push_str(&nested(DEFAULT_THEME));
     css.push_str("        }\n    }\n");
     css
 }
@@ -341,7 +354,7 @@ mod tests {
     /// comes last and covers every way a theme is chosen.
     #[test]
     fn print_is_light() {
-        let css = theme_css();
+        let css = theme_css(12);
         let (_, print) = css.split_once("@media print {").expect("a rule for print");
         assert!(!print.contains("prefers-color-scheme") && !print.contains("data-rv-theme=\""));
         for selector in [":root,", ":root:not([data-rv-theme]),", "[data-rv-theme] {"] {
@@ -354,7 +367,7 @@ mod tests {
 
     #[test]
     fn every_named_theme_has_one_rule() {
-        let css = theme_css();
+        let css = theme_css(12);
         assert_eq!(css.matches(r#"[data-rv-theme="light"] {"#).count(), 1);
         for t in THEMES {
             let selector = format!(r#"[data-rv-theme="{}"] {{"#, t.name);
@@ -364,7 +377,7 @@ mod tests {
 
     #[test]
     fn every_theme_declares_every_property() {
-        let css = theme_css();
+        let css = theme_css(12);
         let names: Vec<String> = LIGHT.vars().into_iter().map(|(k, _)| k).collect();
         assert_eq!(names.len(), 14 + 12);
         for t in THEMES {

@@ -1,5 +1,22 @@
 # What the reader sees
 
+## 02:38 UTC · 58 · Give each use of one spelling the ink of its own column
+
+A cycle of twelve colours allowed the `x` still on loan and the new `x` in `drop(x)` to look identical. The label in the header can have a subscript that the source has no room for. A field name in source can also be shorter than its column label. The old checks compared identities, spellings and theme contrast separately. This affects captures, a loop body (`shared_iter_loop_1081` L45), and `try_beside_closure` L3. It does not make all of these programs examples of a shadowed move.
+
+Allocate the colours for both panels at once. Reserve every displayed spelling for each column, including its uses in the source. Keep the ordinary colour when free, otherwise prefer a free one that has not been used recently. For more than twelve bindings mix another cycle with the theme's foreground. Scope changes to the two SVG roots of the figure. The hash that connects the words, dots and strokes stays unchanged. See `controls/labels.rs` for a long chain of shadowing and for both an outstanding loan and a legal move of the same name.
+
+`colours` compared 14,439 / 603 / 33,967 pairs of headers and 18,585 / 621 / 38,546 pairs sharing a token in the source. “One row” refers to the actual header baselines. Count a conflicting pair of columns once per kind. Pages in parentheses can overlap.
+
+| Same spelling and fill | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Header, one row | 31 (28) | 0 | 93 (64) | 0 |
+| Header, different rows | 857 (255) | 27 (6) | 338 (329) | 0 |
+| Source, one row | 46 (39) | 0 | 166 (102) | 0 |
+| Source, different rows | 1,024 (309) | 27 (6) | 354 (342) | 0 |
+
+`themes` compared every token with its column in light, coal, rust, navy and ayu, 401,530 / 6,020 / 802,925 observations, and exercised 5,555 / 170 / 2,605 overrides against another inline SVG. No conflicting fill, lost link or leak into another figure. Rejected 1,499 / 33 / 4,510 recoloured headers, 2,029 / 37 / 4,510 recoloured tokens and 4,700 / 72 / 4,510 broken links. All words unchanged. These checks measure equality of the rendered CSS colours. They cannot establish perceptual distance for every reader.
+
 ## 02:25 UTC · 43 · Keep the source visible during the hover
 
 `placeTooltip` chose a side using only the window and the pointer. The 16px gap from the pointer can meet a number 14px below the baseline when the dot is already 5px above that baseline. The text and piece checks ran independently. This also affects an unnumbered span, for example `learner__strings_trim_shadow` L3, and keys 3 and 4 of `repoint_occurrences` L7.

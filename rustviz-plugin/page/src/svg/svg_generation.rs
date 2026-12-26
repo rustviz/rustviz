@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 struct SvgData {
     visualization_name: String,
     css: String,
+    colours: String,
     code: String,
     diagram: String,
     tl_id: String,
@@ -318,11 +319,13 @@ pub(crate) fn render_svg(
     ctx.marks = marks;
     if let Some(rows) = &visualization_data.rows { rv_attrs::code_marks(&ctx.code, rows, &page, &mut ctx.marks); }
     let code_panel_width = std::cmp::max(400, (max_x_space as i32) * 9 + 40);
+    let colours = Colours::new(&ctx.code, visualization_data);
     let mut svg_data = SvgData {
         visualization_name: "vis".to_owned(),
-        css: theme_css()
+        colours: colours.attribute(),
+        css: theme_css(colours.count())
             + CSS_TEMPLATE
-            + &hash_css(max_hash_in(&code_panel_string).max(max_hash_in(&timeline_panel_string))),
+            + &colours.css(max_hash_in(&code_panel_string).max(max_hash_in(&timeline_panel_string))),
         code: code_panel_string,
         diagram: timeline_panel_string,
         tl_id: "tl_".to_owned() + "vis",
