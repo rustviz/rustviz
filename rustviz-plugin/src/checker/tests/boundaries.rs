@@ -3610,13 +3610,14 @@ fn the_guard_reads_its_provisional_binding_before_the_arm_takes_the_value() {
         let dot=column.dots.iter().find(|m|m.text().words().contains("is_empty")).unwrap();
         let caption=dot.text();
         let bullets=caption.bullets();
-        assert_eq!(bullets.len(),4);
+        assert_eq!(bullets.len(),5);
         // rustc accepts a read of the whole o here and rejects moving
         // the guarded s (E0507). The arm owns s only after this test.
-        assert_eq!(bullets[0].text,"is_empty borrows s immutably until it returns.");
-        assert_eq!(bullets[1].text,"The value inside Some moves into s.");
-        assert_eq!(bullets[2].text,"len borrows s immutably until it returns.");
-        assert_eq!(bullets[3].text,"s goes out of scope. The String it owns is dropped here.");
+        assert_eq!(bullets[0].text,"Until the guard is done, you can only read s or borrow it immutably.");
+        assert_eq!(bullets[1].text,"is_empty borrows s immutably until it returns.");
+        assert_eq!(bullets[2].text,"The value inside Some moves into s.");
+        assert_eq!(bullets[3].text,"len borrows s immutably until it returns.");
+        assert_eq!(bullets[4].text,"s goes out of scope. The String it owns is dropped here.");
         let program=include_str!("../../../tests/inline/scope_conditions_a_guard_can_leave_the_payload_in_place.rs");
         let mut written=dot.causes.iter().map(|r|{
             let p=r.site.piece.unwrap();
@@ -3627,6 +3628,8 @@ fn the_guard_reads_its_provisional_binding_before_the_arm_takes_the_value() {
         assert!(written.contains(&"Some(s)"));
         assert!(written.contains(&"s.is_empty()"));
         assert!(written.contains(&"s.len()"));
+        let issue=dot.causes.iter().position(|r| matches!(r.fact,crate::drawing::Key::Issue(_))).unwrap();
+        assert_eq!(written[issue],"s");
         written.dedup();
         assert_ne!(written[0],"Some(s)");
     });

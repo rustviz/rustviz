@@ -98,6 +98,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Distinct holders](core.artifacts/round5/holders/README.md) keep their compiler identities even when the temporary type is the same. The name changes distinguish 163 groups of headings and 44 lists of loop iterators. Lines split at 15 additional changes of holder. The joined alternatives still need a separate reading.
 
+[Guard bindings](core.artifacts/round5/guards/README.md) have an introduction at each of 302 issues in the main programs. The read-only interval now covers all 25 observed statement gaps. The extra set gained 28 order flags from successive attempts of a single or-pattern. Each attempt was checked on both compiler graphs.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

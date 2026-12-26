@@ -1,0 +1,17 @@
+{
+  "captions": 412,
+  "errors": 0,
+  "inputs": 686,
+  "items": 552,
+  "joined conclusions": 30,
+  "pages": 3,
+  "refused changed piece": 147,
+  "refused missing": 412,
+  "refused rotated items": 92,
+  "refused twice": 412,
+  "sentences": 582,
+  "sign names": 48,
+  "signs": 44,
+  "silent": 227,
+  "triggers": 456
+}

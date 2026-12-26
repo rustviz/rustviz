@@ -17,6 +17,7 @@ fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
             let v=&t.vars[s];
             (src.bindings.get(&v.root()).map_or(v.span,|b|b.span),false)
         }
+        Key::Issue(i) if t.internal_guard(i)=>(t.graph.nodes[n].span,false),
         Key::Field(_,s)=>{
             let owner=t.steps[n].dest().unwrap();
             let projection=&t.vars[s].key.projection;
@@ -132,7 +133,7 @@ pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
     use Appearance::*;
     match &r.data {
         Fact::Rule(_) => Rule,
-        Fact::State(Stretch::Here(State::Guard{..})) if matches!(r.fact,Key::Access(_)) => Dot("guard"),
+        Fact::State(Stretch::Here(State::Guard{..})) if matches!(r.fact,Key::Access(_)|Key::Issue(_)) => Dot("guard"),
         Fact::State(Stretch::Here(State::Empty { .. })) if matches!(r.fact,Key::Access(_)) => Dot("declare"),
         Fact::State(_) if matches!(r.fact,Key::Entry(_)) => Dot("param"),
         Fact::State(_) => Line,

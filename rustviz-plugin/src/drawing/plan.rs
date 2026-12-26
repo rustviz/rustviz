@@ -59,6 +59,7 @@ pub(crate) struct Plan {
 /// The graph needs to know where lanes meet before it knows which
 /// source gaps to label. Only the kind of resource, no text, goes in.
 fn state(i:&Interval, waiting:bool) -> l::State {
+    if i.state.guard.is_some() {return l::State::of(SHARED);}
     let restriction=i.mode();
     let a = &i.state;
     let v = a.value;
@@ -77,10 +78,12 @@ fn state(i:&Interval, waiting:bool) -> l::State {
         (_,true,Some(_)) => "maybe+shared",
         (_,true,_) => "maybe",
         (_,_,Some(Mode::Exclusive)) => "own+mut",
-        (_,_,Some(_)) => "own+shared",
+        (_,_,Some(_)) => SHARED,
         _ => "own",
     })
 }
+
+const SHARED:&str="own+shared";
 
 /// The tooltip and stroke on a written gap share this exact state.
 fn ink(status:&rustviz_words::State) -> l::State {
@@ -92,7 +95,7 @@ fn ink(status:&rustviz_words::State) -> l::State {
         Moved {may:rustviz_words::Certainty::Possible(_),..} => "maybe",
         Moved {..} => "moved",
         Lent(l) if l.loan.how()==How::Mutable => "own+mut",
-        Lent(_) | Reserved {..} | Guard {..} => "own+shared",
+        Lent(_) | Reserved {..} | Guard {..} => SHARED,
         Held {..} | Carrier {..} | Reference {..} => "own",
     })
 }
@@ -461,7 +464,7 @@ impl Plan {
                 for r in a+1..=b {
                     let gap=match t.source.ops.opening(&t.graph,r,&p.edges,&self.intervals[c]) {
                         Opening::Inside|Opening::Here(_,Crossing::Sole) if wait=>Opening::Away,
-                        Opening::Here(at,_) if !t.flow.certainty(&t.graph,s,at).stored=>Opening::Away,
+                        Opening::Here(at,_) if !t.has_storage(s,at)=>Opening::Away,
                         here@Opening::Here(at,how)=>{
                             let rank=(how,wait,i);
                             active.entry((r,at)).and_modify(|old|*old=std::cmp::min(*old,rank)).or_insert(rank);
@@ -616,7 +619,7 @@ impl Plan {
         }
         for (c,column) in self.graph.columns.iter().enumerate() {
             let groups=work.visits(column.marks.iter().map(|m|(m.node,m.exit)),|e|
-                self.intervals[c].get(e).map_or(column.given,|i|i.state.value.stored));
+                self.intervals[c].get(e).map_or(column.given,|i|i.state.value.stored || i.state.guard.is_some()));
             ways.column(t,&groups,&self.pins[c],Some(column))?;
             record(&groups);
         }

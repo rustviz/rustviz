@@ -86,7 +86,7 @@ pub enum State {
     },
     Lent(Lending),
     Reserved { by:By, loan:Loan },
-    Guard { what:Name },
+    Guard { what:Name, read_only:bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

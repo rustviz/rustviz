@@ -8390,3 +8390,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T01:08:43Z Keep distinct temporary holders and name each nested iterator in a list
 2026-12-26T01:08:43Z 451bde36b23029525cc9b09a110cbf98faeafe27 Keep distinct temporary holders and name each nested iterator in a list
 2026-12-26T01:12:43Z Record Copy answers for reference targets and indexed elements in the independent inventory
+2026-12-26T01:12:43Z 0c2ba2f26f75dc379cd557647de97970153e86c7 Record Copy answers for reference targets and indexed elements in the independent inventory
+2026-12-26T01:21:29Z Introduce a guarded binding at its loan and keep it read-only until the guard succeeds

@@ -135,14 +135,15 @@ impl Borrow {
 }
 
 impl Table {
-    /// A guard reads through a pointer to the tentative binding.
-    /// Its creation is compiler bookkeeping. A real use through it
-    /// has its own operand and remains on the binding's column.
-    pub fn internal_guard(&self,loan:usize)->bool {
+    /// Rustc makes a pointer for the guard before transferring the
+    /// matched value. RefForGuard names the binding on the arm.
+    pub fn guard_binding(&self,loan:usize)->Option<Slot> {
         let receiver=&self.vars[self.borrows[loan].into];
         debug_assert!(receiver.guard_of.is_none() || self.temporaries.hidden(receiver));
-        receiver.guard_of.is_some()
+        receiver.guard_of.map(|l|l.index())
     }
+
+    pub fn internal_guard(&self,loan:usize)->bool { self.guard_binding(loan).is_some() }
 
     /// The evidence retains the full borrowed MIR place. For an
     /// address passed through an unnamed reference, the name describes

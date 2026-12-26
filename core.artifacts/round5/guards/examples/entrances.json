@@ -1,0 +1,41 @@
+{
+  "pages": 3,
+  "totals": {
+    "active direct": [
+      27,
+      3
+    ],
+    "active linear": [
+      39,
+      2
+    ],
+    "active sole": [
+      26,
+      3
+    ],
+    "carried past an instruction": [
+      39,
+      2
+    ],
+    "error absent storage": [
+      16,
+      1
+    ],
+    "error state before storage": [
+      12,
+      1
+    ],
+    "inside": [
+      79,
+      2
+    ],
+    "several entrances": [
+      6,
+      1
+    ],
+    "single position": [
+      92,
+      3
+    ]
+  }
+}

@@ -24,7 +24,7 @@ fn state(s:&State) -> Claim {
         State::Moved {first,may,whole,until_new,..} => first.claim(may,whole,until_new),
         State::Lent(reason) => borrowed(reason),
         State::Reserved {by,loan} => Claim::Reserved {by,loan},
-        State::Guard {what} => Claim::Guard {what},
+        State::Guard {what,read_only} => Claim::Guard {what,read_only},
     }
 }
 

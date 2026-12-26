@@ -1,0 +1,9 @@
+{
+  "counts": {
+    "guard noncopy": 17,
+    "guard noncopy changed": 17,
+    "ordinary": 9,
+    "ordinary changed": 4
+  },
+  "missed": []
+}

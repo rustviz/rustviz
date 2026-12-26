@@ -1,0 +1,1770 @@
+[
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if { drop(x); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    61,
+    62,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if {  x.is_empty() } => { drop(x); } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if { let _r=&mut x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    63,
+    69,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if {  x.is_empty() } => { let _r=&mut x; } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if { x.clear(); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    56,
+    57,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if {  x.is_empty() } => { x.clear(); } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(mut x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if { drop(x); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    79,
+    80,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if {  x.is_empty() } => { drop(x); } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if { let _r=&mut x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    81,
+    87,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if {  x.is_empty() } => { let _r=&mut x; } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if { x.clear(); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    74,
+    75,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if {  x.is_empty() } => { x.clear(); } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(mut x) | Err(mut x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\ndrop(x);\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    61,
+    62,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\n\nx.is_empty()\n} => {\ndrop(x);\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\nlet _r=&mut x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    63,
+    69,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\n\nx.is_empty()\n} => {\nlet _r=&mut x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\nx.clear();\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    56,
+    57,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\n\nx.is_empty()\n} => {\nx.clear();\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(mut x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\ndrop(x);\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    79,
+    80,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx.is_empty()\n} => {\ndrop(x);\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\nlet _r=&mut x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    81,
+    87,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx.is_empty()\n} => {\nlet _r=&mut x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\nx.clear();\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    74,
+    75,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx.is_empty()\n} => {\nx.clear();\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if {  x>0 } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if { let _c=x; x>0 } => {  } _ => {} } }",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if {  x>0 } => { let _c=x; } _ => {} } }",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if { let _r=&mut x; x>0 } => {  } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    60,
+    66,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if {  x>0 } => { let _r=&mut x; } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if { x=0; x>0 } => {  } _ => {} } }",
+  "inserted": "x=0;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `x`, as it is immutable for the pattern guard",
+    53,
+    56,
+    "x=0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if {  x>0 } => { x=0; } _ => {} } }",
+  "inserted": "x=0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if { let _s=&x; x>0 } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) { match v { Some(mut x) if {  x>0 } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if {  x>0 } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if { let _c=x; x>0 } => {  } _ => {} } }",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if {  x>0 } => { let _c=x; } _ => {} } }",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if { let _r=&mut x; x>0 } => {  } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    75,
+    81,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if {  x>0 } => { let _r=&mut x; } _ => {} } }",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if { x=0; x>0 } => {  } _ => {} } }",
+  "inserted": "x=0;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `x`, as it is immutable for the pattern guard",
+    68,
+    71,
+    "x=0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if {  x>0 } => { x=0; } _ => {} } }",
+  "inserted": "x=0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if { let _s=&x; x>0 } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) { match v { Ok(mut x) | Err(mut x) if {  x>0 } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\n\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\nlet _c=x;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\n\nx>0\n} => {\nlet _c=x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\nlet _r=&mut x;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    60,
+    66,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\n\nx>0\n} => {\nlet _r=&mut x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\nx=0;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x=0;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `x`, as it is immutable for the pattern guard",
+    53,
+    56,
+    "x=0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\n\nx>0\n} => {\nx=0;\n}\n_ => {}\n}\n}",
+  "inserted": "x=0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\nlet _s=&x;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<i32>) {\nmatch v {\nSome(mut x) if {\n\nx>0\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\nlet _c=x;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx>0\n} => {\nlet _c=x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _c=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\nlet _r=&mut x;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `x` as mutable, as it is immutable for the pattern guard",
+    75,
+    81,
+    "&mut x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx>0\n} => {\nlet _r=&mut x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _r=&mut x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\nx=0;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x=0;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `x`, as it is immutable for the pattern guard",
+    68,
+    71,
+    "x=0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx>0\n} => {\nx=0;\n}\n_ => {}\n}\n}",
+  "inserted": "x=0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\nlet _s=&x;\nx>0\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<i32,i32> mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<i32,i32>) {\nmatch v {\nOk(mut x) | Err(mut x) if {\n\nx>0\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) { match v { Some(x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) { match v { Some(x) if { drop(x); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    62,
+    63,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<&mut String>) { match v { Some(x) if {  x.is_empty() } => { drop(x); } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) { match v { Some(x) if { x.clear(); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    57,
+    58,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<&mut String>) { match v { Some(x) if {  x.is_empty() } => { x.clear(); } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) { match v { Some(x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<&mut String>) { match v { Some(x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) { match v { Ok(x) | Err(x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) { match v { Ok(x) | Err(x) if { drop(x); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    81,
+    82,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) { match v { Ok(x) | Err(x) if {  x.is_empty() } => { drop(x); } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) { match v { Ok(x) | Err(x) if { x.clear(); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    76,
+    77,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) { match v { Ok(x) | Err(x) if {  x.is_empty() } => { x.clear(); } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) { match v { Ok(x) | Err(x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) { match v { Ok(x) | Err(x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) {\nmatch v {\nSome(x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) {\nmatch v {\nSome(x) if {\ndrop(x);\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    62,
+    63,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<&mut String>) {\nmatch v {\nSome(x) if {\n\nx.is_empty()\n} => {\ndrop(x);\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) {\nmatch v {\nSome(x) if {\nx.clear();\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    57,
+    58,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<&mut String>) {\nmatch v {\nSome(x) if {\n\nx.is_empty()\n} => {\nx.clear();\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<&mut String>) {\nmatch v {\nSome(x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<&mut String> x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<&mut String>) {\nmatch v {\nSome(x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) {\nmatch v {\nOk(x) | Err(x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) {\nmatch v {\nOk(x) | Err(x) if {\ndrop(x);\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    81,
+    82,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) {\nmatch v {\nOk(x) | Err(x) if {\n\nx.is_empty()\n} => {\ndrop(x);\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) {\nmatch v {\nOk(x) | Err(x) if {\nx.clear();\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    76,
+    77,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) {\nmatch v {\nOk(x) | Err(x) if {\n\nx.is_empty()\n} => {\nx.clear();\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) {\nmatch v {\nOk(x) | Err(x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<&mut String,&mut String> x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<&mut String,&mut String>) {\nmatch v {\nOk(x) | Err(x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref mut x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref mut x) if { drop(x); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    65,
+    66,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref mut x) if {  x.is_empty() } => { drop(x); } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref mut x) if { x.clear(); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    60,
+    61,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref mut x) if {  x.is_empty() } => { x.clear(); } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref mut x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref mut x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref mut x) | Err(ref mut x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref mut x) | Err(ref mut x) if { drop(x); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    87,
+    88,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref mut x) | Err(ref mut x) if {  x.is_empty() } => { drop(x); } _ => {} } }",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref mut x) | Err(ref mut x) if { x.clear(); x.is_empty() } => {  } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    82,
+    83,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref mut x) | Err(ref mut x) if {  x.is_empty() } => { x.clear(); } _ => {} } }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref mut x) | Err(ref mut x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref mut x) | Err(ref mut x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref mut x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref mut x) if {\ndrop(x);\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    65,
+    66,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref mut x) if {\n\nx.is_empty()\n} => {\ndrop(x);\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref mut x) if {\nx.clear();\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    60,
+    61,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref mut x) if {\n\nx.is_empty()\n} => {\nx.clear();\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref mut x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref mut x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref mut x) | Err(ref mut x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref mut x) | Err(ref mut x) if {\ndrop(x);\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `x` in pattern guard",
+    87,
+    88,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref mut x) | Err(ref mut x) if {\n\nx.is_empty()\n} => {\ndrop(x);\n}\n_ => {}\n}\n}",
+  "inserted": "drop(x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref mut x) | Err(ref mut x) if {\nx.clear();\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `*x` as mutable, as it is immutable for the pattern guard",
+    82,
+    83,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref mut x) | Err(ref mut x) if {\n\nx.is_empty()\n} => {\nx.clear();\n}\n_ => {}\n}\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref mut x) | Err(ref mut x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref mut x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref mut x) | Err(ref mut x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref x) if { let _s=x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref x) if {  x.is_empty() } => { let _s=x; } _ => {} } }",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) { match v { Some(ref x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref x) | Err(ref x) if {  x.is_empty() } => {  } _ => {} } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref x) | Err(ref x) if { let _s=x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref x) | Err(ref x) if {  x.is_empty() } => { let _s=x; } _ => {} } }",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": false,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref x) | Err(ref x) if { let _s=&x; x.is_empty() } => {  } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": false,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) { match v { Ok(ref x) | Err(ref x) if {  x.is_empty() } => { let _s=&x; } _ => {} } }",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref x) if {\nlet _s=x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref x) if {\n\nx.is_empty()\n} => {\nlet _s=x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Option<String> ref x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Option<String>) {\nmatch v {\nSome(ref x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref x) | Err(ref x) if {\n\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref x) | Err(ref x) if {\nlet _s=x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref x) | Err(ref x) if {\n\nx.is_empty()\n} => {\nlet _s=x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": true,
+  "point": "guard",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref x) | Err(ref x) if {\nlet _s=&x;\nx.is_empty()\n} => {\n\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Result<String,String> ref x",
+  "tall": true,
+  "point": "arm",
+  "source": "fn f(mut v:Result<String,String>) {\nmatch v {\nOk(ref x) | Err(ref x) if {\n\nx.is_empty()\n} => {\nlet _s=&x;\n}\n_ => {}\n}\n}",
+  "inserted": "let _s=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

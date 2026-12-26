@@ -1,0 +1,260 @@
+{
+ "stats": {
+  "pages": 215,
+  "entrances": 25,
+  "visible": 0,
+  "errors": 25
+ },
+ "issues": [
+  [
+   "inline__active_paths_merged_guard_end_does_not_extend_the_failed_limit_to_the_.json.gz",
+   "no restriction",
+   [
+    3,
+    5,
+    4,
+    13
+   ]
+  ],
+  [
+   "inline__break_track_break_track_from_a_guarded_arm.json.gz",
+   "no restriction",
+   [
+    3,
+    17,
+    5,
+    38
+   ]
+  ],
+  [
+   "inline__break_track_break_track_from_a_guarded_arm.json.gz",
+   "no restriction",
+   [
+    3,
+    17,
+    8,
+    66
+   ]
+  ],
+  [
+   "inline__drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left.json.gz",
+   "no restriction",
+   [
+    3,
+    5,
+    4,
+    11
+   ]
+  ],
+  [
+   "inline__drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left.json.gz",
+   "no restriction",
+   [
+    3,
+    5,
+    5,
+    18
+   ]
+  ],
+  [
+   "inline__geometry_routes_approach_shared_item_keeps_loan_2.json.gz",
+   "no restriction",
+   [
+    3,
+    9,
+    5,
+    32
+   ]
+  ],
+  [
+   "inline__geometry_routes_approach_shared_item_keeps_loan_2.json.gz",
+   "no restriction",
+   [
+    3,
+    9,
+    6,
+    51
+   ]
+  ],
+  [
+   "inline__geometry_routes_guard_rail_renamed_first_binding_2.json.gz",
+   "no restriction",
+   [
+    3,
+    3,
+    4,
+    7
+   ]
+  ],
+  [
+   "inline__geometry_routes_guard_residual_qualifies_a_move_of_the_mutable_referen.json.gz",
+   "no restriction",
+   [
+    3,
+    5,
+    4,
+    11
+   ]
+  ],
+  [
+   "inline__geometry_routes_guard_residual_qualifies_a_move_of_the_mutable_referen.json.gz",
+   "no restriction",
+   [
+    3,
+    5,
+    5,
+    17
+   ]
+  ],
+  [
+   "inline__guard_rest_guard_rest_a_guard_over_several_lines_fails_once.json.gz",
+   "no restriction",
+   [
+    4,
+    5,
+    8,
+    11
+   ]
+  ],
+  [
+   "inline__guard_rest_guard_rest_a_guard_over_several_lines_fails_once.json.gz",
+   "no restriction",
+   [
+    4,
+    5,
+    9,
+    21
+   ]
+  ],
+  [
+   "inline__guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own.json.gz",
+   "no restriction",
+   [
+    10,
+    6,
+    11,
+    33
+   ]
+  ],
+  [
+   "inline__guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own.json.gz",
+   "no restriction",
+   [
+    10,
+    6,
+    11,
+    39
+   ]
+  ],
+  [
+   "inline__guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own.json.gz",
+   "no restriction",
+   [
+    10,
+    6,
+    12,
+    55
+   ]
+  ],
+  [
+   "inline__guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own.json.gz",
+   "no restriction",
+   [
+    10,
+    6,
+    12,
+    61
+   ]
+  ],
+  [
+   "inline__guard_split_binding_starts_on_split_row.json.gz",
+   "no restriction",
+   [
+    3,
+    3,
+    4,
+    7
+   ]
+  ],
+  [
+   "inline__review_guards_a_renamed_binding_keeps_the_stored_value.json.gz",
+   "no restriction",
+   [
+    3,
+    3,
+    4,
+    5
+   ]
+  ],
+  [
+   "inline__review_guards_a_renamed_binding_keeps_the_stored_value.json.gz",
+   "no restriction",
+   [
+    3,
+    3,
+    5,
+    11
+   ]
+  ],
+  [
+   "inline__review_guards_a_renamed_binding_keeps_the_stored_value_2.json.gz",
+   "no restriction",
+   [
+    3,
+    4,
+    5,
+    8
+   ]
+  ],
+  [
+   "inline__review_guards_a_renamed_binding_keeps_the_stored_value_2.json.gz",
+   "no restriction",
+   [
+    3,
+    4,
+    6,
+    14
+   ]
+  ],
+  [
+   "rv3_1957_shared_payload_swap.json.gz",
+   "no restriction",
+   [
+    16,
+    9,
+    86,
+    32
+   ]
+  ],
+  [
+   "rv3_1957_shared_payload_swap.json.gz",
+   "no restriction",
+   [
+    16,
+    9,
+    86,
+    46
+   ]
+  ],
+  [
+   "rv3_1957_shared_payload_swap.json.gz",
+   "no restriction",
+   [
+    16,
+    9,
+    87,
+    80
+   ]
+  ],
+  [
+   "rv3_1957_shared_payload_swap.json.gz",
+   "no restriction",
+   [
+    16,
+    9,
+    87,
+    90
+   ]
+  ]
+ ]
+}

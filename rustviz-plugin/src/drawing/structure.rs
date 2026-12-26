@@ -102,11 +102,16 @@ impl Audit {
                         // A match guard starts a restriction at a specific
                         // compiler read. It is not a transfer or a line.
                         (Key::Access(i),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
-                            rustviz_words::State::Guard {what})))=> {
+                            rustviz_words::State::Guard {what,read_only:false})))=> {
                             let read=t.operand(i);
                             read.op!=Operation::Inspect || i.at!=r.at ||
                                 !t.steps[r.at].loan.is_some_and(|l|t.borrows[l].guard.is_some()) ||
                                 t.vars[read.slot].name!=*what
+                        }
+                        (Key::Issue(loan),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
+                            rustviz_words::State::Guard {what,read_only})))=> {
+                            t.graph.id(t.borrows[loan].made)!=Some(r.at) ||
+                                t.guard_binding(loan)!=Some(s) || *what!=v.name || *read_only==v.ty.copy
                         }
                         (Key::Entry(_),rustviz_words::Fact::State(_))=>false,
                         (Key::Access(_),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
@@ -189,7 +194,14 @@ impl Audit {
                     if v.ty.reference.is_some() && !p.intervals[c][e].needed {
                         self.flag(t,"4.after-last-use",(&v.label,a,b,e));
                     }
-                    if !t.flow.certainty(&t.graph,s,At::Along(e)).stored {
+                    let storage=if let Some(loan)=p.intervals[c][e].state.guard {
+                        assert_eq!(t.guard_binding(loan),Some(s));
+                        assert!(t.flow.loans(At::Along(e)).iter().any(|l|l.id==loan));
+                        let pointer=t.borrows[loan].into;
+                        assert!(t.flow.certainty(&t.graph,pointer,At::Along(e)).whole());
+                        pointer
+                    } else {s};
+                    if !t.flow.certainty(&t.graph,storage,At::Along(e)).stored {
                         self.flag(t,"4.after-scope",(&v.label,a,b,e));
                     }
                 }

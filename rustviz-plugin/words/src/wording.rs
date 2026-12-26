@@ -99,6 +99,7 @@ wordings! {
     16 HasDrop "{T} has its own Drop, so its parts can't be moved out."
     17 Reserve "{f} borrows {v} mutably. Until its arguments are done, {v} can still be read."
     18 Guard "Until the guard is done, {x} can't be reassigned or borrowed mutably."
+    18 GuardRead "Until the guard is done, you can only read {x} or borrow it immutably."
     19 Raw "{p} is assigned a raw pointer to {n}. {n} isn't borrowed by it."
     20 Signature "The signature of {f} ties {r} to {a} and {b}, so both stay borrowed while {r} is used."
     21 UntilDrop "{s} stays borrowed until {g} is dropped on L{n}."
@@ -124,6 +125,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),97);
+    assert_eq!(actual.len(),98);
     assert_eq!(kind,24);
 }

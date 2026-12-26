@@ -318,7 +318,7 @@ impl Table {
             let live=self.live(slot,edge.to);
             // A live reborrow is a use of the lender even where
             // MaybeLiveLocals has no further read of its MIR local.
-            let in_use = incoming || live || !a.state.limits.is_empty();
+            let in_use = incoming || live || a.state.guard.is_some() || !a.state.limits.is_empty();
             a.needed = in_use || future.store && !a.state.value.whole();
             a.tenure=if a.state.spent() ||
                 (a.state.value.whole() &&

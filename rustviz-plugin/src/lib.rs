@@ -724,6 +724,35 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn the_guard_begins_at_the_name_and_the_move_keeps_the_pattern() {
+    let tip=explanation("inline/scope_conditions_a_guard_can_leave_the_payload_in_place","s@L3:dot:");
+    assert_eq!(tip["pieces"],serde_json::json!([
+        [[3,13,14]], [[3,19,31]], [[3,8,15]], [[3,35,42]], [[3,41,42]]
+    ]));
+    for pos in 0..5 {
+      assert_eq!(tip["items"][pos]["pieces"],serde_json::json!([pos+1]));
+    }
+    let alternative=explanation("../../core.artifacts/round5/guards/controls/introduction","t@L44:dot:");
+    assert_eq!(alternative["pieces"][0],serde_json::json!([[44,11,12]]));
+    assert_eq!(alternative["pieces"][1],serde_json::json!([[44,20,21]]));
+    assert_eq!(alternative["items"][0],serde_json::json!({
+        "text":"Until the guard is done, you can only read t or borrow it immutably.",
+        "pieces":[1,2]
+    }));
+  }
+
+  #[test]
+  fn the_guard_gives_the_name_a_line_before_the_arm_has_storage() {
+    let fixture="../../core.artifacts/round5/guards/controls/guard_block";
+    for (id,rule) in [
+      ("w@b3_p0@L3-6:line:partial_privilege","Until the guard is done, you can only read w or borrow it immutably."),
+      ("x@L14-17:line:partial_privilege","Until the guard is done, x can’t be reassigned or borrowed mutably."),
+    ] {
+      assert_eq!(explanation(fixture,id)["items"],serde_json::json!([{"text":rule,"pieces":[1]}]));
+    }
+  }
+
+  #[test]
   fn two_drop_obligations_on_one_place_keep_both_owners() {
     let two = "../../core.artifacts/round5/holders/controls/two";
     let text = |mark| explanation(two,mark)["items"][0]["text"].as_str().unwrap().to_owned();

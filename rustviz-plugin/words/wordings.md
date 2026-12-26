@@ -1,6 +1,6 @@
 # Everything RustViz can say
 
-The page uses 24 kinds and 97 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
+The page uses 24 kinds and 98 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
 
 **1. What it is**
 - {x} owns a {T}.
@@ -121,6 +121,7 @@ The page uses 24 kinds and 97 wordings. Each line is one wording. Braces stand f
 
 **18. Guard**
 - Until the guard is done, {x} can't be reassigned or borrowed mutably.
+- Until the guard is done, you can only read {x} or borrow it immutably.
 
 **19. Raw pointer**
 - {p} is assigned a raw pointer to {n}. {n} isn't borrowed by it.

@@ -80,6 +80,9 @@ pub(crate) struct Movement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct State {
     pub value: Value,
+    /// While the guard is evaluated the name denotes the referent
+    /// of this loan. The arm's own storage can still be absent.
+    pub guard: Option<usize>,
     pub lost: Vec<Taken>,
     pub limits: Vec<Limit>,
     pub carries: Vec<usize>,
@@ -547,6 +550,20 @@ impl Table {
         Some(Movement {possible,partial,by_lines})
     }
 
+    /// StorageLive for a by-value arm binding follows a successful
+    /// test. Its guard has distinct storage and a shorter loan.
+    pub fn active_guard(&self,place:Slot,at:At)->Option<usize> {
+        self.flow.loans(at).iter().find_map(|l| {
+            if self.guard_binding(l.id)!=Some(place) {return None}
+            let alias=self.borrows[l.id].into;
+            self.flow.certainty(&self.graph,alias,at).whole().then_some(l.id)
+        })
+    }
+
+    pub fn has_storage(&self,place:Slot,at:At)->bool {
+        self.flow.certainty(&self.graph,place,at).stored || self.active_guard(place,at).is_some()
+    }
+
     pub fn state(&self, place: Slot, at: At) -> State {
         crate::checker::budget::Work::State.charge(1);
         let v = &self.vars[place];
@@ -570,19 +587,20 @@ impl Table {
         // A reference stored inside a collection can come from outside
         // the local BorrowSet. Only a conflict or an invalidation of that
         // origin can prevent a read, not the absence of a local loan ID.
-        let readable = value.whole() && blocked.is_empty() && limits.iter().all(|r| r.mode != Mode::Exclusive);
+        let guard=self.active_guard(place,at);
+        let readable = (value.whole() || guard.is_some()) && blocked.is_empty() && limits.iter().all(|r| r.mode != Mode::Exclusive);
         let shared=self.shared_access(place,at);
-        let unrestricted=limits.is_empty() && shared.is_none();
+        let unrestricted=guard.is_none() && limits.is_empty() && shared.is_none();
         let writable = readable && v.writable && unrestricted;
         let movable = readable && (v.ty.copy || v.can_move_out && unrestricted);
         let previous = v.parent.is_none_or(|s| {
             let base = self.flow.certainty(&self.graph,s,at);
             base.present && !base.absent
         });
-        let assignable = value.stored && previous && shared.is_none() && (v.writable || !value.ever && v.parent.is_none()) &&
+        let assignable = guard.is_none() && value.stored && previous && shared.is_none() && (v.writable || !value.ever && v.parent.is_none()) &&
             limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
                 .any(|p| *p == Part::Deref));
-        State { value, lost, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+        State { value, guard, lost, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
             target: self.referent(place,at), writable, readable, movable, assignable }
     }
 }

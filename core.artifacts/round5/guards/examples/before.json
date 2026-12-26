@@ -1,0 +1,12 @@
+{
+ "already held": 3,
+ "copy": 4,
+ "guard pointers": 19,
+ "issues": 21,
+ "multiple issues": 2,
+ "noncopy": 15,
+ "other guards": 18,
+ "pages": 3,
+ "pages with guard names": 2,
+ "problems": 21
+}

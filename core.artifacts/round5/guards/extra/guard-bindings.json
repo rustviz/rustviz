@@ -1,0 +1,16 @@
+{
+ "already held": 0,
+ "copy": 1,
+ "guard pointers": 19,
+ "issues": 37,
+ "multiple issues": 5,
+ "noncopy": 18,
+ "on same dot": 26,
+ "other guards": 27,
+ "pages": 73,
+ "pages with guard names": 9,
+ "problems": 0,
+ "refused changed permission": 37,
+ "refused pointer subject": 37,
+ "restrictions": 37
+}

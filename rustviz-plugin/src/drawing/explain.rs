@@ -245,22 +245,23 @@ fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At,row:&impl
         whole:moved.partial.then(||name(t,s)),until_new:until_new && !moved.partial}
 }
 
+pub(super) fn guard(t:&Table,s:Slot)->Status {
+    Status::Guard {what:name(t,s),read_only:!t.vars[s].ty.copy}
+}
+
 pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval,row:&impl Fn(&Taken)->usize) -> Status {
     let state=&interval.state;
+    if state.guard.is_some() {return guard(t,s);}
     if !state.value.whole() {return unavailable(t,s,state,interval.until_new,place,row);}
     let group:Vec<_>=interval.group(t).collect();
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];
         let lo=|| t.restriction_on(first.loan,s).unwrap();
         if group.iter().all(|l| t.internal_guard(l.loan)) {
-            return if t.vars[borrow.into].guard_of.is_some_and(|b| b.index()==t.vars[s].root()) {
-                resource(t,s,state,place)
-            } else {
-                Status::Guard { what:name(t,s) }
-            };
+            return Status::Guard { what:name(t,s),read_only:false };
         }
         match first.mode {
-            Mode::Fixed => return Status::Guard { what:name(t,s) },
+            Mode::Fixed => return Status::Guard { what:name(t,s),read_only:false },
             Mode::Reserved => {
                 if let Some(n)=borrow.activation.and_then(|l|t.graph.id(l)) {
                     if t.steps[n].invocation().is_some() {

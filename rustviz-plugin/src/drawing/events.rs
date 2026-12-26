@@ -143,7 +143,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
     let what=name(t,s);
     let from=Tip::Column(s,n);
     if operand.op==Operation::Inspect && step.loan.is_some_and(|l|t.borrows[l].guard.is_some()) {
-        return e.state(e.site(t),Status::Guard {what});
+        return e.state(e.site(t),Status::Guard {what,read_only:false});
     }
     match operand.op {
         Operation::Borrow => {
@@ -528,7 +528,10 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     }
     for b in &t.borrows {
         let mut e=Entry::new(Key::Issue(b.id),t.graph.id(b.made).unwrap_or(0),b.place);
-        if let Some(input)=t.expansions.reads.get(&b.id) {
+        if let Some(s)=t.guard_binding(b.id) {
+            e.slot=s;
+            e.state(e.site(t),guard(t,s));
+        } else if let Some(input)=t.expansions.reads.get(&b.id) {
             e.at=input.at;
             e.event(t,Event::Inspect{ what:name(t,b.place),discriminant:false });
         }

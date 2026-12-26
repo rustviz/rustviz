@@ -1,0 +1,190 @@
+{
+ "stats": {
+  "pages": 3,
+  "entrances": 18,
+  "visible": 0,
+  "errors": 18
+ },
+ "issues": [
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    3,
+    4,
+    4,
+    11
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    3,
+    4,
+    5,
+    18
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    3,
+    4,
+    6,
+    21
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    4,
+    2,
+    15,
+    5
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    4,
+    2,
+    16,
+    8
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    4,
+    2,
+    17,
+    11
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    5,
+    5,
+    25,
+    14
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    6,
+    4,
+    34,
+    13
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    7,
+    4,
+    43,
+    11
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    7,
+    4,
+    44,
+    29
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    8,
+    4,
+    52,
+    13
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    8,
+    4,
+    53,
+    20
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    8,
+    6,
+    52,
+    13
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    8,
+    6,
+    53,
+    20
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    9,
+    4,
+    61,
+    12
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    9,
+    4,
+    61,
+    20
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    9,
+    4,
+    62,
+    27
+   ]
+  ],
+  [
+   "guard_block.json.gz",
+   "no restriction",
+   [
+    9,
+    4,
+    62,
+    35
+   ]
+  ]
+ ]
+}
