@@ -4444,12 +4444,13 @@ fn every_shared_reference_header_forbids_reassignment_and_mutable_borrows() {
         in_body(fixture,body,|t| {
             let s=var(t,name);
             let h=header_for(t,s);
-            assert!(h.contains(&format!("{name} is an immutable reference, so you can’t reassign what {name} points to or borrow it mutably.")),"{fixture}: {h}");
+            let rule=format!("{name} is an immutable reference, so you can’t reassign what {name} points to, borrow it mutably or move it out.");
+            assert_eq!(h.matches(&rule).count(),1,"{fixture}: {h}");
+            assert_eq!(h.matches("is an immutable reference").count(),1,"{fixture}: {h}");
             assert!(!h.contains("only read"),"{fixture}: {h}");
             // In all four bodies let taken = *r (or *self) is E0507.
             // Interior mutability still permits the methods above.
-            let rule=format!("What {name} points to can’t be moved out through {name}.");
-            assert_eq!(h.matches(&rule).count(),1,"{fixture}: {h}");
+            assert!(!h.contains("can’t be moved out through"),"{fixture}: {h}");
         });
     }
 }
@@ -4466,7 +4467,10 @@ fn moving_a_target_and_copying_an_element_have_separate_rules() {
     ] {
         in_body(fixture,body,|t| {
             let h=header_for(t,var(t,name));
-            let through=format!("What {name} points to can’t be moved out through {name}.");
+            let through=format!("{name} is an immutable reference, so you can’t reassign what {name} points to, borrow it mutably or move it out.");
+            let shared_copy=format!("{name} is an immutable reference, so you can’t reassign what {name} points to or borrow it mutably.");
+            assert_eq!(h.matches(&shared_copy).count(),usize::from(name=="first"),"{fixture}: {h}");
+            assert!(!h.contains("can’t be moved out through"),"{fixture}: {h}");
             let indexed=format!("{name}[i] can’t be moved out of {name}.");
             assert_eq!(h.matches(&through).count(),usize::from(target),"{fixture}: {h}");
             assert_eq!(h.matches(&indexed).count(),usize::from(index),"{fixture}: {h}");

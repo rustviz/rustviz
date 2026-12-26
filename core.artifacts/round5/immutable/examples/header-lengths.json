@@ -1,0 +1,52 @@
+{
+ "examples": {
+  "Assigning NotMut ImmutableReference": [
+   47,
+   "nested",
+   "hdr:x",
+   "&amp;(u8, u8, u8, u8, u8, String) is Copy, so assigning or passing x copies it. x isn’t mut, so you can’t reassign it or borrow it mutably. x is an immutable reference, so you can’t reassign what x points to, borrow it mutably or move it out."
+  ],
+  "Assigning NotMut ImmutableReference ThroughDeref ThroughDeref": [
+   58,
+   "nested",
+   "hdr:pair",
+   "&amp;Ref&lt;'_, Rc&lt;(String, String)&gt;&gt; is Copy, so assigning or passing pair copies it. pair isn’t mut, so you can’t reassign it or borrow it mutably. pair is an immutable reference, so you can’t reassign what pair points to, borrow it mutably or move it out. **pair can’t be moved out through pair. ***pair can’t be moved out through pair."
+  ],
+  "Assigning NotMut ImmutableReference ThroughIndex": [
+   49,
+   "references",
+   "hdr:xs",
+   "&amp;[String] is Copy, so assigning or passing xs copies it. xs isn’t mut, so you can’t reassign it or borrow it mutably. xs is an immutable reference, so you can’t reassign what xs points to, borrow it mutably or move it out. xs[i] can’t be moved out of xs."
+  ],
+  "Assigning Static ImmutableReference ThroughIndex": [
+   51,
+   "references",
+   "hdr:WORDS@b16_p1",
+   "&amp;[String; 2] is Copy, so assigning or passing WORDS copies it. WORDS is a static, so you can’t reassign it or borrow it mutably. WORDS is an immutable reference, so you can’t reassign what WORDS points to, borrow it mutably or move it out. WORDS[i] can’t be moved out of WORDS."
+  ]
+ },
+ "groups": {
+  "": 1,
+  "Assigning": 1,
+  "Assigning ImmutableReference": 1,
+  "Assigning NotMut": 1,
+  "Assigning NotMut ImmutableReference": 9,
+  "Assigning NotMut ImmutableReference ThroughDeref ThroughDeref": 1,
+  "Assigning NotMut ImmutableReference ThroughIndex": 3,
+  "Assigning Static ImmutableReference ThroughIndex": 2,
+  "BehindReference": 2,
+  "PassingMutable NotMut BehindReference": 1
+ },
+ "long": {
+  "Assigning NotMut ImmutableReference": 2,
+  "Assigning NotMut ImmutableReference ThroughDeref ThroughDeref": 1,
+  "Assigning NotMut ImmutableReference ThroughIndex": 3,
+  "Assigning Static ImmutableReference ThroughIndex": 2
+ },
+ "stats": {
+  "headers": 22,
+  "headers over 45": 8,
+  "pages": 2,
+  "pages affected": 2
+ }
+}

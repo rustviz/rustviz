@@ -1,0 +1,117 @@
+    Finished `test` profile [unoptimized] target(s) in 0.13s
+     Running tests/pages.rs (target/debug/deps/pages-2ce2713e1f679d38)
+
+running 33 tests
+test a_line_that_contradicts_its_text_is_found ... ok
+test a_name_that_says_too_much_is_found ... ok
+test common::facts::unit::conditional_drop_is_not_unconditional_drops ... ok
+test common::facts::unit::moving_through_a_shared_reference_depends_on_its_target ... ok
+test common::facts::unit::deref_and_element_names_stay_distinct_from_owner ... ok
+test common::facts::unit::part_drop_attributes_to_part_column_not_whole ... ok
+test common::facts::unit::holds_mut_ref_requires_both_passing_mutable_and_not_mut ... ok
+test common::geometry::unit::a_head_along_a_column_is_caught ... ok
+test common::geometry::unit::clearance_includes_the_dot_stroke ... ok
+test common::geometry::unit::clearance_includes_the_stroke_miter ... ok
+test common::geometry::unit::a_path_changes_lane_once_its_line_is_drawn ... ok
+test common::geometry::unit::columns_start_and_end_at_dots_or_joints ... ok
+test common::geometry::unit::a_column_drawn_past_a_fork_is_caught ... ok
+test common::geometry::unit::crossing_clearance_uses_both_svg_arc_radii ... ok
+test mir_temporary_check_spares_declared_names ... ok
+test common::geometry::unit::arrows_along_one_stretch_are_caught ... ok
+test common::geometry::unit::a_fork_or_join_with_no_dot_is_caught ... ok
+test common::oracle::unit::item_names_are_collected ... ok
+test common::geometry::unit::one_return_on_two_lines_along_one_track_is_caught ... ok
+test common::geometry::unit::arrow_dipping_into_later_statement_row_is_caught ... ok
+test common::geometry::unit::outside_figure_includes_the_painted_shaft_and_joins ... ok
+test common::geometry::unit::hidden_marks_and_stray_arrows_are_caught ... ok
+test common::oracle::unit::raw_identifiers_are_the_same_name ... ok
+test common::oracle::unit::or_pattern_binds_once ... ok
+test common::geometry::unit::two_effects_on_one_shaft_are_caught ... ok
+test common::geometry::unit::arrows_end_to_end_are_caught ... ok
+test common::oracle::unit::statement_boundaries ... ok
+test common::geometry::unit::heads_and_logos_on_other_arrows_are_caught ... ok
+test common::geometry::unit::shafts_through_dots_are_caught ... ok
+test common::oracle::unit::no_points_where_inserting_is_unsound ... ok
+test common::geometry::unit::event_row_pin_requires_the_event_and_all_straights_on_row ... ok
+test common::geometry::unit::gutter_clearance_belongs_to_the_endpoint ... ok
+test every_page_as_a_reader_gets_it has been running for over 60 seconds
+test every_page_as_a_reader_gets_it ... FAILED
+
+failures:
+
+---- every_page_as_a_reader_gets_it stdout ----
+4455 programs, 1 known findings
+
+thread 'every_page_as_a_reader_gets_it' (319) panicked at rustviz-lib/tests/pages.rs:215:5:
+the pages differ from rustviz-lib/tests/pages_known.tsv. NEW: a flaw this change introduced. GONE: fixed, take its line off the list.
+141 new, 0 gone
+NEW  drop  rv3_issues/1601_box_contents_leg  bt@L11:dot:owner_go_out_of_scope  no triangle, and the text says it is dropped if it is still there
+NEW  name  arm_local_lender_outer_holder_1498  hdr:rest  49 words
+NEW  name  arm_local_ref_caller_end_1502  hdr:rest  49 words
+NEW  name  assign_branch_ref_arms_1393  hdr:v@b3_p0  49 words
+NEW  name  book/c10_01_largest_generic  hdr:list  49 words
+NEW  name  book/m_13_return_ref_from_vec  hdr:v@b3_p0  49 words
+NEW  name  borrow_ends_from_facts_review  hdr:r@b7_p2  49 words
+NEW  name  borrow_ends_from_facts_review  hdr:r₂  49 words
+NEW  name  borrow_through_aggregate_1340  hdr:hv  49 words
+NEW  name  borrow_through_aggregate_1340  hdr:v@b46_p1  49 words
+NEW  name  call_while_shared  hdr:r  49 words
+NEW  name  crfix2_slice_from_end  hdr:_mid  49 words
+NEW  name  crfix2_slice_from_end  hdr:v@b3_p0  49 words
+NEW  name  crfix2_slice_from_end  hdr:v@b4_p1  49 words
+NEW  name  edition2024/chain_assigns_call_ref_1068  hdr:v@b3_p0  49 words
+NEW  name  edition2024/let_chain_use_before_end_1424  hdr:v6  49 words
+NEW  name  edition2024/progen_1906_1127_06_borrow_kind_mismatch  hdr:rest  49 words
+NEW  name  edition2024/progen_1906_1127_44_event_on_dead_column  hdr:rest  49 words
+NEW  name  edition2024/progen_1906_1127_53_oracle_usable  hdr:rest  49 words
+NEW  name  edition2024/progen_1906_2711_02_oracle_moved  hdr:rest  49 words
+NEW  name  edition2024/progen_1906_2711_03_drop_without_value  hdr:rest  49 words
+NEW  name  edition2024/progen_1906_2711_09_borrow_kind_mismatch  hdr:rest  49 words
+NEW  name  edition2024/progen_1906_2711_38_event_on_dead_column  hdr:rest  49 words
+NEW  name  edition2024/two_ends_one_line_still_borrowed_1440  hdr:y4  49 words
+NEW  name  element_copied_on  hdr:grid  49 words
+NEW  name  field_until_new_target  hdr:tracks@b6_p0  49 words
+NEW  name  fubatch1_loop_exit_lines  hdr:words@b3_p0  49 words
+NEW  name  geometry_1907/rv3_1907_1127_55_outside_figure  hdr:rest  49 words
+NEW  name  geometry_1907/rv3_1907_2711_18_arrow_along_leg  hdr:rest  49 words
+NEW  name  geometry_1907/rv3_1907_2711_19_arrow_along_leg  hdr:rest  49 words
+NEW  name  geometry_1907/rv3_1907_2711_33_arrow_along_leg  hdr:rest  49 words
+NEW  name  geometry_1907/rv3_1907_2711_36_arrow_along_leg  hdr:rest  49 words
+NEW  name  inline/break_track_break_track_leaves_only_the_loop_it_names  hdr:rows  49 words
+NEW  name  inline/break_track_break_track_leaves_only_the_loop_it_names_2  hdr:rows  49 words
+NEW  name  inline/break_track_continue_track_goes_round_the_loop_it_names  hdr:rows  49 words
+NEW  name  inline/clos_find_task  hdr:tasks@b8_p0  49 words
+NEW  name  inline/clos_retain_search  hdr:names@b3_p0  49 words
+NEW  name  inline/constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_3  hdr:v  49 words
+NEW  name  inline/corpus_txfix24_intermediate_deref_receiver  hdr:pair  58 words
+NEW  name  inline/corpus_txfix26_contained_target_projected_receiver  hdr:pair  49 words
+NEW  name  inline/enum_stack_machine  hdr:program@b11_p0  49 words
+NEW  name  inline/geometry_routes_invalidated_join_after_a_push  hdr:words  49 words
+NEW  name  inline/grey_lanes_a_shared_borrow_shows_on_the_way_in_and_not_on_the_way_out  hdr:items  49 words
+NEW  name  inline/indexed_places_a_later_assignment_to_an_owned_string_does_not_change_t_3  hdr:other  49 words
+NEW  name  inline/indexed_places_a_string_element_coerces_to_a_slice_before_the_receipt  hdr:v  49 words
+NEW  name  inline/indexed_places_a_string_element_coerces_to_a_slice_before_the_receipt_2  hdr:v  49 words
+NEW  name  inline/indexed_places_array_receiver_is_distinct_from_a_string_element_and_fr_2  hdr:self  50 words
+NEW  name  inline/indexed_places_changing_or_computed_indices_do_not_inherit_a_neighbour  hdr:pair  49 words
+NEW  name  inline/indexed_places_changing_or_computed_indices_do_not_inherit_a_neighbour_2  hdr:pair  49 words
+NEW  name  inline/indexed_places_changing_or_computed_indices_do_not_inherit_a_neighbour_3  hdr:pair  49 words
+NEW  name  inline/indexed_places_glyph_does_not_name_a_changed_inner_index  hdr:g  49 words
+NEW  name  inline/indexed_places_glyph_does_not_restore_a_mutable_key_inside_the_base  hdr:g  49 words
+NEW  name  inline/indexed_places_indexed_receipt_requires_a_stable_key_at_every_level_4  hdr:v  49 words
+NEW  name  inline/indexed_places_indexed_receipt_requires_a_stable_key_at_every_level_6  hdr:v  49 words
+NEW  name  inline/indexed_places_mutable_receipt_omits_a_counter_and_rejects_computed_or_3  hdr:rows  49 words
+NEW  name  inline/indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_3  hdr:r  49 words
+NEW  name  inline/indexed_places_purpose_checks_range_bounds_independently  hdr:head  49 words
+NEW  name  inline/indexed_places_purpose_checks_range_bounds_independently  hdr:tail  49 words
+NEW  name  inline/indexed_places_purpose_checks_range_bounds_independently  hdr:variable  49 words
+NEW  name  inline/indexed_places_purpose_checks_range_bounds_independently  hdr:whole  49 words
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_page_as_a_reader_gets_it
+
+test result: FAILED. 32 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 96.24s
+
+error: test failed, to rerun pass `-p rustviz-lib --test pages`

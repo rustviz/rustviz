@@ -127,7 +127,7 @@ pub enum Declaration {
     Static { copies:bool },
     StaticField { item:Name, copies:bool },
     StaticMove,
-    ImmutableReference { target: Name },
+    ImmutableReference { target: Name, pointee_copy: bool },
     BehindReference { target: Name },
     ThroughDeref { depth: usize },
     ThroughIndex { index: String },
@@ -398,7 +398,8 @@ impl Claim {
                 Declaration::StaticField { item,copies } => fill!(if *copies { W::StaticCopyField } else { W::StaticField },"s"=item,"x"=what),
                 Declaration::StaticMove => fill!(W::StaticMove,"x"=what),
                 Declaration::AlreadyAssigned => fill!(W::AlreadyAssigned,"x"=what),
-                Declaration::ImmutableReference { target } => fill!(W::ImmutableReference,"r"=what,"place"=target),
+                Declaration::ImmutableReference { target, pointee_copy } =>
+                    fill!(if *pointee_copy { W::ImmutableReference } else { W::ImmutableNonCopy },"r"=what,"place"=target),
                 Declaration::BehindReference { target } => fill!(W::BehindReference,"r"=what,"place"=target),
                 Declaration::ThroughDeref { depth } => {
                     let target=if what.var.is_some() {
@@ -593,7 +594,8 @@ mod coverage {
         for rule in [Declaration::Static {copies:true},Declaration::Static {copies:false},
                      Declaration::StaticField {item:name(),copies:true},Declaration::StaticField {item:name(),copies:false},
                      Declaration::StaticMove,Declaration::AlreadyAssigned, Declaration::BehindReference { target:"what r points to".into() },
-                     Declaration::ImmutableReference { target:"what r points to".into() },
+                     Declaration::ImmutableReference { target:"what r points to".into(), pointee_copy:true },
+                     Declaration::ImmutableReference { target:"what r points to".into(), pointee_copy:false },
                      Declaration::ThroughIndex { index:"0".into() },Declaration::HasDrop { noun:crate::TypeName::of(crate::TypeForm::Rust("Tidy".parse().unwrap())) }] {
             data.push(Declared { what:"r".into(), rule });
         }

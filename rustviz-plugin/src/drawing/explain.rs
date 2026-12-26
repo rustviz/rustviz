@@ -118,11 +118,13 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
             add(Declaration::StaticField {item:item.name.clone(),copies:v.ty.copy});
         }
     }
-    if v.ty.reference==Some(How::Shared) {
-        add(Declaration::ImmutableReference { target:point_to(v) });
-    }
-    if v.ty.reference.is_some() && !v.ty.pointee_copy {
-        add(Declaration::BehindReference { target:point_to(v) });
+    match v.ty.reference {
+        Some(How::Shared) => add(Declaration::ImmutableReference {
+            target:point_to(v), pointee_copy:v.ty.pointee_copy,
+        }),
+        Some(How::Mutable) if !v.ty.pointee_copy =>
+            add(Declaration::BehindReference { target:point_to(v) }),
+        _ => {}
     }
     for &depth in t.routes.borrowed_derefs.get(&s).into_iter().flatten() {
         add(Declaration::ThroughDeref { depth });

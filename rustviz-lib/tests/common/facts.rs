@@ -428,9 +428,12 @@ fn any(col: Option<&str>, to_col: Option<&str>, all: &[&Said], fact: &Fact, in_s
         },
         CopyType(x) => s.kind == "Assigning" && s.of["copies"] == true && s.has("what", x),
         MoveType(x) => (s.kind == "Assigning" && s.of["copies"] == false || s.kind == "PassingMutable") && s.has("what", x),
-        CantMoveOut(x) => s.kind == "Declared"
-            && matches!(s.variant("rule"), "BehindReference" | "ThroughIndex" | "HasDrop")
-            && (s.has("what", x) || s.has("rule", x)),
+        CantMoveOut(x) => s.kind == "Declared" && match s.variant("rule") {
+            "ImmutableReference" => s.of["rule"]["ImmutableReference"]["pointee_copy"] == false
+                && s.has("rule", x),
+            "BehindReference" | "ThroughIndex" | "HasDrop" => s.has("what", x) || s.has("rule", x),
+            _ => false,
+        },
         NotMut(x) => s.kind == "NotMut" && s.has("what", x),
         HoldsMutRef(_) => unreachable!(),
         Anything => true,
@@ -445,6 +448,19 @@ pub fn kinds(sentences: &Value) -> Vec<String> { said(sentences).iter().map(|s| 
 mod unit {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn moving_through_a_shared_reference_depends_on_its_target() {
+        for copies in [true, false] {
+            let h = json!([{"claim":{"Declared":{
+                "what":{"text":"r"},
+                "rule":{"ImmutableReference":{"target":{"text":"what r points to"},"pointee_copy":copies}}
+            }}}]);
+            assert_eq!(holds(&h, &CantMoveOut("*r")), !copies);
+            assert!(!holds(&h, &CantMoveOut("r")));
+            assert!(!holds(&h, &CantMoveOut("*other")));
+        }
+    }
 
     #[test]
     fn deref_and_element_names_stay_distinct_from_owner() {

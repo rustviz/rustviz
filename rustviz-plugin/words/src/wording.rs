@@ -105,6 +105,7 @@ wordings! {
     16 NotMut "{x} isn't mut, so you can't reassign it or borrow it mutably."
     16 AlreadyAssigned "{x} isn't mut and may already have its value, so you can't assign to it."
     16 ImmutableReference "{r} is an immutable reference, so you can't reassign {place} or borrow it mutably."
+    16 ImmutableNonCopy "{r} is an immutable reference, so you can't reassign {place}, borrow it mutably or move it out."
     16 BehindReference "{place} can't be moved out through {r}."
     16 Index "{v}[{i}] can't be moved out of {v}."
     16 HasDrop "{T} has its own Drop, so its parts can't be moved out."
@@ -136,6 +137,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),109);
+    assert_eq!(actual.len(),110);
     assert_eq!(kind,24);
 }

@@ -124,6 +124,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [The field under the pointer](core.artifacts/round5/fields/README.md) now includes the selected fields of a static or temporary. The redraw changed the evidence on 11 headers and 89 lines, including 77 visible hovers. All 582,237 other marks stayed identical. All 389 active unit tests passed.
 
+[A single sentence about the target](core.artifacts/round5/immutable/README.md) covers all three restrictions for a shared reference to a non-Copy value. 600 compiler checks agreed. 173 main headers still exceed 45 words, down from 4,325. I kept the repository length check. Its page test still fails with 141 new reports, down from 3,899, including one missing triangle.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

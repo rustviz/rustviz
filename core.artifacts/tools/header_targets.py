@@ -98,6 +98,18 @@ def examine(page):
                 target=rule[r]["target"]
                 if target.get("place")!=p or target["text"]!=f"what {holder} points to":
                     errors.append(["other target",mid,r,holder,target])
+                copy=rule[r].get("pointee_copy")
+                if not ref or copy is not ref[1]:
+                    errors.append(["target Copy",mid,ref,rule[r]])
+                if copy is False:
+                    present["BehindReference"].append(j)
+                    counts["joined restrictions"]+=1
+                # Predict all three rights from the compiler inventory,
+                # even if both the drawing and the claim give a wrong answer.
+                ending=(" or borrow it mutably." if ref and ref[1] else
+                        ", borrow it mutably or move it out.")
+                if text!=f"{subject} is an immutable reference, so you can’t reassign what {holder} points to"+ending:
+                    errors.append(["wording",mid,r,text,holder])
             if r=="BehindReference":
                 target=rule[r]["target"]
                 if target.get("place")!=p:
@@ -107,9 +119,6 @@ def examine(page):
                     errors.append(["wording",mid,r,text,holder,target])
             if r=="ThroughIndex" and (rule[r].get("index")!="i" or
                     text!=f"{subject}[i] can’t be moved out of {holder}."):
-                errors.append(["wording",mid,r,text,holder])
-            if r=="ImmutableReference" and (text!=
-                    f"{subject} is an immutable reference, so you can’t reassign what {holder} points to or borrow it mutably."):
                 errors.append(["wording",mid,r,text,holder])
             present[r].append(j)
         expected={"ImmutableReference":bool(ref and ref[0]=="shared"),
@@ -176,6 +185,16 @@ def plant(root):
                 page["timeline_panel"]=html.replace(keyword,"can be moved")
                 yield from refused("wording")
                 page["timeline_panel"]=html
+                if r=="ImmutableReference":
+                    x=args["rule"][r]
+                    copies=x["pointee_copy"]
+                    x["pointee_copy"]=not copies
+                    yield from refused("target Copy")
+                    x["pointee_copy"]=copies
+                    for key in ["reassign what","borrow it mutably"]+([] if copies else ["move it out"]):
+                        page["timeline_panel"]=html.replace(key,"permitted")
+                        yield from refused("wording")
+                        page["timeline_panel"]=html
         assert not examine(page)[1]
 
 
