@@ -625,8 +625,8 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "book/c5_04_struct_update",
         says: &[
-            ("user1.username>user2.username@L14:arrow", Anything),
-            ("user1.active>user2.active@L14:arrow", Anything),
+            ("user1.username>user2.username@L15:arrow", Anything),
+            ("user1.active>user2.active@L15:arrow", Anything),
             ("user1@L18:dot", Anything),
         ],
         denies: &[("user1.active@L16:dot", NoUse("user1.active"))],
