@@ -1,5 +1,35 @@
 # What the reader sees
 
+## 08:58 UTC · 95 · A write to the reference or a write through it
+
+In [referent.rs](controls/referent.rs) compare the move on L3 with the reassignment on L22. The arrow from **value** and the filled drop triangle on L3 used to point to **r** itself. The compiler's destination is local 3 followed by a dereference. The header distinguishes **r** from `*r`. The holder cannot be reassigned and remains usable on L4.
+
+A column can play both roles. The old layout used the same centre for all the destinations on a row, even when the thin line was separate. The arrow checks ensured that the head reached the expected dot. They had no way to notice that both were on the wrong stroke. Choose the destination from the projected place in the transfer, old-value drop or assignment, relative to the actual places of the column. Leave enough space for the entire head between the strokes when entering from the left. Use this position in the obstacle list and reservation of the route, the drawing of the dot and the pointer target.
+
+In Chromium, `referents` samples a straight section with `getPointAtLength` on either side of the event. Check the visible dot, the point beyond the head in the direction it faces and the actual triangle. When a strand meets the binding at its end, the two have a common point. Count this separately. On the 4,706 / 73 / 4,510 pages, where the strokes are distinct, the following marks sat on the wrong side.
+
+| Picture | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Transfer | 14 (10) | 0 | 0 | 0 |
+| Borrow | 7 (7) | 0 | 0 | 0 |
+| Assignment | 75 (54) | 1 (1) | 0 | 0 |
+| Loan received | 2 (2) | 0 | 0 | 0 |
+| Destruction of old value | 9 (6) | 0 | 0 | 0 |
+| Combined writes on one dot | 21 (16) | 1 (1) | 0 | 0 |
+| A write and an outgoing return on one dot | 277 (184) | 1 (1) | 0 | 0 |
+
+An intermediate layout let a return of the loan leave from the position of the last write. The reader identified 18 (13) / 0 / 0 returns from the wrong dot. An assignment through the reference can also be its last use, as on L11 of `learner__structs_field_borrow_until_break`. Looking at writes alone leaves the return attached to the assigned field. Use the last named holder of that loan as its origin. The arrow now starts on the holder in all 331 / 1 / 0 such cases. Caught moving that start on 191 / 1 / 0 pages.
+
+A line ending at a write can also miss its own dot when the dot moves across. The position is now decided before drawing the strokes. A continuing holder stays alongside. One that ends there in that arm reaches the action. `terminals` checks 32,976 / 542 / 22,071 visible line ends on marked rows, from 0 / 0 / 0 previously to 13 (10) / 0 / 0 in the trial to zero. A leg at the end of a branch can join a continuing line at a vertex on a row where another arm has an action. See `borrow_ends_at_condition_exit_1525` L70, x70 and x120. Checked 13 / 0 / 0 such joins independently. Caught separating a terminal from its dot on 4,672 / 73 / 2,547 pages. In the geometry test trim the portion of the approach inside a shared dot before judging its distance from the vertical. The nearby continuation, unmarked crossing and stroke alongside still fail in the negative controls.
+
+When the strand and its holder **both** have actions on the last row, joining the thin line back to its holder would leave the other dot unattached. On the intermediate layout this happened at 60 ends on 29 pages in the focused set and three ends in [finish.rs](controls/finish.rs). See `reassign_through_ref_in_branch` L10. Let the strand start and finish at its own action. Checked 271 / 1 / 0 such ends on the full sets and the six returns in the control at both 100% and 85%. Caught pulling the referent away from its own endpoint on 181 / 1 / 0 pages.
+
+The count of actions stayed fixed. Two additional assignments now have a straight strand beside them, bringing this check to 77 / 1 / 0. The old value and the transfer now meet on the same strand in 6 / 0 / 0 instances. No case of the base of a head lying across its holder. Kept direct transfers 41 / 3 / 38, borrowing arrows 181 / 3 / 0, assignments 56 / 3 / 38 and receipts of loans 155 / 3 / 0 on their binding. See `advanced_deref` L6 for `*z = &c`, `deref_assign_copy` L6–8 for repeated copies and the rare `exclusive_capture_fields` L13 for a write through a captured field. The 81-page focused set includes all 57 drawings with a misplaced mark beside a separate stroke, and all 73 with that fault or two writes merged.
+
+[slot.rs](controls/slot.rs) and [turns.rs](controls/turns.rs) include a write before and after rebinding, and one on another path. When both happen on the same line a single ordered explanation still needs two landing places. On the controls, all three pairs of writes, previously merged, now have two visible and reachable circles with the right head at each, even where the strand had already ended. All 23 wrong positions with a separate strand on the three controls are gone. Checked the controls and the focused set also at 0.85. Caught losing a second circle on 194 / 2 / 0 pages and placing a holder under an indirect head on 17 / 0 / 0 pages. Exchanging destinations caught on 10 / 0 / 0 transfer, 7 / 0 / 0 borrowing, 6 / 0 / 0 drop, 55 / 1 / 0 assignment and 2 / 0 / 0 loan receipt pages. The test also exchanges the corresponding direct destinations. All words unchanged.
+
+The saved geometry reader now counts all circles for physical contacts and one action for each explained mark. Counting a separate drop per circle had reported 32 missing triangles on the extra binding circles. The test moves a triangle from the referent to the binding and requires that the drop check fail. The reader rejects coincident circles and distinguishes two elements with the same ID. Comparing by page, rule and mark, four warnings about backtracking disappeared and no warnings were added. Coordinates in 90 existing warnings moved in main. Route findings were unchanged. All 7,200 drawing and 1,128 route mutations caught. All 388 active library tests passed.
+
 ## 08:29 UTC · 79 · Hover along a borrow into a named holder
 
 In [delivery.rs](controls/delivery.rs) L2, **h** reborrows what **y** points to on the arrow, but borrows **y** itself on the dot. The mutable version on L19 names different loan numbers at the same receipt. A temporary borrow of a reference slot followed by a reborrow of the underlying value can have only one arrow. The two explanations select different steps. A check against each step separately can accept both.

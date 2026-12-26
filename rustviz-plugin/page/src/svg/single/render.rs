@@ -46,7 +46,7 @@ pub(super) fn render_with(
             ends: arrows.ends,
             end_ys: arrows.end_ys,
             drops: rs.pending_dots.iter().filter(|d| d.drop != Falls::Never).map(|d| (d.x, d.y)).collect(),
-            dots: rs.pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
+            dots: rs.pending_dots.iter().flat_map(SingleDot::positions).collect(),
             strokes: rs.strokes,
             brackets: rs.brackets,
             ticks,
@@ -120,6 +120,7 @@ fn shared_dots(dots:Vec<SingleDot>)->Vec<SingleDot> {
         let key=(d.hash,d.x,d.y,d.row,d.drop,d.dead);
         if let Some(&i)=at.get(&key) {
             let point:&mut SingleDot=&mut out[i];
+            point.binding=point.binding.or(d.binding);
             for event in d.events {
                 if !point.events.contains(&event) {point.events.push(event)}
             }
@@ -142,7 +143,7 @@ fn finalize_dots_and_render_arrows(
         output, vd, layout, registry, width, rctx, bottom, mut painted,
         arrow_lanes, pending_dots, strokes, brackets, mut own_marks, ..
     } = rs;
-    painted.dots.extend(pending_dots.iter().map(|d|(d.hash,d.x,d.y,d.row)));
+    painted.dots.extend(pending_dots.iter().flat_map(SingleDot::positions));
     for dot in shared_dots(pending_dots) {
         let pale=dot.dead;
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
@@ -152,7 +153,7 @@ fn finalize_dots_and_render_arrows(
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
-        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, rv });
+        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, binding: dot.binding, rv });
     }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the

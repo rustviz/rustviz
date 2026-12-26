@@ -39,9 +39,9 @@ fn event_without_dot(p: &Program) -> Vec<Found> {
     out
 }
 
-/// Every dot with its mark and its body.
+/// Each dot action with its mark and its body.
 fn dots(p: &Program) -> impl Iterator<Item = (&super::read::Dot, &Mark, &Body)> {
-    p.page.dots.iter().filter_map(|d| { let m = p.mark(&d.said.id)?; Some((d, m, p.body(m.body.or(p.list.columns.get(&d.said.hash)?.body)?)?)) })
+    p.page.actions().filter_map(|d| { let m = p.mark(&d.said.id)?; Some((d, m, p.body(m.body.or(p.list.columns.get(&d.said.hash)?.body)?)?)) })
 }
 
 fn dot_without_event(p: &Program) -> Vec<Found> {
@@ -143,7 +143,7 @@ pub fn ways_to(body: &Body, row: usize, l: At) -> Vec<Point> {
 /// tick), and the drops it tells of.
 fn drop_dots(p: &Program, hash: u64) -> Vec<(&super::read::Dot, Triangle, BTreeSet<At>)> {
     let page = &p.page;
-    page.dots.iter().filter(|d| d.said.hash == hash).map(|d| {
+    page.actions().filter(|d| d.said.hash == hash).map(|d| {
         let events = p.mark(&d.said.id).into_iter().flat_map(|m| &m.events).filter(|e| e.role == "Drop").map(|e| e.at).collect();
         (d, page.ticks.iter().filter(|t| t.hash == hash && near(t.from, d.at)).map(|t| t.triangle).max().unwrap_or_default().max(d.triangle), events)
     }).collect()
@@ -172,7 +172,7 @@ fn triangle_false(p: &Program) -> Vec<Found> {
 fn triangle_missing(p: &Program) -> Vec<Found> {
     // First compare each planned fill with the physical dot itself.
     // A nearby triangle on a different exit cannot cover this one.
-    let mut out: Vec<_> = p.page.dots.iter().filter(|d| d.triangle != Triangle::Filled
+    let mut out: Vec<_> = p.page.actions().filter(|d| d.triangle != Triangle::Filled
         && p.mark(&d.said.id).is_some_and(|m| m.filled))
         .map(|d| found(&d.said.id, "listed drop has no filled triangle")).collect();
     for (hash, c, body) in p.columns() {

@@ -4,7 +4,7 @@
 use super::*;
 use crate::plan::Shown;
 
-use crate::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
+use crate::graph_lines::strokes::{brackets_at, strokes_at, Brush, Stroke};
 use crate::data::LineState;
 
 type Xy = (f64, f64);
@@ -592,7 +592,66 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
 
     let name = &d.name;
     let mut ink = String::new();
-    let strokes=strokes(d,&x,&y);
+    let holders = rs.rctx.columns.get(&hash).filter(|_| !owns)
+        .map_or(&[][..], |(_, p)| p.as_slice());
+    let writes = c.dots.iter().map(|m| Writes::of(m, holders)).collect::<Vec<_>>();
+    let combined = |w: Writes| w.binding && w.referent;
+    let paired_at = |row| d.dots.iter().zip(&writes)
+        .any(|(dot,w)| dot.row==row && combined(*w));
+    let receives_head = |k| body.graph.arrows.iter()
+        .any(|arrow| arrow.to==crate::plan::End::Dot(n,k));
+    let offset = |a,b| {
+        let enters = d.dots.iter().zip(&writes).enumerate()
+            .any(|(k,(dot,w))| {
+                let interior = a < dot.row && dot.row < b;
+                let end = (a==dot.row || b==dot.row) && combined(*w);
+                w.referent && (interior || end) && receives_head(k)
+            });
+        if enters { 24.0 } else { 15.0 }
+    };
+    let strands = brackets_at(d, &x, &y, &offset, &paired_at);
+    // Choose the anchor before constructing the lines or routing any
+    // arrows. A continuing binding keeps its stroke beside a write.
+    // A line that ends (possibly just in this arm) must reach its dot.
+    let position = |k:usize| {
+        let dot=&d.dots[k];
+        let (left, height) = (x(dot.lane), y(dot.row));
+        let w = writes[k];
+        let paired = combined(w);
+        let side = strands.iter().find(|b| {
+            let [first,p,q,last] = b.points;
+            if paired { first.1 <= height && height <= last.1 }
+            else { p.1 <= height && height <= q.1 }
+        });
+        let right = side.map(|b| b.points[1].0);
+        // Even a column lasting only one row can have both roles.
+        let cx = if paired { right.unwrap_or_else(|| x(d.lanes.saturating_sub(1)) + 24.) }
+            else if w.referent { right.unwrap_or(left) }
+            else { left };
+        (cx, paired.then_some(left as i64))
+    };
+    let mut arrivals=BTreeSet::new();
+    let mut departures=BTreeSet::new();
+    let mut moved=BTreeMap::new();
+    for (k,dot) in d.dots.iter().enumerate() {
+        let (cx,binding)=position(k);
+        if binding.is_none() && cx!=x(dot.lane) {
+            moved.insert((dot.row,dot.lane),cx);
+        }
+    }
+    if !moved.is_empty() {
+        for (i,p) in d.pieces.iter().enumerate() {
+            let last=*d.landings.get(&i).unwrap_or(&d.meets[&p.to]);
+            arrivals.insert((d.rows[&p.to],last));
+            departures.insert((d.rows[&p.from],d.meets[&p.from]));
+            for &lane in d.inlets.get(&p.from).into_iter().flatten() {
+                departures.insert((d.rows[&p.from],lane));
+            }
+        }
+        moved.retain(|p,_| !(arrivals.contains(p) && departures.contains(p)));
+    }
+    let anchor=|row,lane|moved.get(&(row,lane)).copied().unwrap_or_else(|| x(lane));
+    let strokes=strokes_at(d,&x,&y,&anchor);
     // Arrow layout uses exactly the unjoined segments, in their
     // original order, including the inlets at a meeting of paths.
     for s in &strokes {
@@ -614,7 +673,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     }
     let mut rails = String::new();
     let cuts = if c.strand.is_empty() {BTreeSet::new()} else {breaks(c)};
-    for b in brackets(d, &x, &y) {
+    for b in &strands {
         let [p,q,r,s]=b.points;
         rs.brackets.extend([(p, q), (q, r), (r, s)]);
         let (class,dash)=if b.dashed {("staticref",attribute("stroke-dasharray","3"))} else {("mutref",String::new())};
@@ -637,8 +696,6 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
             rails.push_str(&format!("        <g {attr}{rv}><path data-hash=\"{hash}\" d=\"{hit}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: {events};\"/></g>\n"));
         }
     }
-    rs.painted.ticks.extend(d.dots.iter().filter(|dot| dot.spur).map(|dot| Tick {
-        hash, owner_key, is_member, at: (x(dot.lane), y(dot.row)), drops: dot.tick_falls }));
     if !rs.plan_only {
         let entry = ensure_owner_entry(rs.output, owner_key);
         let panel = if is_member { &mut entry.1 } else { &mut entry.0 };
@@ -648,12 +705,22 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     rs.arrow_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
 
     for (k,(dot,mark)) in d.dots.iter().zip(&c.dots).enumerate() {
-        let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
-        rs.tips.insert((index, n, k), (place(dot.row), cx, cy));
+        let height=y(dot.row);
+        let (cx,binding)=position(k);
+        if dot.spur {
+            rs.painted.ticks.push(Tick {
+                hash, owner_key, is_member, at: (cx, height), drops: dot.tick_falls,
+            });
+        }
+        let (cx, cy) = (cx as i64, height as i64);
+        rs.tips.insert((index, n, k), listed::Position {
+            row: place(dot.row), x: cx, y: cy,
+            other: binding.map(|x| (x, holders.to_vec())),
+        });
         rs.bottom = rs.bottom.max(cy + 5);
         let identity=Identity::of(index.0,mark);
         rs.pending_dots.push(SingleDot {
-            hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
+            hash, x: cx, y: cy, binding, owner_key, is_member, var: name.clone(), row: place(dot.row),
             events: events(&dot.what, owns),
             drop: dot.falls, dead: dot.unrun,
             identity,

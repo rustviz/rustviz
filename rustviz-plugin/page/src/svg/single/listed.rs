@@ -5,7 +5,26 @@ use super::*;
 use crate::plan::{Point,Arrow, End as Tip, What};
 
 /// Where a dot is on the page: its row, and its middle.
-pub(super) type Tips = BTreeMap<(BodyId, usize, usize), (usize, i64, i64)>;
+pub(super) struct Position {
+    pub row: usize,
+    pub x: i64,
+    pub y: i64,
+    /// A distinct position for an assignment to the reference itself.
+    pub other: Option<(i64, Vec<rustviz_words::Place>)>,
+}
+
+impl Position {
+    fn for_arrow(&self, a: &Arrow) -> i64 {
+        if let Some((left, roots)) = &self.other {
+            // Incoming transfers name their actual write. A return
+            // from the last holder leaves the binding itself.
+            if !Writes::of(&a.mark, roots).referent { return *left; }
+        }
+        self.x
+    }
+}
+
+pub(super) type Tips = BTreeMap<(BodyId, usize, usize), Position>;
 
 /// What the page says of an arrow by itself.
 fn event(what: What, from: ResourceTy, to: ResourceTy, id: usize) -> GivenArrow {
@@ -38,7 +57,7 @@ pub(super) fn arrows(bodies: &[SingleBody], vd: &VisualizationData, tips: &Tips,
 fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: BodyId, a: &Arrow, vd:&VisualizationData, tips: &Tips, place: &dyn Fn(usize) -> usize) -> Option<()> {
     let column = |c: usize| Some(ResourceTy::Value(vd.timelines.get(&body.graph.columns[c].drawn.hash)?.resource_access_point.clone()));
     let (tail, head) = (a.from, a.to);
-    let dot = |t: Tip| if let Tip::Dot(c, d) = t { tips.get(&(ix, c, d)).map(|&(row, x, y)| (body.graph.columns[c].drawn.hash, row, x, y)) } else { None };
+    let dot = |t: Tip| if let Tip::Dot(c, d) = t { tips.get(&(ix, c, d)).map(|p| (body.graph.columns[c].drawn.hash, p.row, p.for_arrow(a), p.y)) } else { None };
     // (A dot the page has no column for.)
     let ends = [tail, head].map(|t| (t, dot(t)));
     if ends.iter().any(|(t, d)| matches!(t, Tip::Dot(..)) && d.is_none()) { return None; }

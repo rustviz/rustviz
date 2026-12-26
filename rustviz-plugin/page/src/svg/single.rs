@@ -23,12 +23,78 @@ struct ModelArrows {
     identities: BTreeMap<usize, Identity>,
 }
 
+/// A column for a reference also describes what it points to. A
+/// single row may assign both. Keep both destinations even where
+/// the actions have one explanation in evaluation order.
+#[derive(Default, Clone, Copy)]
+struct Writes {
+    binding: bool,
+    referent: bool,
+}
+
+impl Writes {
+    fn of(mark: &drawing::Mark, holders: &[rustviz_words::Place]) -> Self {
+        use rustviz_words::{By, Destruction, EndCause, Event, Fact, Part, Passage, Receipt, To};
+        let mut writes = Self::default();
+        if holders.is_empty() { return writes; }
+        for reason in mark.explained() {
+            let Fact::Event { what, .. } = &reason.data else { continue };
+            let place = match what {
+                Event::Destruction(Destruction::Old { of, .. }) => &of.place,
+                Event::Change { through:Some(by), .. } => {
+                    writes.referent |= by.place.as_ref().is_some_and(|p| holders.contains(p));
+                    continue;
+                }
+                Event::Change { what, .. } => &what.place,
+                // A write can be the last use of the holder. The
+                // outgoing return still belongs to that binding.
+                Event::Transfer(Passage::Back { from, .. }) => {
+                    let Some(EndCause::Last { holder, .. }) = &from.value else { continue };
+                    &holder.0.place
+                }
+                Event::Transfer(Passage::Give { to, .. }) => {
+                    let To::Place(name) = &to.value else { continue };
+                    &name.place
+                }
+                Event::Transfer(Passage::Lend { to, .. }) => {
+                    let By::Holder(k) = &to.value else { continue };
+                    &k.0.place
+                }
+                Event::Store(receipt) |
+                Event::Transfer(Passage::Result { to:rustviz_words::Located { value:receipt,.. }, .. }) => {
+                    match receipt {
+                        Receipt::Into { what, .. } | Receipt::Moved { what, .. } => &what.place,
+                        Receipt::Borrow { by:By::Holder(k), .. } => &k.0.place,
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            let Some(p) = place else { continue };
+            for h in holders.iter().filter(|h| h.local == p.local) {
+                match p.projection.strip_prefix(h.projection.as_slice()) {
+                    Some([]) => writes.binding = true,
+                    Some([Part::Deref, ..]) => writes.referent = true,
+                    _ => {}
+                }
+            }
+        }
+        writes
+    }
+}
+
 /// The dot events after which a column holds nothing more to state (the
 /// invariant checker's `END`, `PASS_END` and temporary drops).
 struct SingleDot {
     hash:u64, x:i64, y:i64, owner_key:i64, is_member:bool,
     var:String, row:usize, events:Vec<&'static str>,
-    drop:Falls, dead:bool, identity:Identity,
+    drop:Falls, dead:bool, identity:Identity, binding:Option<i64>,
+}
+
+impl SingleDot {
+    fn positions(&self) -> impl Iterator<Item=(u64,i64,i64,usize)> + '_ {
+        std::iter::once(self.x).chain(self.binding).map(|x|(self.hash,x,self.y,self.row))
+    }
 }
 
 pub(super) fn column_extents(bodies: &[SingleBody]) -> BTreeMap<u64, (i64, i64)> {

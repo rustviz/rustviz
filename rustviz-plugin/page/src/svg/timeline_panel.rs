@@ -300,10 +300,10 @@ fn paint_ticks(
         let bar = if drops { String::new() } else { format!(" m {} {} l {} {}", -bx, -by, 2.0 * bx, 2.0 * by) };
         let ink = format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {x} {y} l {} {}{bar}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n", dx * far, dy * far);
         if let Some(said) = rv_attrs::drop_word(t.drops) {
-            let (r, triangle) = triangle(t.drops, x + dx * 14.0, y + dy * 14.0);
+            let tip = point(x + dx * 14.0, y + dy * 14.0, t.drops, false);
             // A notch at the end of a way and its dot answer for the
             // same mark. Paint the two shapes in one pointer group.
-            ends.insert((hash,x as i64,y as i64),format!("        <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"{said}\"><circle cx=\"{}\" cy=\"{}\" r=\"{r}\"/>{triangle}</g>\n", x + dx * 14.0, y + dy * 14.0));
+            ends.insert((hash,x as i64,y as i64),format!("        <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"{said}\">{tip}</g>\n"));
         }
         let entry = ensure_owner_entry(output, t.owner_key);
         if t.is_member { &mut entry.1 } else { &mut entry.0 }.timelines.push_str(&ink);
@@ -314,13 +314,16 @@ fn paint_ticks(
 /// The triangle in a dot at which a value is dropped, and how large the dot is:
 /// filled if that is so on every way that comes there, hollow if on some there
 /// is nothing left to drop. (Two shapes, whatever the size and the color.)
-fn triangle(drops: Falls, x: f64, y: f64) -> (u8, String) {
-    let shape = |w: f64, top: f64, tip: f64, style: &str| format!("<polygon points=\"{},{} {},{} {x},{}\" style=\"{style} pointer-events: none;\"/>", x - w, y - top, x + w, y - top, y + tip);
-    match drops {
-        Falls::Never => (5, String::new()),
-        Falls::Always => (5, shape(3.0, 1.0, 3.0, "fill: var(--rv-drop-notch); stroke: none;")),
-        Falls::Sometimes => (6, shape(3.7, 1.9, 3.9, "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px;")),
-    }
+fn point(x: f64, y: f64, drops: Falls, binding: bool) -> String {
+    let r = if drops == Falls::Sometimes { 6 } else { 5 };
+    let mut svg = format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\" data-rv-binding=\"{binding}\"/>");
+    let (w,top,tip,fill,stroke,width) = match drops {
+        Falls::Never => return svg,
+        Falls::Always => (3., 1., 3., "var(--rv-drop-notch)", "none", ""),
+        Falls::Sometimes => (3.7, 1.9, 3.9, "none", "var(--rv-drop-notch)", " stroke-width: 1.2px;"),
+    };
+    svg.push_str(&format!("<polygon points=\"{},{} {},{} {x},{}\" style=\"fill: {fill}; stroke: {stroke};{width} pointer-events: none;\"/>", x - w, y - top, x + w, y - top, y + tip));
+    svg
 }
 
 /// A dot the model painter drew: its tooltip and `data-rv-*` attributes,
@@ -332,6 +335,7 @@ pub(super) struct PaintedGlyph {
     owner_key: i64,
     is_member: bool,
     drop: Falls,
+    binding: Option<i64>,
     rv: String,
 }
 
@@ -454,9 +458,10 @@ fn render_call(call: &PendingDot, x: i64, y: i64, hit: &str, registry: &Handleba
 /// A dot the model painter drew, with no call icon on it.
 fn render_glyph(glyph: &PaintedGlyph, exit: &str, registry: &Handlebars) -> String {
     let (hash, x, y, rv) = (glyph.hash, glyph.x, glyph.y, glyph.rv.clone());
-    if glyph.drop != Falls::Never || !exit.is_empty() {
-        let (r, triangle) = triangle(glyph.drop, x as f64, y as f64);
-        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}{exit}\n        </g>\n")
+    if glyph.drop != Falls::Never || glyph.binding.is_some() || !exit.is_empty() {
+        let primary = point(x as f64, y as f64, glyph.drop, false);
+        let other = glyph.binding.map(|b|point(b as f64,y as f64,Falls::Never,true)).unwrap_or_default();
+        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n            {primary}{other}{exit}\n        </g>\n")
     } else {
         registry.render("dot_template", &WithRv { data: &EventDotData { hash, dot_x: x, dot_y: y }, rv }).unwrap()
     }

@@ -51,10 +51,17 @@ fn brush(d: &Drawn, state: &str) -> Brush {
 }
 
 pub fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Stroke> {
+    strokes_at(d, x, y, &|_,lane|x(lane))
+}
+
+/// Use the incident dot's position only where a stroke starts or
+/// stops. The lane between dots still belongs to the binding.
+pub fn strokes_at(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64,
+                  anchor:&dyn Fn(usize,usize)->f64) -> Vec<Stroke> {
     let mut out = Vec::new();
     for (i, p) in d.pieces.iter().enumerate() {
         let (a, b) = (d.rows[&p.from], d.rows[&p.to]);
-        let (xa, xb, xl) = (x(d.meets[&p.from]), x(*d.landings.get(&i).unwrap_or(&d.meets[&p.to])), x(p.lane));
+        let (xa, xb, xl) = (anchor(a,d.meets[&p.from]), anchor(b,*d.landings.get(&i).unwrap_or(&d.meets[&p.to])), x(p.lane));
         for (k, (from, to)) in stretches(d, p).into_iter().enumerate() {
             let mut points = vec![(if from == a { xa } else { xl }, y(from))];
             if from == a && xa != xl { points.push((xl, y(from) + SLANT)); }
@@ -69,7 +76,7 @@ pub fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) ->
             };
             let inlets=if from==a {
                 d.inlets.get(&p.from).into_iter().flatten().map(|&arm|
-                    [(x(arm),y(from)),(xl,y(from)+SLANT)]).collect()
+                    [(anchor(from,arm),y(from)),(xl,y(from)+SLANT)]).collect()
             } else {vec![]};
             out.push(Stroke { points, inlets, brush, waits, dim: p.state.starts_with(UNRUN), of: (i, k), rows: (from, to) });
         }
@@ -84,6 +91,13 @@ pub fn bracketed(p:&Piece) -> bool {
 /// A reference's bracket: along each stretch on which it is in use, over all
 /// its lanes. Dashed for `&`, unbroken for `&mut`.
 pub fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Bracket> {
+    brackets_at(d, x, y, &|_,_| 15., &|_|false)
+}
+
+/// Extra room for the head of an arrow entering the strand from
+/// the left. Decide the width once per continuous reference.
+pub fn brackets_at(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64,
+                   separation: &dyn Fn(usize, usize) -> f64, paired: &dyn Fn(usize)->bool) -> Vec<Bracket> {
     if d.reference == "own" { return Vec::new(); }
     let live = |p: &&Piece| bracketed(p);
     let mut spans: Vec<(usize, usize, usize)> = d.pieces.iter().filter(live).map(|p| (d.rows[&p.from], d.rows[&p.to], p.lane)).collect();
@@ -95,10 +109,13 @@ pub fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -
     whole.into_iter().map(|(a, b, lane)| {
         // (Outside of every lane beside it, also one on which it isn't in use.)
         let lane = d.pieces.iter().filter(|p| d.rows[&p.from] < b && d.rows[&p.to] > a).map(|p| p.lane).fold(lane, usize::max);
-        // (It leaves the line at its first dot and comes back at its last.)
+        // At a shared end the strand meets the binding. Where
+        // both have a dot, each line instead reaches its own.
         let at = |row: usize, last: bool| d.pieces.iter().filter(live).filter(|p| d.rows[if last { &p.to } else { &p.from }] == row)
             .map(|p| d.meets[&if last { p.to } else { p.from }]).max().unwrap_or(lane);
-        let (first, end, side) = (x(at(a, false)), x(at(b, true)), x(lane) + 15.0);
+        let side = x(lane) + separation(a,b);
+        let first = if paired(a) { side } else { x(at(a, false)) };
+        let end = if paired(b) { side } else { x(at(b, true)) };
         // It is out before a lane opens beside its line, and stays until the
         // last one has closed. (Those that open at its own first dot fan out
         // below it.)
@@ -143,6 +160,14 @@ mod tests {
             assert!(start.1 < above.1 && above.1 <= y(3));
             assert!(y(1+rows) <= below.1 && below.1 < end.1);
             assert!(above.1 < below.1);
+            for (first,last) in [(true,false),(false,true),(true,true)] {
+                let pair=|row| if row==2 {first} else {last};
+                let wide=brackets_at(&d,&|_|14.,&y,&|_,_|24.,&pair);
+                let [a,b,c,z]=wide[0].points;
+                assert_eq!(a,if first {(38.,y(2))} else {start});
+                assert_eq!((b.0,c.0),(38.,38.));
+                assert_eq!(z,if last {(38.,y(2+rows))} else {end});
+            }
             if rows<=5 {assert!((above.1-start.1-step*(rows as f64)/5.).abs() < 1e-8);}
         }
     }

@@ -179,8 +179,11 @@ fn ends_at(p: &Program, d: &Dot) -> (usize, usize) {
     (own().filter(|s| near(s.last(), d.at)).count(), own().filter(|s| near(s.first(), d.at)).count())
 }
 
+/// Every mutation below edits the element of a mark. Both circles
+/// of a combined explanation point to that same element. Either can
+/// witness a geometric condition, but edit or remove the element once.
 fn dots<'a>(p: &'a Program, fits: impl Fn(&Dot) -> bool, how: impl Fn(&mut Render, &Dot) + Copy + 'a) -> Vec<Hurt<'a>> {
-    p.page.dots.iter().filter(|d| fits(d)).map(|d| hurt(move |r| how(r, d))).collect()
+    p.page.dot_marks().filter_map(|group| group.iter().find(|d| fits(d))).map(|d| hurt(move |r| how(r, d))).collect()
 }
 
 fn lines<'a>(p: &'a Program, fits: impl Fn(&Stroke) -> bool, how: impl Fn(&mut Render, &Stroke) + Copy + 'a) -> Vec<Hurt<'a>> {
@@ -275,7 +278,8 @@ pub const DAMAGES: &[Damage] = &[
             hurt(move |r| { call(&mut r.marks, a, &label); call(&mut r.marks, b, &label); })
         }).collect()
     } },
-    Damage { rule: "id-wrong", what: "two marks of one id", hurt: |p| p.page.dots.windows(2).map(|d| hurt(move |r| edit(&mut r.timeline, &d[0].said.id, |e| attribute(e, "data-rv-id", |_| escaped(&d[1].said.id))))).collect() },
+    Damage { rule: "id-wrong", what: "two marks of one id", hurt: |p| p.page.dot_marks().zip(p.page.dot_marks().skip(1))
+        .map(|(a,b)| hurt(move |r| edit(&mut r.timeline, &a[0].said.id, |e| attribute(e, "data-rv-id", |_| escaped(&b[0].said.id))))).collect() },
     Damage { rule: "id-wrong", what: "a dot that tells something doesn't name its event", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| m.has_events),
         |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace(" data-rv-event=", " data-rv-events="))) },
     Damage { rule: "colour-missing", what: "a column has a number without a colour", hurt: |p| p.page.headers.iter().map(|h| hurt(move |r| edit(&mut r.timeline, &h.said.id, |e| attribute(e, "data-hash", |_| "999".into())))).collect() },
@@ -460,7 +464,7 @@ pub const DAMAGES: &[Damage] = &[
         let on = |(tail, tip): (Xy, Xy)| (tip.0 + 4.0 * (tip.0 - tail.0).signum(), tip.1);
         arrows(p, |a| straight(a).is_some(), move |r, a| {
             let (tail, next) = (a.tail(), on(straight(a).unwrap()));
-            for d in p.page.dots.iter().filter(|d| far(d.at, next) < 20.0) { cut(&mut r.timeline, &d.said.id); }
+            for g in p.page.dot_marks().filter(|g| g.iter().any(|d| far(d.at, next) < 20.0)) { cut(&mut r.timeline, &g[0].said.id); }
             for s in p.page.signs.iter().filter(|s| s.area.off((next, next)) < 20.0) { cut(&mut r.timeline, &s.said.id); }
             copy(&mut r.timeline, &a.said.id, (next.0 - tail.0, 0.0));
         })
@@ -503,13 +507,13 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "partly-wrong", what: "a line looks as if a part were gone", hurt: |p| states(p, &[Shows::Held], |w| w.iter().eq([&Has::All]), "Partly") },
     Damage { rule: "partly-wrong", what: "a line doesn't show that a part is gone", hurt: |p| states(p, &[Shows::Partly, Shows::Nothing], |w| w.contains(&Has::Part) && !w.contains(&Has::All), "All") },
     Damage { rule: "value-not-drawn", what: "a column is empty", hurt: |p| p.columns().filter(|(h, c, b)| owns(c, b) && c.places.iter().any(|x| b.is_named(x.local)) && p.lines(*h).iter().any(|(_, m)| m.shows == Some(Shows::Held) && m.rows.is_some_and(|r| r.1 > r.0 + 1)))
-        .map(|(h, ..)| hurt(move |r| for s in p.page.dots.iter().map(|d| &d.said).chain(p.page.strokes.iter().map(|s| &s.said)).filter(|s| s.hash == h) { cut(&mut r.timeline, &s.id) })).collect() },
+        .map(|(h, ..)| hurt(move |r| for s in p.page.actions().map(|g| &g.said).chain(p.page.strokes.iter().map(|s| &s.said)).filter(|s| s.hash == h) { cut(&mut r.timeline, &s.id) })).collect() },
     Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle != Triangle::None && super::events::finds(p, t))
         .map(|(i, tick)| hurt(move |r| { edit_tick(&mut r.timeline, i, Some(tick), |_| String::new()); edit_tick(&mut r.timeline, i, None, |_| String::new()); })).collect() },
     Damage { rule: "loop-line-short", what: "a line ends inside a loop whose next pass reads the value", hurt: |p| loop_reads(p).into_iter().map(|(hash, end)| hurt(move |r| {
         let on = |m: &super::list::Mark| m.rows.is_some_and(|x| (x.0..=x.1).contains(&end));
         for (s, _) in p.lines(hash).iter().filter(|(_, m)| on(m)) { cut(&mut r.timeline, &s.said.id); }
-        for d in p.page.dots.iter().filter(|d| d.said.hash == hash && d.said.line == end) { cut(&mut r.timeline, &d.said.id); }
+        for d in p.page.actions().filter(|d| d.said.hash == hash && d.said.line == end) { cut(&mut r.timeline, &d.said.id); }
     })).collect() },
     // Events.
     Damage { rule: "event-without-dot", what: "the dot of a move, a loan or a write is missing", hurt: |p| {
