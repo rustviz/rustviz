@@ -1,0 +1,4392 @@
+{
+ "stats": {
+  "arrows": 297,
+  "rejected piece": 297,
+  "rejected may": 297,
+  "rejected claims": 297,
+  "rejected hover": 297,
+  "rejected forks": 297,
+  "rejected transfer": 297,
+  "rejected when": 297,
+  "different hover details": 82,
+  "possible": 1,
+  "different claim lists": 16
+ },
+ "cases": {
+  "argument_of_failing_operation": [
+   [
+    [
+     6,
+     "Give",
+     "{\"Access\": {\"at\": 8, \"index\": 1}}",
+     8,
+     null,
+     null
+    ],
+    {
+     "mid": "s@b6_p3>drop@L17:arrow:move",
+     "i": 48,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          2,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Call": 9
+        },
+        "value": {
+         "Into": "drop"
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      351,
+      358
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        5
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Macro",
+       "source": [
+        335,
+        365
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Into": "drop"
+         },
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into drop.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "s@b6_p3@L17:dot:move",
+     "i": 78,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          2,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Call": 9
+        },
+        "value": {
+         "Into": "drop"
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      351,
+      358
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        5
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Macro",
+       "source": [
+        335,
+        365
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Into": "drop"
+         },
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into drop.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ],
+  "nested_guard_bindings": [
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 32, \"index\": 1}}",
+     32,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move",
+     "i": 11,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          32
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          32
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          32
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          32
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 67, \"index\": 1}}",
+     67,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move",
+     "i": 11,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          67
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          67
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          67
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          67
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      2
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 34, \"index\": 1}}",
+     34,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move",
+     "i": 12,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          34
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          34
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          34
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          34
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 102, \"index\": 1}}",
+     102,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move",
+     "i": 12,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          102
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          102
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          102
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          102
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      5
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 69, \"index\": 1}}",
+     69,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move#2",
+     "i": 15,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          69
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          69
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          69
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          69
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      3
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 128, \"index\": 1}}",
+     128,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move#2",
+     "i": 15,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          128
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          128
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          128
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          128
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      7
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 100, \"index\": 1}}",
+     100,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move#2",
+     "i": 16,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          100
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          100
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          100
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          100
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      4
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 126, \"index\": 1}}",
+     126,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move#2",
+     "i": 16,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          126
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          126
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          126
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          126
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      6
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 150, \"index\": 1}}",
+     150,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move#3",
+     "i": 17,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          150
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          150
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          150
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          150
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      8
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 174, \"index\": 1}}",
+     174,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move#3",
+     "i": 17,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          174
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          174
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          174
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          174
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      10
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 152, \"index\": 1}}",
+     152,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move#3",
+     "i": 18,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          152
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          152
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          152
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          152
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      9
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 200, \"index\": 1}}",
+     200,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move#3",
+     "i": 18,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          200
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          200
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          200
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          200
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      13
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 176, \"index\": 1}}",
+     176,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move#4",
+     "i": 19,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          176
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          176
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          176
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          176
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      11
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 224, \"index\": 1}}",
+     224,
+     null,
+     null
+    ],
+    {
+     "mid": "a>x@L8:arrow:move#4",
+     "i": 19,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          224
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          224
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          28,
+          224
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          224
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      15
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 198, \"index\": 1}}",
+     198,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move#4",
+     "i": 20,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          198
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          198
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          198
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          198
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      12
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 222, \"index\": 1}}",
+     222,
+     null,
+     null
+    ],
+    {
+     "mid": "a>y@L8:arrow:move#4",
+     "i": 20,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          222
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          222
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          222
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          222
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 6,
+             "projection": []
+            },
+            "text": "y",
+            "var": "y"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 0
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      14
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "An element of a moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ]
+ }
+}

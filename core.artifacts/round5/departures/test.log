@@ -1,0 +1,576 @@
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin)
+    Finished `test` profile [unoptimized] target(s) in 4.85s
+     Running unittests src/lib.rs (target/debug/deps/rustviz_page-d15edcae6febb168)
+
+running 56 tests
+test code::tests::words_are_wrapped_where_they_stand ... ok
+test code::tests::a_word_is_added_once ... ok
+test data::tests::a_field_is_a_distinct_endpoint_in_its_parents_header ... ok
+test rows::tests::added_rows_take_the_nearest_numbered_row ... ok
+test graph_lines::strokes::tests::a_long_bracket_clears_its_holder_in_the_first_and_last_rows ... ok
+test data::tests::an_inline_header_keeps_the_childs_body_and_source_row ... ok
+test svg::arrow_layout::tests::bend_on_shaft_and_shallow_crossing_rejected_property_f ... ok
+test svg::arrow_layout::tests::margin_to_signs_and_headers_enforced_property_d ... ok
+test svg::arrow_layout::tests::hop_picks_side_away_from_head_and_rejects_head_collision ... ok
+test svg::arrow_layout::tests::parallel_shafts_keep_full_shaft_width_gap_property_b ... ok
+test svg::arrow_layout::tests::raised_call_sign_clears_own_dot_and_dot_above_property_k ... ok
+test svg::arrow_layout::tests::shaft_over_head_and_touching_heads_rejected_property_g ... ok
+test svg::arrow_layout::tests::a_sign_goes_to_the_free_side ... ok
+test svg::arrow_layout::tests::short_end_piece_behind_head_or_tail_rejected_property_i ... ok
+test svg::arrow_layout::tests::steep_departure_at_own_column_rejected_property_a ... ok
+test svg::arrow_layout::tests::two_arrows_of_one_dot_do_not_leave_on_top_of_each_other ... ok
+test svg::names::tests::literal_space_runs_are_non_breaking ... ok
+test svg::names::tests::escapes_bare_lt_and_amp_without_double_escaping ... ok
+test svg::names::tests::the_end_of_a_nested_array_is_character_data ... ok
+test svg::page_texts::tests::a_sign_lies_on_the_dot_under_it ... ok
+test svg::pieces::tests::one_expression_can_cross_hidden_lines_tabs_and_multibyte_tokens ... ok
+test svg::page_texts::tests::one_published_item_links_back_to_both_parts_of_a_line ... ok
+test svg::names::tests::capitalizes_plain_start_only_and_keeps_code_span_lowercase ... ok
+test svg::rv_attrs::tests::ids_are_built_and_made_unique ... ok
+test svg::arrow_layout::tests::prefers_making_room_over_wide_column_detour ... ok
+test svg::rv_attrs::tests::long_ids_are_cut_and_stay_unique ... ok
+test svg::templates::tests::a_lent_line_is_not_faded ... ok
+test svg::page_texts::tests::a_text_goes_on_its_own_element ... ok
+test svg::rv_attrs::tests::the_list_is_what_the_page_shows ... ok
+test svg::arrow_layout::tests::two_arrows_between_two_dots_take_two_tracks ... ok
+test svg::templates::tests::caption_is_on_the_column_header_row ... ok
+test svg::themes::tests::light_is_the_original_palette ... ok
+test svg::themes::tests::the_hover_box_is_opaque ... ok
+test svg::timeline_panel::single::closure_inline::tests::each_overlapping_body_has_its_own_edge ... ok
+test svg::themes::tests::themed_palettes_have_enough_contrast ... ok
+test svg::themes::tests::every_named_theme_has_one_rule ... ok
+test svg::timeline_panel::single::render::graph_page::a_target_can_change_on_the_slant ... ok
+test svg::themes::tests::print_is_light ... ok
+test svg::timeline_panel::single::render::graph_page::line_targets::a_meeting_on_screen_needs_one_continuation_in_the_graph ... ok
+test svg::arrow_layout::tests::the_wide_one_runs_around_the_narrow_one ... ok
+test svg::timeline_panel::single::tests::body_identity_does_not_depend_on_its_diagnostic_label ... ok
+test svg::timeline_panel::single::render::graph_page::line_targets::a_waiting_arm_can_move_sideways_and_change_ink ... ok
+test width::tests::display_width_counts_columns_not_bytes ... ok
+test svg::timeline_panel::single::render::graph_page::line_targets::one_pointer_path_reaches_every_incoming_leg ... ok
+test width::tests::tabs_expand_to_the_next_tab_stop_skipping_markup ... ok
+test svg::timeline_panel::single::tests::mark_effects_retain_body_identity ... ok
+test svg::themes::tests::every_theme_declares_every_property ... ok
+test svg::arrow_layout::tests::four_heads_at_one_dot_separate_property_c ... ok
+test svg::arrow_layout::tests::opposite_rays_leave_space_for_another_line_and_for_signs ... ok
+test svg::arrow_layout::tests::prefers_blank_rows_over_page_tour_property_j ... ok
+test svg::arrow_layout::tests::shared_departures_keep_every_arrow_in_both_directions ... ok
+test svg::arrow_layout::tests::three_give_way_together_where_two_cross ... ok
+test svg::arrow_layout::tests::six_arrivals_at_one_dot_nest_cleanly_property_g_and_h ... ok
+test svg::arrow_layout::tests::a_blank_row_is_asked_for_only_where_every_track_is_taken ... ok
+test svg::arrow_layout::tests::crowded_one_line_never_omits_and_finishes_fast_properties_l_and_m ... ok
+test svg::arrow_layout::tests::random_obstacles_routes_are_always_clean_and_deterministic ... ok
+
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+
+     Running unittests src/lib.rs (target/debug/deps/rustviz_plugin-4d88135e0c4d7c16)
+
+running 335 tests
+test body_failure_tests::captions_without_each_function ... ignored, an audit over many programs; needs RV3_LEAVE_OUT_LIST
+test body_failure_tests::render_crash_keeps_its_own_panic_detail ... ok
+test checker::tests::a_later_invalidation_bars_an_old_reference_but_is_not_an_active_loan ... ok
+test checker::tests::a_refill_on_all_ways_is_a_bound_on_not_having_the_value ... ok
+test checker::tests::a_loan_can_end_at_the_fork_only_on_the_taken_way ... ok
+test checker::tests::alternatives_deliver_distinct_mutable_references_to_one_binding ... ok
+test checker::tests::a_closure_keeps_its_capture_until_the_call ... ok
+test checker::tests::a_maybe_moved_value_gets_a_conditional_drop_before_replacement ... ok
+test checker::tests::a_borrow_can_be_uncertain_but_restrict_the_joined_line ... ok
+test checker::tests::a_missing_field_restricts_its_parent_and_does_not_leave_drop_glue_for_a_number ... ok
+test checker::tests::a_caller_reference_is_a_reaching_definition_at_the_join ... ok
+test checker::tests::boundaries::a_box_cleanup_on_an_early_return_keeps_its_lane_without_a_triangle ... ok
+test checker::tests::a_signature_is_not_a_direct_address ... ok
+test checker::tests::boundaries::a_call_that_can_choose_either_input_gets_its_own_destination ... ok
+test body_failure_tests::refusals_are_not_worded_as_crashes ... ok
+test checker::tests::both_pointees_get_a_real_drop_before_their_replacement ... ok
+test checker::tests::boundaries::a_boxed_fields_drop_has_its_own_incoming_state ... ok
+test checker::tests::boundaries::a_branch_cannot_supply_a_reference_retired_on_its_sibling ... ok
+test checker::tests::boundaries::a_captured_field_is_its_written_place ... ok
+test checker::tests::boundaries::a_captured_write_is_not_the_drop_of_the_closure ... ok
+test checker::tests::boundaries::a_captured_string_remains_the_same_place_in_the_coroutine_frame ... ok
+test checker::tests::boundaries::a_conditional_part_gets_the_only_hollow_triangle ... ok
+test checker::tests::boundaries::a_container_leaves_scope_even_after_its_last_readable_gap ... ok
+test checker::tests::boundaries::a_destructor_is_distinct_from_the_conditional_drop_of_its_contents ... ok
+test body_failure_tests::a_failing_body_fails_the_render_and_is_named ... ok
+test checker::tests::boundaries::a_call_carries_the_static_only_on_ways_that_reached_the_borrow ... ok
+test checker::tests::boundaries::a_field_can_drop_but_only_its_owner_goes_out_of_scope ... ok
+note: RustViz couldn't draw this function: `Greet::greet`. Please report it at https://github.com/rustviz/rustviz/issues.
+
+test checker::tests::a_pattern_test_can_release_a_loan_on_one_way_only ... ok
+test checker::tests::boundaries::a_field_returning_with_its_parent_meets_the_other_drop_lane ... ok
+test checker::tests::boundaries::a_deadline_names_the_exit_and_never_the_previous_pass ... ok
+test checker::tests::boundaries::a_common_write_can_have_distinct_field_or_copy_inputs ... ok
+test checker::tests::boundaries::a_contracted_stroke_cannot_resume_after_invalidation ... ok
+test checker::tests::boundaries::a_coercion_delivers_a_different_loan_from_the_one_it_started_with ... ok
+test checker::tests::all_locations_are_accounted_for_including_compiler_and_cleanup_blocks ... ok
+note: RustViz couldn't draw this function: `Greet::greet`. Please report it at https://github.com/rustviz/rustviz/issues.
+
+test checker::tests::boundaries::a_field_call_in_a_forwarded_aggregate_does_not_produce_the_whole_struct ... ok
+test checker::tests::boundaries::a_certain_move_of_one_field_proves_loss_of_the_whole ... ok
+test body_failure_tests::a_failing_body_is_left_out_and_the_page_says_so ... ok
+test checker::tests::boundaries::a_generated_comparison_reads_at_the_deref_and_keeps_the_normal_return ... ok
+test checker::tests::boundaries::a_forwarded_parameter_still_needs_its_exact_arrow ... ok
+test checker::tests::boundaries::a_guard_inside_a_macro_still_has_a_written_fork ... ok
+test checker::tests::boundaries::a_copy_back_to_a_reference_can_cross_another_assignment ... ok
+test checker::tests::boundaries::a_later_call_does_not_put_a_loan_into_an_empty_vector ... ok
+test checker::tests::boundaries::a_fresh_binding_on_another_pass_cannot_extend_this_reference ... ok
+test checker::tests::boundaries::a_join_cannot_supply_the_other_arms_loan_as_a_continuation ... ok
+test checker::tests::boundaries::a_hidden_route_keeps_the_written_borrower_and_both_inputs_of_an_array ... ok
+test checker::tests::boundaries::a_fresh_address_of_one_static_keeps_the_name_of_the_item ... ok
+test checker::tests::boundaries::a_literal_can_reach_the_same_field_as_a_call_result ... ok
+test checker::tests::boundaries::a_line_before_a_join_is_on_the_arm_until_the_arms_meet ... ok
+test checker::tests::boundaries::a_mention_can_keep_the_reference_live_without_a_read ... ok
+test checker::tests::boundaries::a_guard_passes_the_user_operand_to_len_once ... ok
+test checker::tests::boundaries::a_mixed_branch_assignment_uses_a_general_sentence_when_not_every_way_is_named ... ok
+test checker::tests::boundaries::a_move_out_of_a_guarded_payload_names_its_recipient ... ok
+test checker::tests::boundaries::a_pattern_argument_witnesses_the_condition_in_the_macro_definition ... ok
+test checker::tests::boundaries::a_none_exit_cannot_drop_the_some_payload ... ok
+test checker::tests::boundaries::a_possible_move_of_the_other_field_names_its_own_operand ... ok
+test checker::tests::boundaries::a_named_sibling_keeps_a_conditional_variant_from_standing_for_the_record ... ok
+test checker::tests::boundaries::a_reassignment_ends_the_old_connection_but_not_a_live_reborrow ... ok
+test checker::tests::boundaries::a_different_survivor_on_each_way_can_still_be_one_definite_drop ... ok
+test checker::tests::boundaries::a_parameter_keeps_one_column_across_an_implicit_transfer_to_an_inner_body ... ok
+test checker::tests::boundaries::a_dot_and_its_outgoing_stretch_share_one_continuing_holder ... ok
+test checker::tests::boundaries::a_lowered_pointer_retains_its_field_and_the_owners_siblings ... ok
+test checker::tests::boundaries::a_guard_reference_kept_across_a_statement_has_no_column_of_its_own ... ok
+test checker::tests::boundaries::a_parenthesized_deref_names_the_operator_on_its_sign ... ok
+test checker::tests::boundaries::a_replacement_in_an_arm_belongs_to_the_assignment ... ok
+test checker::tests::boundaries::a_reservation_limits_even_a_gap_without_a_read ... ok
+test checker::tests::boundaries::a_borrow_ends_on_a_row_only_if_no_way_leaves_with_it ... ok
+test checker::tests::boundaries::a_return_arrow_belongs_to_the_same_break_as_its_dots ... ok
+test checker::tests::boundaries::a_projected_field_stops_when_its_enclosing_reference_or_holder_ends ... ok
+test checker::tests::boundaries::a_release_at_a_holder_drop_is_certain_on_either_arm ... ok
+test checker::tests::boundaries::a_repeated_test_keeps_the_pattern_above_its_call ... ok
+test checker::tests::boundaries::a_selected_replacement_can_still_find_no_old_value ... ok
+test checker::tests::boundaries::a_shared_return_is_conditioned_by_the_jump_of_each_occurrence ... ok
+test checker::tests::boundaries::a_strand_changes_at_the_reassignment_and_ends_at_the_last_use ... ok
+test checker::tests::boundaries::a_shared_end_dot_uses_the_common_gap_after_both_alternatives ... ok
+test checker::tests::boundaries::a_separate_stroke_keeps_its_input_until_the_meeting ... ok
+test checker::tests::boundaries::a_tail_store_does_not_open_a_binding_inside_its_initializer ... ok
+test checker::tests::boundaries::a_third_arm_can_leave_nothing_for_the_common_drop ... ok
+test checker::tests::boundaries::a_return_keeps_its_own_outcome_when_it_shares_the_cleanup ... ok
+test checker::tests::boundaries::a_receipt_needs_one_value_on_every_exit_of_the_expression ... ok
+test checker::tests::boundaries::a_scope_end_and_its_triangle_require_the_same_written_fork ... ok
+test checker::tests::boundaries::a_tuple_assignment_moves_from_each_binding_to_the_other ... ok
+test checker::tests::boundaries::a_variant_without_the_payload_can_skip_each_of_two_moves ... ok
+test checker::tests::boundaries::a_written_join_includes_analysis_only_moves_and_excludes_sibling_arms ... ok
+test checker::tests::boundaries::a_statement_can_precede_a_tail_with_several_lowered_entrances ... ok
+test checker::tests::boundaries::a_move_or_borrow_inside_an_expression_is_visible_without_a_caption ... ok
+test checker::tests::boundaries::a_waiting_arm_can_be_the_only_line_left_for_a_joined_move ... ok
+test checker::tests::boundaries::an_argument_waits_for_a_nested_block_only_while_live ... ok
+test checker::tests::boundaries::an_empty_else_has_its_own_opening_before_the_join ... ok
+test checker::tests::boundaries::a_return_belongs_to_one_arm_even_where_the_condition_can_exit ... ok
+test checker::tests::boundaries::an_explicit_empty_arm_has_its_own_borrow_end ... ok
+test checker::tests::boundaries::access_is_to_the_binding_and_not_to_its_contents ... ok
+test checker::tests::boundaries::an_exit_leaves_only_scopes_inside_its_target ... ok
+test checker::tests::boundaries::an_expression_interior_has_no_place_for_a_loan_limit ... ok
+test checker::tests::boundaries::an_empty_continue_starts_its_tail_at_the_jump ... ok
+test checker::tests::boundaries::access_to_the_captured_place_uses_the_full_projection ... ok
+test checker::tests::boundaries::alternative_suppliers_need_a_choice_with_two_normal_successors ... ok
+test checker::tests::boundaries::a_use_in_a_selected_operand_is_certain_there ... ok
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/normal_cleanup.rs:16:14
+   |
+16 | pub fn field(mut x:(String,String),c:bool) {
+   |              ----^
+   |              |
+   |              help: remove this `mut`
+   |
+   = note: requested on the command line with `--force-warn unused-mut`
+
+test checker::tests::boundaries::an_empty_transfer_enters_only_after_selection_and_binding ... ok
+warning: 1 warning emitted
+
+test checker::tests::boundaries::an_unmentioned_part_drops_on_its_parent ... ok
+test checker::tests::boundaries::an_external_failure_and_async_cancellation_are_not_written_choices ... ok
+test checker::tests::boundaries::an_opaque_iterator_can_be_drop_live_without_a_surviving_destructor ... ok
+test checker::tests::boundaries::access_through_a_closure_depends_on_both_the_capture_and_the_receiver ... ok
+test checker::tests::boundaries::an_old_pointer_is_still_an_alternative_to_the_other_referent ... ok
+test checker::tests::boundaries::an_end_keeps_the_next_gaps_limit_on_the_same_place ... ok
+test checker::tests::boundaries::an_arm_keeps_its_entrance_when_the_drawing_absorbs_the_edge ... ok
+test checker::tests::boundaries::an_unknown_reference_parameter_is_an_alternative_on_the_strand ... ok
+test checker::tests::boundaries::an_unused_reference_argument_has_no_last_use_to_end_its_line ... ok
+test checker::tests::boundaries::an_unwritten_arm_is_a_possible_end_on_the_test ... ok
+test checker::tests::boundaries::an_imaginary_pattern_failure_can_prevent_a_read_but_cannot_skip_cleanup ... ok
+test checker::tests::boundaries::an_end_stands_behind_every_step_at_which_its_loan_is_in_force ... ok
+test checker::tests::boundaries::array_rest_pattern_names_part_of_the_array_not_a_slice ... ok
+test checker::tests::boundaries::an_untested_replacement_and_a_known_variant_part_at_a_written_fork ... ok
+test checker::tests::boundaries::another_borrow_can_change_the_displayed_subject_without_ending_the_first_loan ... ok
+test checker::tests::boundaries::an_unnamed_place_needs_a_real_drop_or_a_restriction_across_statements ... ok
+test checker::tests::boundaries::an_immutable_static_can_have_both_copy_and_move_only_fields ... ok
+test checker::tests::boundaries::changing_loan_id_does_not_make_the_same_borrow_optional ... ok
+test checker::tests::boundaries::a_loan_of_a_loops_test_ends_on_the_row_of_the_test ... ok
+test checker::tests::boundaries::borrowing_a_captured_owner_says_borrows_not_reborrows ... ok
+test checker::tests::boundaries::call_supplying_part_of_a_new_value_names_itself_on_the_arrow_while_destination_dot_keeps_its_type ... ok
+test checker::tests::boundaries::definite_parts_keep_their_own_sets_of_lines ... ok
+test checker::tests::boundaries::discarding_the_compiler_pointer_does_not_rebind_a_static ... ok
+test checker::tests::boundaries::conditional_call_argument_moves_keep_their_operand_piece ... ok
+test checker::tests::boundaries::deadline_and_dot_point_to_the_same_last_use_in_both_layouts ... ok
+test checker::tests::boundaries::each_call_still_supplies_its_own_result_after_a_shared_store ... ok
+test checker::tests::boundaries::drop_live_on_both_match_arms_including_one_without_the_binding ... ok
+test checker::tests::boundaries::completion_of_a_call_has_its_own_endpoint ... ok
+test checker::tests::boundaries::each_result_keeps_only_the_drop_before_the_unsuccessful_arm ... ok
+test checker::tests::boundaries::each_strand_and_the_store_show_both_lenders_of_one_call ... ok
+test checker::tests::boundaries::an_intact_enum_field_is_one_value_on_the_selected_exit ... ok
+warning: variable does not need to be mutable
+ --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/two_question_exits.rs:3:12
+  |
+3 | pub fn run(mut s: String, flag: bool) -> Result<String, i32> {
+  |            ----^
+  |            |
+  |            help: remove this `mut`
+  |
+  = note: requested on the command line with `--force-warn unused-mut`
+
+warning: variable does not need to be mutable
+ --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/two_question_exits.rs:4:9
+  |
+4 |     let mut t = if flag { Msg::Text(String::from("hi")) } else { Msg::Pair(String::from("b"), 2) };
+  |         ----^
+  |         |
+  |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+ --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/two_question_exits.rs:6:9
+  |
+6 |     let mut q1 = may_fail(flag)?;
+  |         ----^^
+  |         |
+  |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/two_question_exits.rs:12:9
+   |
+12 |     let mut bv1 = {
+   |         ----^^^
+   |         |
+   |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/two_question_exits.rs:13:13
+   |
+13 |         let mut q1 = may_fail(flag)?;
+   |             ----^^
+   |             |
+   |             help: remove this `mut`
+
+test checker::tests::boundaries::drops_on_the_owner_identify_both_unmentioned_fields ... ok
+test checker::tests::boundaries::both_ends_of_one_delivery_share_one_choice_on_the_same_dot ... ok
+warning: 5 warnings emitted
+
+test checker::tests::boundaries::enum_drop_glue_has_one_outcome_per_question_mark ... ok
+test checker::tests::boundaries::freeing_an_emptied_box_has_no_second_drop_of_the_string ... ok
+test checker::tests::boundaries::empty_arms_can_enter_the_same_cleanup ... ok
+test checker::tests::boundaries::closure_border_uses_the_declared_body_and_the_captured_places ... ok
+test checker::tests::boundaries::checked_moves_of_an_unreachable_field_do_not_open_the_whole_drop ... ok
+test checker::tests::boundaries::even_a_moved_payload_can_keep_the_enclosing_type_drop_live ... ok
+test checker::tests::boundaries::freeing_a_box_in_a_record_keeps_the_sibling ... ok
+test checker::tests::boundaries::forwarding_an_aggregate_does_not_make_a_field_supplier_its_producer ... ok
+test checker::tests::boundaries::issue_1966_irrefutable_if_let_keeps_its_selected_join_input ... ok
+test checker::tests::boundaries::issue_1962_let_else_join_follows_the_pattern_store ... ok
+test checker::tests::boundaries::distinct_exits_can_free_the_same_allocation_with_or_without_a_value ... ok
+test checker::tests::boundaries::issue_1962_call_join_follows_the_return_edge ... ok
+test checker::tests::boundaries::issue_1966_break_cleanup_keeps_its_call_release ... ok
+test checker::tests::boundaries::identity_same_spelled_calls_keep_each_store_result ... ok
+test checker::tests::boundaries::guard_after_a_multiline_binding_has_a_choice_for_every_conditional_event ... ok
+test checker::tests::boundaries::issue_1966_switch_release_belongs_to_the_selected_entry ... ok
+test checker::tests::boundaries::moving_a_holder_is_still_a_move_when_its_lender_changes ... ok
+test checker::tests::boundaries::issue_1966_shared_storage_end_keeps_both_inputs ... ok
+test checker::tests::boundaries::borrowing_a_container_still_limits_it_when_its_elements_are_references ... ok
+test checker::tests::boundaries::every_shared_reference_header_forbids_reassignment_and_mutable_borrows ... ok
+test checker::tests::boundaries::moving_a_replacement_also_takes_its_payload_to_the_caller ... ok
+test checker::tests::boundaries::moving_the_item_does_not_drop_the_iterator ... ok
+test checker::tests::boundaries::moving_an_enum_does_not_establish_a_move_from_one_variant ... ok
+test checker::tests::boundaries::each_nested_variant_has_its_own_discriminant ... ok
+test checker::tests::boundaries::one_move_lowers_to_several_disjoint_paths ... ok
+test checker::tests::boundaries::issue_1966_join_inputs_follow_guards_nested_arms_and_break_cleanup ... ok
+test checker::tests::boundaries::moving_a_parent_on_one_way_and_the_field_on_the_other_always_moves_the_field ... ok
+test checker::tests::boundaries::one_insertion_can_be_inside_one_arm_on_a_row_with_two_arms ... ok
+test checker::tests::boundaries::one_lifetime_can_keep_more_than_the_stored_address_borrowed ... ok
+test checker::tests::boundaries::name_a_carriers_lenders_only_if_they_reach_it_together ... ok
+test checker::tests::boundaries::one_variant_that_survives_a_guard ... ok
+test checker::tests::boundaries::only_an_exit_to_a_written_gap_shows_the_end ... ok
+test checker::tests::boundaries::numbering_remains_consecutive_across_sibling_arms_and_disjoint_loops ... ok
+test checker::tests::boundaries::only_the_remainder_is_certain_after_an_alternative_field_move ... ok
+test checker::tests::boundaries::overrun_on_one_input_ends_a_holder_until_another_store ... ok
+test checker::tests::boundaries::owner_arm_join_follows_its_guard_cleanup_1966 ... ok
+test checker::tests::boundaries::owner_arm_join_has_no_value_after_its_move_1966 ... ok
+test checker::tests::boundaries::moving_a_target_and_copying_an_element_have_separate_rules ... ok
+test checker::tests::boundaries::only_a_remaining_field_has_a_destructor_in_the_ladder ... ok
+test checker::tests::boundaries::one_storage_dead_can_be_inside_only_one_of_the_bindings ... ok
+test checker::tests::boundaries::operator_operands_are_read_and_indexed_writes_name_their_target ... ok
+test checker::tests::boundaries::indexing_restricts_the_selected_container_including_an_overloaded_receiver ... ok
+test checker::tests::boundaries::interior_stretches_use_the_called_instructions_state ... ok
+test checker::tests::boundaries::every_guarded_transfer_has_just_one_selected_entrance ... ok
+test checker::tests::boundaries::rebinding_a_name_does_not_relabel_the_value_from_the_previous_pass ... ok
+test checker::tests::boundaries::keeping_a_loan_active_is_not_receiving_its_reference ... ok
+test checker::tests::boundaries::paths_and_captures_keep_reserved_field_names ... ok
+test checker::tests::boundaries::rejecting_a_guard_does_not_take_the_jump_in_its_body ... ok
+test checker::tests::boundaries::loans_live_in_other_values_cannot_supply_a_reference_result ... ok
+test checker::tests::boundaries::repeated_pattern_moves_share_ink_and_keep_every_operand ... ok
+test checker::tests::boundaries::reborrowing_a_shared_field_follows_the_current_holder_across_a_join ... ok
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/reference_rebindings.rs:64:17
+   |
+64 | fn used_in_drop(mut a:String) {
+   |                 ----^
+   |                 |
+   |                 help: remove this `mut`
+   |
+   = note: requested on the command line with `--force-warn unused-mut`
+
+warning: 1 warning emitted
+
+test checker::tests::boundaries::renamed_guard_binding_explains_scrutinee_restriction_with_guard_wording ... ok
+test checker::tests::boundaries::replacing_the_binding_and_replacing_its_referent_are_different_operations ... ok
+test checker::tests::boundaries::shared_cleanup_consults_each_incoming_value_before_the_join ... ok
+test checker::tests::boundaries::only_the_projected_field_contributes_its_lenders ... ok
+test checker::tests::boundaries::non_movable_places_explain_why_they_cannot_move_instead_of_claiming_a_move ... ok
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/reference_rebindings.rs:46:15
+   |
+46 | fn never_read(mut a: String,b: String) {
+   |               ----^
+   |               |
+   |               help: remove this `mut`
+   |
+   = note: requested on the command line with `--force-warn unused-mut`
+
+test checker::tests::boundaries::replacing_an_emptied_box_only_drops_a_surviving_payload ... ok
+test checker::tests::boundaries::separate_breaks_have_separate_scope_outcomes_on_the_same_dot ... ok
+warning: 1 warning emitted
+
+test checker::tests::boundaries::returning_from_the_initializer_never_enters_the_binding ... ok
+test checker::tests::boundaries::projected_iterator_item_and_optional_holder_have_different_certainty ... ok
+test checker::tests::boundaries::the_field_acts_on_its_own_column_and_the_whole_loses_a_part ... ok
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/reference_rebindings.rs:55:12
+   |
+55 | fn sibling(mut a:String) {
+   |            ----^
+   |            |
+   |            help: remove this `mut`
+   |
+   = note: requested on the command line with `--force-warn unused-mut`
+
+test checker::tests::boundaries::the_flag_for_the_whole_and_the_discriminant_are_tested_together ... ok
+warning: 1 warning emitted
+
+test checker::tests::boundaries::the_guard_reads_its_provisional_binding_before_the_arm_takes_the_value ... ok
+test checker::tests::boundaries::the_gap_precedes_a_second_end_on_the_same_row ... ok
+test checker::tests::boundaries::the_closures_shared_capture_and_its_inner_reborrow_coexist ... ok
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/reference_rebindings.rs:69:15
+   |
+69 | fn after_copy(mut a:String) {
+   |               ----^
+   |               |
+   |               help: remove this `mut`
+   |
+   = note: requested on the command line with `--force-warn unused-mut`
+
+test checker::tests::boundaries::the_capture_records_each_place_that_makes_it_exclusive ... ok
+warning: 1 warning emitted
+
+test checker::tests::boundaries::replacing_a_reference_starts_a_new_stretch_after_the_last_use ... ok
+test checker::tests::boundaries::ordinary_continuations_and_written_failure_operands_are_separate ... ok
+test checker::tests::boundaries::the_closure_has_the_permissions_of_its_capture ... ok
+test checker::tests::boundaries::promising_a_return_requires_an_ordinary_successor_of_the_last_call_too ... ok
+test checker::tests::boundaries::the_guard_reference_does_not_add_a_star_to_an_overloaded_dereference ... ok
+test checker::tests::boundaries::static_storage_is_the_item_and_outlives_its_addresses ... ok
+test checker::tests::boundaries::the_identifier_decides_whether_a_desugared_binding_has_a_name ... ok
+test checker::tests::boundaries::the_indexing_loan_and_the_replaced_reference_end_in_different_places ... ok
+test checker::tests::boundaries::the_known_arm_keeps_only_its_surviving_field ... ok
+test checker::tests::boundaries::the_guard_limits_the_name_after_its_last_read ... ok
+test checker::tests::boundaries::struct_update_moves_use_the_base_row_and_piece ... ok
+warning: variable does not need to be mutable
+ --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/reference_rebindings.rs:1:11
+  |
+1 | fn reused(mut a: String,b: String) {
+  |           ----^
+  |           |
+  |           help: remove this `mut`
+  |
+  = note: requested on the command line with `--force-warn unused-mut`
+
+test checker::tests::boundaries::the_insertion_after_a_tail_uses_the_joined_state_before_cleanup ... ok
+test checker::tests::boundaries::the_input_can_depend_on_the_arm_even_when_the_assignment_cannot ... ok
+test checker::tests::boundaries::the_incoming_edge_keeps_both_ends_of_the_arrow_with_its_arm ... ok
+test checker::tests::boundaries::the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs ... ok
+warning: 1 warning emitted
+
+test checker::tests::boundaries::the_name_in_a_guard_has_one_column_and_preserves_the_actual_place ... ok
+test checker::tests::boundaries::the_old_element_and_its_replacement_share_the_indexed_column ... ok
+test checker::tests::boundaries::the_opaque_cast_on_a_copied_field_is_the_compiler_operand_type ... ok
+test checker::tests::boundaries::the_raw_address_follows_the_actual_recipient ... ok
+test checker::tests::boundaries::the_old_value_can_be_required_or_optional_before_a_common_write ... ok
+test checker::tests::boundaries::the_sign_of_a_nested_operator_skips_comments_and_parens ... ok
+test checker::tests::boundaries::two_lenders_meet_at_the_gap_after_a_labelled_block ... ok
+test checker::tests::boundaries::the_limit_after_one_loan_expires_belongs_to_the_arm ... ok
+test checker::tests::boundaries::the_deref_operator_uses_its_receiver_even_when_the_reference_is_anonymous ... ok
+test checker::tests::boundaries::the_live_holder_of_a_static_named_on_both_columns ... ok
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/reference_rebindings.rs:23:17
+   |
+23 | fn alternatives(mut a:String,b:String,p:bool) {
+   |                 ----^
+   |                 |
+   |                 help: remove this `mut`
+   |
+   = note: requested on the command line with `--force-warn unused-mut`
+
+test checker::tests::boundaries::two_scope_ends_on_one_row_do_not_share_a_drop_flag ... ok
+test checker::tests::boundaries::two_breaks_visit_one_drop_and_each_return_can_be_checked ... ok
+warning: variable does not need to be mutable
+  --> /home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/rare/reference_rebindings.rs:55:12
+   |
+55 | fn sibling(mut a:String) {
+   |            ----^
+   |            |
+   |            help: remove this `mut`
+
+test checker::tests::boundaries::two_paths_returning_a_loan_have_two_reachable_dots ... ok
+test checker::tests::boundaries::two_subscripts_on_one_row_have_different_addresses_and_old_values ... ok
+warning: 2 warnings emitted
+
+test checker::tests::boundaries::the_last_read_of_a_field_and_the_drop_of_its_owner_are_distinct ... ok
+test checker::tests::boundaries::two_writes_on_one_dot_keep_the_old_value_proof_of_each_assignment ... ok
+test checker::tests::boundaries::two_writes_through_one_fixed_capture_have_their_own_places_and_pieces ... ok
+test checker::tests::follow_both_sites_of_a_transfer_through_a_temporary ... ok
+test checker::tests::boundaries::uninitialized_is_not_a_move ... ok
+test checker::tests::boundaries::typed_table_columns_do_not_read_a_same_named_sibling ... ok
+test checker::tests::one_line::one_line_tests::joins_written_line_breaks ... ok
+test checker::tests::one_line::one_line_tests::literal_whitespace_is_kept ... ok
+test checker::tests::movement_is_not_an_initialization_reset ... ok
+test checker::tests::invalidating_one_alternative_does_not_make_the_other_address_certain ... ok
+test checker::tests::boundaries::region_invalidation_ends_borrow_holding_containers_until_reassigned ... ok
+test checker::tests::boundaries::the_outcome_of_one_scope_end_includes_both_entrances ... ok
+test checker::tests::open_drop_still_deallocates_the_box_after_its_value_was_moved ... ok
+test checker::tests::no_test_or_pattern_of_a_boolean_leaf_is_quoted ... ok
+test checker::tests::nll_distinguishes_two_shared_loans_from_the_later_mutable_one ... ok
+test checker::tests::operands::assignment_after_several_questions_is_certain_given_success ... ok
+test checker::tests::boundaries::the_two_fields_of_a_boxed_record_have_their_own_drop_flags ... ok
+test checker::tests::boundaries::required_lenders_survive_transfers_but_not_a_choice_of_different_inputs ... ok
+test checker::tests::operands::the_right_operand_of_an_assertion_has_its_own_condition ... ok
+test checker::tests::reaching_moves_are_killed_by_the_next_store ... ok
+test checker::tests::reading_a_shared_reference_does_not_invent_a_conflict ... ok
+test checker::tests::reservation_remains_mutable_and_is_not_yet_active ... ok
+test checker::tests::syntax::a_block_comment_goes_on_over_lines ... ok
+test checker::tests::syntax::a_quote_character_opens_no_string ... ok
+test checker::tests::syntax::a_string_goes_on_over_lines ... ok
+test checker::tests::syntax::a_variable_in_a_format_string_keeps_its_own_span ... ok
+test checker::tests::boundaries::settled_rows_keep_move_text_dots_and_step_order_in_sync ... ok
+test checker::tests::syntax::block_comment_single_line ... ok
+test checker::tests::syntax::byte_raw_string_prefix_classed ... ok
+test checker::tests::syntax::byte_string_prefix_classed_with_prefix ... ok
+test checker::tests::syntax::c_string_prefix_classed ... ok
+test checker::tests::syntax::coincident_links_do_not_shift_following_strings ... ok
+test checker::tests::operands::a_hidden_test_only_gates_the_operands_it_encloses ... ok
+test checker::tests::syntax::escaped_quote_inside_string_does_not_terminate ... ok
+test checker::tests::syntax::escaped_text_is_read_as_written ... ok
+test checker::tests::syntax::existing_annotation_tspan_passes_through ... ok
+test checker::tests::syntax::html_entities_in_unannotated_text_pass_through ... ok
+test checker::tests::syntax::identifier_starting_with_r_is_not_a_prefix ... ok
+test checker::tests::syntax::keyword_substring_inside_identifier_is_not_classed ... ok
+test checker::tests::syntax::keyword_letters_inside_a_non_ascii_identifier_are_not_a_keyword ... ok
+test checker::tests::syntax::keywords_get_classed_spans ... ok
+test checker::tests::syntax::line_comment_to_eol ... ok
+test checker::tests::syntax::lone_r_identifier_is_not_treated_as_string_prefix ... ok
+test checker::tests::syntax::non_keyword_identifier_is_left_alone ... ok
+test checker::tests::syntax::raw_string_inside_does_not_apply_backslash_escape ... ok
+test checker::tests::syntax::raw_string_prefix_classed_with_prefix ... ok
+test checker::tests::syntax::raw_string_with_hashes_classed ... ok
+test checker::tests::syntax::string_literal_classed ... ok
+test checker::tests::operands::testing_the_result_does_not_reopen_the_selected_arm ... ok
+test checker::tests::restriction_continues_through_a_loop_and_a_change_of_holder ... ok
+test checker::tests::boundaries::the_result_slot_can_initialize_an_item_without_a_caller ... ok
+test checker::tests::syntax::all_character_widths_match_the_compiler ... ok
+test checker::tests::saved_locals_belong_to_the_right_suspension_point ... ok
+test checker::tests::shared_type_lifetimes_dont_conflate_the_addresses_of_fields ... ok
+test checker::tests::the_last_binding_before_a_closure_call_keeps_the_capture ... ok
+test code_boundaries::recognizes_compiler_paths_and_hover_candidates ... ok
+test checker::tests::the_old_loan_ends_without_claiming_the_binding_is_finished ... ok
+test code_boundaries::surface::counts_signatures_and_fields_only ... ok
+test checker::tests::the_expected_type_changes_the_route_but_the_spelling_does_not ... ok
+test checker::tests::environment_access_and_capture_mutability_are_both_needed ... ok
+test checker::tests::boundaries::type_names_use_the_argument_tree_and_never_a_closure_location ... ok
+test checker::tests::the_ref_in_a_field_can_change_without_shortening_the_old_lifetime ... ok
+test checker::tests::each_live_origin_has_a_region_path_on_the_debate_pages ... ok
+test checker::tests::thread_local_access_and_synthetic_suspend_fields ... ok
+test checker::tests::operands::repeat_array_routes_to_destination ... ok
+test checker::tests::using_a_place_reads_its_index_without_transferring_it ... ok
+test code_boundaries::rejects_new_files_calls_and_prose ... ok
+test checker::tests::writing_a_reference_does_not_invalidate_the_old_pointee ... ok
+test checker::tests::the_source_distinguishes_ambiguous_rows_and_forgets_branches_at_joins ... ok
+test checker::tests::boundaries::the_surviving_part_carries_its_choice_out_of_the_checker ... ok
+test checker::tests::operands::projected_hidden_temp_store_routes_to_call ... ok
+test checker::tests::operands::multi_reader_hidden_temp_fans_out_to_all_destinations ... ok
+test render_ctx_tests::a_common_heading_does_not_pull_a_later_exit_before_a_use ... ok
+test render_ctx_tests::a_loan_can_end_on_the_binding_that_took_it ... ok
+test render_ctx_tests::a_borrow_in_an_argument_can_end_before_the_call ... ok
+test code_boundaries::surface::public_signatures ... ok
+test render_ctx_tests::a_skipped_lender_leaves_the_other_end_of_the_move_and_borrow_visible ... ok
+test render_ctx_tests::an_incoming_loan_ends_before_a_new_one_on_the_same_loop_statement ... ok
+test checker::origins::tests::same_answers_as_polonius ... ok
+test render_ctx_tests::both_iterators_are_kept_in_a_nested_loop ... ok
+test render_ctx_tests::a_combining_accent_keeps_the_binding_and_the_original_source_range ... ok
+test render_ctx_tests::a_reservation_precedes_its_operands_and_ends_after_them ... ok
+test render_ctx_tests::checking_the_declared_type_finishes_the_binding_after_its_initializer ... ok
+test render_ctx_tests::both_ends_of_an_exchange_keep_their_own_operation_on_a_reference ... ok
+test render_ctx_tests::render_one_crate_subprocess ... ignored, helper invoked in a fresh child process by multi_crate_in_process_renders_match_separate_processes
+test render_ctx_tests::render_pair_with_facts_subprocess ... ignored, helper invoked in a fresh child process with RV3_FACTS=1
+test render_ctx_tests::a_refill_names_the_value_that_left_and_keeps_the_two_transfer_instants ... ok
+test render_ctx_tests::a_receiver_precedes_its_argument_and_the_assignment_input_precedes_its_index ... ok
+test render_ctx_tests::identical_end_words_stay_with_their_respective_loans ... ok
+test render_ctx_tests::a_skip_directive_belongs_to_one_let_and_all_its_bindings_and_captures ... ok
+test render_ctx_tests::closure_frames_name_only_the_body_inside_each_border ... ok
+test render_ctx_tests::same_thread_render_and_session_guard_cleanup ... ok
+test render_ctx_tests::format_arguments_borrow_in_evaluation_order_and_signs_stay_in_token_order ... ok
+test render_ctx_tests::formatting_an_argument_borrows_it_when_written ... ok
+test render_ctx_tests::the_continuing_restriction_follows_all_its_releases ... ok
+test render_ctx_tests::a_shared_reborrow_carries_the_restriction_without_giving_its_holder_write_access ... ok
+test render_ctx_tests::the_guard_begins_at_the_name_and_the_move_keeps_the_pattern ... ok
+test render_ctx_tests::the_guard_gives_the_name_a_line_before_the_arm_has_storage ... ok
+test render_ctx_tests::repeated_uses_retain_the_pieces_on_every_way ... ok
+test render_ctx_tests::an_argument_points_to_the_use_even_inside_a_larger_expression ... ok
+
+running 1 test
+test render_ctx_tests::a_receipt_has_all_the_alternatives_but_only_the_common_result_is_certain ... ok
+test render_ctx_tests::test_then_take_and_compute_then_replace ... ok
+test render_ctx_tests::render_pair_with_facts_subprocess ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 334 filtered out; finished in 2.35s
+
+test render_ctx_tests::multi_crate_in_process_renders_match_separate_processes ... ok
+test render_ctx_tests::an_end_at_a_replacement_still_names_the_previous_target ... ok
+test render_ctx_tests::two_drop_obligations_on_one_place_keep_both_owners ... ok
+test render_ctx_tests::two_successive_values_keep_both_moves_and_both_drops ... ok
+test render_ctx_tests::a_copy_call_result_and_its_container_have_separate_receipts ... ok
+test render_ctx_tests::column_pieces_follow_the_field_selection_at_the_anchor ... ok
+test render_ctx_tests::a_reference_slot_and_its_referent_are_distinct_at_both_ends_of_an_arrow ... ok
+
+test result: ok. 332 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 27.09s
+
+     Running unittests src/lib.rs (target/debug/deps/rustviz_words-3b265a2f69e88e04)
+
+running 20 tests
+test callee::tests::a_call_is_a_path_an_operator_or_an_invocation_of_a_value ... ok
+test claim::coverage::capitalize_the_description_without_changing_the_identifier ... ok
+test claim::coverage::source_is_opaque_and_one_condition_covers_several_facts ... ok
+test claim::tests::macro_written_functions_note_formats_singular_and_plural_lists ... ok
+test claim::coverage::returns_keep_a_named_destination_for_the_claim_reader ... ok
+test claim::coverage::place_and_function_destinations_use_into_and_the_caller_takes_to ... ok
+test deadlines_are_strictly_ahead_on_the_visible_panel ... ok
+test claim::tests::a_claim_goes_out_as_data ... ok
+test say::tests::a_common_restriction_retains_the_identity_of_each_loan ... ok
+test say::tests::movement_and_caption_have_the_same_two_ends ... ok
+test claim::tests::possible_scope_and_end ... ok
+test say::tests::one_line_one_state_without_a_condition ... ok
+test say::tests::endings_with_distinct_subjects_share_a_list_only_on_their_own_piece ... ok
+test say::tests::two_loans_of_one_place_have_two_identities_and_one_subject ... ok
+test say::tests::two_separate_issues_of_a_loan_name_their_own_ends ... ok
+test wording::the_whole_list_and_nothing_else ... ok
+test say::tests::two_passes_of_one_variable_preserve_each_loan_on_one_sentence ... ok
+test type_name::tests::compiler_diagnostics_are_not_rust_types ... ok
+test type_name::tests::spelling_keeps_parameters_and_lifetimes ... ok
+test claim::coverage::each_template_can_be_filled ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

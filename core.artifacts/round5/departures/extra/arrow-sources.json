@@ -1,0 +1,1331 @@
+{
+ "stats": {
+  "Result arrows": 238,
+  "Result paired": 129,
+  "Result pairs": 129,
+  "Lend arrows": 91,
+  "Lend paired": 91,
+  "Lend pairs": 91,
+  "Lend differs claims": 6,
+  "Give arrows": 297,
+  "Give paired": 297,
+  "Give pairs": 297,
+  "Back arrows": 101,
+  "Back paired": 101,
+  "Back pairs": 202,
+  "Back differs claims": 39,
+  "Result no dot": 109,
+  "Parameter arrows": 251,
+  "Parameter paired": 251,
+  "Parameter pairs": 251,
+  "Back differs may": 7,
+  "Back differs forks": 7,
+  "Give differs claims": 16,
+  "Result differs may": 6,
+  "Result differs forks": 6,
+  "Result differs claims": 6,
+  "Back differs transfer": 1
+ },
+ "examples": {
+  "Lend claims": [
+   "adjacent_captures",
+   {
+    "key": [
+     3,
+     "Lend",
+     "{\"Access\": {\"at\": 9, \"index\": 1}}",
+     9,
+     null,
+     null
+    ],
+    "arrow": {
+     "mid": "x@b3_p0>a@L4:arrow:static_borrow",
+     "i": 36,
+     "arrow": true,
+     "kind": "Lend",
+     "transfer": {
+      "Lend": {
+       "duration": {
+        "Borrow": {
+         "reborrow": false,
+         "then": "Made"
+        }
+       },
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          9
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          27
+         ]
+        },
+        "value": {
+         "Holder": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      67,
+      71
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Holder": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "how": "Shared",
+         "loan": 0,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "x@b3_p0@L4:dot:borrow",
+     "i": 62,
+     "arrow": false,
+     "kind": "Lend",
+     "transfer": {
+      "Lend": {
+       "duration": {
+        "Borrow": {
+         "reborrow": false,
+         "then": "Made"
+        }
+       },
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          9
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          27
+         ]
+        },
+        "value": {
+         "Holder": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      67,
+      71
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "BorrowMade": {
+          "by": {
+           "Holder": {
+            "place": {
+             "local": 3,
+             "projection": []
+            },
+            "text": "a",
+            "var": "a"
+           }
+          },
+          "how": "Shared",
+          "loan": 2,
+          "then": "Made",
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Holder": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "how": "Shared",
+         "loan": 0,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "diff": [
+     "claims"
+    ]
+   }
+  ],
+  "Back claims": [
+   "adjacent_captures",
+   {
+    "key": [
+     3,
+     "Back",
+     "{\"End\": 0}",
+     51,
+     null,
+     null
+    ],
+    "arrow": {
+     "mid": "a>x@b3_p0@L6:arrow:static_die",
+     "i": 44,
+     "arrow": true,
+     "kind": "Back",
+     "transfer": {
+      "Back": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          51
+         ]
+        },
+        "value": {
+         "branch": false,
+         "last": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          51
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      154,
+      181
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         },
+         "loans": [
+          0,
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "a@L6:dot:duplicate+return",
+     "i": 72,
+     "arrow": false,
+     "kind": "Back",
+     "transfer": {
+      "Back": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          51
+         ]
+        },
+        "value": {
+         "branch": false,
+         "last": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          51
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      154,
+      181
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         },
+         "loans": [
+          0,
+          1,
+          2,
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          },
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      1
+     ]
+    },
+    "diff": [
+     "claims"
+    ]
+   }
+  ],
+  "Back may,forks,claims": [
+   "branch_entrances",
+   {
+    "key": [
+     4,
+     "Back",
+     "{\"End\": 0}",
+     12,
+     null,
+     11
+    ],
+    "arrow": {
+     "mid": "c@b4_p0>x@b4_p0@L6:arrow:static_die",
+     "i": 101,
+     "arrow": true,
+     "kind": "Back",
+     "transfer": {
+      "Back": {
+       "from": {
+        "at": {
+         "Column": [
+          4,
+          12
+         ]
+        },
+        "value": {
+         "branch": false,
+         "last": null
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          12
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      123,
+      125
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          0
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "c@b4_p0@L6:dot:return",
+     "i": 138,
+     "arrow": false,
+     "kind": "Back",
+     "transfer": {
+      "Back": {
+       "from": {
+        "at": {
+         "Column": [
+          4,
+          12
+         ]
+        },
+        "value": {
+         "branch": false,
+         "last": null
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          12
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      123,
+      125
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        101,
+        165
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          0
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         ]
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "diff": [
+     "may",
+     "forks",
+     "claims"
+    ]
+   }
+  ],
+  "Give claims": [
+   "nested_guard_bindings",
+   {
+    "key": [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 32, \"index\": 1}}",
+     32,
+     null,
+     null
+    ],
+    "arrow": {
+     "mid": "a>x@L8:arrow:move",
+     "i": 11,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          32
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          32
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "a@L8:dot:move",
+     "i": 22,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          27,
+          32
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           }
+          ]
+         },
+         "text": "an element of a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          4,
+          32
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      323,
+      354
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 4,
+             "projection": []
+            },
+            "text": "x",
+            "var": "x"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             }
+            ]
+           },
+           "text": "an element of a",
+           "var": "a"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            }
+           ]
+          },
+          "text": "an element of a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "diff": [
+     "claims"
+    ]
+   }
+  ],
+  "Result may,forks,claims": [
+   "receipts_on_each_way",
+   {
+    "key": [
+     11,
+     "Result",
+     "{\"Access\": {\"at\": 7, \"index\": 0}}",
+     7,
+     null,
+     null
+    ],
+    "arrow": {
+     "mid": "right>row@b11_p1.name@L21:arrow:move",
+     "i": 52,
+     "arrow": true,
+     "kind": "Result",
+     "transfer": {
+      "Result": {
+       "from": {
+        "Call": 7
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          9,
+          13
+         ]
+        },
+        "value": {
+         "Into": {
+          "noun": "String",
+          "supply": {
+           "Produced": "right"
+          },
+          "what": {
+           "place": {
+            "local": 3,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "row.name",
+           "var": "row"
+          }
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      492,
+      499
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "String",
+         "supply": {
+          "Produced": "right"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "row.name",
+          "var": "row"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "row@b11_p1.name@L21:dot:acquire",
+     "i": 160,
+     "arrow": false,
+     "kind": "Result",
+     "transfer": {
+      "Result": {
+       "from": {
+        "Call": 7
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          9,
+          13
+         ]
+        },
+        "value": {
+         "Into": {
+          "noun": "String",
+          "supply": {
+           "Produced": "right"
+          },
+          "what": {
+           "place": {
+            "local": 3,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "row.name",
+           "var": "row"
+          }
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      492,
+      499
+     ],
+     "forks": [
+      {
+       "along": [
+        2,
+        1
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        470,
+        501
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "String",
+         "supply": {
+          "Produced": "right"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "row.name",
+          "var": "row"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      1
+     ]
+    },
+    "diff": [
+     "may",
+     "forks",
+     "claims"
+    ]
+   }
+  ],
+  "Back transfer,may,forks,claims": [
+   "ways_into_an_exit",
+   {
+    "key": [
+     4,
+     "Back",
+     "{\"End\": 0}",
+     14,
+     null,
+     13
+    ],
+    "arrow": {
+     "mid": "value@b4_p0>s@L6:arrow:static_die",
+     "i": 51,
+     "arrow": true,
+     "kind": "Back",
+     "transfer": {
+      "Back": {
+       "from": {
+        "at": {
+         "Column": [
+          4,
+          14
+         ]
+        },
+        "value": {
+         "branch": true,
+         "last": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "value",
+          "var": "value"
+         }
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          14
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      349,
+      358
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": true,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 4,
+           "projection": []
+          },
+          "text": "value",
+          "var": "value"
+         },
+         "loans": [
+          0
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "s",
+           "var": "s"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "value@b4_p0@L6:dot:duplicate+return+test",
+     "i": 78,
+     "arrow": false,
+     "kind": "Back",
+     "transfer": {
+      "Back": {
+       "from": {
+        "at": {
+         "Column": [
+          4,
+          14
+         ]
+        },
+        "value": {
+         "branch": false,
+         "last": null
+        }
+       },
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          14
+         ]
+        },
+        "value": {
+         "how": "Shared",
+         "loan": 0,
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      349,
+      358
+     ],
+     "forks": [
+      {
+       "along": [
+        8,
+        2
+       ],
+       "at": 1,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        257,
+        365
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          0
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "s",
+           "var": "s"
+          }
+         ]
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      2
+     ],
+     "links": [
+      2
+     ]
+    },
+    "diff": [
+     "transfer",
+     "may",
+     "forks",
+     "claims"
+    ]
+   }
+  ]
+ }
+}

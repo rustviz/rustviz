@@ -580,9 +580,14 @@ impl Occurrences {
             self.possible.insert((r.fact,jump),split);
         }
     }
-    pub fn place(&self,t:&Table,column:Option<usize>,r:Reason,row:usize,jump:Option<Point>,nodes:&BTreeSet<Point>)->Reason {
+    pub fn on_row(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>)->Reason {
         let mut r=placed(r,t,jump);
         if self.receipts.contains_key(&r.fact) {r.site.row=row;}
+        r
+    }
+
+    pub fn qualify(&self,t:&Table,column:Option<usize>,mut r:Reason,row:usize,nodes:&BTreeSet<Point>)->Reason {
+        let jump=r.site.jump;
         if let Fact::Event {may,what,..}=&mut r.data {
             if let Event::End {cause,..}|Event::Transfer(Passage::Back {from:Located {value:cause,..},..})=what {
                 *cause=Some(self.causes[&(column.unwrap(),r.site.fact,row,jump)].clone());
@@ -595,8 +600,8 @@ impl Occurrences {
                     *noun=super::explain::noun(&t.vars[s]);
                 }
             }
-            // An arrow from one operand still speaks about that
-            // operand alone. A common dot includes the opposite input.
+            // A departure on its own arm may be certain while the
+            // common receipt has several possible suppliers.
             let source=self.sources.get(&(r.site.fact,r.site.supplier.unwrap_or(r.site.at)))
                 // A column that starts on either input can also
                 // have two starts at one printed position.

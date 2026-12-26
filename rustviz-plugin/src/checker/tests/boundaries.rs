@@ -4415,6 +4415,15 @@ fn both_ends_of_one_delivery_share_one_choice_on_the_same_dot() {
         let parts=caption.bullets().into_iter().find(|s|s.text=="y may move into y.").unwrap();
         assert_eq!(parts.inputs.len(),2);
         assert!(!caption.words().contains("y moves into y."));
+        let departure=dot.causes.iter().find(|r|r.at==reasons[0].0).unwrap();
+        let matches=pic.arrows.iter().filter(|a|
+            a.mark.causes.iter().any(|r|r.fact==departure.fact)).collect::<Vec<_>>();
+        let [arrow]=matches[..] else {panic!("missing or duplicated delivery")};
+        assert_eq!(arrow.from,arrow.to);
+        assert_eq!(arrow.mark.text().words(),"y may move into y.");
+        let [why]=arrow.mark.causes.as_slice() else {panic!()};
+        assert_eq!(why.data.forks().collect::<Vec<_>>(),[reasons[0].1]);
+        assert_eq!(why.piece,departure.piece);
     });
     for (body,always,maybe) in [("twice",2,0), ("both",1,0), ("together",0,2), ("twice_one",1,1)] {
         in_body("../../core.artifacts/round5/deliveries/own",body,move |t|{

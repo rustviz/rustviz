@@ -1,0 +1,405 @@
+{
+ "stats": {
+  "Parameter arrows": 81,
+  "Parameter paired": 81,
+  "Parameter pairs": 81,
+  "Give arrows": 93,
+  "Give paired": 93,
+  "Give pairs": 93,
+  "Give differs may": 22,
+  "Give differs forks": 22,
+  "Give differs claims": 22,
+  "Lend arrows": 3,
+  "Lend paired": 3,
+  "Lend pairs": 3,
+  "Result arrows": 7,
+  "Result no dot": 2,
+  "Result paired": 5,
+  "Result pairs": 5,
+  "Result differs may": 5,
+  "Result differs forks": 5,
+  "Result differs claims": 5
+ },
+ "examples": {
+  "Give may,forks,claims": [
+   "more",
+   {
+    "key": [
+     5,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    "arrow": {
+     "mid": "y@b5_p2>y@b5_p2@L10:arrow:copy",
+     "i": 100,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      268,
+      269
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "y@b5_p2@L10:dot:acquire+duplicate",
+     "i": 162,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      268,
+      269
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        262,
+        279
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "diff": [
+     "may",
+     "forks",
+     "claims"
+    ]
+   }
+  ],
+  "Result may,forks,claims": [
+   "own",
+   {
+    "key": [
+     6,
+     "Result",
+     "{\"Access\": {\"at\": 3, \"index\": 0}}",
+     3,
+     null,
+     null
+    ],
+    "arrow": {
+     "mid": "String::new>y@b6_p3@L18:arrow:move",
+     "i": 113,
+     "arrow": true,
+     "kind": "Result",
+     "transfer": {
+      "Result": {
+       "from": {
+        "Call": 3
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          11
+         ]
+        },
+        "value": {
+         "Into": {
+          "noun": "String",
+          "supply": {
+           "Produced": "String::new"
+          },
+          "what": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      375,
+      388
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "String",
+         "supply": {
+          "Produced": "String::new"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ]
+    },
+    "dot": {
+     "mid": "y@b6_p3@L18:dot:acquire+drop+move",
+     "i": 185,
+     "arrow": false,
+     "kind": "Result",
+     "transfer": {
+      "Result": {
+       "from": {
+        "Call": 3
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          11
+         ]
+        },
+        "value": {
+         "Into": {
+          "noun": "String",
+          "supply": {
+           "Produced": "String::new"
+          },
+          "what": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      375,
+      388
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Match",
+       "source": [
+        353,
+        389
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "String",
+         "supply": {
+          "Produced": "String::new"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      3
+     ]
+    },
+    "diff": [
+     "may",
+     "forks",
+     "claims"
+    ]
+   }
+  ]
+ }
+}

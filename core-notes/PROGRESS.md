@@ -8452,3 +8452,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T06:32:11Z Count what survives each way through a group of conditional field drops
 2026-12-26T06:32:11Z 14d887b73b9dabdf642f13c950fc2a930f652d81 Count what survives each way through a group of conditional field drops
 2026-12-26T06:49:24Z Require incoming ownership for a definite drop, including each field of an opened box
+2026-12-26T06:49:24Z 1bf67c004528cf08270b3dbf69411d04e560d66b Require incoming ownership for a definite drop, including each field of an opened box
+2026-12-26T06:59:51Z #187 Staged 33,492 MiB in this run's trash. Steve destination read only here. See outbox/disk187.md. 128/b full main one arrow corrected, 142 on V5. Checking tall self-transfer layout.
+2026-12-26T07:03:18Z Use the departure dot to qualify a transfer on a shared row

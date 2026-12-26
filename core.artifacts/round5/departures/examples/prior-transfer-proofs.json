@@ -1,0 +1,4945 @@
+{
+ "stats": {
+  "arrows": 93,
+  "rejected piece": 71,
+  "rejected may": 71,
+  "rejected claims": 71,
+  "rejected hover": 71,
+  "rejected forks": 71,
+  "rejected transfer": 71,
+  "rejected when": 71,
+  "different claim lists": 22,
+  "different hover details": 32,
+  "errors": 22
+ },
+ "cases": {
+  "more": [
+   [
+    [
+     5,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b5_p2>y@b5_p2@L10:arrow:copy",
+     "i": 100,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      268,
+      269
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y is copied into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b5_p2@L10:dot:acquire+duplicate",
+     "i": 162,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      268,
+      269
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        262,
+        279
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may be copied into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     12,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b12_p7>y@b12_p7@L31:arrow:move",
+     "i": 129,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      754,
+      755
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b12_p7@L31:dot:acquire+drop+move",
+     "i": 212,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      754,
+      755
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        747,
+        768
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     13,
+     "Give",
+     "{\"Access\": {\"at\": 6, \"index\": 1}}",
+     6,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b13_p8>y@b13_p8@L36:arrow:move",
+     "i": 136,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          2,
+          6
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          2,
+          36
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      870,
+      871
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b13_p8@L36:dot:acquire+move",
+     "i": 220,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          2,
+          6
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          2,
+          36
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      870,
+      871
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        4
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        863,
+        888
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     13,
+     "Give",
+     "{\"Access\": {\"at\": 8, \"index\": 1}}",
+     8,
+     null,
+     null
+    ],
+    {
+     "mid": "z>z@L36:arrow:move",
+     "i": 137,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "z",
+         "var": "z"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          42
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "z",
+          "var": "z"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      872,
+      873
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "z",
+           "var": "z"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "z",
+          "var": "z"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "z moves into z.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "z@L36:dot:acquire+move",
+     "i": 224,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "z",
+         "var": "z"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          42
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "z",
+          "var": "z"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      872,
+      873
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        4
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        863,
+        888
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "z",
+           "var": "z"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "z",
+          "var": "z"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "z may move into z.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b3_p0.0>y@b3_p0.0@L2:arrow:move",
+     "i": 238,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          6,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "y.0",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      84,
+      87
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "y.0",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y.0 moves into y.0.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b3_p0.0@L2:dot:acquire+drop+move",
+     "i": 240,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          6,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "y.0",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      84,
+      87
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        78,
+        97
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "y.0",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y.0 may move into y.0.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     4,
+     "Give",
+     "{\"Access\": {\"at\": 6, \"index\": 1}}",
+     6,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b4_p1.0>y@b4_p1.0@L6:arrow:move",
+     "i": 253,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          6,
+          6
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "y.0",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      200,
+      203
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "y.0",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y.0 moves into y.0.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b4_p1.0@L6:dot:acquire+drop+move",
+     "i": 255,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          6,
+          6
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "y.0",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          6,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      200,
+      203
+     ],
+     "forks": [
+      {
+       "along": [
+        2,
+        1
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        185,
+        204
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "y.0",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "y.0",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y.0 may move into y.0.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ]
+  ],
+  "own": [
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b3_p0>y@b3_p0@L2:arrow:move",
+     "i": 95,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      66,
+      67
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b3_p0@L2:dot:acquire+drop+move",
+     "i": 154,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      66,
+      67
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        59,
+        80
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     5,
+     "Give",
+     "{\"Access\": {\"at\": 6, \"index\": 1}}",
+     6,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b5_p2>y@b5_p2@L14:arrow:move",
+     "i": 108,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          6
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      281,
+      282
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b5_p2@L14:dot:acquire+drop+move",
+     "i": 175,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          6
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      281,
+      282
+     ],
+     "forks": [
+      {
+       "along": [
+        2,
+        1
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        263,
+        284
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     6,
+     "Give",
+     "{\"Access\": {\"at\": 9, \"index\": 1}}",
+     9,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b6_p3>y@b6_p3@L18:arrow:move",
+     "i": 115,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          11
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      370,
+      371
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b6_p3@L18:dot:acquire+drop+move",
+     "i": 185,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          11
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      370,
+      371
+     ],
+     "forks": [
+      {
+       "along": [
+        3,
+        1
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Match",
+       "source": [
+        353,
+        389
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     10,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b10_p7>y@b10_p7@L34:arrow:move",
+     "i": 136,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      700,
+      701
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b10_p7@L34:dot:acquire+drop+move",
+     "i": 216,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      700,
+      701
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        693,
+        714
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     11,
+     "Give",
+     "{\"Access\": {\"at\": 5, \"index\": 1}}",
+     5,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b11_p8>y@b11_p8@L38:arrow:move",
+     "i": 143,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          5
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      799,
+      800
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b11_p8@L38:dot:acquire+drop+move",
+     "i": 226,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          5
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      799,
+      800
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        5
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        790,
+        816
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     11,
+     "Give",
+     "{\"Access\": {\"at\": 14, \"index\": 1}}",
+     14,
+     null,
+     null
+    ],
+    {
+     "mid": "y@b11_p8>y@b11_p8@L38:arrow:move#2",
+     "i": 145,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          14
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          16
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      802,
+      803
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y moves into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@b11_p8@L38:dot:acquire+drop+move",
+     "i": 226,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          14
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          16
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      802,
+      803
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        5
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        790,
+        816
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      2
+     ],
+     "links": [
+      1
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        2
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ]
+  ],
+  "paths": [
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "a@b3_p0>a@b3_p0@L2:arrow:move",
+     "i": 63,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      55,
+      56
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a moves into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@b3_p0@L2:dot:acquire+drop+move",
+     "i": 100,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      55,
+      56
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        49,
+        66
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a may move into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     4,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "a@b4_p1>a@b4_p1@L6:arrow:move",
+     "i": 69,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      136,
+      137
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a moves into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@b4_p1@L6:dot:acquire+drop+move",
+     "i": 110,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      136,
+      137
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        130,
+        147
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a may move into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     4,
+     "Give",
+     "{\"Access\": {\"at\": 17, \"index\": 1}}",
+     17,
+     null,
+     null
+    ],
+    {
+     "mid": "a@b4_p1>a@b4_p1@L6:arrow:move#2",
+     "i": 71,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          17
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          22
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      157,
+      158
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a moves into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@b4_p1@L6:dot:acquire+drop+move",
+     "i": 110,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          17
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          22
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      157,
+      158
+     ],
+     "forks": [
+      {
+       "along": [
+        7,
+        8
+       ],
+       "at": 6,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        151,
+        180
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      3
+     ],
+     "links": [
+      3
+     ],
+     "hover": [
+      {
+       "text": "a may move into a.",
+       "pieces": [
+        4
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     8,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "a@b8_p4>a@b8_p4@L26:arrow:copy",
+     "i": 90,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      512,
+      513
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a is copied into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@b8_p4@L26:dot:acquire+duplicate",
+     "i": 144,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      512,
+      513
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        506,
+        523
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a may be copied into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     9,
+     "Give",
+     "{\"Access\": {\"at\": 11, \"index\": 1}}",
+     11,
+     null,
+     null
+    ],
+    {
+     "mid": "a@b9_p5>a@b9_p5@L30:arrow:move",
+     "i": 96,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          11
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      606,
+      607
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a moves into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@b9_p5@L30:dot:acquire+drop+move",
+     "i": 153,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          11
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      606,
+      607
+     ],
+     "forks": [
+      {
+       "along": [
+        3,
+        1
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Match",
+       "source": [
+        584,
+        625
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a may move into a.",
+       "pieces": [
+        1,
+        2
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     9,
+     "Give",
+     "{\"Access\": {\"at\": 17, \"index\": 1}}",
+     17,
+     null,
+     null
+    ],
+    {
+     "mid": "a@b9_p5>a@b9_p5@L30:arrow:move#2",
+     "i": 97,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          17
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      601,
+      602
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a moves into a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "a@b9_p5@L30:dot:acquire+drop+move",
+     "i": 153,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          17
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          1,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      601,
+      602
+     ],
+     "forks": [
+      {
+       "along": [
+        3,
+        1
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Match",
+       "source": [
+        584,
+        625
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "a",
+          "var": "a"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      5
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "a may move into a.",
+       "pieces": [
+        1,
+        2
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     5,
+     "Give",
+     "{\"Access\": {\"at\": 4, \"index\": 1}}",
+     4,
+     null,
+     null
+    ],
+    {
+     "mid": "p.0>p.0@L10:arrow:move",
+     "i": 181,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          8,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "p.0",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          8,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.0",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      264,
+      267
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "p.0",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.0",
+          "var": "p"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.0 moves into p.0.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "p.0@L10:dot:acquire+drop+move",
+     "i": 183,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          8,
+          4
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "p.0",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          8,
+          10
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.0",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      264,
+      267
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        2
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        258,
+        277
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "p.0",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.0",
+          "var": "p"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.0 may move into p.0.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ]
+  ],
+  "structures": [
+   [
+    [
+     6,
+     "Give",
+     "{\"Access\": {\"at\": 8, \"index\": 2}}",
+     8,
+     null,
+     null
+    ],
+    {
+     "mid": "p@b6_p0.b>p@b6_p0.b@L3:arrow:move",
+     "i": 73,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          7,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 1
+           }
+          ]
+         },
+         "text": "p.b",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          7,
+          14
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      119,
+      120
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 1
+             }
+            ]
+           },
+           "text": "p.b",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.b moves into p.b.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "p@b6_p0.b@L3:dot:acquire+drop+move",
+     "i": 75,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          7,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 1
+           }
+          ]
+         },
+         "text": "p.b",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          7,
+          14
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      119,
+      120
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        4
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        90,
+        135
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 1
+             }
+            ]
+           },
+           "text": "p.b",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.b may move into p.b.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     7,
+     "Give",
+     "{\"Access\": {\"at\": 8, \"index\": 2}}",
+     8,
+     null,
+     null
+    ],
+    {
+     "mid": "p@b7_p1.b>p@b7_p1.b@L7:arrow:move",
+     "i": 92,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          7,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 1
+           }
+          ]
+         },
+         "text": "p.b",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          7,
+          18
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      219,
+      220
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 1
+             }
+            ]
+           },
+           "text": "p.b",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.b moves into p.b.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "p@b7_p1.b@L7:dot:acquire+drop+move",
+     "i": 95,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          7,
+          8
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 1
+           }
+          ]
+         },
+         "text": "p.b",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          7,
+          18
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      219,
+      220
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        4
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        190,
+        255
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 1
+             }
+            ]
+           },
+           "text": "p.b",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "p.b",
+          "var": "p"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.b may move into p.b.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ],
+   [
+    [
+     7,
+     "Give",
+     "{\"Access\": {\"at\": 10, \"index\": 1}}",
+     10,
+     null,
+     null
+    ],
+    {
+     "mid": "p@b7_p1.a>p@b7_p1.a@L7:arrow:move",
+     "i": 93,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          8,
+          10
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "p.a",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          8,
+          18
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.a",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      252,
+      253
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "p.a",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.a",
+          "var": "p"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.a moves into p.a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "p@b7_p1.a@L7:dot:acquire+drop+move",
+     "i": 98,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          8,
+          10
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "p.a",
+         "var": "p"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          8,
+          18
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.a",
+          "var": "p"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      252,
+      253
+     ],
+     "forks": [
+      {
+       "along": [
+        4,
+        1
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        190,
+        255
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "p.a",
+           "var": "p"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "p.a",
+          "var": "p"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "p.a may move into p.a.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    [
+     "may"
+    ]
+   ]
+  ]
+ }
+}

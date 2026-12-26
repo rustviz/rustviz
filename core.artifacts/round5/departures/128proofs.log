@@ -1,0 +1,14 @@
+steve build: waiting for another build in this session
+steve build: waiting for another build in this session
+steve build: waiting for another build in this session
+steve build: waiting for another build in this session
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 334 filtered out; finished in 2.35s
+test result: ok. 332 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 27.09s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/128/base/examples 4 {'arrows': 93, 'rejected piece': 71, 'rejected may': 71, 'rejected claims': 71, 'rejected hover': 71, 'rejected forks': 71, 'rejected transfer': 71, 'rejected when': 71, 'different claim lists': 22, 'different hover details': 32, 'errors': 22}
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/127/d/extra 2 {'arrows': 297, 'rejected piece': 297, 'rejected may': 297, 'rejected claims': 297, 'rejected hover': 297, 'rejected forks': 297, 'rejected transfer': 297, 'rejected when': 297, 'different hover details': 82, 'possible': 1, 'different claim lists': 16}
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/127/d/main 7 {'arrows': 10911, 'rejected piece': 10910, 'rejected may': 10910, 'rejected claims': 10910, 'rejected hover': 10910, 'rejected forks': 10910, 'rejected transfer': 10910, 'rejected when': 10910, 'different hover details': 2092, 'possible': 5, 'different claim lists': 3, 'errors': 1}
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/128/b/examples 4 {'arrows': 93, 'rejected piece': 93, 'rejected may': 93, 'rejected claims': 93, 'rejected hover': 93, 'rejected forks': 93, 'rejected transfer': 93, 'rejected when': 93, 'possible': 22, 'different hover details': 14}
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/128/b/extra 2 {'arrows': 297, 'rejected piece': 297, 'rejected may': 297, 'rejected claims': 297, 'rejected hover': 297, 'rejected forks': 297, 'rejected transfer': 297, 'rejected when': 297, 'different hover details': 82, 'possible': 1, 'different claim lists': 16}
+/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/128/b/main 7 {'arrows': 10911, 'rejected piece': 10911, 'rejected may': 10911, 'rejected claims': 10911, 'rejected hover': 10911, 'rejected forks': 10911, 'rejected transfer': 10911, 'rejected when': 10911, 'different hover details': 2091, 'possible': 6, 'different claim lists': 2}

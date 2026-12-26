@@ -1,0 +1,1971 @@
+{
+ "stats": {
+  "arrows": 10911,
+  "rejected piece": 10911,
+  "rejected may": 10911,
+  "rejected claims": 10911,
+  "rejected hover": 10911,
+  "rejected forks": 10911,
+  "rejected transfer": 10911,
+  "rejected when": 10911,
+  "different hover details": 2091,
+  "possible": 6,
+  "different claim lists": 2
+ },
+ "cases": {
+  "inline__review_guards_dropping_a_reference_in_a_guard_leaves_the_payload_in_pl_2": [
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 9, \"index\": 1}}",
+     9,
+     null,
+     null
+    ],
+    {
+     "mid": "s>x@L3:arrow:move",
+     "i": 17,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          9
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          10,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 10,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      72,
+      73
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        4
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": true,
+       "kind": "Macro",
+       "source": [
+        36,
+        116
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 10,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "s@L3:dot:move",
+     "i": 23,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          1,
+          9
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          10,
+          9
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 10,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      72,
+      73
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        4
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": true,
+       "kind": "Macro",
+       "source": [
+        36,
+        116
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 10,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into x.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ],
+  "inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_3": [
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 43, \"index\": 1}}",
+     43,
+     null,
+     null
+    ],
+    {
+     "mid": "s>drop@L2:arrow:move",
+     "i": 14,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          43
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Call": 44
+        },
+        "value": {
+         "Into": "drop"
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      67,
+      74
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        5
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": true,
+       "kind": "Macro",
+       "source": [
+        42,
+        80
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Into": "drop"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into drop.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "s@L2:dot:move",
+     "i": 25,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          43
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Call": 44
+        },
+        "value": {
+         "Into": "drop"
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      67,
+      74
+     ],
+     "forks": [
+      {
+       "along": [
+        1,
+        5
+       ],
+       "at": 0,
+       "entering": false,
+       "failure_only": true,
+       "kind": "Macro",
+       "source": [
+        42,
+        80
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Into": "drop"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into drop.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ],
+  "inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_4": [
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 43, \"index\": 1}}",
+     43,
+     null,
+     null
+    ],
+    {
+     "mid": "s>drop@L2:arrow:move",
+     "i": 12,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          43
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Call": 44
+        },
+        "value": {
+         "Into": "drop"
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      73,
+      80
+     ],
+     "forks": [
+      {
+       "along": [
+        2,
+        6
+       ],
+       "at": 1,
+       "entering": false,
+       "failure_only": true,
+       "kind": "Macro",
+       "source": [
+        48,
+        86
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Into": "drop"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into drop.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "s@L2:dot:move",
+     "i": 23,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          43
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Call": 44
+        },
+        "value": {
+         "Into": "drop"
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      73,
+      80
+     ],
+     "forks": [
+      {
+       "along": [
+        2,
+        6
+       ],
+       "at": 1,
+       "entering": false,
+       "failure_only": true,
+       "kind": "Macro",
+       "source": [
+        48,
+        86
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Into": "drop"
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "s may move into drop.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ],
+  "inline__tooltip_component_certainty_array_alternative_and_join": [
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 13, \"index\": 1}}",
+     13,
+     null,
+     null
+    ],
+    {
+     "mid": "arr>s@L3:arrow:move",
+     "i": 10,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          12,
+          13
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           },
+           {
+            "downcast": 1
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Some",
+         "var": "arr"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          5,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 5,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      78,
+      111
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 5,
+            "projection": []
+           },
+           "text": "s",
+           "var": "s"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            },
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Some",
+          "var": "arr"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "The value inside Some moves into s.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "arr@L3:dot:move",
+     "i": 19,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          12,
+          13
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 0
+            }
+           },
+           {
+            "downcast": 1
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Some",
+         "var": "arr"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          5,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 5,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      78,
+      111
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 5,
+             "projection": []
+            },
+            "text": "s",
+            "var": "s"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             },
+             {
+              "downcast": 1
+             },
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "the value inside Some",
+           "var": "arr"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 5,
+            "projection": []
+           },
+           "text": "s",
+           "var": "s"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            },
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Some",
+          "var": "arr"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "The value inside Some moves into s.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ],
+   [
+    [
+     3,
+     "Give",
+     "{\"Access\": {\"at\": 22, \"index\": 1}}",
+     22,
+     null,
+     null
+    ],
+    {
+     "mid": "arr>s@L3:arrow:move#2",
+     "i": 13,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          14,
+          22
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           },
+           {
+            "downcast": 1
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Some",
+         "var": "arr"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          5,
+          22
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 5,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      78,
+      111
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 5,
+            "projection": []
+           },
+           "text": "s",
+           "var": "s"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 1
+             }
+            },
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Some",
+          "var": "arr"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "The value inside Some moves into s.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "arr@L3:dot:move",
+     "i": 19,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          14,
+          22
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 1,
+          "projection": [
+           {
+            "constant_index": {
+             "from_end": false,
+             "min_length": 2,
+             "offset": 1
+            }
+           },
+           {
+            "downcast": 1
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Some",
+         "var": "arr"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          5,
+          22
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 5,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      }
+     },
+     "may": false,
+     "when": null,
+     "piece": [
+      78,
+      111
+     ],
+     "forks": null,
+     "claims": [
+      {
+       "also": [
+        {
+         "Moves": {
+          "to": {
+           "Place": {
+            "place": {
+             "local": 5,
+             "projection": []
+            },
+            "text": "s",
+            "var": "s"
+           }
+          },
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "constant_index": {
+               "from_end": false,
+               "min_length": 2,
+               "offset": 1
+              }
+             },
+             {
+              "downcast": 1
+             },
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "the value inside Some",
+           "var": "arr"
+          }
+         }
+        }
+       ],
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 5,
+            "projection": []
+           },
+           "text": "s",
+           "var": "s"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "constant_index": {
+              "from_end": false,
+              "min_length": 2,
+              "offset": 0
+             }
+            },
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Some",
+          "var": "arr"
+         }
+        }
+       }
+      }
+     ],
+     "ids": [
+      0,
+      1
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "The value inside Some moves into s.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ],
+  "learner__enums_matches_filter": [
+   [
+    [
+     10,
+     "Give",
+     "{\"Access\": {\"at\": 91, \"index\": 1}}",
+     91,
+     null,
+     null
+    ],
+    {
+     "mid": "shape>r@L9:arrow:copy",
+     "i": 24,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          51,
+          91
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 19,
+          "projection": [
+           {
+            "downcast": 0
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Circle",
+         "var": "shape"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          24,
+          91
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      241,
+      242
+     ],
+     "forks": [
+      {
+       "along": [
+        18,
+        17
+       ],
+       "at": 15,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Guard",
+       "source": [
+        247,
+        254
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "The value inside Circle may be copied into r.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "shape@L9:dot:duplicate+test+use",
+     "i": 36,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          51,
+          91
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 19,
+          "projection": [
+           {
+            "downcast": 0
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Circle",
+         "var": "shape"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          24,
+          91
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      241,
+      242
+     ],
+     "forks": [
+      {
+       "along": [
+        18,
+        17
+       ],
+       "at": 15,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Guard",
+       "source": [
+        247,
+        254
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      2
+     ],
+     "links": [
+      2
+     ],
+     "hover": [
+      {
+       "text": "The value inside Circle may be copied into r.",
+       "pieces": [
+        2
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ],
+  "reassign_branch_value_1010": [
+   [
+    [
+     7,
+     "Give",
+     "{\"Access\": {\"at\": 7, \"index\": 1}}",
+     7,
+     null,
+     null
+    ],
+    {
+     "mid": "y>y@L52:arrow:move",
+     "i": 150,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          7
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      1470,
+      1471
+     ],
+     "forks": [
+      {
+       "along": [
+        2,
+        3
+       ],
+       "at": 1,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        1463,
+        1484
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "y@L52:dot:acquire+drop+move",
+     "i": 216,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          3,
+          7
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "y",
+         "var": "y"
+        }
+       },
+       "method": "Move",
+       "to": {
+        "at": {
+         "Column": [
+          3,
+          13
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      1470,
+      1471
+     ],
+     "forks": [
+      {
+       "along": [
+        2,
+        3
+       ],
+       "at": 1,
+       "entering": false,
+       "failure_only": false,
+       "kind": "If",
+       "source": [
+        1463,
+        1484
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "y",
+           "var": "y"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 3,
+           "projection": []
+          },
+          "text": "y",
+          "var": "y"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "y may move into y.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ],
+  "rv3_call_holder_review": [
+   [
+    [
+     33,
+     "Give",
+     "{\"Access\": {\"at\": 100, \"index\": 1}}",
+     100,
+     null,
+     null
+    ],
+    {
+     "mid": "definitely>r@L54:arrow:copy",
+     "i": 279,
+     "arrow": true,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          42,
+          100
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 8,
+          "projection": [
+           {
+            "downcast": 1
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Right",
+         "var": "definitely"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          21,
+          100
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      1347,
+      1348
+     ],
+     "forks": [
+      {
+       "along": [
+        12,
+        11
+       ],
+       "at": 10,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Guard",
+       "source": [
+        1353,
+        1372
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Right",
+          "var": "definitely"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      0
+     ],
+     "links": [
+      0
+     ],
+     "hover": [
+      {
+       "text": "The value inside Right may be copied into r.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "mid": "definitely@L54:dot:duplicate+return+test+use",
+     "i": 413,
+     "arrow": false,
+     "kind": "Give",
+     "transfer": {
+      "Give": {
+       "from": {
+        "at": {
+         "Column": [
+          42,
+          100
+         ]
+        },
+        "value": {
+         "place": {
+          "local": 8,
+          "projection": [
+           {
+            "downcast": 1
+           },
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "the value inside Right",
+         "var": "definitely"
+        }
+       },
+       "method": "Copy",
+       "to": {
+        "at": {
+         "Column": [
+          21,
+          100
+         ]
+        },
+        "value": {
+         "Place": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      }
+     },
+     "may": true,
+     "when": null,
+     "piece": [
+      1347,
+      1348
+     ],
+     "forks": [
+      {
+       "along": [
+        12,
+        11
+       ],
+       "at": 10,
+       "entering": false,
+       "failure_only": false,
+       "kind": "Guard",
+       "source": [
+        1353,
+        1372
+       ]
+      }
+     ],
+     "claims": [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Right",
+          "var": "definitely"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     "ids": [
+      0,
+      2
+     ],
+     "links": [
+      2
+     ],
+     "hover": [
+      {
+       "text": "The value inside Right may be copied into r.",
+       "pieces": [
+        2
+       ]
+      }
+     ]
+    },
+    []
+   ]
+  ]
+ }
+}

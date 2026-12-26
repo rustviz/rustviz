@@ -531,7 +531,8 @@ impl Plan {
             for &(m,jump) in &dot.marks {
                 let pin=&self.pins[c][m];
                 let row=dot.row;
-                let reason=ways.place(t,Some(c),pin.clone(),row,jump,&dot.nodes);
+                let reason=ways.on_row(t,pin.clone(),row,jump);
+                let reason=ways.qualify(t,Some(c),reason,row,&dot.nodes);
                 let node=self.graph.columns[c].marks[m].node;
                 // A call supplying a replacement executes into a temporary.
                 // The destination receives it only at the later store.
@@ -691,8 +692,17 @@ impl Plan {
             // A borrow comes back to its lender. The row is the lender's.
             let column=[b,a].into_iter().find_map(|tip|match tip {Tip::Column(s,_)=>self.column[s],_=>None});
             for &(row,jump) in visits {
-                let fact=ways.place(t,column,directed.reason(),row,jump,&BTreeSet::new());
-                let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
+                let reason=ways.on_row(t,directed.reason(),row,jump);
+                let (from,to)=(resolve(&reason,a)?,resolve(&reason,b)?);
+                // The arrow speaks from its departure. A common dot
+                // can have several suppliers even for a self transfer.
+                // An individual call still has just its own result.
+                let empty=BTreeSet::new();
+                let nodes=match from {
+                    End::Dot(c,d)=>&columns[c].drawn.dots[d].nodes,
+                    _=>&empty,
+                };
+                let fact=ways.qualify(t,column,reason,row,nodes);
                 let via=match fact.fact {
                     Key::Access(i)=>t.routes.paths.get(&i).and_then(|rs|
                         rs.iter().find(|r| r.to!=Sink::Read && super::events::route_tip(t,r)==b)
