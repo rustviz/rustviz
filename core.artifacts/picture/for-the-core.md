@@ -1,5 +1,11 @@
 # Questions for the core from the painted page
 
+## 26 December, 03:44 UTC · Further questions from the pictures
+
+* **96.** In `inline__tooltip_pass_path_for_with_continue` L10, body 3 points 181 and 167 reach the closing brace through arms [1,3]. “On each pass” heads the drop. L6 moves the same String at 115 and L7 has scope ends 185 and 180 on jump 177 through [1,2]. The loop is the right one, so the brace test for 55 passes. To test what the heading asserts, compare the paths to *all* back edges with the paths covered by the event. In `checker/source.rs::lane_arm` the empty arm has no label. It still makes reaching the brace conditional.
+* **73.** In `learner__moves_add_owned_text` the definitions of `add` have keys 18 on L5 and 19 on L12. Both pluses on L19, the one on L20 and the String addition on L13 all carry key 9. The viewer has no evidence to choose a definition. Please retain the statically selected implementation when `checker/tokens.rs` interns a function and through to the sign. A method spelling and the trait item alone lose that distinction. Generic and dynamic calls can lack one fixed implementation.
+* **86.** An async closure such as `let c=async move || s;` can carry a value first to the closure, then into the returned coroutine. Both destinations can be “the closure” on one row. Please preserve the target environment between `checker/events.rs::environment` and `drawing/events.rs::destination`, and the association between forms of a result and their caller. A separate frame for each actual source closure will not by itself expose that second boundary.
+
 ## 26 December, 02:13 UTC · 55 · The loop identified by the closing brace
 
 Please retain which decision supplies an introduction and check the decision against the event's own piece. At a loop's closing brace the event can be on the way back to that loop even if an inner loop has finished. The choice is in `rustviz-plugin/src/checker/source.rs::lane_arm`. It searches in reverse order and accepts an inner decision contained in the same operation. `words::Case` then retains only the kind of introduction. Moving a page underline to the inner loop would put the event at the wrong brace.
