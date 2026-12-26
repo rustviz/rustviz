@@ -1,0 +1,20 @@
+{
+ "stats": {
+  "lend arrows": 90,
+  "column": 86,
+  "components or projections without direct receipt": 12,
+  "other destination": 19,
+  "normal": 55,
+  "checked": 55,
+  "refused holder": 55,
+  "refused loan": 55,
+  "refused place": 55,
+  "refused label": 55,
+  "refused how": 55,
+  "refused reborrow": 55,
+  "refused omission": 55,
+  "projected": 6
+ },
+ "mistakes": {},
+ "errors": {}
+}

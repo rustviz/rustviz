@@ -152,7 +152,7 @@ impl Table {
     /// The evidence retains the full borrowed MIR place. For an
     /// address passed through an unnamed reference, the name describes
     /// the equivalent projection of the written variable.
-    fn loan_from(&self,b:&Borrow,source:Option<&Variable>,column:Option<Slot>)->Option<rustviz_words::Loan> {
+    fn loan_from(&self,b:&Borrow,source:Option<(&Variable,usize)>,column:Option<Slot>)->Option<rustviz_words::Loan> {
         let mut what=self.vars[b.place].name.clone();
         if let Some((&s,more))=b.through.split_first() {
             let subject=|s:Slot| {
@@ -174,8 +174,9 @@ impl Table {
             return Some(rustviz_words::Loan::record(subject(s),b.how?,b.tracked.then_some(b.id))
                 .with_others(more.iter().map(|&s|subject(s))));
         }
-        if let Some(v)=source {
-            what.text=v.dereferenced(&self.vars);
+        if let Some((v,depth))=source {
+            what.text=if depth==1 {v.dereferenced(&self.vars)}
+                else {v.name.transitively_pointed_to().text};
             what.var.clone_from(&v.name.var);
         }
         Some(rustviz_words::Loan::record(what,b.how?,b.tracked.then_some(b.id)))
@@ -212,8 +213,8 @@ impl Table {
     pub fn delivered(&self,id:usize)->(&Borrow,rustviz_words::Loan) {
         let initial=&self.borrows[id];
         let handoff=self.routes.reborrowed.get(&id);
-        let actual=handoff.map_or(initial,|&i|&self.borrows[i]);
-        let name=handoff.map(|_|&self.vars[initial.place]);
+        let actual=handoff.map_or(initial,|r|&self.borrows[r.loan]);
+        let name=handoff.map(|r|(&self.vars[initial.place],r.depth));
         (actual,self.loan_from(actual,name,None).expect("MIR Ref operand"))
     }
 }

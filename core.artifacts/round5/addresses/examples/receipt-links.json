@@ -1,0 +1,15 @@
+{
+ "stats": {
+  "different": 2,
+  "earlier input": 2,
+  "refused reason": 2,
+  "refused claim": 2,
+  "refused missing": 2,
+  "refused text": 2,
+  "refused along": 2,
+  "refused source": 2,
+  "refused kind": 2
+ },
+ "mistakes": {},
+ "errors": {}
+}

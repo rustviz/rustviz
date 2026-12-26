@@ -1,0 +1,646 @@
+{
+ "stats": {
+  "lend arrows": 46,
+  "column": 44,
+  "normal": 5,
+  "checked": 44,
+  "refused holder": 34,
+  "refused loan": 34,
+  "refused place": 34,
+  "refused label": 34,
+  "refused how": 34,
+  "refused reborrow": 34,
+  "refused omission": 34,
+  "arrow names through loan": 12,
+  "through 2": 12,
+  "failed through 2": 10,
+  "other intermediate borrow": 37,
+  "through 3": 8,
+  "through 4": 10,
+  "through 5": 6,
+  "through 6": 3
+ },
+ "mistakes": {
+  "loan": 10
+ },
+ "errors": {
+  "direct": [
+   [
+    "y@b5_p1>h@b5_p1@L8:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      2,
+      3
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what y points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b5_p1@L8:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "label": "y",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "y@b11_p4>h@b11_p4@L23:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      7,
+      8
+     ],
+     [
+      7,
+      8
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what an element of y points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b11_p4@L23:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": [
+         {
+          "index": 5
+         }
+        ]
+       },
+       "label": "an element of y",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "x@b14_p0>h@b14_p5@L28:arrow:mutable_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      2,
+      3
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 3,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what x points to",
+     "how": "Mutable",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b14_p5@L28:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "label": "x",
+       "how": "Mutable",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "x@b15_p1>h@b15_p6@L33:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      5,
+      6
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 6,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what x points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b15_p6@L33:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "x",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "y@b15_p5>h@b15_p6@L33:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      10,
+      11
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 7,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what y points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b15_p6@L33:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "label": "y",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "y@b9_p3.0>h@b9_p3@L18:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      2,
+      3
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what y.0 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b9_p3@L18:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": [
+         {
+          "field": 0
+         }
+        ]
+       },
+       "label": "y.0",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "levels": [
+   [
+    "x@b3_p0>h@b3_p0@L2:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      2,
+      3
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 3,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what x points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b3_p0@L2:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "label": "x",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "x@b5_p2>h@b5_p2@L10:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      7,
+      8
+     ],
+     [
+      7,
+      8
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 3,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what an element of x points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b5_p2@L10:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": [
+         {
+          "index": 4
+         }
+        ]
+       },
+       "label": "an element of x",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "z@b39_p0>j@b39_p0@L110:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      2,
+      3
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "j",
+       "var": "j"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 3,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what z points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "j@b39_p0@L110:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "j",
+         "var": "j"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "label": "z",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "x@b4_p1.0>h@b4_p1@L6:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      2,
+      3
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 3,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what x.0 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b4_p1@L6:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "h",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 1,
+        "projection": [
+         {
+          "field": 0
+         }
+        ]
+       },
+       "label": "x.0",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ]
+ }
+}

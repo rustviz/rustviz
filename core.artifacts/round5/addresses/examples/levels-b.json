@@ -1,0 +1,17 @@
+{
+ "stats": {
+  "arrow": 36,
+  "refused what": 108,
+  "refused place": 108,
+  "refused how": 108,
+  "refused reborrow": 108,
+  "refused holder": 108,
+  "refused loan": 108,
+  "refused words": 108,
+  "source": 36,
+  "receipt": 36,
+  "through": 30,
+  "retained": 6
+ },
+ "errors": []
+}

@@ -114,6 +114,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [A reference can change on its way to a binding](core.artifacts/round5/handoff/README.md). The ten exchange receipts now identify the new borrow. The original mutable borrow can remain in force even when only a shared reference arrives. The comparison of 59 such transfers found 319 discrepancies before and none after. A second check of 1,008 statements at joins verifies 1,006 choices and two common inputs. All 848 compiler trials and 384 active unit tests passed. The main redraw changed the claims on 835 marks across 340 pages. A wider check still found 14 arrows where the place changes through a reference and the receiver gets the earlier loan in its explanation.
 
+[The receiving dot now follows the reference through a coercion](core.artifacts/round5/addresses/README.md). The 14 wrong loans and 119 generic assignments are resolved. All 3,630 checked arrivals agree. Agreement by itself missed 78 descriptions on nested references. A separate test of declared types, compiler places and printed words now passes on all 108 marks. All 637 compiler trials and 385 active unit tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

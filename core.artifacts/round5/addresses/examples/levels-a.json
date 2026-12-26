@@ -1,0 +1,3345 @@
+{
+ "stats": {
+  "arrow": 36,
+  "refused what": 30,
+  "refused place": 30,
+  "refused how": 30,
+  "refused reborrow": 30,
+  "refused holder": 30,
+  "refused loan": 30,
+  "refused words": 30,
+  "source": 36,
+  "receipt": 36,
+  "through": 30,
+  "retained": 6
+ },
+ "errors": [
+  [
+   "f12_x",
+   "x@b7_p3>h@b7_p3@L14:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f12_x",
+   "x@b7_p3@L14:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f12_x",
+   "h@b7_p3@L14:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f12_field",
+   "h@b8_p4@L18:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f12_field",
+   "x@b8_p4.0>h@b8_p4@L18:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f12_field",
+   "x@b8_p4.0@L18:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f12_item",
+   "x@b9_p5>h@b9_p5@L22:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f12_item",
+   "x@b9_p5@L22:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f12_item",
+   "h@b9_p5@L22:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f13_x",
+   "x@b11_p6>h@b11_p6@L26:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f13_x",
+   "x@b11_p6@L26:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f13_x",
+   "h@b11_p6@L26:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f13_field",
+   "h@b12_p7@L30:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f13_field",
+   "x@b12_p7.0>h@b12_p7@L30:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f13_field",
+   "x@b12_p7.0@L30:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f13_item",
+   "x@b13_p8>h@b13_p8@L34:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f13_item",
+   "x@b13_p8@L34:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f13_item",
+   "h@b13_p8@L34:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f21_x",
+   "x@b15_p9>h@b15_p9@L38:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f21_x",
+   "x@b15_p9@L38:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f21_x",
+   "h@b15_p9@L38:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f21_field",
+   "h@b16_p10@L42:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f21_field",
+   "x@b16_p10.0>h@b16_p10@L42:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f21_field",
+   "x@b16_p10.0@L42:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f21_item",
+   "x@b17_p11>h@b17_p11@L46:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 4
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f21_item",
+   "x@b17_p11@L46:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 4
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f21_item",
+   "h@b17_p11@L46:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 4
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f22_x",
+   "x@b19_p12>h@b19_p12@L50:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f22_x",
+   "x@b19_p12@L50:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f22_x",
+   "h@b19_p12@L50:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f22_field",
+   "h@b20_p13@L54:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f22_field",
+   "x@b20_p13.0>h@b20_p13@L54:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f22_field",
+   "x@b20_p13.0@L54:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f22_item",
+   "x@b21_p14>h@b21_p14@L58:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f22_item",
+   "x@b21_p14@L58:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f22_item",
+   "h@b21_p14@L58:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f23_x",
+   "x@b23_p15>h@b23_p15@L62:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f23_x",
+   "x@b23_p15@L62:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f23_x",
+   "h@b23_p15@L62:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f23_field",
+   "h@b24_p16@L66:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f23_field",
+   "x@b24_p16.0>h@b24_p16@L66:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f23_field",
+   "x@b24_p16.0@L66:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f23_item",
+   "x@b25_p17>h@b25_p17@L70:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f23_item",
+   "x@b25_p17@L70:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f23_item",
+   "h@b25_p17@L70:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f31_x",
+   "x@b27_p18>h@b27_p18@L74:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f31_x",
+   "x@b27_p18@L74:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f31_x",
+   "h@b27_p18@L74:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f31_field",
+   "h@b28_p19@L78:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f31_field",
+   "x@b28_p19.0>h@b28_p19@L78:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f31_field",
+   "x@b28_p19.0@L78:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f31_item",
+   "x@b29_p20>h@b29_p20@L82:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 4
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f31_item",
+   "x@b29_p20@L82:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 4
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f31_item",
+   "h@b29_p20@L82:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 4
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f32_x",
+   "x@b31_p21>h@b31_p21@L86:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f32_x",
+   "x@b31_p21@L86:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f32_x",
+   "h@b31_p21@L86:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f32_field",
+   "h@b32_p22@L90:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f32_field",
+   "x@b32_p22.0>h@b32_p22@L90:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f32_field",
+   "x@b32_p22.0@L90:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f32_item",
+   "x@b33_p23>h@b33_p23@L94:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f32_item",
+   "x@b33_p23@L94:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f32_item",
+   "h@b33_p23@L94:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 5
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f33_x",
+   "x@b35_p24>h@b35_p24@L98:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f33_x",
+   "x@b35_p24@L98:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably. The immutable borrow of x ends here."
+   }
+  ],
+  [
+   "f33_x",
+   "h@b35_p24@L98:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x transitively points to immutably."
+   },
+   {
+    "what": "x",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x immutably."
+   }
+  ],
+  [
+   "f33_field",
+   "h@b36_p25@L102:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f33_field",
+   "x@b36_p25.0>h@b36_p25@L102:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably."
+   }
+  ],
+  [
+   "f33_field",
+   "x@b36_p25.0@L102:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what x.0 transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what x.0 transitively points to immutably."
+   },
+   {
+    "what": "x.0",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows x.0 immutably. The immutable borrow of x.0 ends here."
+   }
+  ],
+  [
+   "f33_item",
+   "x@b37_p26>h@b37_p26@L106:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "f33_item",
+   "x@b37_p26@L106:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably. The immutable borrow of an element of x ends here."
+   }
+  ],
+  [
+   "f33_item",
+   "h@b37_p26@L106:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what an element of x transitively points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "h",
+    "loan": null,
+    "words": "h reborrows what an element of x transitively points to immutably."
+   },
+   {
+    "what": "an element of x",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "index": 6
+      }
+     ]
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "h",
+    "loan": 0,
+    "words": "h borrows an element of x immutably."
+   }
+  ],
+  [
+   "keep21",
+   "z@b41_p2>j@b41_p2@L118:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what z points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "j",
+    "loan": null,
+    "words": "j reborrows what z points to immutably."
+   },
+   {
+    "what": "z",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "j",
+    "loan": 0,
+    "words": "j borrows z immutably."
+   }
+  ],
+  [
+   "keep21",
+   "z@b41_p2@L118:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what z points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "j",
+    "loan": null,
+    "words": "j reborrows what z points to immutably."
+   },
+   {
+    "what": "z",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "j",
+    "loan": 0,
+    "words": "j borrows z immutably. The immutable borrow of z ends here."
+   }
+  ],
+  [
+   "keep21",
+   "j@b41_p2@L118:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what z points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "j",
+    "loan": null,
+    "words": "j reborrows what z points to immutably."
+   },
+   {
+    "what": "z",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "j",
+    "loan": 0,
+    "words": "j borrows z immutably."
+   }
+  ],
+  [
+   "keep31",
+   "z@b44_p5>j@b44_p5@L130:arrow:static_borrow",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what z points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "j",
+    "loan": null,
+    "words": "j reborrows what z points to immutably."
+   },
+   {
+    "what": "z",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "j",
+    "loan": 0,
+    "words": "j borrows z immutably."
+   }
+  ],
+  [
+   "keep31",
+   "z@b44_p5@L130:dot:borrow+return",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what z points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "j",
+    "loan": null,
+    "words": "j reborrows what z points to immutably."
+   },
+   {
+    "what": "z",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "j",
+    "loan": 0,
+    "words": "j borrows z immutably. The immutable borrow of z ends here."
+   }
+  ],
+  [
+   "keep31",
+   "j@b44_p5@L130:dot:acquire",
+   [
+    "what",
+    "place",
+    "reborrow",
+    "loan",
+    "words"
+   ],
+   {
+    "what": "what z points to",
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      "deref",
+      "deref",
+      "deref"
+     ]
+    },
+    "how": "Shared",
+    "reborrow": true,
+    "holder": "j",
+    "loan": null,
+    "words": "j reborrows what z points to immutably."
+   },
+   {
+    "what": "z",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "how": "Shared",
+    "reborrow": false,
+    "holder": "j",
+    "loan": 0,
+    "words": "j borrows z immutably."
+   }
+  ]
+ ]
+}

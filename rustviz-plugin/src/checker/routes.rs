@@ -45,11 +45,17 @@ impl Uses {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Supplier {
     Call(Point),
-    Reference(Point),
+    Reference(Input),
     Literal(Point),
     Operand(Input),
     Reborrow(Input,usize),
     InPlace,
+}
+
+#[derive(Clone,Copy,Debug,Serialize)]
+pub(super) struct ThroughReference {
+    pub loan:usize,
+    pub depth:usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,7 +80,7 @@ pub(crate) struct Routes {
     pub forwarded: BTreeSet<Point>,
     /// A scratch borrow can hold the address of a reference variable.
     /// Which loan of its referent reaches the actual recipient?
-    pub reborrowed:BTreeMap<usize,usize>,
+    pub(super) reborrowed:BTreeMap<usize,ThroughReference>,
     /// Taking a shared reference through an unnamed mutable one
     /// preserves the first restriction but changes the permission
     /// at the destination. Keep both loan identities.
@@ -464,12 +470,15 @@ impl Index<'_> {
         result
     }
 
-    fn received(&self,via:&[Input])->Option<(usize,usize)> {
+    fn received(&self,via:&[Input])->Option<(usize,ThroughReference)> {
         let (&first,rest)=via.split_first()?;
         let issue=&self.steps[first.at];
         let source=issue.uses[first.index];
         let v=&self.vars[source.slot];
         if source.op!=Operation::Borrow || v.ty.reference.is_none() || v.temporary() {return None}
+        // Borrowing a scratch reference adds a layer. Each dereference
+        // cancels one layer before it can reach through the named source.
+        let mut layers=1;
         for leg in rest {
             let step=&self.steps[leg.at];
             let u=step.uses[leg.index];
@@ -477,10 +486,13 @@ impl Index<'_> {
             match (u.op,place.key.projection.as_slice()) {
                 // An unprojected copy/move simply forwards this address.
                 (Operation::Move|Operation::Copy,[]) if step.form==Form::Assign=>continue,
-                // The first * cancels &. The other one reads through
-                // the reference itself. An ordinary &r lacks this use.
-                (Operation::Borrow,[Part::Deref,Part::Deref]) if place.temporary()=>
-                    return Some((issue.loan?,step.loan?)),
+                (Operation::Borrow,path) if place.temporary() && path.iter().all(|p|*p==Part::Deref)=>{
+                    if path.len()>layers {
+                        let through=ThroughReference {loan:step.loan?,depth:path.len()-layers};
+                        return Some((issue.loan?,through));
+                    }
+                    layers=layers-path.len()+1;
+                }
                 _=>return None,
             }
         }
@@ -726,11 +738,14 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
                     let at=path.via.last().unwrap().at;
                     supplied.entry((at,s)).or_default().push(Supplier::Operand(*input));
                 }
-                if u.op == Operation::Borrow && !v.temporary() && steps[input.at].loan.is_some() {
+                // A named temporary with a drawn lifetime can be
+                // the lender just as a source binding can.
+                if u.op==Operation::Borrow && !temporaries.hidden(v) &&
+                    steps[input.at].loan.is_some_and(|id|borrows[id].how.is_some()) {
                     let at=path.via.last().unwrap().at;
                     let entry = supplied.entry((at,s)).or_default();
-                    if !entry.contains(&Supplier::Reference(input.at)) {
-                        entry.push(Supplier::Reference(input.at));
+                    if !entry.contains(&Supplier::Reference(*input)) {
+                        entry.push(Supplier::Reference(*input));
                     }
                 }
             }
@@ -769,8 +784,8 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
     // some ways says too much, and `InPlace` speaks for all of them.
     supplied.retain(|&(at, _), list| {
         let stop: BTreeSet<Point> = list.iter().map(|s| match *s {
-            Supplier::Call(n) | Supplier::Literal(n) | Supplier::Reference(n) => n,
-            Supplier::Operand(i) | Supplier::Reborrow(i,_) => i.at,
+            Supplier::Call(n) | Supplier::Literal(n) => n,
+            Supplier::Reference(i) | Supplier::Operand(i) | Supplier::Reborrow(i,_) => i.at,
             Supplier::InPlace => at,
         }).collect();
         let mut uncovered = false;

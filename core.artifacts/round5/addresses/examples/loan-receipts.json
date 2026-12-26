@@ -1,0 +1,24 @@
+{
+ "stats": {
+  "lend arrows": 46,
+  "column": 44,
+  "normal": 5,
+  "checked": 44,
+  "refused holder": 44,
+  "refused loan": 44,
+  "refused place": 44,
+  "refused label": 44,
+  "refused how": 44,
+  "refused reborrow": 44,
+  "refused omission": 44,
+  "arrow names through loan": 46,
+  "through 2": 12,
+  "through 3": 8,
+  "through 4": 10,
+  "through 5": 6,
+  "through 6": 3,
+  "other intermediate borrow": 3
+ },
+ "mistakes": {},
+ "errors": {}
+}

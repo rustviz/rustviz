@@ -1,0 +1,4552 @@
+{
+ "stats": {
+  "lend arrows": 4834,
+  "column": 4417,
+  "normal": 3603,
+  "checked": 3621,
+  "refused holder": 3488,
+  "refused loan": 3488,
+  "refused place": 3488,
+  "refused label": 3488,
+  "refused how": 3488,
+  "refused reborrow": 3488,
+  "refused omission": 3488,
+  "projected": 527,
+  "components or projections without direct receipt": 609,
+  "other destination": 187,
+  "arrow names through loan": 14,
+  "through 2": 18,
+  "failed through 2": 14,
+  "failed normal": 119,
+  "other intermediate borrow": 4
+ },
+ "mistakes": {
+  "loan": 14,
+  "no receipt": 119
+ },
+ "errors": {
+  "borrow_into_element": [
+   [
+    "y>h@b6_p0.r@L11:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      2,
+      3,
+      4
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": [
+         "deref",
+         {
+          "field": 0
+         }
+        ]
+       },
+       "text": "h.r",
+       "var": "h"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what y points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h@b6_p0.r@L11:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 1,
+          "projection": [
+           "deref",
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "h.r",
+         "var": "h"
+        }
+       },
+       "loan": 0,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "y",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "borrow_nodrop_referent": [
+   [
+    "the_temporary_String>y@L14:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 11,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 12,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "branch_extended_temp_1397": [
+   [
+    "the_temporary_String@b9_p0>r@b9_p0@L30:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b10_p1>r@b10_p1@L37:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b11_p2>r@b11_p2@L49:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b12_p3>r@b12_p3@L59:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 5,
+     "place": {
+      "local": 10,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b16_p7>r@b16_p4@L99:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 7,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b17_p8>r@b17_p5@L111:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String₂>r@b17_p5@L113:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      11,
+      12
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary String₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b18_p9>r@b18_p6@L123:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 18,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b19_p10>r@b19_p7@L133:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b23_p13>r@b23_p9@L165:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b24_p14>r@b24_p10@L177:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b25_p15>r@b25_p11@L189:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b26_p16>r@b26_p12@L201:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      14,
+      15,
+      16,
+      34
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 7,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b27_p17>r@b27_p13@L212:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 15,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 18,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_U.name>r@b22_p8@L155:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field name of the temporary U",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "breakless_loop_return_1041": [
+   [
+    "the_temporary_String>r@L30:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "cn1_census_producers": [
+   [
+    "the_temporary_String>r@L37:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "coerced_reborrow_arrow_926": [
+   [
+    "gm>s@b4_p1@L11:arrow:mutable_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      8,
+      9
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gm points to",
+     "how": "Mutable",
+     "reborrow": true
+    },
+    [
+     [
+      "s@b4_p1@L11:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gm",
+       "how": "Mutable",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "coerced_reborrow_end_1369": [
+   [
+    "gx1>s1@L13:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      8,
+      9
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s1",
+       "var": "s1"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx1 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s1@L13:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s1",
+         "var": "s1"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gx1",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "gx2>s2@L20:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      10,
+      11,
+      12,
+      13
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s2",
+       "var": "s2"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 6,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx2 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s2@L20:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s2",
+         "var": "s2"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gx2",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "gx3>s3@L28:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      9,
+      10,
+      11
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s3",
+       "var": "s3"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 5,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx3 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s3@L28:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s3",
+         "var": "s3"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gx3",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "gx4>h4.r@L35:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      9,
+      10,
+      11
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": [
+         {
+          "field": 0
+         }
+        ]
+       },
+       "text": "h4.r",
+       "var": "h4"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 5,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx4 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "h4.r@L35:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "h4.r",
+         "var": "h4"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gx4",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "gx6>s6@L51:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      17,
+      18
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 6,
+        "projection": []
+       },
+       "text": "s6",
+       "var": "s6"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 8,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx6 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s6@L51:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "s6",
+         "var": "s6"
+        }
+       },
+       "loan": 2,
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "label": "gx6",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "gy6>s6@L51:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      22,
+      23
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 6,
+        "projection": []
+       },
+       "text": "s6",
+       "var": "s6"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 9,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gy6 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s6@L51:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "s6",
+         "var": "s6"
+        }
+       },
+       "loan": 5,
+       "place": {
+        "local": 5,
+        "projection": []
+       },
+       "label": "gy6",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "gx8>s8@L68:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      11,
+      12
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "s8",
+       "var": "s8"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 5,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx8 points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s8@L68:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "s8",
+         "var": "s8"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "label": "gx8",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "edition2024__dead_else_review_1873": [
+   [
+    "the_temporary_G<'_>>g@L58:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 6,
+        "projection": []
+       },
+       "text": "g",
+       "var": "g"
+      }
+     },
+     "loan": 4,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary G<'_>",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "exit_loop_body_temporary": [
+   [
+    "the_temporary_String>r@L8:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 7,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 8,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "exit_maybe_init_1436": [
+   [
+    "the_temporary_String@b13_p0>r@b13_p0@L108:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b14_p1>r@b14_p1@L117:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 14,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 17,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "extended_temp_block_branch_1383": [
+   [
+    "the_temporary_String@b3_p0>r@b3_p0@L9:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b5_p2>r@b5_p1@L19:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b7_p4>r@b7_p2@L32:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 15,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b8_p5>r@b8_p3@L40:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b9_p6>r@b9_p4@L51:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      28,
+      29
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "extended_temp_projection_1165": [
+   [
+    "the_temporary_User.name>name@L8:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 18,
+        "projection": []
+       },
+       "text": "name",
+       "var": "name"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 19,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field name of the temporary User",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_User₂.age>age@L10:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 32,
+        "projection": []
+       },
+       "text": "age",
+       "var": "age"
+      }
+     },
+     "loan": 6,
+     "place": {
+      "local": 33,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "label": "field age of the temporary User₂",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "extended_temporary": [
+   [
+    "the_temporary_String>r@L15:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_Vec<i32>>m@L17:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 15,
+        "projection": []
+       },
+       "text": "m",
+       "var": "m"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 16,
+      "projection": []
+     },
+     "label": "the temporary Vec<i32>",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String₂>s@b6_p1@L19:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      60,
+      61,
+      62,
+      63
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 19,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 5,
+     "place": {
+      "local": 23,
+      "projection": []
+     },
+     "label": "the temporary String₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String₄>inner@L23:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 33,
+        "projection": []
+       },
+       "text": "inner",
+       "var": "inner"
+      }
+     },
+     "loan": 7,
+     "place": {
+      "local": 34,
+      "projection": []
+     },
+     "label": "the temporary String₄",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "field_moves_with_struct_1283": [
+   [
+    "the_temporary_(i32,_P).1>r@b11_p4@L40:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "label": "field 1 of the temporary (i32, P)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "guard_arm_pairing_row_1441": [
+   [
+    "the_temporary_String>r@b4_p1@L22:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 5,
+     "place": {
+      "local": 10,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "inline__constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_3": [
+   [
+    "the_temporary_Vec<Guard>>v@L5:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 5,
+        "projection": []
+       },
+       "text": "v",
+       "var": "v"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary Vec<Guard>",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Guard,_Guard).0>r@L4:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (Guard, Guard)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "inline__review_intervals_a_failed_guard_does_not_introduce_a_reference_in_the_": [
+   [
+    "the_temporary_Guard.0>s@L12:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary Guard",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "inline__scope_columns_a_coerced_reborrow_ends_on_the_column_of_the_reference_i": [
+   [
+    "gx>s@L4:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      10,
+      11,
+      12,
+      13
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 6,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s@L4:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gx",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "inline__tracking_cut_wildcard_can_discard_a_reference_before_the_later_drop": [
+   [
+    "the_temporary_Guard₂>_keep@L12:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "_keep",
+       "var": "_keep"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary Guard₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "inline__visible_receivers_deref_converts_the_format_result_to_str": [
+   [
+    "the_temporary_String>w@L2:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      41,
+      42,
+      43,
+      44
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "w",
+       "var": "w"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "inline__visible_receivers_written_method_spelling_survives_beside_the_macro": [
+   [
+    "the_temporary_String>printed@L3:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      9,
+      10,
+      11,
+      12
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "printed",
+       "var": "printed"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String₂>actual@L4:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      59,
+      60,
+      61,
+      62
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 8,
+        "projection": []
+       },
+       "text": "actual",
+       "var": "actual"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 12,
+      "projection": []
+     },
+     "label": "the temporary String₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "known_bugs__1700_promoted_named_constant": [
+   [
+    "the_temporary_Result<i32,_String>>local@L23:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      8,
+      9
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "local",
+       "var": "local"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": []
+     },
+     "label": "the temporary Result<i32, String>",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "learner__temps_extended_by_let": [
+   [
+    "the_temporary_String>title@L6:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      4,
+      5
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "title",
+       "var": "title"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_else_temp_fork_1481": [
+   [
+    "the_temporary_Option<(String,_String)>@b14_p4>b@b14_p4@L57:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "b",
+       "var": "b"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the field 0 of the value inside Some",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_literal_call_temp_1376": [
+   [
+    "the_temporary_(i32,_Q)@b11_p1.0>a@b11_p2@L27:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (i32, Q)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_literal_fresh_elements": [
+   [
+    "the_temporary_[String;_3]>k@L12:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 9,
+        "projection": []
+       },
+       "text": "k",
+       "var": "k"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 10,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     "label": "an element of the temporary [String; 3]",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_String).0>a@L10:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, String)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_pattern_literal_temp_scopes": [
+   [
+    "the_temporary_(String,_String)₂.1>y@L15:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 23,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 24,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "label": "field 1 of the temporary (String, String)₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_pattern_literal_unbound_moves": [
+   [
+    "the_temporary_[String;_3]>k@L22:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 35,
+        "projection": []
+       },
+       "text": "k",
+       "var": "k"
+      }
+     },
+     "loan": 4,
+     "place": {
+      "local": 36,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     "label": "an element of the temporary [String; 3]",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_String).0>a@L6:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, String)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_String)₂.1>e@L9:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 9,
+        "projection": []
+       },
+       "text": "e",
+       "var": "e"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 10,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "label": "field 1 of the temporary (String, String)₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_String,_String).0>i@L13:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 16,
+        "projection": []
+       },
+       "text": "i",
+       "var": "i"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 17,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, String, String)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_P.name>name@L19:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 29,
+        "projection": []
+       },
+       "text": "name",
+       "var": "name"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 30,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field name of the temporary P",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_ref_binding_borrows": [
+   [
+    "the_temporary_String>t@L13:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 12,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     },
+     "loan": 5,
+     "place": {
+      "local": 13,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32).0>a@L15:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 15,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 6,
+     "place": {
+      "local": 17,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, i32)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_ref_temporary_value": [
+   [
+    "the_temporary_String>t@L20:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String₂>m@L21:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "m",
+       "var": "m"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 4,
+      "projection": []
+     },
+     "label": "the temporary String₂",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_P.name>name@L22:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 5,
+        "projection": []
+       },
+       "text": "name",
+       "var": "name"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 6,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field name of the temporary P",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_temp_dropped_at_break": [
+   [
+    "the_temporary_String>r@L9:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 15,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 16,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_temp_dropped_at_panic": [
+   [
+    "the_temporary_String>r@L6:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_temp_dropped_at_return": [
+   [
+    "the_temporary_String>r@L7:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "let_temp_dropped_at_return_only": [
+   [
+    "the_temporary_String>r@L6:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "mutAssignOp": [
+   [
+    "the_temporary_String>y₂@L14:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 6,
+        "projection": []
+       },
+       "text": "y₂",
+       "var": "y"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 7,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "mut_borrow_of_ref_var_914": [
+   [
+    "gm>s@L35:arrow:mutable_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      8,
+      9
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gm points to",
+     "how": "Mutable",
+     "reborrow": true
+    },
+    [
+     [
+      "s@L35:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gm",
+       "how": "Mutable",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "nested_sibling_exit_1876": [
+   [
+    "the_temporary_Option<String>>r@L11:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 7,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "no_crash__arrows_many_on_a_line": [
+   [
+    "the_temporary_(String,_i32)>a@L8:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary (String, i32)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32)₆>f@L13:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 21,
+        "projection": []
+       },
+       "text": "f",
+       "var": "f"
+      }
+     },
+     "loan": 5,
+     "place": {
+      "local": 24,
+      "projection": []
+     },
+     "label": "the temporary (String, i32)₆",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32)₇>f@L13:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      67,
+      68
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 21,
+        "projection": []
+       },
+       "text": "f",
+       "var": "f"
+      }
+     },
+     "loan": 17,
+     "place": {
+      "local": 26,
+      "projection": []
+     },
+     "label": "the temporary (String, i32)₇",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32)₈>g@L14:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 27,
+        "projection": []
+       },
+       "text": "g",
+       "var": "g"
+      }
+     },
+     "loan": 6,
+     "place": {
+      "local": 28,
+      "projection": []
+     },
+     "label": "the temporary (String, i32)₈",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32)₉>h@L16:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 29,
+        "projection": []
+       },
+       "text": "h",
+       "var": "h"
+      }
+     },
+     "loan": 7,
+     "place": {
+      "local": 32,
+      "projection": []
+     },
+     "label": "the temporary (String, i32)₉",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32)₃.0>c@L10:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 7,
+        "projection": []
+       },
+       "text": "c",
+       "var": "c"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 8,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, i32)₃",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "no_crash__caption_dropped_string": [
+   [
+    "the_temporary_Tag>name@L7:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 9,
+        "projection": []
+       },
+       "text": "name",
+       "var": "name"
+      }
+     },
+     "loan": 4,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Named",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_Tag>name₂@L8:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 20,
+        "projection": []
+       },
+       "text": "name₂",
+       "var": "name"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Named",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "nrfix2_underscore_temp": [
+   [
+    "the_temporary_String>_2@L11:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "_2",
+       "var": "_2"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String₃>_4@L13:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 13,
+        "projection": []
+       },
+       "text": "_4",
+       "var": "_4"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 14,
+      "projection": []
+     },
+     "label": "the temporary String₃",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "or_pattern_ref_tuple_scrutinee": [
+   [
+    "the_temporary_(Option<String>,_Option<String>).0>x@L5:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 9,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     },
+     "loan": 3,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Option<String>,_Option<String>).1>x@L5:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 9,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "p4_note_review": [
+   [
+    "the_temporary_Spy@b28_p0>r@b28_p0@L86:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "label": "the temporary Spy",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_Spy@b29_p1>r@b29_p1@L96:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      10,
+      18,
+      22
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 7,
+      "projection": []
+     },
+     "label": "the temporary Spy",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "other@b29_p1>r@b29_p1@L97:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      13,
+      14,
+      18,
+      22
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "other",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "param_ref_binding_own": [
+   [
+    "the_temporary_String>s@L3:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_Vec<i32>>v@L11:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "v",
+       "var": "v"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "label": "the temporary Vec<i32>",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32).0>a@L7:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, i32)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_P.name>name@L16:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "name",
+       "var": "name"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field name of the temporary P",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "param_ref_value_column": [
+   [
+    "the_temporary_String>a@L5:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_Vec<i32>>b@L5:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "b",
+       "var": "b"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary Vec<i32>",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "ref_static_lender_const": [
+   [
+    "the_temporary_Vec<i32>>v@L14:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 5,
+        "projection": []
+       },
+       "text": "v",
+       "var": "v"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 6,
+      "projection": []
+     },
+     "label": "the temporary Vec<i32>",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_facts_constructs": [
+   [
+    "the_temporary_String>t@b10_p0@L25:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 37,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     },
+     "loan": 10,
+     "place": {
+      "local": 38,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_facts_review_1833": [
+   [
+    "the_temporary_String@b17_p0>r@b17_p4@L84:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_String).0>r@b55_p8@L247:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, String)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_facts_review_1854": [
+   [
+    "the_temporary_Result<String,_()>>s@b38_p1@L156:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Ok",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_issues__1640_for_collect_copied_head_borrow": [
+   [
+    "the_temporary_Vec<&i32>>v@L2:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "v",
+       "var": "v"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary Vec<&i32>",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_issues__1792_while_let_failed_pattern_temp": [
+   [
+    "the_temporary_Result<u8,_Guard>>g@L5:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "g",
+       "var": "g"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Ok",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_issues__1798_try_after_extended_cow_temp": [
+   [
+    "the_temporary_Cow<'_,_str>>c@L2:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "c",
+       "var": "c"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary Cow<'_, str>",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_mf2_staging_occurrences": [
+   [
+    "the_temporary_String>t@L36:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 10,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     },
+     "loan": 2,
+     "place": {
+      "local": 11,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_i32).0>a@b17_p2@L35:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 6,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 8,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, i32)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_temporary_places": [
+   [
+    "the_temporary_String>x@b4_p0@L9:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 5,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 7,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String₂>y@L9:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 9,
+        "projection": []
+       },
+       "text": "y",
+       "var": "y"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 11,
+      "projection": []
+     },
+     "label": "the temporary String₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Part,_Part)@b10_p0.0>first@b10_p0@L38:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "first",
+       "var": "first"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (Part, Part)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Part,_Part)@b11_p1.0>first@b11_p1@L45:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "first",
+       "var": "first"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (Part, Part)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Part,_Part)@b28_p2.0>first@b28_p3@L91:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "first",
+       "var": "first"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (Part, Part)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "rv3_temporary_review": [
+   [
+    "the_temporary_String@b11_p0>x@b11_p0@L19:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "x",
+       "var": "x"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b25_p1>r@b25_p1@L46:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b33_p2>live@b33_p2@L69:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "live",
+       "var": "live"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_String@b34_p3>earlier@L74:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "earlier",
+       "var": "earlier"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "scrutinee_temp_split_1386": [
+   [
+    "the_temporary_Result<String,_String>@b20_p2>s@b20_p4@L91:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Ok",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_Option<String>@b21_p2>r@b21_p2@L100:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "shared_borrow_of_ref_var_925": [
+   [
+    "gx>s@L42:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      8,
+      9
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s@L42:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gx",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "shared_coerced_reborrow_939": [
+   [
+    "gx>s@b4_p1@L11:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      8,
+      9
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gx points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "s@b4_p1@L11:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gx",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ],
+   [
+    "gm>t@L28:arrow:static_borrow",
+    "loan",
+    "through 2",
+    [
+     [
+      8,
+      9
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "t",
+       "var": "t"
+      }
+     },
+     "loan": null,
+     "place": {
+      "local": 4,
+      "projection": [
+       "deref",
+       "deref"
+      ]
+     },
+     "label": "what gm points to",
+     "how": "Shared",
+     "reborrow": true
+    },
+    [
+     [
+      "t@L28:dot:acquire",
+      {
+       "holder": {
+        "Holder": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "t",
+         "var": "t"
+        }
+       },
+       "loan": 1,
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "label": "gm",
+       "how": "Shared",
+       "reborrow": false
+      }
+     ]
+    ]
+   ]
+  ],
+  "straight_display_windows_1966": [
+   [
+    "the_temporary_String@b10_p1>r@b10_p2@L47:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_Option<(String,_String)>>kept@b23_p0@L114:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "kept",
+       "var": "kept"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the field 0 of the value inside Some",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_String)@b24_p1.0>kept@b24_p1@L120:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 2,
+        "projection": []
+       },
+       "text": "kept",
+       "var": "kept"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (String, String)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(String,_String)@b25_p2.1>r@b25_p4@L126:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "r",
+       "var": "r"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "label": "field 1 of the temporary (String, String)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Guard<'_>,_i32).0>_guard@L142:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "_guard",
+       "var": "_guard"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 6,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (Guard<'_>, i32)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Guard<'_>,_i32)₂.0>_guard@L144:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      34,
+      36
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 4,
+        "projection": []
+       },
+       "text": "_guard",
+       "var": "_guard"
+      }
+     },
+     "loan": 4,
+     "place": {
+      "local": 11,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "field 0 of the temporary (Guard<'_>, i32)₂",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "struct_parts_follow_moves_1154_1168": [
+   [
+    "the_temporary_(i32,_Q)@b13_p1.1>r4@L27:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 3,
+        "projection": []
+       },
+       "text": "r4",
+       "var": "r4"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "label": "field 1 of the temporary (i32, Q)",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "temporary_cow_drop_1780": [
+   [
+    "the_temporary_Cow<'_,_str>@b5_p1>c@L15:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "text": "c",
+       "var": "c"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 2,
+      "projection": []
+     },
+     "label": "the temporary Cow<'_, str>",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "tuple_scrutinee_ref": [
+   [
+    "the_temporary_(Option<String>,_Option<String>).0>a@L5:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 10,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 5,
+     "place": {
+      "local": 6,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Option<String>,_Option<String>)₂.0>s@L11:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 33,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 28,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "tuple_scrutinee_ref_1363": [
+   [
+    "the_temporary_(Option<String>,_Option<String>)@b5_p0.0>a@L9:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 9,
+        "projection": []
+       },
+       "text": "a",
+       "var": "a"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ],
+   [
+    "the_temporary_(Option<String>,_Option<String>)@b6_p1.0>s@L17:arrow:mutable_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 10,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 0,
+     "place": {
+      "local": 5,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Some",
+     "how": "Mutable",
+     "reborrow": false
+    },
+    []
+   ]
+  ]
+ }
+}

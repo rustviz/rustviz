@@ -1,0 +1,96 @@
+{
+ "stats": {
+  "lend arrows": 90,
+  "column": 86,
+  "components or projections without direct receipt": 12,
+  "other destination": 19,
+  "normal": 55,
+  "checked": 55,
+  "refused holder": 53,
+  "refused loan": 53,
+  "refused place": 53,
+  "refused label": 53,
+  "refused how": 53,
+  "refused reborrow": 53,
+  "refused omission": 53,
+  "projected": 6,
+  "failed normal": 2
+ },
+ "mistakes": {
+  "no receipt": 2
+ },
+ "errors": {
+  "loop_test_span": [
+   [
+    "the_temporary_Result<String,_String>@b5_p1>s@b5_p1@L12:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 8,
+        "projection": []
+       },
+       "text": "s",
+       "var": "s"
+      }
+     },
+     "loan": 1,
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     "label": "the value inside Ok",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ],
+  "written_adjustments": [
+   [
+    "the_temporary_String>text@L8:arrow:static_borrow",
+    "no receipt",
+    "normal",
+    [
+     [
+      86,
+      87,
+      88,
+      89
+     ]
+    ],
+    {
+     "holder": {
+      "Holder": {
+       "place": {
+        "local": 13,
+        "projection": []
+       },
+       "text": "text",
+       "var": "text"
+      }
+     },
+     "loan": 5,
+     "place": {
+      "local": 17,
+      "projection": []
+     },
+     "label": "the temporary String",
+     "how": "Shared",
+     "reborrow": false
+    },
+    []
+   ]
+  ]
+ }
+}

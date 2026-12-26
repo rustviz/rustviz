@@ -1,0 +1,23 @@
+{
+ "stats": {
+  "lend arrows": 4834,
+  "column": 4417,
+  "normal": 3612,
+  "checked": 3630,
+  "refused holder": 3630,
+  "refused loan": 3630,
+  "refused place": 3630,
+  "refused label": 3630,
+  "refused how": 3630,
+  "refused reborrow": 3630,
+  "refused omission": 3630,
+  "projected": 527,
+  "components or projections without direct receipt": 600,
+  "other destination": 187,
+  "arrow names through loan": 14,
+  "through 2": 18,
+  "other intermediate borrow": 4
+ },
+ "mistakes": {},
+ "errors": {}
+}

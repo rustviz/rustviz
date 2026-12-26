@@ -912,6 +912,32 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn a_reference_slot_and_its_referent_are_distinct_at_both_ends_of_an_arrow() {
+    let f="../../core.artifacts/round5/addresses/controls/direct";
+    for (from,to,line,words) in [
+      ("y@b3_p0","h@b3_p0",2,"h borrows y immutably."),
+      ("y@b5_p1","h@b5_p1",8,"h reborrows what y points to immutably."),
+      ("y@b7_p2","h@b7_p2",13,"h reborrows what y points to immutably."),
+      ("y@b9_p3.0","h@b9_p3",18,"h reborrows what y.0 points to immutably."),
+      ("y@b11_p4","h@b11_p4",23,"h reborrows what an element of y points to immutably."),
+      ("x@b14_p0","h@b14_p5",28,"h reborrows what x points to mutably."),
+    ] {
+      let arrow=explanation(f,&format!("{from}>{to}@L{line}:arrow:"));
+      let dot=explanation(f,&format!("{to}@L{line}:dot:"));
+      assert_eq!(arrow["pieces"],dot["pieces"]);
+      assert_eq!(arrow["items"],serde_json::json!([{"text":words,"pieces":[1]}]));
+      assert_eq!(arrow["items"],dot["items"]);
+    }
+    assert_eq!(actions(f,"h@b15_p6@L33:dot:"),[
+       "h may reborrow what x points to immutably.", "h may reborrow what y points to immutably."
+    ]);
+    assert_eq!(actions(f,"z@b19_p5>caller@L40:arrow:"),["The caller reborrows what z points to immutably."]);
+    assert_eq!(actions("rare/written_adjustments","text@L8:dot:"),[
+       "text borrows the temporary String immutably."
+    ]);
+  }
+
+  #[test]
   fn a_shared_reborrow_carries_the_restriction_without_giving_its_holder_write_access() {
     let file="../../core.artifacts/round5/handoff/controls/adjust";
     let both="s is borrowed mutably. r reborrows s immutably.";

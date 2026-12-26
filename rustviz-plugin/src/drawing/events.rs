@@ -105,8 +105,18 @@ fn combine_by(items: Vec<By>) -> By {
     }
 }
 
-fn loan_transfer(t: &Table, i: Input, b: &Borrow) -> (By, Duration, Vec<Tip>) {
+/// Both ends use the same loan and final permission. A reference
+/// variable can lend either its slot or the place it points to.
+struct LoanTransfer {
+    loan:rustviz_words::Loan,
+    by:By,
+    duration:Duration,
+    tips:Vec<Tip>,
+}
+
+fn loan_transfer(t: &Table, i: Input) -> LoanTransfer {
     let n = i.at;
+    let (b,loan)=t.delivered(t.steps[n].loan.expect("MIR Ref without its origin"));
     let routes = &t.routes.paths[&i];
     let mut bys = Vec::with_capacity(routes.len());
     let mut tips = Vec::with_capacity(routes.len());
@@ -127,7 +137,7 @@ fn loan_transfer(t: &Table, i: Input, b: &Borrow) -> (By, Duration, Vec<Tip>) {
     } else {
         duration.unwrap_or(Duration::Borrow { then: Then::Made, shared:t.shared_again(b.id), reborrow })
     };
-    (by, duration, tips)
+    LoanTransfer { loan,by,duration,tips }
 }
 
 pub(super) fn route_tip(t:&Table,r:&Route) -> Tip {
@@ -152,9 +162,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
     }
     match operand.op {
         Operation::Borrow => {
-            let id=step.loan.expect("MIR Ref without its origin");
-            let (b,loan)=t.delivered(id);
-            let (by,duration,mut tips)=loan_transfer(t,i,b);
+            let LoanTransfer {loan,by,duration,mut tips}=loan_transfer(t,i);
             if let Some(first)=tips.first().copied() {
                 let also=tips.split_off(1);
                 e.event(t,Event::Transfer(Passage::Lend {
@@ -224,19 +232,11 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
                 }
             }
             Supplier::Literal(_)=>assignment=Assignment::StringLiteral,
-            Supplier::Reference(n)=>{
-                let id=t.steps[n].loan.unwrap();
-                let b=&t.borrows[id];
-                if let Some(loan)=t.shared_again(id) {
-                    return Receipt::Borrow {by:By::Holder(Keeper(what)),loan,reborrow:true};
-                }
-                if let Some(loan)=t.loan(id) {
-                    let by=t.steps[n].uses.iter().enumerate()
-                        .find(|(_,u)| u.op==Operation::Borrow)
-                        .map(|(index,_)| loan_transfer(t,Input { at:n, index },b).0)
-                        .filter(|by| matches!(by,By::Holders(_)))
-                        .unwrap_or(By::Holder(Keeper(what)));
-                    return Receipt::Borrow {by,loan,reborrow:t.vars[b.place].behind_source_ref};
+            Supplier::Reference(i)=>{
+                let LoanTransfer {loan,by,duration,..}=loan_transfer(t,i);
+                if let Duration::Borrow {reborrow,shared,..}=duration {
+                    let by=if matches!(by,By::Holders(_)) {by} else {By::Holder(Keeper(what))};
+                    return Receipt::Borrow {by,reborrow:reborrow || shared.is_some(),loan:shared.unwrap_or(loan)};
                 }
             }
             Supplier::Call(n)=>{
@@ -259,8 +259,8 @@ fn received(t:&Table,e:&mut Entry) {
         // A store shared by several suppliers retains each expression.
         // A constant in the aggregate itself already has its field span.
         let at=match supply {
-            Supplier::Call(n)|Supplier::Literal(n)|Supplier::Reference(n)=>n,
-            Supplier::Operand(i)|Supplier::Reborrow(i,_)=>i.at,
+            Supplier::Call(n)|Supplier::Literal(n)=>n,
+            Supplier::Reference(i)|Supplier::Operand(i)|Supplier::Reborrow(i,_)=>i.at,
             Supplier::InPlace=>e.at,
         };
         if at!=e.at {
