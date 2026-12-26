@@ -152,7 +152,7 @@ fn carried(t:&Table,l:&Borrow) -> Name {
     if let Some(bound)=t.vars[l.into].guard_of { return name(t,bound.index()); }
     if !t.vars[l.into].temporary() && l.into!=0 { return name(t,l.into); }
     let Some(at) = t.graph.id(l.made) else { return name(t,l.into) };
-    match t.routes.result[at] {
+    match t.routes.result(at) {
         Some(Sink::Call(n)) => call_name(t,n).into(),
         Some(Sink::Caller) => Name::caller(),
         Some(Sink::Place(s)) | Some(Sink::Component { of:s,.. }) => name(t,s),

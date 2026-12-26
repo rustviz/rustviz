@@ -345,8 +345,8 @@ impl Audit {
                     let i=Input {at:n,index};
                     let routes=&t.routes.paths[&i];
                     if routes.iter().any(|path| path.via.first()!=Some(&i) || path.to==Sink::Call(n) ||
-                        (routes.len()==1 && Some(path.to)!=t.routes.result[n])) || calls.contains(&n) {
-                        self.flag(t,"6.adjustment",(n,i,routes,t.routes.result[n]));
+                        (routes.len()==1 && Some(path.to)!=t.routes.result(n))) || calls.contains(&n) {
+                        self.flag(t,"6.adjustment",(n,i,routes,t.routes.result(n)));
                     }
                 }
                 *self.totals.entry("calls.adjustment".into()).or_default()+=1;
@@ -370,6 +370,17 @@ impl Audit {
                     "calls.missing"
                 };
                 *self.totals.entry(category.into()).or_default()+=1;
+            }
+            if step.invocation().is_some() && step.form!=Form::Diverge
+                && step.dest().is_some_and(|s|!t.vars[s].ty.unit && !t.vars[s].static_address())
+                && t.routes.results[n].len()>1
+            {
+                for k in 0..t.routes.results[n].len() {
+                    let key=Key::Delivery(n,k);
+                    if !hidden.contains(&key) && transfers.remove(&key).is_none() {
+                        self.flag(t,"1.result",(key,&t.routes.results[n][k]));
+                    }
+                }
             }
             for (index,u) in step.uses.iter().enumerate() {
                 let input=Input {at:n,index};
@@ -407,7 +418,10 @@ impl Audit {
                 if u.op==Operation::Store && (step.invocation().is_some() || t.vars[u.slot].returns_to_caller() && !t.routes.forwarded.contains(&n))
                     && step.form!=Form::Diverge &&
                     !t.vars[u.slot].ty.unit {
-                    if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result[n])); }
+                    if step.invocation().is_some() && t.routes.results[n].len()>1 {
+                        continue;
+                    }
+                    if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result(n))); }
                     continue;
                 }
                 match u.op {

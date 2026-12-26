@@ -65,6 +65,31 @@ pub(super) fn crossing(t:&Table,fact:Key,way:Way) -> Evidence {
     }
     site
 }
+pub(super) fn call_result_piece(t:&Table, call_n:Point, target:Tip) -> Option<rustviz_page::plan::Piece> {
+    let call = t.steps[call_n].invocation()?;
+    let route = t.routes.results[call_n].iter().find(|r| match target {
+        Tip::Column(slot, at) => r.to == Sink::Place(slot) && r.at(call_n) == at,
+        Tip::Caller => r.to == Sink::Caller,
+        _ => false,
+    });
+    if let Some(r) = route {
+        if let Some(imp) = r.via.iter().find(|i| {
+            t.steps[i.at].invocation().is_some()
+                && t.steps[i.at].dest().is_some_and(|d| t.source.implicit(i.at, &t.vars[d]))
+        }) {
+            return t.source.piece(t.source.sites[imp.at].span, false);
+        }
+        let shared = matches!(target, Tip::Column(slot, at) if t.routes.suppliers(at, slot).len() > 1);
+        let at = r.at(call_n);
+        let own = t.source.operand(at);
+        let extracted = r.via.iter().any(|i| !t.vars[t.operand(*i).slot].key.projection.is_empty());
+        if !shared && !call.expression.overlaps(own) && (extracted || t.source.row(at) != t.source.row(call_n)) {
+            return t.source.piece(own, false);
+        }
+    }
+    t.source.piece(call.expression, false)
+}
+
 fn decorate_call(t:&Table, site:&mut Evidence, p:&Passage<Tip>) {
     let (from,to)=p.ends();
     let extra=match p { Passage::Lend { also, .. } => also.as_slice(), _ => &[] };
@@ -84,6 +109,7 @@ fn decorate_call(t:&Table, site:&mut Evidence, p:&Passage<Tip>) {
                 }) && token.zip(site.piece).is_some_and(|(sign, arg)|sign.1<=arg.0);
                 t.source.input_piece(call,t.graph.nodes[site.at].span,precise)
             }
+            Passage::Result { from: Tip::Call(call_n), to, .. } => call_result_piece(t, *call_n, to.at),
             _=> t.source.piece(call.expression,false),
         };
     }
@@ -92,9 +118,16 @@ fn decorate_call(t:&Table, site:&mut Evidence, p:&Passage<Tip>) {
 pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
     // The point of the call identifies the result. The occurrence
     // of its receipt belongs to the binding that receives it.
-    if let Event::Transfer(Passage::Result {to,..})=&what {
-        if let Tip::Column(_,at)=to.at {
-            t.source.receipt(&mut site.arms,at);
+    if let Event::Transfer(Passage::Result {from, to, ..})=&what {
+        match to.at {
+            Tip::Column(_, at) => t.source.receipt(&mut site.arms, at),
+            Tip::Caller => if let Tip::Call(n) = from {
+                if let Some(r) = t.routes.results[*n].iter().find(|r| r.to == Sink::Caller) {
+                    let at = r.at(*n);
+                    if at != *n { t.source.receipt(&mut site.arms, at); }
+                }
+            }
+            _ => {}
         }
     }
     if let Event::Transfer(p)=&what {
@@ -297,6 +330,12 @@ impl Ledger<Complete> {
         let mut expected = Vec::new();
         for (n,step) in t.steps.iter().enumerate() {
             for index in 0..step.uses.len() { expected.push(Access(Input { at:n,index })); }
+            if step.invocation().is_some() && step.form!=Form::Diverge
+                && step.dest().is_some_and(|s|!t.vars[s].ty.unit && !t.vars[s].static_address())
+                && t.routes.results[n].len()>1
+            {
+                expected.extend((0..t.routes.results[n].len()).map(|k|Delivery(n,k)));
+            }
             if let Some(s)=step.dest().filter(|_|!step.check() && step.form!=Form::Diverge) {
                 expected.extend(t.routes.fields(s).iter().map(|&f|Field(n,f)));
             }

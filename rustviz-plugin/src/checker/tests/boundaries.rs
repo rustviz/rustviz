@@ -2298,7 +2298,7 @@ fn the_result_slot_can_initialize_an_item_without_a_caller() {
         assert_eq!(col.header.text().words(),"NAME is a static, so you can’t move it, reassign it or borrow it mutably.");
         let [a]=&pic.arrows[..] else {panic!()};
         assert!(matches!((a.from,a.to,a.what),(End::Call(_),End::Dot(0,0),What::Move)));
-        assert_eq!(t.routes.result[a.at],Some(Sink::Place(0)));
+        assert_eq!(t.routes.result(a.at),Some(Sink::Place(0)));
         let audit=plan.checked_structure(t,&pic);
         assert!(!audit.keys().any(|k|k.starts_with("structure.")),"{audit:?}");
         pic.arrows[0].to=End::Caller;
@@ -4204,7 +4204,7 @@ fn forwarding_an_aggregate_does_not_make_a_field_supplier_its_producer() {
     in_body("inline/arm_occurrences_temporary_end_follows_success", "check_both", |t| {
         let p = project(t).draw(t).unwrap();
         let made = t.steps.iter().position(|s| s.call.as_ref().is_some_and(|f| f.name.ends_with("from"))).unwrap();
-        let Some(Sink::Component { at, of }) = t.routes.result[made] else { panic!("lost aggregate") };
+        let Some(Sink::Component { at, of }) = t.routes.result(made) else { panic!("lost aggregate") };
         assert_eq!(t.steps[at].dest(), Some(of));
         let arrow = p.arrows.iter().find(|a| a.from == End::Call(made)).unwrap();
         let End::Dot(i, j) = arrow.to else { panic!("lost assignment") };
@@ -5424,4 +5424,58 @@ fn one_storage_dead_can_be_inside_only_one_of_the_bindings() {
         in_body("../../core.artifacts/round5/exits/controls/early",body,move |t|
             assert_eq!(dot_rows(t,"n","scope"),rows));
     }
+}
+
+#[test]
+fn call_results_reach_receivers_through_unnamed_temporaries() {
+    use rustviz_page::plan::{End,What};
+    // Call -> Try::branch -> binding: arrow keeps the `?` expression piece.
+    let qsrc = include_str!("../../../tests/book/x10_existing_question_mark.rs");
+    in_body("book/x10_existing_question_mark", "parse", move |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let n = var(t, "n");
+        let arr = pic.arrows.iter().find(|a| {
+            matches!(a.from, End::Call(c) if t.steps[c].invocation().is_some_and(|i| i.spelling().0 == "parse"))
+                && matches!(a.to, End::Dot(col, _) if pic.columns[col].slot == n)
+        }).expect("parse -> n arrow");
+        assert_eq!(arr.what, What::Copy);
+        assert_eq!(arr.mark.text().words(), "When ? succeeds, n is assigned an i32.");
+        let piece = arr.mark.causes[0].site.piece.unwrap();
+        assert_eq!(&qsrc[piece.0..piece.1], "\"5\".parse()?");
+    });
+    // Call -> slice pattern bindings: both `first` and `last` receive certain arrows.
+    in_body("learner/slices_pattern_ends_or_else", "main", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        for name in ["first", "last"] {
+            let slot = var(t, name);
+            let arr = pic.arrows.iter().find(|a| {
+                matches!(a.from, End::Call(c) if t.steps[c].invocation().is_some_and(|i| i.spelling().0 == "as_mut_slice"))
+                    && matches!(a.to, End::Dot(col, _) if pic.columns[col].slot == slot)
+            }).unwrap_or_else(|| panic!("as_mut_slice -> {name} arrow"));
+            assert_eq!(arr.mark.text().words(), format!("{name} is assigned a mutable reference that borrows queue."));
+        }
+    });
+    // Call -> deref-copy of Copy element into variable / tuple field / caller.
+    in_body("element_copied_on", "main", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        for target in ["x", "pair.0"] {
+            let arr = pic.arrows.iter().find(|a| {
+                matches!(a.from, End::Call(c) if t.steps[c].invocation().is_some_and(|i| i.spelling().0 == "[]"))
+                    && matches!(a.to, End::Dot(col, _) if t.vars[pic.columns[col].slot].name.text == target)
+            }).unwrap_or_else(|| panic!("[] -> {target} copy arrow"));
+            assert_eq!(arr.what, What::Copy);
+        }
+    });
+    // Shared multi-supplier store keeps each call's own expression piece.
+    let bsrc = include_str!("../../../tests/destructuring_assign_branches_1253.rs");
+    in_body("destructuring_assign_branches_1253", "assign_else_if", move |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let x = var(t, "x");
+        let col = pic.columns.iter().find(|c| c.slot == x).unwrap();
+        let cause = col.dots.iter().flat_map(|m| &m.causes)
+            .find(|c| c.site.supplier.is_some_and(|n| t.steps[n].invocation().is_some_and(|i| i.spelling().0 == "String::new")))
+            .expect("String::new supplier on x");
+        let piece = cause.site.piece.unwrap();
+        assert_eq!(&bsrc[piece.0..piece.1], "String::new()");
+    });
 }

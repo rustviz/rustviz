@@ -24,6 +24,21 @@ pub(crate) struct Route {
     pub to: Sink,
 }
 
+impl Route {
+    pub fn at(&self, fallback: Point) -> Point { self.via.last().map_or(fallback, |i| i.at) }
+    /// The value slot arriving at the destination (differs from a call's return
+    /// temporary after a dereference or projection).
+    pub fn delivered(&self, steps: &[Step], fallback: Slot) -> Slot {
+        match self.to {
+            Sink::Place(s) => s,
+            Sink::Caller => 0,
+            Sink::Component { .. } => self.via.iter().find(|i| steps[i.at].form == Form::Aggregate)
+                .map_or(fallback, |i| steps[i.at].uses[i.index].slot),
+            _ => fallback,
+        }
+    }
+}
+
 #[derive(Default, Debug, Serialize)]
 pub(crate) struct Uses {
     pub stores: Vec<Point>,
@@ -76,8 +91,8 @@ pub(crate) struct Routes {
     /// argument. Each resumption identifies its store and its gap.
     pub pending:BTreeMap<Point,Vec<Way>>,
     /// Where a freshly written value goes, including call results.
-    pub result: Vec<Option<Sink>>,
-    pub destination: Vec<Option<Point>>,
+    /// A call whose result fans out to several visible receivers has one route per receiver.
+    pub results: Vec<Vec<Route>>,
     /// Stores of the return place reached by an existing named value or
     /// a call result. Other stores construct a result at the expression.
     pub forwarded: BTreeSet<Point>,
@@ -137,6 +152,14 @@ impl Table {
 }
 
 impl Routes {
+    pub fn result(&self, n: Point) -> Option<Sink> {
+        let rs = &self.results[n];
+        (rs.len() == 1).then(|| rs[0].to)
+    }
+    pub fn destination(&self, n: Point) -> Option<Point> {
+        let rs = &self.results[n];
+        (rs.len() == 1).then(|| rs[0].at(n))
+    }
     pub fn suppliers(&self,at:Point,slot:Slot)->&[Supplier] {
         self.supplied.get(&(at,slot)).map_or(&[Supplier::InPlace],Vec::as_slice)
     }
@@ -154,10 +177,10 @@ impl Table {
 
 struct Index<'a> {
     graph: &'a Graph,
+    source: &'a BodySource,
     vars: &'a [Variable],
     steps: &'a [Step],
     temporaries: &'a Temporaries,
-    write_targets: &'a BTreeMap<Slot, Name>,
     uses: Vec<Uses>,
     /// Candidate uses of this store, including resumed operands and
     /// stopping at destruction or reassignment. One slot may have several
@@ -226,24 +249,10 @@ enum Track {
 }
 
 impl Track {
-    fn parts(&self) -> &[Part] {
-        match self {
-            Self::Whole => &[],
-            Self::At(p) | Self::Inside(p) => p,
-        }
-    }
-    fn exact(&self) -> Option<&[Part]> {
-        match self {
-            Self::At(p) => Some(p),
-            Self::Whole | Self::Inside(_) => None,
-        }
-    }
+    fn parts(&self) -> &[Part] { match self { Self::Whole => &[], Self::At(p) | Self::Inside(p) => p } }
+    fn exact(&self) -> Option<&[Part]> { match self { Self::At(p) => Some(p), _ => None } }
     fn inside(&self) -> bool {
-        match self {
-            Self::Whole => false,
-            Self::Inside(_) => true,
-            Self::At(p) => p.iter().any(|q| !matches!(q, Part::Deref)),
-        }
+        match self { Self::Whole => false, Self::Inside(_) => true, Self::At(p) => p.iter().any(|q| !matches!(q, Part::Deref)) }
     }
     fn prepend(&mut self, prefix: &[Part]) {
         if prefix.is_empty() { return; }
@@ -252,25 +261,22 @@ impl Track {
             Self::At(p) | Self::Inside(p) => { p.splice(0..0, prefix.iter().cloned()); }
         }
     }
-    fn mark_inside(&mut self) { *self = Self::Inside(vec![]); }
     fn advance(&mut self, consumed: usize, wrapped: bool) {
         match self {
-            Self::Whole => {
-                debug_assert_eq!(consumed, 0);
-                if wrapped { *self = Self::At(vec![Part::Deref]); }
-            }
+            Self::Whole => if wrapped { *self = Self::At(vec![Part::Deref]); },
             Self::At(p) => {
                 p.drain(..consumed);
                 if wrapped { p.insert(0, Part::Deref); }
                 if p.is_empty() { *self = Self::Whole; }
             }
-            Self::Inside(p) => {
-                p.drain(..consumed);
-                if wrapped { p.insert(0, Part::Deref); }
-            }
+            Self::Inside(p) => { p.drain(..consumed); if wrapped { p.insert(0, Part::Deref); } }
         }
     }
 }
+
+/// How the single walk follows a value through unnamed temporaries.
+#[derive(Clone, Copy)]
+enum Mode { Operand(Input), Store(bool) }
 
 impl Index<'_> {
     /// Read each compiler-generated address from its unique store. Stop
@@ -312,9 +318,10 @@ impl Index<'_> {
         self.fields.get(&key).copied().map(Sink::Place)
     }
 
-    fn visible_sink(&self, to: Sink) -> bool {
+    fn visible_sink(&self, to: Sink, allow_calls: bool) -> bool {
         match to {
-            Sink::Caller | Sink::Call(_) => true,
+            Sink::Caller => true,
+            Sink::Call(_) => allow_calls,
             Sink::Place(s) => !self.temporaries.hidden(&self.vars[s]),
             Sink::Component { of, .. } => of == 0 || !self.temporaries.hidden(&self.vars[of]),
             Sink::Target(_) | Sink::Value(_) | Sink::Read => false,
@@ -369,104 +376,102 @@ impl Index<'_> {
         true
     }
 
-    fn walk(
-        &self,
-        start: Input,
-        input: Input,
-        mut track: Track,
-        mut via: Vec<Input>,
-        state: &mut (bool, BTreeSet<(Input, Track)>, Vec<Route>),
-    ) {
-        if !state.1.insert((input, track.clone())) { return; }
-        let fan_out = state.0;
+    fn follow_input(&self, mode: Mode, input: Input, mut track: Track, mut via: Vec<Input>,
+                    state: &mut (BTreeSet<(Input, Track)>, Vec<Route>)) {
+        if !state.0.insert((input, track.clone())) { return; }
         let n = input.at;
         let step = &self.steps[n];
         via.push(input);
-        if step.invocation().is_some() { state.2.push(Route { via, to: Sink::Call(n) }); return; }
-        if step.form == Form::Return { state.2.push(Route { via, to: self.stored(0) }); return; }
-        let Some(dst) = step.dest() else { state.2.push(Route { via, to: Sink::Read }); return; };
-        let root = self.vars[dst].root();
-        if step.form == Form::Aggregate {
-            let ordinal = step.uses[..input.index].iter()
-                .filter(|u| matches!(u.op, Operation::Move | Operation::Copy)).count();
-            if let Some(part) = step.components.get(ordinal) {
-                track.prepend(part);
-            } else {
-                track.mark_inside();
-            }
-            let raw_nexts = self.step_readers(n, dst, &track);
-            let allowed = raw_nexts.len() <= 1 || (fan_out && self.co_occurring(n, root, &raw_nexts));
-            let nexts: Vec<_> = if allowed {
-                raw_nexts.into_iter().filter(|(next, _)| !via.contains(next)).collect()
-            } else { vec![] };
-            if nexts.is_empty() {
-                let to = track.exact().and_then(|p| self.component(dst, p))
-                    .unwrap_or(Sink::Component { at: n, of: dst });
-                state.2.push(Route { via, to });
-            } else {
-                for (next, next_track) in nexts {
-                    self.walk(start, next, next_track, via.clone(), state);
+        if step.invocation().is_some() {
+            if matches!(mode, Mode::Store(true))
+                && matches!(step.uses[input.index].op, Operation::Move | Operation::Copy)
+            {
+                if let Some(d2) = step.dest().filter(|&d| d != 0
+                    && self.temporaries.hidden(&self.vars[d]) && self.source.implicit(n, &self.vars[d]))
+                {
+                    return self.follow_store(mode, n, d2, Track::Whole, via, state);
                 }
             }
-            return;
+            return state.1.push(Route { via, to: Sink::Call(n) });
+        }
+        if step.form == Form::Return { return state.1.push(Route { via, to: self.stored(0) }); }
+        let Some(dst) = step.dest() else { return state.1.push(Route { via, to: Sink::Read }); };
+        if step.form == Form::Aggregate {
+            let ord = step.uses[..input.index].iter()
+                .filter(|u| matches!(u.op, Operation::Move | Operation::Copy)).count();
+            if let Some(part) = step.components.get(ord) { track.prepend(part); } else { track = Track::Inside(vec![]); }
+            return self.follow_store(mode, n, dst, track, via, state);
         }
         if !step.adjustment() && !matches!(step.form, Form::Assign | Form::Raw) {
-            state.2.push(Route { via, to: Sink::Read });
-            return;
+            return state.1.push(Route { via, to: Sink::Read });
         }
-        let inside = track.inside();
         if dst == 0 {
-            state.2.push(Route { via, to: if inside { Sink::Component { at: n, of: 0 } } else { self.stored(dst) } });
-            return;
+            let to = if track.inside() { Sink::Component { at: n, of: 0 } } else { self.stored(dst) };
+            return state.1.push(Route { via, to });
         }
-        let raw_nexts = self.step_readers(n, dst, &track);
-        let allowed = raw_nexts.len() <= 1 || (fan_out && self.co_occurring(n, root, &raw_nexts));
-        if raw_nexts.is_empty() || !allowed {
-            let to = if let Some(field) = track.exact().and_then(|p| self.component(dst, p)) {
-                field
-            } else if inside {
-                Sink::Component { at: n, of: dst }
-            } else if self.steps[start.at].uses[start.index].op == Operation::Copy
-                && self.only_read(n, dst, &mut BTreeSet::new())
-            {
-                Sink::Read
-            } else {
-                self.stored(dst)
-            };
-            state.2.push(Route { via, to });
-            return;
+        self.follow_store(mode, n, dst, track, via, state);
+    }
+
+    fn follow_store(&self, mode: Mode, n: Point, dst: Slot, track: Track, via: Vec<Input>,
+                    state: &mut (BTreeSet<(Input, Track)>, Vec<Route>)) {
+        let agg = self.steps[n].form == Form::Aggregate;
+        let raw = self.step_readers(mode, n, dst, &track);
+        let allowed = match mode {
+            Mode::Store(call) => call || raw.len() <= 1,
+            Mode::Operand(s) => raw.len() <= 1
+                || (self.steps[s.at].uses[s.index].op == Operation::Borrow
+                    && self.co_occurring(n, self.vars[dst].root(), &raw)),
+        };
+        let nexts: Vec<_> = if !allowed { vec![] }
+            else if agg { raw.into_iter().filter(|(next, _)| !via.contains(next)).collect() }
+            else { raw };
+        if nexts.is_empty() {
+            let to = if let Some(f) = track.exact().and_then(|p| self.component(dst, p)) { f }
+                else if agg || track.inside() { Sink::Component { at: n, of: dst } }
+                else if matches!(mode, Mode::Operand(s) if self.steps[s.at].uses[s.index].op == Operation::Copy)
+                    && self.only_read(n, dst, &mut BTreeSet::new()) { Sink::Read }
+                else { self.stored(dst) };
+            return state.1.push(Route { via, to });
         }
-        for (next, next_track) in raw_nexts {
-            if via.contains(&next) {
-                state.2.push(Route { via: via.clone(), to: Sink::Place(dst) });
-            } else {
-                self.walk(start, next, next_track, via.clone(), state);
-            }
+        for (next, next_track) in nexts {
+            if via.contains(&next) { state.1.push(Route { via: via.clone(), to: Sink::Place(dst) }); }
+            else { self.follow_input(mode, next, next_track, via.clone(), state); }
         }
     }
 
-    fn consume_all(&self, start: Input) -> Vec<Route> {
-        // Only a borrow can genuinely be held by several destinations at once;
-        // a single move or copy never fans out to multiple destinations.
-        let fan_out = self.steps[start.at].uses[start.index].op == Operation::Borrow;
-        let mut state = (fan_out, BTreeSet::new(), Vec::new());
-        self.walk(start, start, Track::Whole, Vec::new(), &mut state);
+    fn finish(&self, raw: Vec<Route>, allow_calls: bool, fallback: Point) -> Vec<Route> {
         let mut routes = Vec::new();
-        for r in state.2 {
-            let end = r.via.last().unwrap().at;
-            if !routes.iter().any(|old: &Route| old.to == r.to && old.via.last().unwrap().at == end) {
-                routes.push(r);
-            }
+        for r in raw {
+            let end = r.at(fallback);
+            if !routes.iter().any(|old: &Route| old.to == r.to && old.at(fallback) == end) { routes.push(r); }
         }
         if routes.len() > 1 {
-            if routes.iter().any(|r| self.visible_sink(r.to)) {
-                routes.retain(|r| self.visible_sink(r.to));
-            } else {
-                routes.truncate(1);
-            }
+            if routes.iter().any(|r| self.visible_sink(r.to, allow_calls)) {
+                routes.retain(|r| self.visible_sink(r.to, allow_calls));
+            } else { routes.truncate(1); }
         }
-        debug_assert!(routes.len() <= 1 || fan_out);
         routes
+    }
+
+    fn consume_all(&self, start: Input) -> Vec<Route> {
+        let mut state = (BTreeSet::new(), Vec::new());
+        self.follow_input(Mode::Operand(start), start, Track::Whole, Vec::new(), &mut state);
+        let routes = self.finish(state.1, true, start.at);
+        debug_assert!(routes.len() <= 1 || self.steps[start.at].uses[start.index].op == Operation::Borrow);
+        routes
+    }
+
+    fn consume_store(&self, n: Point) -> Vec<Route> {
+        let Some(dst) = self.steps[n].dest() else { return vec![]; };
+        let call = self.steps[n].invocation().is_some();
+        if dst == 0 || !self.temporaries.hidden(&self.vars[dst])
+            || (call && self.source.implicit(n, &self.vars[dst]))
+        {
+            return vec![Route { via: vec![], to: self.stored(dst) }];
+        }
+        let mut state = (BTreeSet::new(), Vec::new());
+        self.follow_store(Mode::Store(call), n, dst, Track::Whole, Vec::new(), &mut state);
+        self.finish(state.1, !call, n)
     }
 
     /// The last reference made through a scratch reference on
@@ -538,7 +543,7 @@ impl Index<'_> {
         let v=&self.vars[slot];
         if v.returns_to_caller() {return Sink::Caller;}
         if self.temporaries.hidden(v) {
-            if self.write_targets.contains_key(&slot) {
+            if self.source.write_targets.contains_key(&slot) {
                 return Sink::Target(slot);
             }
             // A discarded value, or a value consumed by an operation
@@ -546,12 +551,8 @@ impl Index<'_> {
             Sink::Value(slot)
         } else { Sink::Place(slot) }
     }
-    fn through(&self,n:Point,slot:Slot) -> Option<Input> {
-        let mut nexts = self.step_readers(n, slot, &Track::Whole);
-        (nexts.len() == 1).then(|| nexts.pop().unwrap().0)
-    }
 
-    fn step_readers(&self,store:Point,slot:Slot,track:&Track) -> Vec<(Input,Track)> {
+    fn step_readers(&self,mode:Mode,store:Point,slot:Slot,track:&Track) -> Vec<(Input,Track)> {
         let v=&self.vars[slot];
         if !self.temporaries.hidden(v) || self.vars[v.root()].guard_of.is_some() {return vec![];}
         // Combine the store's own projection inside `root` with `track`
@@ -569,6 +570,8 @@ impl Index<'_> {
             let read=&self.vars[op.slot].key.projection;
             let (consumed,wrapped)=match op.op {
                 Operation::Copy|Operation::Move if path.starts_with(read)=>(read.len(),false),
+                Operation::Copy|Operation::Move if matches!(mode,Mode::Store(true))
+                    && read.starts_with(path) && self.uses[v.root()].stores.len()==1 => (path.len(),false),
                 Operation::Borrow if read.strip_prefix(path).is_some_and(|p|p.first()==Some(&Part::Deref))=>(path.len(),false),
                 // &r keeps a reference to the whole scratch value.
                 // Carry its component one dereference deeper. This is
@@ -650,8 +653,8 @@ fn previous_values(g:&Graph,vars:&[Variable],steps:&[Step],paths:&BTreeMap<Input
     previous
 }
 
-pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], steps: &[Step], borrows:&[Borrow], drops: &BTreeMap<Point,Destruction>,
-                      temporaries:&Temporaries,write_targets:&BTreeMap<Slot,Name>) -> Routes {
+pub(super) fn analyze(g:&Graph,source:&BodySource,flow:&Flow,vars: &[Variable], steps: &[Step], borrows:&[Borrow], drops: &BTreeMap<Point,Destruction>,
+                      temporaries:&Temporaries) -> Routes {
     let mut uses: Vec<_> = (0..vars.len()).map(|_| Uses::default()).collect();
     for (n, step) in steps.iter().enumerate() {
         if step.check() { continue; }
@@ -686,7 +689,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             }
         });
     }
-    let (readers,pending)=readers(g,ops,flow,vars,steps,temporaries,&uses);
+    let (readers,pending)=readers(g,&source.ops,flow,vars,steps,temporaries,&uses);
     let mut fields=BTreeMap::new();
     for u in steps.iter().flat_map(|s|&s.uses) {
         if !matches!(u.op,Operation::Store|Operation::Move|Operation::Copy|Operation::Read|Operation::Borrow|Operation::Inspect) {continue}
@@ -700,7 +703,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             field=up;
         }
     }
-    let idx = Index { graph: g, vars, steps, uses, temporaries, write_targets, readers, fields };
+    let idx = Index { graph: g, source, vars, steps, uses, temporaries, readers, fields };
     let mut paths = BTreeMap::new();
     let mut reborrowed=BTreeMap::new();
     let mut shared_again=BTreeMap::new();
@@ -729,21 +732,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             paths.insert(input,routes);
         }
     }
-    let destination: Vec<_>=steps.iter().enumerate().map(|(n,a)| {
-        let dst=a.dest()?;
-        Some(idx.through(n,dst).and_then(|i| {
-            let rs = &paths[&i];
-            (rs.len() == 1).then(|| rs[0].via.last().unwrap().at)
-        }).unwrap_or(n))
-    }).collect();
-    let result: Vec<_> = steps.iter().enumerate().map(|(n,a)| {
-        let dst = a.dest()?;
-        if dst == 0 { return Some(idx.stored(dst)); }
-        Some(idx.through(n,dst).and_then(|i| {
-            let rs = &paths[&i];
-            (rs.len() == 1).then(|| rs[0].to)
-        }).unwrap_or_else(||idx.stored(dst)))
-    }).collect();
+    let results: Vec<Vec<Route>> = (0..steps.len()).map(|n| idx.consume_store(n)).collect();
     let mut forwarded = BTreeSet::new();
     let mut supplied=BTreeMap::<(Point,Slot),Vec<Supplier>>::new();
     for (input,routes) in &paths {
@@ -780,8 +769,10 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         }
     }
     for (n,step) in steps.iter().enumerate() {
-        if step.invocation().is_some() && result[n] == Some(Sink::Caller) {
-            forwarded.insert(destination[n].unwrap());
+        if step.invocation().is_some() {
+            for r in &results[n] {
+                if r.to == Sink::Caller { forwarded.insert(r.at(n)); }
+            }
         }
     }
     let mut fields=BTreeMap::<Slot,Vec<Slot>>::new();
@@ -793,14 +784,20 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         }
     }
     for (n,step) in steps.iter().enumerate() {
-        let (Some(at),Some(Sink::Place(s)))=(destination[n],result[n]) else {continue};
-        let item=if step.invocation().is_some() {Some(Supplier::Call(n))}
-            else if step.literal {Some(Supplier::Literal(n))}
-            else {None};
-        if let Some(item)=item {supplied.entry((at,s)).or_default().push(item);}
-        for path in &step.literals {
-            if let Some(Sink::Place(field))=idx.component(s,path) {
-                supplied.entry((at,field)).or_default().push(Supplier::Literal(n));
+        for r in &results[n] {
+            let Sink::Place(s) = r.to else { continue };
+            let at = r.at(n);
+            let item=if step.invocation().is_some() {Some(Supplier::Call(n))}
+                else if step.literal {Some(Supplier::Literal(n))}
+                else {None};
+            if let Some(item)=item {
+                let entry = supplied.entry((at,s)).or_default();
+                if !entry.contains(&item) { entry.push(item); }
+            }
+            for path in &step.literals {
+                if let Some(Sink::Place(field))=idx.component(s,path) {
+                    supplied.entry((at,field)).or_default().push(Supplier::Literal(n));
+                }
             }
         }
     }
@@ -857,5 +854,5 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             if same && delivered && !previous.contains(&i) {retained.insert(i);}
         }
     }
-    Routes { shared_again, retained, previous, borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
+    Routes { shared_again, retained, previous, borrowed_derefs, indexed, uses:idx.uses, paths, pending, results, forwarded, reborrowed,fields,supplied }
 }

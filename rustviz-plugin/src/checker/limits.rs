@@ -251,7 +251,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             continue;
         }
         let Some(at)=g.id(loan.made) else { continue };
-        let Some(Sink::Call(n))=routes.result[at] else { continue };
+        let Some(Sink::Call(n))=routes.result(at) else { continue };
         let same=|to:Point| n==to || source.together(n,to) && steps[to].call.is_some();
         let ends=&endpoints[loan.id];
         if !ends.is_empty() && ends.iter().all(|r|r.certain && same(r.at) && !rel.assigned[r.at].contains(&loan.id)) {

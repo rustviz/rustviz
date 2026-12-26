@@ -134,7 +134,7 @@ pub(crate) fn read_named<'tcx>(tcx:TyCtxt<'tcx>,def:LocalDefId,sources:&Sources<
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let temporaries = temporaries::analyze(&graph,&p.vars,&source,&destruction,&borrows,&flow,&relations);
     p.number_temporaries(&temporaries);
-    let routes = routes::analyze(&graph,&source.ops,&flow,&p.vars,&steps,&borrows,&destruction,&temporaries,&source.write_targets);
+    let routes = routes::analyze(&graph,&source,&flow,&p.vars,&steps,&borrows,&destruction,&temporaries);
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations,&source.ops);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());

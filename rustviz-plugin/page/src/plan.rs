@@ -57,6 +57,8 @@ pub enum Key {
     Header(Slot),
     Line(Slot, At),
     Access(Input),
+    /// One delivery when a call's result fans out to several visible receivers.
+    Delivery(Point,usize),
     /// A write of the owner initializes this component too.
     Field(Point,Slot),
     OffGraph(usize, usize),

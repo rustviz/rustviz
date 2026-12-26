@@ -16,9 +16,9 @@ fn terminal(t:&Table, mut sink:Sink, mut n:Point) -> Tip {
             Sink::Call(f) => return Tip::Call(f),
             Sink::Component {at,of} => {
                 if !visited.insert(at) {return Tip::Column(of,at);}
-                sink=t.routes.result[at].expect("aggregate has destination");
+                sink=t.routes.result(at).expect("aggregate has destination");
                 if sink==Sink::Read {return Tip::Column(of,at);}
-                n=t.routes.destination[at].unwrap();
+                n=t.routes.destination(at).unwrap();
             }
             Sink::Read => return Tip::Column(t.steps[n].dest().expect("computed value"),n),
         }
@@ -53,7 +53,7 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
                 Some(&CallLimit::Within{call,returns}) if call==n=>{
                     then=if returns {Then::OnlyHere} else {Then::NoReturn};
                 }
-                _=>if let Some(Sink::Place(s))=t.routes.result[n] {
+                _=>if let Some(Sink::Place(s))=t.routes.result(n) {
                     if !t.vars[s].temporary() {then=Then::For(vec![Keeper(name(t,s))]);}
                 }
             }
@@ -277,15 +277,46 @@ fn received(t:&Table,e:&mut Entry) {
         };
         if at!=e.at {
             site.supplier=Some(at);
-            site.piece=if let Supplier::Operand(i)=supply {
-                written(t,Key::Access(i),at)
-            } else {
-                let span=t.steps[at].invocation().map_or(t.source.sites[at].span,|f|f.expression);
-                t.source.piece(span,false)
+            site.piece=match supply {
+                Supplier::Operand(i)=>written(t,Key::Access(i),at),
+                Supplier::Call(n)=>call_result_piece(t,n,Tip::Column(e.slot,e.at)),
+                _=>t.source.piece(t.source.sites[at].span,false),
             };
         }
         e.facts.push(event(t,site,Event::Store(receipt(t,e.slot,supply))));
     }
+}
+
+fn result_transfer(t:&Table,n:Point,s:Slot,route:&Route) -> Event<Tip> {
+    let target=match route.to {
+        Sink::Read|Sink::Target(_)|Sink::Value(_) => Tip::Column(s,n),
+        end => terminal(t,end,route.at(n)),
+    };
+    let dv=&t.vars[route.delivered(&t.steps,s)];
+    let method=if dv.ty.copy {Method::Copy} else {Method::Move};
+    let arrival=match route.to {
+        Sink::Component { at, of } => Receipt::Into {
+            what:t.steps[at].closure.map_or_else(
+                || rustviz_words::Name::new_value(&t.vars[of].ty.noun),
+                rustviz_words::Environment::name,
+            ),
+            noun:noun(dv),
+            supply:match method {
+                Method::Copy=>Assignment::Copied(call_name(t,n)),
+                Method::Move=>Assignment::Produced(call_name(t,n)),
+            },
+        },
+        _ => {
+            let supply=Supplier::Call(n);
+            match target {
+                Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
+                Tip::Caller => receipt(t,0,supply),
+                Tip::Expression => unreachable!("a return expression is a source"),
+                Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(dv)},
+            }
+        }
+    };
+    Event::Transfer(Passage::Result {from:Tip::Call(n),to:Located::new(target,arrival),method})
 }
 
 fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
@@ -298,36 +329,13 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
         }));
     }
     if step.invocation().is_some() && !v.ty.unit {
-        let target=match t.routes.result[n] {
-            Some(Sink::Read|Sink::Target(_)|Sink::Value(_))|None => Tip::Column(s,n),
-            Some(end) => terminal(t,end,t.routes.destination[n].unwrap()),
-        };
-        // The call supplies a component rather than the whole
-        // aggregate when the field has no column of its own.
-        let method=if v.ty.copy {Method::Copy} else {Method::Move};
-        let arrival=match t.routes.result[n] {
-            Some(Sink::Component { at, of }) => Receipt::Into {
-                what:t.steps[at].closure.map_or_else(
-                    || rustviz_words::Name::new_value(&t.vars[of].ty.noun),
-                    rustviz_words::Environment::name,
-                ),
-                noun:noun(v),
-                supply:match method {
-                    Method::Copy=>Assignment::Copied(call_name(t,n)),
-                    Method::Move=>Assignment::Produced(call_name(t,n)),
-                },
-            },
-            _ => {
-                let supply=Supplier::Call(n);
-                match target {
-                    Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
-                    Tip::Caller => receipt(t,0,supply),
-                    Tip::Expression => unreachable!("a return expression is a source"),
-                    Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(v)},
-                }
-            }
-        };
-        e.event(t,Event::Transfer(Passage::Result {from:Tip::Call(n),to:Located::new(target,arrival),method}));
+        let rs=&t.routes.results[n];
+        if rs.len()==1 {
+            e.event(t,result_transfer(t,n,s,&rs[0]));
+        } else if rs.is_empty() {
+            let fallback=Route {via:vec![],to:Sink::Value(s)};
+            e.event(t,result_transfer(t,n,s,&fallback));
+        }
     } else if v.returns_to_caller() {
         // For a forwarded value the source operation already delivers
         // this exact store. A freshly computed result leaves directly
@@ -473,6 +481,18 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     }
     for (n,step) in t.steps.iter().enumerate() {
         for index in 0..step.uses.len() {entries.push(access(t,Input {at:n,index}));}
+        if step.invocation().is_some() && step.form!=Form::Diverge {
+            if let Some(s)=step.dest().filter(|&s|!t.vars[s].ty.unit && !t.vars[s].static_address()) {
+                let rs=&t.routes.results[n];
+                if rs.len()>1 {
+                    for (k,route) in rs.iter().enumerate() {
+                        let mut d=Entry::new(Key::Delivery(n,k),n,s);
+                        d.event(t,result_transfer(t,n,s,route));
+                        entries.push(d);
+                    }
+                }
+            }
+        }
         if let Some(s)=step.dest().filter(|_|!step.check() && step.form!=Form::Diverge) {
             for &part in t.routes.fields(s) {
                 let mut a=Entry::new(Key::Field(n,part),n,part);

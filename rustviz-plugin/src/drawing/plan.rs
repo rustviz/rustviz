@@ -295,7 +295,7 @@ impl Plan {
             && t.graph.at(q.from).block==t.graph.at(q.to).block
             && t.steps.iter().enumerate().any(|(made,step)| {
                 step.closure.is_some()
-                    && t.routes.result[made]==Some(Sink::Call(q.to))
+                    && t.routes.result(made)==Some(Sink::Call(q.to))
                     && t.source.span_rows(t.graph.nodes[made].span)
                         .is_some_and(|(first,last)| first<below && above<last)
             })
