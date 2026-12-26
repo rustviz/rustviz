@@ -140,6 +140,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [A checked path can prevent a read without making a drop optional](core.artifacts/round5/cleanup/README.md). Of 66 cases where a required drop instruction gave a conditional result, five remain for partial moves. The change affected 63 dots on 38 main pages and five dots on the new control. The lines still show the compiler's restrictions on reads. All 332 compiler trials and 401 active tests passed.
 
+[A borrow inside a call](core.artifacts/round5/returns/README.md) now gets “until it returns” only with a normal return target on the borrowing path. The change removed 40 unsupported promises on 26 main pages and five on two extra pages. All 17,399 remaining promises on main dots have that evidence. All 196 compiler checks and 402 active tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

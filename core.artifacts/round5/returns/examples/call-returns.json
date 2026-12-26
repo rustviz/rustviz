@@ -1,0 +1,2555 @@
+{
+ "stats": {
+  "Dot terminal": 15,
+  "Dot claim": 30,
+  "added return phrase caught": 30,
+  "Dot short end": 4,
+  "Dot until claim": 13,
+  "receiver removed continuation caught": 26,
+  "last removed continuation caught": 26,
+  "Dot short direct": 11,
+  "Call terminal": 15,
+  "Call claim": 30,
+  "Call short end": 4,
+  "Call until claim": 13,
+  "Call short direct": 11,
+  "call loans": 30,
+  "loans without proof": 0
+ },
+ "cases": {
+  "report": [
+   {
+    "mid": "s@b3_p0@L3:dot:borrow",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "assert!"
+       },
+       "how": "Shared",
+       "loan": 2,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 3,
+      "function": "first",
+      "loan": 2,
+      "operand": [
+       1,
+       4
+      ],
+      "dest": {
+       "loc": [
+        1,
+        12
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          2,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         3,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       66,
+       67
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b4_p1@L6:dot:borrow+parameter",
+    "index": 2,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "panic!"
+       },
+       "how": "Shared",
+       "loan": 2,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 4,
+      "function": "direct",
+      "loan": 2,
+      "operand": [
+       3,
+       10
+      ],
+      "dest": {
+       "loc": [
+        3,
+        18
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          4,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          6,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         5,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           6,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       137,
+       138
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b5_p2@L7:dot:borrow+owner_go_out_of_scope+parameter",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "assert!"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 5,
+      "function": "sometimes",
+      "loan": 0,
+      "operand": [
+       1,
+       4
+      ],
+      "dest": {
+       "loc": [
+        1,
+        7
+       ],
+       "callee": "std::rt::panic_display",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          4,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         7
+        ],
+        "callee": "std::rt::panic_display",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           4,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       194,
+       196
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b7_p4@L9:dot:borrow+owner_go_out_of_scope+parameter",
+    "index": 2,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "assert!"
+       },
+       "how": "Shared",
+       "loan": 1,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 7,
+      "function": "condition_and_message",
+      "loan": 1,
+      "operand": [
+       3,
+       5
+      ],
+      "dest": {
+       "loc": [
+        3,
+        13
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          4,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         5,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       311,
+       312
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b10_p7@L16:dot:borrow+owner_go_out_of_scope+parameter",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "debug_assert!"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 10,
+      "function": "debug",
+      "loan": 0,
+      "operand": [
+       2,
+       4
+      ],
+      "dest": {
+       "loc": [
+        2,
+        12
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          3,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          9,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         4,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           9,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       524,
+       525
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b14_p10@L20:dot:borrow+parameter",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "show!"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 14,
+      "function": "local",
+      "loan": 0,
+      "operand": [
+       0,
+       3
+      ],
+      "dest": {
+       "loc": [
+        0,
+        5
+       ],
+       "callee": "std::rt::panic_display",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         5
+        ],
+        "callee": "std::rt::panic_display",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       704,
+       712
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b3_p0@L3:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "assert!"
+       },
+       "how": "Shared",
+       "loan": 2,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 3,
+      "function": "first",
+      "loan": 2,
+      "operand": [
+       1,
+       4
+      ],
+      "dest": {
+       "loc": [
+        1,
+        12
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          2,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         3,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       66,
+       67
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b4_p1@L6:call:pass_by_static_reference",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "panic!"
+       },
+       "how": "Shared",
+       "loan": 2,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 4,
+      "function": "direct",
+      "loan": 2,
+      "operand": [
+       3,
+       10
+      ],
+      "dest": {
+       "loc": [
+        3,
+        18
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          4,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          6,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         5,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           6,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       137,
+       138
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b5_p2@L7:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "assert!"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 5,
+      "function": "sometimes",
+      "loan": 0,
+      "operand": [
+       1,
+       4
+      ],
+      "dest": {
+       "loc": [
+        1,
+        7
+       ],
+       "callee": "std::rt::panic_display",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          4,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         7
+        ],
+        "callee": "std::rt::panic_display",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           4,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       194,
+       196
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b7_p4@L9:call:pass_by_static_reference",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "assert!"
+       },
+       "how": "Shared",
+       "loan": 1,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 7,
+      "function": "condition_and_message",
+      "loan": 1,
+      "operand": [
+       3,
+       5
+      ],
+      "dest": {
+       "loc": [
+        3,
+        13
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          4,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         5,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       311,
+       312
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b10_p7@L16:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "debug_assert!"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     },
+     "may": true
+    },
+    "problem": "end",
+    "evidence": [
+     {
+      "body": 10,
+      "function": "debug",
+      "loan": 0,
+      "operand": [
+       2,
+       4
+      ],
+      "dest": {
+       "loc": [
+        2,
+        12
+       ],
+       "callee": "core::fmt::rt::Argument::<'_>::new_display",
+       "ends": true,
+       "diverges": false,
+       "continues": true,
+       "targets": [
+        [
+         [
+          3,
+          0
+         ],
+         false
+        ],
+        [
+         [
+          9,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         4,
+         4
+        ],
+        "callee": "std::rt::panic_fmt",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           9,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "end",
+      "piece": [
+       524,
+       525
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b14_p10@L20:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "show!"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 14,
+      "function": "local",
+      "loan": 0,
+      "operand": [
+       0,
+       3
+      ],
+      "dest": {
+       "loc": [
+        0,
+        5
+       ],
+       "callee": "std::rt::panic_display",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         5
+        ],
+        "callee": "std::rt::panic_display",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       704,
+       712
+      ]
+     }
+    ]
+   }
+  ],
+  "stops": [
+   {
+    "mid": "s@b9_p0@L8:dot:borrow",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "stop"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 9,
+      "function": "never",
+      "loan": 0,
+      "operand": [
+       1,
+       3
+      ],
+      "dest": {
+       "loc": [
+        1,
+        5
+       ],
+       "callee": "stop",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         5
+        ],
+        "callee": "stop",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       254,
+       262
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b11_p2@L16:dot:borrow",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "forever"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 11,
+      "function": "loops",
+      "loan": 0,
+      "operand": [
+       1,
+       3
+      ],
+      "dest": {
+       "loc": [
+        1,
+        5
+       ],
+       "callee": "forever",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         5
+        ],
+        "callee": "forever",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       404,
+       415
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b13_p4@L23:dot:borrow+parameter",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 1,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 13,
+      "function": "closure",
+      "loan": 1,
+      "operand": [
+       0,
+       9
+      ],
+      "dest": {
+       "loc": [
+        0,
+        12
+       ],
+       "callee": "std::ops::Fn::call",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         12
+        ],
+        "callee": "std::ops::Fn::call",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       571,
+       573
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "f@b13_p0@L23:dot:acquire+borrow",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "f",
+        "var": "f"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 13,
+      "function": "closure",
+      "loan": 0,
+      "operand": [
+       0,
+       5
+      ],
+      "dest": {
+       "loc": [
+        0,
+        12
+       ],
+       "callee": "std::ops::Fn::call",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         12
+        ],
+        "callee": "std::ops::Fn::call",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       569,
+       574
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b15_p5@L24:dot:borrow+parameter",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 15,
+      "function": "pointer",
+      "loan": 0,
+      "operand": [
+       0,
+       5
+      ],
+      "dest": {
+       "loc": [
+        0,
+        7
+       ],
+       "callee": null,
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         7
+        ],
+        "callee": null,
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       620,
+       622
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b16_p6@L25:dot:borrow+owner_go_out_of_scope+parameter",
+    "index": 2,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "stop"
+       },
+       "how": "Shared",
+       "loan": 1,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 16,
+      "function": "pair",
+      "loan": 1,
+      "operand": [
+       2,
+       3
+      ],
+      "dest": {
+       "loc": [
+        2,
+        5
+       ],
+       "callee": "stop",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          5,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         2,
+         5
+        ],
+        "callee": "stop",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           5,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       670,
+       678
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b17_p7@L26:dot:borrow+parameter",
+    "index": 2,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "exit"
+       },
+       "how": "Mutable",
+       "loan": 2,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 17,
+      "function": "write",
+      "loan": 2,
+      "operand": [
+       1,
+       6
+      ],
+      "dest": {
+       "loc": [
+        1,
+        8
+       ],
+       "callee": "exit",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          2,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         8
+        ],
+        "callee": "exit",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           2,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       726,
+       738
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "r@L29:dot:borrow",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "exit"
+       },
+       "how": "Mutable",
+       "loan": 1,
+       "reborrow": true,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "what r points to",
+        "var": "r"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 18,
+      "function": "through",
+      "loan": 1,
+      "operand": [
+       2,
+       2
+      ],
+      "dest": {
+       "loc": [
+        2,
+        3
+       ],
+       "callee": "exit",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          5,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         2,
+         3
+        ],
+        "callee": "exit",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           5,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       804,
+       811
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b19_p8@L33:dot:borrow",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 19,
+      "function": "indirect",
+      "loan": 0,
+      "operand": [
+       1,
+       5
+      ],
+      "dest": {
+       "loc": [
+        1,
+        7
+       ],
+       "callee": null,
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         7
+        ],
+        "callee": null,
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       901,
+       903
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b9_p0@L8:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "stop"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 9,
+      "function": "never",
+      "loan": 0,
+      "operand": [
+       1,
+       3
+      ],
+      "dest": {
+       "loc": [
+        1,
+        5
+       ],
+       "callee": "stop",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         5
+        ],
+        "callee": "stop",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       254,
+       262
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b11_p2@L16:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "forever"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 11,
+      "function": "loops",
+      "loan": 0,
+      "operand": [
+       1,
+       3
+      ],
+      "dest": {
+       "loc": [
+        1,
+        5
+       ],
+       "callee": "forever",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         5
+        ],
+        "callee": "forever",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       404,
+       415
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "f@b13_p0@L23:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "f",
+        "var": "f"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 13,
+      "function": "closure",
+      "loan": 0,
+      "operand": [
+       0,
+       5
+      ],
+      "dest": {
+       "loc": [
+        0,
+        12
+       ],
+       "callee": "std::ops::Fn::call",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         12
+        ],
+        "callee": "std::ops::Fn::call",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       569,
+       574
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b13_p4@L23:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 1,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 13,
+      "function": "closure",
+      "loan": 1,
+      "operand": [
+       0,
+       9
+      ],
+      "dest": {
+       "loc": [
+        0,
+        12
+       ],
+       "callee": "std::ops::Fn::call",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         12
+        ],
+        "callee": "std::ops::Fn::call",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       571,
+       573
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b15_p5@L24:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 15,
+      "function": "pointer",
+      "loan": 0,
+      "operand": [
+       0,
+       5
+      ],
+      "dest": {
+       "loc": [
+        0,
+        7
+       ],
+       "callee": null,
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          1,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         0,
+         7
+        ],
+        "callee": null,
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           1,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       620,
+       622
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b16_p6@L25:call:pass_by_static_reference",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "stop"
+       },
+       "how": "Shared",
+       "loan": 1,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 16,
+      "function": "pair",
+      "loan": 1,
+      "operand": [
+       2,
+       3
+      ],
+      "dest": {
+       "loc": [
+        2,
+        5
+       ],
+       "callee": "stop",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          5,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         2,
+         5
+        ],
+        "callee": "stop",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           5,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       670,
+       678
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b17_p7@L26:call:pass_by_mutable_reference",
+    "index": 1,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "exit"
+       },
+       "how": "Mutable",
+       "loan": 2,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 17,
+      "function": "write",
+      "loan": 2,
+      "operand": [
+       1,
+       6
+      ],
+      "dest": {
+       "loc": [
+        1,
+        8
+       ],
+       "callee": "exit",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          2,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         8
+        ],
+        "callee": "exit",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           2,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       726,
+       738
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "r@L29:call:pass_by_mutable_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "exit"
+       },
+       "how": "Mutable",
+       "loan": 1,
+       "reborrow": true,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "what r points to",
+        "var": "r"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 18,
+      "function": "through",
+      "loan": 1,
+      "operand": [
+       2,
+       2
+      ],
+      "dest": {
+       "loc": [
+        2,
+        3
+       ],
+       "callee": "exit",
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          5,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         2,
+         3
+        ],
+        "callee": "exit",
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           5,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       804,
+       811
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b19_p8@L33:call:pass_by_static_reference",
+    "index": 0,
+    "claim": {
+     "claim": {
+      "BorrowMade": {
+       "by": {
+        "Call": "the call"
+       },
+       "how": "Shared",
+       "loan": 0,
+       "then": "NoReturn",
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       }
+      }
+     }
+    },
+    "problem": "direct",
+    "evidence": [
+     {
+      "body": 19,
+      "function": "indirect",
+      "loan": 0,
+      "operand": [
+       1,
+       5
+      ],
+      "dest": {
+       "loc": [
+        1,
+        7
+       ],
+       "callee": null,
+       "ends": true,
+       "diverges": true,
+       "continues": false,
+       "targets": [
+        [
+         [
+          7,
+          0
+         ],
+         true
+        ]
+       ]
+      },
+      "final": [
+       {
+        "loc": [
+         1,
+         7
+        ],
+        "callee": null,
+        "ends": true,
+        "diverges": true,
+        "continues": false,
+        "targets": [
+         [
+          [
+           7,
+           0
+          ],
+          true
+         ]
+        ],
+        "step": "Diverge"
+       }
+      ],
+      "problem": "direct",
+      "piece": [
+       901,
+       903
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

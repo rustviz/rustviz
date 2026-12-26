@@ -337,7 +337,12 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         (n,k.loan,k.by,k.for_drop,&t.relations.chains[k.chain].via))).collect::<Vec<_>>();
     let active=t.flow.along.iter().map(|loans|loans.iter().map(|l|l.id).collect::<Vec<_>>()).collect::<Vec<_>>();
     let decisions=t.source.sites.iter().map(|s|(s.row,&s.arms)).collect::<Vec<_>>();
-    json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
+    // Some references (e.g. through shared input references) have
+    // a place and endpoints but no rustc BorrowIndex. Expose their
+    // internal identities only in the evidence, just as in releases.
+    let issues=t.steps.iter().enumerate().filter_map(|(n,s)|s.loan.map(|id|(n,id))).collect::<Vec<_>>();
+    json!({"body":t.def.index.as_u32(),"issues":issues,"reborrowed":t.routes.reborrowed,
+        "decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
         "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"expression_ends":expression_ends,"regions":regions,"edge_arms":t.source.edges,"tests":tests,"places":places,"ranges":ranges,"routes":routes,"pending":pending,
         "cleanup":cleanup,"discriminants":discriminants,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "forks":t.source.forks,"temporaries":temporaries,"lifetimes":lifetimes})

@@ -543,7 +543,7 @@ impl Plan {
                     Fact::Event {what:Event::Transfer(rustviz_words::Passage::Result {to,..}),..} =>
                         match to.at { Tip::Column(_,at)=>at, _=>node },
                     Fact::Event {what:Event::Transfer(rustviz_words::Passage::Lend {
-                        duration:rustviz_words::Duration::Borrow {then:rustviz_words::Then::OnlyHere,..},..
+                        duration:rustviz_words::Duration::Borrow {then:rustviz_words::Then::OnlyHere | rustviz_words::Then::NoReturn,..},..
                     }),..}=>t.takes_effect(reason.at),
                     _ if !matches!(reason.fact,Key::Entry(_))=>reason.at,
                     _=>node,

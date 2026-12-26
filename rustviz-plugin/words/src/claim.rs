@@ -122,7 +122,14 @@ impl std::fmt::Display for By {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub enum Then { Made, OnlyHere, For(Vec<Keeper>) }
+pub enum Then {
+    Made,
+    OnlyHere,
+    /// The invocation has no normal return on the borrowing path.
+    /// The same short sentence as Made, with a different endpoint.
+    NoReturn,
+    For(Vec<Keeper>),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Declaration {

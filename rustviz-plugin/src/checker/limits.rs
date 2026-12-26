@@ -123,12 +123,13 @@ impl EndReason {
 }
 
 /// A notice about reads during a reservation does not explain
-/// when the active loan ends. Only a loan already described as
-/// lasting until a particular call returns can omit its end.
+/// when the active loan ends. A loan confined to an invocation
+/// has no separate release on the page. Name a return only when
+/// the invocation can actually return on the borrowing path.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum CallLimit {
     Reservation,
-    UntilReturn(Point),
+    Within { call:Point, returns:bool },
 }
 
 pub(crate) struct Limits {
@@ -254,7 +255,12 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         let same=|to:Point| n==to || source.together(n,to) && steps[to].call.is_some();
         let ends=&endpoints[loan.id];
         if !ends.is_empty() && ends.iter().all(|r|r.certain && same(r.at) && !rel.assigned[r.at].contains(&loan.id)) {
-            calls.insert(loan.id,CallLimit::UntilReturn(n));
+            // A macro may pass a value first to a formatter and
+            // finally to a call with no ordinary continuation.
+            let returns=|p:Point|steps[p].form==Form::Call;
+            calls.insert(loan.id,CallLimit::Within {
+                call:n,returns:returns(n) && ends.iter().all(|r|returns(r.at)),
+            });
         }
     }
     // A back arrow needs the last binding on the way *in*. A live

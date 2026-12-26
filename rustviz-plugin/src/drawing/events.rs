@@ -48,11 +48,14 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Call(n) if t.source.loop_call(n) => By::ForLoop,
         Sink::Call(n) => {
             let by=By::Call(call_name(t,n));
-            let limit=t.limits.calls.get(&b.id);
-            if limit==Some(&CallLimit::Reservation) {return (by,Duration::Reserved);}
-            if limit==Some(&CallLimit::UntilReturn(n)) {then=Then::OnlyHere;}
-            else if let Some(Sink::Place(s))=t.routes.result[n] {
-                if !t.vars[s].temporary() {then=Then::For(vec![Keeper(name(t,s))]);}
+            match t.limits.calls.get(&b.id) {
+                Some(CallLimit::Reservation)=>return (by,Duration::Reserved),
+                Some(&CallLimit::Within{call,returns}) if call==n=>{
+                    then=if returns {Then::OnlyHere} else {Then::NoReturn};
+                }
+                _=>if let Some(Sink::Place(s))=t.routes.result[n] {
+                    if !t.vars[s].temporary() {then=Then::For(vec![Keeper(name(t,s))]);}
+                }
             }
             by
         }
@@ -425,7 +428,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let n=r.at;
     let mut e=Entry::new(Key::End(i),n,s);
     if b.source!=Source::Reference || b.guard.is_some() || b.made==t.graph.at(n) {return e;}
-    if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::UntilReturn(_))) {return e;}
+    if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::Within{..})) {return e;}
     let edge=r.edge.filter(|_|!r.certain);
     let mut site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
     site.entering|=edge.is_some() && t.made_again(b.id,site.at);

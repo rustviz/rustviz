@@ -8439,3 +8439,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T05:29:23Z Explain one self transfer once and keep successive inputs distinct
 2026-12-26T05:29:23Z 04ee7eec83af6dd1f95f8bf1230fe421ecfc1b1f Explain one self transfer once and keep successive inputs distinct
 2026-12-26T05:41:39Z Keep checked-only moves out of unconditional cleanup
+2026-12-26T05:41:39Z 2f0efdce7a64be8069efb377826dd66441687737 Keep checked-only moves out of unconditional cleanup
+2026-12-26T05:52:23Z Require a continuation on the borrowing path before promising a return

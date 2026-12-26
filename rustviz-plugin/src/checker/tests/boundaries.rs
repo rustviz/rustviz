@@ -2641,7 +2641,7 @@ fn ordinary_continuations_and_written_failure_operands_are_separate() {
     }
     let source="rare/argument_of_failing_operation";
     for (body,expected,kind,failed) in [
-        ("message","assert! may borrow s immutably until it returns.",ForkKind::Macro,true),
+        ("message","assert! may borrow s immutably.",ForkKind::Macro,true),
         ("debug","s may move into drop.",ForkKind::Macro,false),
     ] {
         in_body(source,body,move |t| {
@@ -2652,6 +2652,8 @@ fn ordinary_continuations_and_written_failure_operands_are_separate() {
             assert_eq!((proof.kind,proof.failure_only),(kind,failed));
             assert_ne!(proof.along[0],proof.along[1]);
             if failed {
+                assert!(t.limits.calls.values().any(|limit|matches!(limit,
+                    CallLimit::Within {call,returns:false} if t.graph.nodes[*call].after.is_empty())));
                 assert!(col.dots.iter().any(|d|d.text().words()=="s moves into drop."));
             }
         });
@@ -2689,6 +2691,45 @@ fn a_pattern_argument_witnesses_the_condition_in_the_macro_definition() {
             assert_eq!(&text[f.source[0] as usize..f.source[1] as usize],"if let $p = $x { true } else { false }");
         }
     });
+}
+
+#[test]
+fn promising_a_return_requires_an_ordinary_successor_of_the_last_call_too() {
+    use rustviz_words::{Duration,Event,Fact,Passage,Then};
+    for (body,row,expected,targets) in [
+        ("direct",7,"stop borrows s immutably.",vec![(false,false)]),
+        ("returns",11,"unit borrows s immutably until it returns.",vec![(true,true)]),
+        ("reference",15,"The call borrows s immutably.",vec![(false,false)]),
+        ("message",19,"assert! may borrow s immutably.",vec![(true,false)]),
+        ("nested",23,"is_empty borrows s immutably until it returns. assert! may borrow s immutably.",vec![(true,true),(true,false)]),
+        ("nested",24,"println! borrows s immutably until it returns.",vec![(true,true)]),
+    ] {
+        in_body("rare/terminal_calls",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+            let (_,m)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==row).unwrap();
+            assert_eq!(m.text().words(),expected);
+            let mut found=vec![];
+            for r in &m.causes {
+                let Fact::Event{what:Event::Transfer(Passage::Lend{
+                    duration:Duration::Borrow{then,..},..
+                }),..}=&r.data else {continue};
+                let id=t.steps[r.at].loan.unwrap();
+                let CallLimit::Within{call,returns}=t.limits.calls[&id] else {panic!()};
+                let ends=t.relations.ends.iter().filter(|x|x.loan==id).collect::<Vec<_>>();
+                assert!(!ends.is_empty());
+                let returns_at=|n:Point| {
+                    assert!(t.steps[n].call.is_some());
+                    !t.graph.nodes[n].after.is_empty()
+                };
+                let pair=(returns_at(call),ends.iter().all(|end|returns_at(end.at)));
+                assert_eq!(returns,pair.0 && pair.1);
+                assert_eq!(*then,if returns {Then::OnlyHere} else {Then::NoReturn});
+                found.push(pair);
+            }
+            assert_eq!(found,targets);
+        });
+    }
 }
 
 #[test]

@@ -1,0 +1,2858 @@
+[
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); fp(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; fp(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; fp(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); fp(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); stop(&*(&s)); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); stop(&*(&s)); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); let _ = stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); let _ = stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); fp(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; fp(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; fp(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); fp(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); stop(&*(&s)); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); stop(&*(&s)); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { s.clear(); let _ = stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&mut s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; let r=&s; if b { let x=&s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String)-> !; if b { drop( t ); let _ = stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    132,
+    133,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); fp(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; fp(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; fp(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); fp(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    130,
+    131,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); stop(&*(&s)); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); stop(&*(&s)); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    136,
+    137,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); let _ = stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); let _ = stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    140,
+    141,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    126,
+    127,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); fp(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; fp(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; fp(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); fp(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    124,
+    125,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); stop(&*(&s)); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; stop(&*(&s)); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); stop(&*(&s)); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    130,
+    131,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { s.clear(); let _ = stop(&s); } drop(r); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&mut s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 0,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); let r=&s; if b { let x=&s; let _ = stop(&s); } drop(r); }",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": false,
+  "point": 1,
+  "source": "fn stop(_: &String) { () } fn f(b:bool,mut s:String,t:String){ let fp=stop as fn(&String); if b { drop( t ); let _ = stop(&s); } drop(t); }",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    134,
+    135,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; drop(s); assert!(b,\"{s}\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    62,
+    63,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    62,
+    63,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; drop(s); assert!(b,\"empty\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!({drop(s);b},\"{s}\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    56,
+    57,
+    "s"
+   ],
+   [
+    "E0382",
+    64,
+    65,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    56,
+    57,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    64,
+    65,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!({drop(s);b},\"empty\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    56,
+    57,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{:?}\",drop(s));  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{s}\"); drop(s); r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    65,
+    66,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{s}\");  r.clear(); drop(s); }",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; s.clear(); assert!(b,\"{s}\");  r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!({s.clear();b},\"{s}\");  r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    51,
+    52,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{:?}\",s.clear());  r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{s}\"); s.clear(); r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    60,
+    61,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{s}\");  r.clear(); s.clear(); }",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; s.len(); assert!(b,\"{s}\");  r.clear();  }",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!({s.len();b},\"{s}\");  r.clear();  }",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    51,
+    52,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{:?}\",s.len());  r.clear();  }",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{s}\"); s.len(); r.clear();  }",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    60,
+    61,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  assert!(b,\"{s}\");  r.clear(); s.len(); }",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; drop(s); debug_assert!(b,\"{s}\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    68,
+    69,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    68,
+    69,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; drop(s); debug_assert!(b,\"empty\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!({drop(s);b},\"{s}\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    62,
+    63,
+    "s"
+   ],
+   [
+    "E0382",
+    70,
+    71,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    62,
+    63,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    70,
+    71,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!({drop(s);b},\"empty\");  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    62,
+    63,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{:?}\",drop(s));  r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{s}\"); drop(s); r.clear();  }",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    71,
+    72,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{s}\");  r.clear(); drop(s); }",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; s.clear(); debug_assert!(b,\"{s}\");  r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!({s.clear();b},\"{s}\");  r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    57,
+    58,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{:?}\",s.clear());  r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{s}\"); s.clear(); r.clear();  }",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    66,
+    67,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{s}\");  r.clear(); s.clear(); }",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s; s.len(); debug_assert!(b,\"{s}\");  r.clear();  }",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!({s.len();b},\"{s}\");  r.clear();  }",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    57,
+    58,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{:?}\",s.len());  r.clear();  }",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{s}\"); s.len(); r.clear();  }",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    66,
+    67,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": false,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){ let r=&mut s;  debug_assert!(b,\"{s}\");  r.clear(); s.len(); }",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nstop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nfp(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nstop(&*(&s));\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nlet _ = stop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nstop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nfp(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nstop(&*(&s));\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\ns.clear();\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&mut s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nlet r=&s;\nif b {\nlet x=&s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop {}-> !",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String)-> ! { loop {} }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String)-> !;\nif b {\ndrop( t );\nlet _ = stop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nstop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    132,
+    133,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nfp(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    130,
+    131,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nstop(&*(&s));\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    136,
+    137,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    123,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    120,
+    126,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "panic!()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { panic!() }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nlet _ = stop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    140,
+    141,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nstop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nstop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    126,
+    127,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nfp(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nfp(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    124,
+    125,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nstop(&*(&s));\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nstop(&*(&s));\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    130,
+    131,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\ns.clear();\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    108,
+    117,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&mut s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&mut s;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    114,
+    120,
+    "&mut s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 0,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nlet r=&s;\nif b {\nlet x=&s;\nlet _ = stop(&s);\n}\ndrop(r);\n}",
+  "inserted": "let x=&s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "()",
+  "tall": true,
+  "point": 1,
+  "source": "fn stop(_: &String) { () }\nfn f(b:bool,mut s:String,t:String){\nlet fp=stop as fn(&String);\nif b {\ndrop( t );\nlet _ = stop(&s);\n}\ndrop(t);\n}",
+  "inserted": "drop(t);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t`",
+    134,
+    135,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ndrop(s);\nassert!(b,\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    62,
+    63,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    62,
+    63,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ndrop(s);\nassert!(b,\"empty\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!({drop(s);b},\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    56,
+    57,
+    "s"
+   ],
+   [
+    "E0382",
+    64,
+    65,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    56,
+    57,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    64,
+    65,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!({drop(s);b},\"empty\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    56,
+    57,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{:?}\",drop(s));\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{s}\");\ndrop(s);\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    65,
+    66,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{s}\");\n\nr.clear();\ndrop(s);\n}",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ns.clear();\nassert!(b,\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!({s.clear();b},\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    51,
+    52,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{:?}\",s.clear());\n\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{s}\");\ns.clear();\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    60,
+    61,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{s}\");\n\nr.clear();\ns.clear();\n}",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ns.len();\nassert!(b,\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!({s.len();b},\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    51,
+    52,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{:?}\",s.len());\n\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{s}\");\ns.len();\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    60,
+    61,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "assert!",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\nassert!(b,\"{s}\");\n\nr.clear();\ns.len();\n}",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ndrop(s);\ndebug_assert!(b,\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    68,
+    69,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    68,
+    69,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ndrop(s);\ndebug_assert!(b,\"empty\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    46,
+    47,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!({drop(s);b},\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": [
+   [
+    "E0505",
+    62,
+    63,
+    "s"
+   ],
+   [
+    "E0382",
+    70,
+    71,
+    "s"
+   ]
+  ],
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    62,
+    63,
+    "s"
+   ],
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    70,
+    71,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!({drop(s);b},\"empty\");\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    62,
+    63,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{:?}\",drop(s));\n\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{s}\");\ndrop(s);\nr.clear();\n\n}",
+  "inserted": "drop(s)",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    71,
+    72,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{s}\");\n\nr.clear();\ndrop(s);\n}",
+  "inserted": "drop(s)",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ns.clear();\ndebug_assert!(b,\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!({s.clear();b},\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    57,
+    58,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{:?}\",s.clear());\n\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{s}\");\ns.clear();\nr.clear();\n\n}",
+  "inserted": "s.clear()",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `s` as mutable more than once at a time",
+    66,
+    67,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{s}\");\n\nr.clear();\ns.clear();\n}",
+  "inserted": "s.clear()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\ns.len();\ndebug_assert!(b,\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    41,
+    42,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!({s.len();b},\"{s}\");\n\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    57,
+    58,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{:?}\",s.len());\n\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{s}\");\ns.len();\nr.clear();\n\n}",
+  "inserted": "s.len()",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as immutable because it is also borrowed as mutable",
+    66,
+    67,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "debug_assert!",
+  "tall": true,
+  "point": 4,
+  "source": "fn f(b:bool,mut s:String){\nlet r=&mut s;\n\ndebug_assert!(b,\"{s}\");\n\nr.clear();\ns.len();\n}",
+  "inserted": "s.len()",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

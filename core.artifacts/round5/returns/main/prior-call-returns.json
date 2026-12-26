@@ -1,0 +1,23 @@
+{
+ "stats": {
+  "Dot claim": 21307,
+  "Dot until claim": 17439,
+  "receiver removed continuation caught": 34862,
+  "last removed continuation caught": 34862,
+  "Call claim": 21273,
+  "Call until claim": 17431,
+  "call loans": 21367,
+  "loans without proof": 40,
+  "Dot without BorrowIndex": 3008,
+  "Call without BorrowIndex": 3008,
+  "Dot short end": 1105,
+  "Call short end": 1087,
+  "Dot short missing": 222,
+  "Call short missing": 222,
+  "Dot until direct": 34,
+  "until without proof": 80,
+  "Call until direct": 34,
+  "Dot until end": 6,
+  "Call until end": 6
+ }
+}
