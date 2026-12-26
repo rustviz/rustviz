@@ -1,5 +1,19 @@
 # What the reader sees
 
+## 07:24 UTC · 130 and 131 · What remains to drop on every path
+
+[Two fields, empty variants and a field with no drop glue](controls/survivors.rs). On L14 either the left or the right String survives. The end of the owner's line shows no drop at all. On L44 only fields without drop glue could have moved. The String always survives. Its triangle is hollow. If the same other field moves unconditionally on L47, even that triangle disappears at L49.
+
+The explanation decides about the two conditional members independently. Omitting both can lose a fact common to the alternatives. A separate frequency decision counts moves of non-dropping fields against the entire product. Testing the individual decisions, the presence of each allowed omission, or drawing the requested triangle faithfully all miss the problem.
+
+`survivors` tests all maximal incoming compiler paths recorded for the cleanup. Look for an initialized, present parent of an actual elaborated drop on **each** arrival. A possible different variant cannot establish this. Check every dot at the cleanup together, with the browser's computed fill and outline. Count unguarded whole-product drops only when both the original evidence and the elaborated ladder say Always. Where one dot also stands for a second exit, require a sign without requiring a filled one. For example, `inline__drop_glyphs_the_fields_of_a_moved_owner_end_plain_with_it` L8 has an unconditional drop at point 41 but none at point 45. The hollow sign is right. Repeated before and after the stroke change. No changes in counts, captions or requested signs.
+
+* A common surviving part 71 / 0 / 115, all with signs. Different surviving parts 18 / 0 / 3, of which 4 (4) / 0 / 2 (2) have no sign. These include array patterns, nested tuples and or-patterns with and without a guard.
+* Sites sharing their dot with another exit 7 / 0 / 0. Intact products 610 / 5 / 47. Across a possible partial move 5 / 0 / 0, including 5 (4) / 0 / 0 shown with hollow signs only.
+* Caught removing signs on the same part 49 / 0 / 115, different parts 12 / 0 / 1, a shared exit 4 / 0 / 0, an intact product 415 / 4 / 47, a retained product 4 / 0 / 0, and making unconditional signs hollow 415 / 4 / 47.
+
+[Open with the core](for-the-core.md), including all sites, bodies and points. At these locations the drawing never receives a claim of a certain cleanup. Adding a filled sign independently of the answer on hover would contradict that answer.
+
 ## 07:24 UTC · 60 · A change along the binding itself
 
 On `aggregate_hold_end_1941` L141–143, **a** changes on the line of the else. The upper piece mentions keep, the lower one r and keep. Each claim holds at its own point, 35 or 29. No execution can see one and then the other. The same problem affects r in a different branch, fields of partial values and t on L4–6 of `mixed_move_lines`. In [chains.rs](controls/chains.rs) see the gap in text beside the else on L9 and, below, a real sequence.

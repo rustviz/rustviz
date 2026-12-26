@@ -1,5 +1,23 @@
 # Questions for the core from the painted page
 
+## 26 December, 07:24 UTC · Drops across all incoming paths
+
+* **130.** In [survivors.rs](controls/survivors.rs) L14, body 7, local 1 at point 30 (bb7[1]). Rustc shows the two guarded drops at blocks 12 and 11. On the normal arrivals from bb3 and bb6 the definite fields are respectively 1 and 0. The owner dot has Cleanup 2 and 3 with no triangle, and only the scope sentence. The sibling case on L24 taking the same field twice has a full triangle. The case on L33 permits an empty exit. Please keep the invariant across members before permitting independent ConditionalPart omissions. The reader needs both the grouped meaning and a way of identifying the applicable part.
+* **131.** Same control L44 body 12, local 1 (p at point 29, bb6[3]). Field 2, a String, never moved. The elaborated whole-product drop is unguarded. Original and ladder both Always. The frequency is Sometimes. Both p and p.2 offer hollow signs. L49 body 13, local 1, point 13 at bb2[3] moves only the same non-dropping field. Original and ladder are still Always, frequency Never. No drop sign on either p or p.2. Please distinguish moves of non-dropping fields when projecting the cleanup to a product or carrying that cleanup to the field.
+
+Other missing signs at normal exits where each path retains something follow. B and P identify witness body and point in the same drawings (ed226315b plus picture work).
+
+* `d2_projected_drop_outcomes` L46, B16 P41, values. One array element remains whichever destructuring moved the other one.
+* `inline__geometry_routes_array_fallback_has_one_dot_for_copy_and_move` L6, B3 P32, rows, and `slice_patterns_all_elems_1302` L47, B8 P104, am.
+* `or_pattern_join_review` L39, B7 P97, temporary. One of the two pairs moved whole and the first String of the other pair also moved. Either way the other String remains.
+* Generated `crash_hunt__src__ch_t22_or_pat_owned_diff_fields` L23, B34 P32, and the corresponding `t23_or_pat_owned_diff_fields_guard` L25, B34 P68, temporary.
+
+Other hollow signs for unguarded cleanups of products (original and ladder Always) include the following.
+
+* `manually_drop_maybe_moved_1147` L89, B20 P30 and L96, B21 P30. Moving the ManuallyDrop u.m or the plain v.n cannot affect the need to drop a.
+* `known_bugs__1595_struct_arm_parts_moved` L264, B51 P21, de. The move of de.a is in an unreachable else.
+* `or_pattern_let_different_fields_reassign` L8, B6 P101, p, and `or_pattern_let_reassign_holds` L10, B6 P113, p. Both reassign one member before the last drop.
+
 ## 26 December, 06:18 UTC · Which s the macro uses
 
 * **120.** In [hygiene.rs](controls/hygiene.rs) at L5, body 3, the first s (local 1, column 1) moves at p10 bb2[2]. The second s (local 2, column 2) is borrowed at p6 bb1[4]. Their evidence at the page boundary has the **same** piece [203,210). Only the second s occurs there. The compiler has the two original spans, the single free name [153,154) in the definition and the substituted $x [141,143). On L14 in body 5 these roles reverse. At p6 the first s is borrowed at [376,377) and at p10 the second is moved via [387,389), while both pieces are [438,445). Please preserve the distinction between free and substituted names in the selected action pieces. Styling an s in `act!(s)` as the wrong binding would also misidentify the use that *is* there.

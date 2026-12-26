@@ -31,3 +31,5 @@ Use `spelling` to compare the ink of a whole variable described in a hover item 
 Use `frames` to compare each closure's expression with the marks surrounding it, including complete outlines, arrows crossing through from other bodies, sibling and nested frames, and reachable sides. [frames.rs](controls/frames.rs) and [borders.rs](controls/borders.rs) include siblings on one line and a child ending earlier than the enclosing frame.
 
 `chains` compares two different active claims meeting on a binding, including the inlets of strokes that continue through other rows. It checks both sides of each contact against the directed paths in the compiler report. [chains.rs](controls/chains.rs) compares alternatives and successive uses.
+
+`survivors` compares the normal incoming paths and actual elaborated drops at the same cleanup against the visible signs as a group. [survivors.rs](controls/survivors.rs) includes whole, partial and empty outcomes. Some discrepancies need the core to request a different answer. See [for-the-core.md](for-the-core.md).
