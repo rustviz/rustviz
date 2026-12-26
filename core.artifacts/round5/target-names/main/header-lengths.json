@@ -1,0 +1,81 @@
+{
+ "examples": {
+  "Assigning NotMut ImmutableReference": [
+   47,
+   "learner__closures_optional_check",
+   "hdr:check",
+   "&amp;Box&lt;dyn for&lt;'a&gt; Fn(&amp;'a str) -&gt; bool&gt; is Copy, so assigning or passing check copies it. check isn’t mut, so you can’t reassign it or borrow it mutably. check is an immutable reference, so you can’t reassign what check points to, borrow it mutably or move it out."
+  ],
+  "Assigning NotMut ImmutableReference ThroughDeref": [
+   55,
+   "inline__corpus_txfix24_intermediate_deref_receiver",
+   "hdr:pair",
+   "&amp;Ref&lt;'_, Rc&lt;(String, String)&gt;&gt; is Copy, so assigning or passing pair copies it. pair isn’t mut, so you can’t reassign it or borrow it mutably. pair is an immutable reference, so you can’t reassign what pair points to, borrow it mutably or move it out. What pair transitively points to can’t be moved out through pair."
+  ],
+  "Assigning NotMut ImmutableReference ThroughIndex": [
+   52,
+   "interior_mut_opaque",
+   "hdr:r",
+   "&amp;Vec&lt;Box&lt;dyn Fn() -&gt; usize&gt;&gt; is Copy, so assigning or passing r copies it. r isn’t mut, so you can’t reassign it or borrow it mutably. r is an immutable reference, so you can’t reassign what r points to, borrow it mutably or move it out. r[i] can’t be moved out of r."
+  ],
+  "PassingMutable NotMut BehindReference ThroughDeref": [
+   46,
+   "shapes__cxrt1_f4_guard_reference",
+   "hdr:writable",
+   "writable is a mutable reference, so passing it on moves or reborrows it. writable isn’t mut, so you can’t reassign it or borrow it mutably. What writable points to can’t be moved out through writable. What writable transitively points to can’t be moved out through writable."
+  ]
+ },
+ "groups": {
+  "": 1321,
+  "Assigning": 6534,
+  "Assigning HasDrop": 76,
+  "Assigning ImmutableReference": 878,
+  "Assigning ImmutableReference ThroughIndex": 4,
+  "Assigning NotMut": 17740,
+  "Assigning NotMut HasDrop": 116,
+  "Assigning NotMut ImmutableReference": 4937,
+  "Assigning NotMut ImmutableReference ThroughDeref": 4,
+  "Assigning NotMut ImmutableReference ThroughIndex": 168,
+  "Assigning NotMut ThroughDeref": 3,
+  "Assigning NotMut ThroughDeref ThroughIndex": 1,
+  "Assigning NotMut ThroughIndex": 699,
+  "Assigning Static": 43,
+  "Assigning Static ImmutableReference": 19,
+  "Assigning StaticField": 6,
+  "Assigning ThroughDeref": 7,
+  "Assigning ThroughDeref ThroughIndex": 1,
+  "Assigning ThroughIndex": 593,
+  "BehindReference": 537,
+  "BehindReference BehindReference": 10,
+  "BehindReference ThroughIndex": 119,
+  "HasDrop": 35,
+  "ImmutableReference": 12,
+  "NotMut": 125,
+  "NotMut BehindReference": 2,
+  "NotMut ThroughIndex": 9,
+  "PassingMutable": 45,
+  "PassingMutable BehindReference": 167,
+  "PassingMutable BehindReference ThroughIndex": 1,
+  "PassingMutable NotMut": 553,
+  "PassingMutable NotMut BehindReference": 2001,
+  "PassingMutable NotMut BehindReference ThroughDeref": 1,
+  "PassingMutable NotMut BehindReference ThroughIndex": 116,
+  "Static": 25,
+  "Static ThroughIndex": 2,
+  "StaticMove ThroughIndex": 2,
+  "ThroughDeref": 6,
+  "ThroughIndex": 81
+ },
+ "long": {
+  "Assigning NotMut ImmutableReference": 1,
+  "Assigning NotMut ImmutableReference ThroughDeref": 4,
+  "Assigning NotMut ImmutableReference ThroughIndex": 168,
+  "PassingMutable NotMut BehindReference ThroughDeref": 1
+ },
+ "stats": {
+  "headers": 36999,
+  "headers over 45": 174,
+  "pages": 4706,
+  "pages affected": 145
+ }
+}

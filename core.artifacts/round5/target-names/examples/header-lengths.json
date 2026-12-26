@@ -1,0 +1,49 @@
+{
+ "examples": {
+  "Assigning NotMut ImmutableReference ThroughDeref": [
+   53,
+   "overloaded",
+   "hdr:self@b17_p1",
+   "&amp;Wrapped is Copy, so assigning or passing self copies it. self isn’t mut, so you can’t reassign it or borrow it mutably. self is an immutable reference, so you can’t reassign what self points to, borrow it mutably or move it out. What self transitively points to can’t be moved out through self."
+  ],
+  "Assigning NotMut ImmutableReference ThroughIndex": [
+   49,
+   "deref",
+   "hdr:_a@b42_p2",
+   "&amp;[String] is Copy, so assigning or passing _a copies it. _a isn’t mut, so you can’t reassign it or borrow it mutably. _a is an immutable reference, so you can’t reassign what _a points to, borrow it mutably or move it out. _a[i] can’t be moved out of _a."
+  ],
+  "PassingMutable NotMut BehindReference ThroughDeref": [
+   46,
+   "deref",
+   "hdr:q@b34_p1",
+   "q is a mutable reference, so passing it on moves or reborrows it. q isn’t mut, so you can’t reassign it or borrow it mutably. What q points to can’t be moved out through q. What q transitively points to can’t be moved out through q."
+  ]
+ },
+ "groups": {
+  "Assigning": 6,
+  "Assigning NotMut": 19,
+  "Assigning NotMut ImmutableReference": 21,
+  "Assigning NotMut ImmutableReference ThroughDeref": 2,
+  "Assigning NotMut ImmutableReference ThroughIndex": 1,
+  "Assigning NotMut ThroughDeref": 10,
+  "Assigning NotMut ThroughDeref ThroughDeref": 1,
+  "Assigning NotMut ThroughDeref ThroughIndex": 1,
+  "Assigning ThroughDeref": 3,
+  "Assigning ThroughDeref ThroughIndex": 1,
+  "BehindReference": 4,
+  "NotMut ThroughDeref": 1,
+  "PassingMutable NotMut BehindReference": 4,
+  "PassingMutable NotMut BehindReference ThroughDeref": 1
+ },
+ "long": {
+  "Assigning NotMut ImmutableReference ThroughDeref": 2,
+  "Assigning NotMut ImmutableReference ThroughIndex": 1,
+  "PassingMutable NotMut BehindReference ThroughDeref": 1
+ },
+ "stats": {
+  "headers": 75,
+  "headers over 45": 4,
+  "pages": 2,
+  "pages affected": 2
+ }
+}

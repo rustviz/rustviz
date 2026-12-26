@@ -126,8 +126,16 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
             add(Declaration::BehindReference { target:point_to(v) }),
         _ => {}
     }
-    for &depth in t.routes.borrowed_derefs.get(&s).into_iter().flatten() {
-        add(Declaration::ThroughDeref { depth });
+    if let Some(depths)=t.routes.borrowed_derefs.get(&s) {
+        if depths.contains(&1) {
+            add(Declaration::ThroughDeref { depth:1,further:vec![] });
+        }
+        // A direct and a transitive target have separate names. Keep
+        // every compiler depth covered by the transitive declaration.
+        let mut chain=depths.range(2..).copied();
+        if let Some(depth)=chain.next() {
+            add(Declaration::ThroughDeref { depth,further:chain.collect() });
+        }
     }
     if v.ty.indexed_noncopy || t.routes.indexed.contains(&s) { add(Declaration::ThroughIndex { index:"i".into() }); }
     if v.ty.nameable_parts && v.ty.has_destructor && !v.ty.is_box { add(Declaration::HasDrop { noun:noun(v) }); }

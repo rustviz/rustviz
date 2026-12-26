@@ -1,0 +1,49 @@
+{
+ "examples": {
+  "Assigning NotMut ImmutableReference": [
+   49,
+   "borrowed_opaque_callable",
+   "hdr:borrowed",
+   "&amp;(impl for&lt;'a&gt; Fn(&amp;'a u32) -&gt; bool + '_) is Copy, so assigning or passing borrowed copies it. borrowed isn’t mut, so you can’t reassign it or borrow it mutably. borrowed is an immutable reference, so you can’t reassign what borrowed points to, borrow it mutably or move it out."
+  ],
+  "Assigning NotMut ImmutableReference ThroughDeref": [
+   49,
+   "written_signs",
+   "hdr:s@b7_p1",
+   "&amp;String is Copy, so assigning or passing s copies it. s isn’t mut, so you can’t reassign it or borrow it mutably. s is an immutable reference, so you can’t reassign what s points to, borrow it mutably or move it out. **s can’t be moved out through s."
+  ]
+ },
+ "groups": {
+  "": 36,
+  "Assigning": 137,
+  "Assigning ImmutableReference": 15,
+  "Assigning NotMut": 374,
+  "Assigning NotMut HasDrop": 3,
+  "Assigning NotMut ImmutableReference": 36,
+  "Assigning NotMut ImmutableReference ThroughDeref": 1,
+  "Assigning NotMut ThroughDeref": 1,
+  "Assigning NotMut ThroughIndex": 9,
+  "Assigning Static": 2,
+  "Assigning ThroughIndex": 10,
+  "BehindReference": 2,
+  "BehindReference BehindReference": 1,
+  "HasDrop": 1,
+  "NotMut": 8,
+  "PassingMutable": 3,
+  "PassingMutable BehindReference": 9,
+  "PassingMutable NotMut": 2,
+  "PassingMutable NotMut BehindReference": 12,
+  "PassingMutable NotMut BehindReference ThroughIndex": 1,
+  "ThroughIndex": 1
+ },
+ "long": {
+  "Assigning NotMut ImmutableReference": 1,
+  "Assigning NotMut ImmutableReference ThroughDeref": 1
+ },
+ "stats": {
+  "headers": 664,
+  "headers over 45": 2,
+  "pages": 76,
+  "pages affected": 2
+ }
+}

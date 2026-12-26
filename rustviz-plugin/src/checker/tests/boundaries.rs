@@ -4886,26 +4886,41 @@ fn indexing_restricts_the_selected_container_including_an_overloaded_receiver() 
     });
 }
 
+fn deref_header(t:&Table,s:Slot,depths:&[usize]) {
+    use rustviz_words::{Declaration,Fact,Rule};
+    let picture=crate::drawing::project(t).draw(t).unwrap();
+    let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
+    let name=&t.vars[s].name.text;
+    let h=col.header.text().words();
+    assert!(!h.contains(&format!("*{name}")),"{h}");
+    let mut found=vec![];
+    for cause in &col.header.causes {
+        if let Fact::Rule(Rule::Declaration{what,rule:Declaration::ThroughDeref{depth,further}})=&cause.data {
+            assert_eq!(what,&t.vars[s].name);
+            found.push(*depth);
+            found.extend(further);
+            let reach=if *depth==1 {""} else {"transitively "};
+            let expected=format!("What {name} {reach}points to can’t be moved out through {name}.");
+            assert_eq!(h.matches(&expected).count(),1,"{h}");
+        }
+    }
+    assert_eq!(found,depths);
+    assert_eq!(t.routes.borrowed_derefs[&s].iter().copied().collect::<Vec<_>>(),depths);
+}
+
 #[test]
 fn the_deref_operator_uses_its_receiver_even_when_the_reference_is_anonymous() {
     // A named field can select a method result via multiple built-in
     // and overloaded dereferences. Both hidden addresses bar moving.
     in_body("inline/corpus_txfix24_intermediate_deref_receiver","lengths",|t| {
-        let h=header_for(t,var(t,"pair"));
-        for depth in ["**","***"] {
-            let expected=format!("{depth}pair can’t be moved out through pair.");
-            assert_eq!(h.split_inclusive('.').filter(|s|s.trim()==expected).count(),1,"{h}");
-        }
+        deref_header(t,var(t,"pair"),&[2,3]);
     });
     in_body("inline/corpus_txfix26_contained_target_projected_receiver","length",|t| {
-        let h=header_for(t,var(t,"pair"));
-        assert!(h.contains("**pair can’t be moved out through pair."),"{h}");
-        assert!(!h.contains("***pair"),"{h}");
+        deref_header(t,var(t,"pair"),&[2]);
     });
     with("learner/refcell_swap_through_guards",|t| {
         for name in ["a","b"] {
-            let h=header_for(t,var(t,name));
-            assert!(h.contains(&format!("*{name} can’t be moved out through {name}.")),"{h}");
+            deref_header(t,var(t,name),&[1]);
         }
     });
     with("rare/written_signs",|t| {
@@ -4924,10 +4939,7 @@ fn the_guard_reference_does_not_add_a_star_to_an_overloaded_dereference() {
         let mut checked=0;
         let picture=crate::drawing::project(t).draw(t).unwrap();
         for column in picture.columns.iter().filter(|c|t.vars[c.slot].label=="name") {
-            let name=&t.vars[column.slot].name.text;
-            let h=column.header.text().words();
-            assert!(h.contains(&format!("**{name} can’t be moved out through {name}.")),"{h}");
-            assert!(!h.contains("***"),"{h}");
+            deref_header(t,column.slot,&[2]);
             checked+=1;
         }
         assert_eq!(checked,2);

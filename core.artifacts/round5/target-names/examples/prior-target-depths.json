@@ -1,0 +1,363 @@
+{
+ "stats": {
+  "depth 1": 17,
+  "literal": 21,
+  "headers": 20,
+  "many": 1,
+  "many beyond one": 0,
+  "duplicate": 0,
+  "depth 2": 4
+ },
+ "cases": {
+  "deref": [
+   [
+    "hdr:a@b43_p1",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*a can’t be moved out through a."
+    ],
+    [
+     "Rc<String> isn’t Copy, so assigning or passing a moves it.",
+     "a isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*a can’t be moved out through a."
+    ]
+   ],
+   [
+    "hdr:b@b37_p0",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*b can’t be moved out through b."
+    ],
+    [
+     "Shared<V> isn’t Copy, so assigning or passing b moves it.",
+     "b isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*b can’t be moved out through b."
+    ]
+   ],
+   [
+    "hdr:b@b43_p1",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*b can’t be moved out through b."
+    ],
+    [
+     "Arc<String> isn’t Copy, so assigning or passing b moves it.",
+     "b isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*b can’t be moved out through b."
+    ]
+   ],
+   [
+    "hdr:c",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*c can’t be moved out through c."
+    ],
+    [
+     "ManuallyDrop<String> isn’t Copy, so assigning or passing c moves it.",
+     "c isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*c can’t be moved out through c."
+    ]
+   ],
+   [
+    "hdr:p@b33_p1",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*p can’t be moved out through p."
+    ],
+    [
+     "Shared<Pair> isn’t Copy, so assigning or passing p moves it.",
+     "p isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*p can’t be moved out through p."
+    ]
+   ],
+   [
+    "hdr:p@b34_p2",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "**p can’t be moved out through p."
+    ],
+    [
+     "&Shared<String> is Copy, so assigning or passing p copies it.",
+     "p isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "p is an immutable reference, so you can’t reassign what p points to, borrow it mutably or move it out.",
+     "**p can’t be moved out through p."
+    ]
+   ],
+   [
+    "hdr:p@b36_p3",
+    [
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "*p can’t be moved out through p.",
+     "**p can’t be moved out through p."
+    ],
+    [
+     "Shared<Shared<String>> isn’t Copy, so assigning or passing p moves it.",
+     "p isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*p can’t be moved out through p.",
+     "**p can’t be moved out through p."
+    ]
+   ],
+   [
+    "hdr:q@b33_p0",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "*q can’t be moved out through q."
+    ],
+    [
+     "Unique<Pair> isn’t Copy, so assigning or passing q moves it.",
+     "*q can’t be moved out through q."
+    ]
+   ],
+   [
+    "hdr:q@b34_p1",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "**q can’t be moved out through q."
+    ],
+    [
+     "q is a mutable reference, so passing it on moves or reborrows it.",
+     "q isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "What q points to can’t be moved out through q.",
+     "**q can’t be moved out through q."
+    ]
+   ],
+   [
+    "hdr:s@b25_p0",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*s can’t be moved out through s."
+    ],
+    [
+     "Shared<String> isn’t Copy, so assigning or passing s moves it.",
+     "s isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*s can’t be moved out through s."
+    ]
+   ],
+   [
+    "hdr:s@b26_p1",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "*s can’t be moved out through s."
+    ],
+    [
+     "Unique<String> isn’t Copy, so assigning or passing s moves it.",
+     "*s can’t be moved out through s."
+    ]
+   ],
+   [
+    "hdr:s@b37_p5",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*s can’t be moved out through s."
+    ],
+    [
+     "T isn’t Copy, so assigning or passing s moves it.",
+     "s isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*s can’t be moved out through s."
+    ]
+   ],
+   [
+    "hdr:s@b42_p7",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*s can’t be moved out through s."
+    ],
+    [
+     "String isn’t Copy, so assigning or passing s moves it.",
+     "s isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*s can’t be moved out through s."
+    ]
+   ],
+   [
+    "hdr:s₂",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*s₂ can’t be moved out through s₂."
+    ],
+    [
+     "Shared<Shared<String>> isn’t Copy, so assigning or passing s₂ moves it.",
+     "s₂ isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*s₂ can’t be moved out through s₂."
+    ]
+   ],
+   [
+    "hdr:v",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*v can’t be moved out through v."
+    ],
+    [
+     "Vec<String> isn’t Copy, so assigning or passing v moves it.",
+     "v isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*v can’t be moved out through v.",
+     "v[i] can’t be moved out of v."
+    ]
+   ]
+  ],
+  "overloaded": [
+   [
+    "hdr:self@b17_p1",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "**self can’t be moved out through self."
+    ],
+    [
+     "&Wrapped is Copy, so assigning or passing self copies it.",
+     "self isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "self is an immutable reference, so you can’t reassign what self points to, borrow it mutably or move it out.",
+     "**self can’t be moved out through self."
+    ]
+   ],
+   [
+    "hdr:x@b18_p0",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "*x can’t be moved out through x."
+    ],
+    [
+     "Wrapped isn’t Copy, so assigning or passing x moves it.",
+     "*x can’t be moved out through x.",
+     "x[i] can’t be moved out of x."
+    ]
+   ],
+   [
+    "hdr:x@b20_p2",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "*x can’t be moved out through x."
+    ],
+    [
+     "x isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*x can’t be moved out through x."
+    ]
+   ],
+   [
+    "hdr:x@b21_p3.0",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "*x.0 can’t be moved out through x.0."
+    ],
+    [
+     "Wrapped isn’t Copy, so assigning or passing x.0 moves it.",
+     "*x.0 can’t be moved out through x.0."
+    ]
+   ],
+   [
+    "hdr:x@b22_p4",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*x can’t be moved out through x."
+    ],
+    [
+     "Wrapped isn’t Copy, so assigning or passing x moves it.",
+     "x isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*x can’t be moved out through x."
+    ]
+   ]
+  ]
+ }
+}

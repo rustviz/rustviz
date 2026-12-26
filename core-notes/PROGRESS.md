@@ -8441,3 +8441,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T05:41:39Z Keep checked-only moves out of unconditional cleanup
 2026-12-26T05:41:39Z 2f0efdce7a64be8069efb377826dd66441687737 Keep checked-only moves out of unconditional cleanup
 2026-12-26T05:52:23Z Require a continuation on the borrowing path before promising a return
+2026-12-26T05:52:23Z 92a5e9c6a4cdb83f72f519b7205459c78cc52509 Require a continuation on the borrowing path before promising a return
+2026-12-26T06:00:53Z 124/a #182 checked all 24 restricted targets in headers. 17 changed on 12 pages, approved names, +1 long header. Depths 2 & 3 have the same words on lengths. 284 compiler trials and 402 active tests pass. Next skip binding.
+2026-12-26T06:00:53Z Name dereference targets consistently in headers and retain each depth

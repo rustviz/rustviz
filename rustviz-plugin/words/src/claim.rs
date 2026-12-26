@@ -138,7 +138,12 @@ pub enum Declaration {
     StaticMove,
     ImmutableReference { target: Name, pointee_copy: bool },
     BehindReference { target: Name },
-    ThroughDeref { depth: usize },
+    ThroughDeref {
+        depth: usize,
+        /// Other projections described by this transitive target.
+        #[serde(skip_serializing_if="Vec::is_empty")]
+        further: Vec<usize>,
+    },
     ThroughIndex { index: String },
     HasDrop { noun: TypeName },
     AlreadyAssigned,
@@ -410,16 +415,8 @@ impl Claim {
                 Declaration::ImmutableReference { target, pointee_copy } =>
                     fill!(if *pointee_copy { W::ImmutableReference } else { W::ImmutableNonCopy },"r"=what,"place"=target),
                 Declaration::BehindReference { target } => fill!(W::BehindReference,"r"=what,"place"=target),
-                Declaration::ThroughDeref { depth } => {
-                    let target=if what.var.is_some() {
-                        format!("{}{}","*".repeat(*depth),what.text)
-                    } else if *depth==1 {
-                        what.pointed_to().text
-                    } else {
-                        what.transitively_pointed_to().text
-                    };
-                    fill!(W::BehindReference,"r"=what,"place"=target)
-                }
+                Declaration::ThroughDeref { depth,.. } =>
+                    fill!(W::BehindReference,"r"=what,"place"=what.target(*depth>1,false)),
                 Declaration::ThroughIndex { index } => fill!(W::Index,"v"=what,"i"=index),
                 Declaration::HasDrop { noun } => fill!(W::HasDrop,"T"=noun.label()),
             },

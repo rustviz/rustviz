@@ -1,0 +1,52 @@
+{
+ "stats": {
+  "depth 1": 1,
+  "literal": 2,
+  "headers": 2,
+  "many": 0,
+  "many beyond one": 0,
+  "duplicate": 0,
+  "depth 2": 1
+ },
+ "cases": {
+  "grouped_operators": [
+   [
+    "hdr:s",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "*s can’t be moved out through s."
+    ],
+    [
+     "String isn’t Copy, so assigning or passing s moves it.",
+     "s isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "*s can’t be moved out through s."
+    ]
+   ]
+  ],
+  "written_signs": [
+   [
+    "hdr:s@b7_p1",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "**s can’t be moved out through s."
+    ],
+    [
+     "&String is Copy, so assigning or passing s copies it.",
+     "s isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "s is an immutable reference, so you can’t reassign what s points to, borrow it mutably or move it out.",
+     "**s can’t be moved out through s."
+    ]
+   ]
+  ]
+ }
+}

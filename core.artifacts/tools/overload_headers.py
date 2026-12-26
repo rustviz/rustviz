@@ -54,6 +54,25 @@ def origin(e,b,headers,access,addresses,operands):
     return None,None
 
 
+def written_star(code):
+    """Look only at the leading token, past grouping and nested comments."""
+    while code:
+        code=code.lstrip()
+        if code.startswith("("):
+            code=code[1:]
+        elif code.startswith("//"):
+            code=code.partition("\n")[2]
+        elif code.startswith("/*"):
+            depth,i=1,2
+            while depth and i<len(code):
+                pair=code[i:i+2]
+                depth+=int(pair=="/*")-int(pair=="*/")
+                i+=2 if pair in ("/*","*/") else 1
+            code=code[i:]
+        else:return code.startswith("*")
+    return False
+
+
 def review(job):
     src,page=job
     text=Path(src).read_bytes()
@@ -71,24 +90,42 @@ def review(job):
         col=m["on"]["Column"]
         for place in col["places"]:
             headers[col["body"],key(place)]=name
+        fact_depths=Counter()
+        for _,part in m['reason']['parts']:
+            for z in part['causes']:
+                args=z['data'].get('Rule',{})
+                if not isinstance(args,dict) or 'Declaration' not in args:continue
+                rule=args['Declaration']['rule']
+                if isinstance(rule,dict) and 'ThroughDeref' in rule:
+                    d=rule['ThroughDeref']
+                    fact_depths.update([d['depth'],*d.get('further',[])])
         for j,claim in enumerate(p["claims"].get(name,[])):
             args=claim["claim"].get("Declared")
             if not args or not isinstance(args["rule"],dict):continue
             if "ThroughIndex" in args["rule"]:indices.add(name)
             if "ThroughDeref" not in args["rule"]:continue
-            depth=args["rule"]["ThroughDeref"]["depth"]
-            rules[name,depth]+=1
+            d=args["rule"]["ThroughDeref"]
+            depth=d["depth"]
+            steps=[depth,*d.get("further",[])]
+            for n in steps:rules[name,n]+=1
+            if steps!=sorted(set(steps)) or depth<1 or (depth==1 and len(steps)!=1):
+                issues.append(["invalid group",name,steps])
             holder=args["what"]["text"]
-            if "var" in args["what"]:
-                target="*"*depth+holder
-            else:
-                target=f"What {holder} "+("transitively " if depth>1 else "")+"points to"
+            target=f"What {holder} "+("transitively " if depth>1 else "")+"points to"
+            causes=m["reason"]["parts"]
+            proof=[causes[part][1]["causes"][z]["data"]["Rule"]["Declaration"]
+                   for part,z in c["steps"][str(i)][j]] if j<len(c["steps"][str(i)]) else []
+            if proof!=[args]:
+                issues.append(["rule evidence",name,proof,args])
             expected=f"{target} can’t be moved out through {holder}."
             items=next(json.loads(n.get("data-rv-details"))["items"]
                        for n in fromstring(p["timeline_panel"]).iter() if n.get("data-rv-id")==name)
             linked=[items[k]["text"] for k,v in enumerate(c["bullets"][str(i)]) if j in v]
             if linked!=[expected] or args["what"]["place"]!=col["places"][0]:
                 issues.append(["text or place",name,expected,linked])
+        stated=Counter({n:v for (h,n),v in rules.items() if h==name})
+        if fact_depths!=stated:
+            issues.append(["wrong depth or count",name,dict(fact_depths),dict(stated)])
     found=set()
     for b in c["rustc"]:
         access,addresses,operands=inputs(b)
@@ -100,7 +137,7 @@ def review(job):
             info=b["sites"].get("bb%d[%d]"%point)
             code=text[slice(*info["span"])].decode("utf8","replace").strip() if info and not (info["macros"] or info["lowering"]) else ""
             if "Index" in e["callee"]:op="index"
-            elif re.match(r"^\(*\s*\*",code):op="star"
+            elif written_star(code):op="star"
             elif re.fullmatch(r"(?:r#)?\w+(?:\.\w+)+",code):op="field"
             else:op="auto" if code else "lowered"
             output=re.sub(r"^&(?:'[^ ]+ +)?(?:mut +)?","",e["type"])

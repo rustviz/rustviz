@@ -142,6 +142,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [A borrow inside a call](core.artifacts/round5/returns/README.md) now gets “until it returns” only with a normal return target on the borrowing path. The change removed 40 unsupported promises on 26 main pages and five on two extra pages. All 17,399 remaining promises on main dots have that evidence. All 196 compiler checks and 402 active tests passed.
 
+[Headers for overloaded dereferences](core.artifacts/round5/target-names/README.md) use “what pair points to” or “what pair transitively points to”. All 24 main targets remain in the evidence. One header groups two transitive targets under the same restriction. The words alone still cannot distinguish those two. Seventeen headers changed on 12 pages and one more now exceeds 45 words, bringing the count to 174. The checks caught all 231 planted errors. All 284 compiler trials and 402 active tests agreed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

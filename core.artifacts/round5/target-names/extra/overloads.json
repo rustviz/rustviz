@@ -1,0 +1,19 @@
+{
+ "auto slice named": 3,
+ "auto str named": 1,
+ "auto str no label": 7,
+ "calls mut": 6,
+ "calls shared": 18,
+ "correct star": 2,
+ "hidden mut": 6,
+ "hidden shared": 17,
+ "index copy named": 5,
+ "index other named": 5,
+ "issues": 0,
+ "matched rules": 2,
+ "pages": 76,
+ "pages with issues": 0,
+ "pages with rules": 2,
+ "rules": 2,
+ "star str named": 2
+}

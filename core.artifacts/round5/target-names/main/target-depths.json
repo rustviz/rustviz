@@ -1,0 +1,430 @@
+{
+ "stats": {
+  "depth 1": 18,
+  "literal": 0,
+  "headers": 23,
+  "many": 1,
+  "many beyond one": 1,
+  "duplicate": 0,
+  "depth 2": 5,
+  "depth 3": 1
+ },
+ "cases": {
+  "inline__arm_occurrences_temporary_end_follows_success": [
+   [
+    "hdr:the_temporary_RefMut<'_,_Option<String>>",
+    [
+     [
+      0,
+      1
+     ]
+    ],
+    [
+     "What the temporary RefMut<'_, Option<String>> points to can’t be moved out through the temporary RefMut<'_, Option<String>>."
+    ],
+    [
+     "What the temporary RefMut<'_, Option<String>> points to can’t be moved out through the temporary RefMut<'_, Option<String>>."
+    ]
+   ]
+  ],
+  "inline__corpus_txfix24_intermediate_deref_receiver": [
+   [
+    "hdr:pair",
+    [
+     [
+      3,
+      2
+     ],
+     [
+      3,
+      3
+     ]
+    ],
+    [
+     "What pair transitively points to can’t be moved out through pair."
+    ],
+    [
+     "&Ref<'_, Rc<(String, String)>> is Copy, so assigning or passing pair copies it.",
+     "pair isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "pair is an immutable reference, so you can’t reassign what pair points to, borrow it mutably or move it out.",
+     "What pair transitively points to can’t be moved out through pair."
+    ]
+   ]
+  ],
+  "inline__corpus_txfix26_contained_target_projected_receiver": [
+   [
+    "hdr:pair",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "What pair transitively points to can’t be moved out through pair."
+    ],
+    [
+     "&Pair is Copy, so assigning or passing pair copies it.",
+     "pair isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "pair is an immutable reference, so you can’t reassign what pair points to, borrow it mutably or move it out.",
+     "What pair transitively points to can’t be moved out through pair."
+    ]
+   ]
+  ],
+  "learner__methods_deref_to_vec": [
+   [
+    "hdr:names",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What names points to can’t be moved out through names."
+    ],
+    [
+     "Names isn’t Copy, so assigning or passing names moves it.",
+     "What names points to can’t be moved out through names.",
+     "names[i] can’t be moved out of names."
+    ]
+   ]
+  ],
+  "learner__rc_weak_parent": [
+   [
+    "hdr:the_temporary_RefMut<'_,_Weak<String>>",
+    [
+     [
+      0,
+      1
+     ]
+    ],
+    [
+     "What the temporary RefMut<'_, Weak<String>> points to can’t be moved out through the temporary RefMut<'_, Weak<String>>."
+    ],
+    [
+     "What the temporary RefMut<'_, Weak<String>> points to can’t be moved out through the temporary RefMut<'_, Weak<String>>."
+    ]
+   ]
+  ],
+  "learner__refcell_swap_through_guards": [
+   [
+    "hdr:a",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What a points to can’t be moved out through a."
+    ],
+    [
+     "RefMut<'_, String> isn’t Copy, so assigning or passing a moves it.",
+     "What a points to can’t be moved out through a."
+    ]
+   ],
+   [
+    "hdr:b",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What b points to can’t be moved out through b."
+    ],
+    [
+     "RefMut<'_, String> isn’t Copy, so assigning or passing b moves it.",
+     "What b points to can’t be moved out through b."
+    ]
+   ]
+  ],
+  "learner__threads_arc_clone_loop": [
+   [
+    "hdr:copy@b6_p1",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "What copy points to can’t be moved out through copy."
+    ],
+    [
+     "Arc<Vec<String>> isn’t Copy, so assigning or passing copy moves it.",
+     "copy isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "What copy points to can’t be moved out through copy.",
+     "copy[i] can’t be moved out of copy."
+    ]
+   ]
+  ],
+  "learner__threads_rwlock_config": [
+   [
+    "hdr:mode",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "What mode points to can’t be moved out through mode."
+    ],
+    [
+     "RwLockReadGuard<'_, String> isn’t Copy, so assigning or passing mode moves it.",
+     "mode isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "What mode points to can’t be moved out through mode."
+    ]
+   ]
+  ],
+  "manually_drop_by_hand": [
+   [
+    "hdr:md",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What md points to can’t be moved out through md."
+    ],
+    [
+     "ManuallyDrop<String> isn’t Copy, so assigning or passing md moves it.",
+     "What md points to can’t be moved out through md."
+    ]
+   ]
+  ],
+  "manually_drop_local": [
+   [
+    "hdr:h.a",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What h.a points to can’t be moved out through h.a."
+    ],
+    [
+     "ManuallyDrop<String> isn’t Copy, so assigning or passing h.a moves it.",
+     "What h.a points to can’t be moved out through h.a."
+    ]
+   ],
+   [
+    "hdr:md@b7_p0",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "What md points to can’t be moved out through md."
+    ],
+    [
+     "ManuallyDrop<String> isn’t Copy, so assigning or passing md moves it.",
+     "md isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "What md points to can’t be moved out through md."
+    ]
+   ],
+   [
+    "hdr:md@b8_p1",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What md points to can’t be moved out through md."
+    ],
+    [
+     "ManuallyDrop<String> isn’t Copy, so assigning or passing md moves it.",
+     "What md points to can’t be moved out through md."
+    ]
+   ]
+  ],
+  "manually_drop_maybe_moved_1147": [
+   [
+    "hdr:mi",
+    [
+     [
+      2,
+      1
+     ]
+    ],
+    [
+     "What mi points to can’t be moved out through mi."
+    ],
+    [
+     "ManuallyDrop<String> isn’t Copy, so assigning or passing mi moves it.",
+     "mi isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "What mi points to can’t be moved out through mi."
+    ]
+   ],
+   [
+    "hdr:mo",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What mo points to can’t be moved out through mo."
+    ],
+    [
+     "ManuallyDrop<String> isn’t Copy, so assigning or passing mo moves it.",
+     "What mo points to can’t be moved out through mo."
+    ]
+   ]
+  ],
+  "no_crash__arrows_many_on_a_line": [
+   [
+    "hdr:the_temporary_(String,_i32)₅.0",
+    [
+     [
+      0,
+      1
+     ]
+    ],
+    [
+     "What field 0 of the temporary (String, i32)₅ points to can’t be moved out through field 0 of the temporary (String, i32)₅."
+    ],
+    [
+     "What field 0 of the temporary (String, i32)₅ points to can’t be moved out through field 0 of the temporary (String, i32)₅."
+    ]
+   ]
+  ],
+  "no_crash__caption_dropped_string": [
+   [
+    "hdr:name",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "What name transitively points to can’t be moved out through name."
+    ],
+    [
+     "&String is Copy, so assigning or passing name copies it.",
+     "name isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "name is an immutable reference, so you can’t reassign what name points to, borrow it mutably or move it out.",
+     "What name transitively points to can’t be moved out through name."
+    ]
+   ],
+   [
+    "hdr:name₂",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "What name₂ transitively points to can’t be moved out through name₂."
+    ],
+    [
+     "&String is Copy, so assigning or passing name₂ copies it.",
+     "name₂ isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "name₂ is an immutable reference, so you can’t reassign what name₂ points to, borrow it mutably or move it out.",
+     "What name₂ transitively points to can’t be moved out through name₂."
+    ]
+   ]
+  ],
+  "no_crash__list_shared_owners": [
+   [
+    "hdr:the_temporary_Ref<'_,_Node>",
+    [
+     [
+      0,
+      1
+     ]
+    ],
+    [
+     "What the temporary Ref<'_, Node> points to can’t be moved out through the temporary Ref<'_, Node>."
+    ],
+    [
+     "What the temporary Ref<'_, Node> points to can’t be moved out through the temporary Ref<'_, Node>."
+    ]
+   ],
+   [
+    "hdr:the_temporary_Ref<'_,_Node>₂",
+    [
+     [
+      0,
+      1
+     ]
+    ],
+    [
+     "What the temporary Ref<'_, Node>₂ points to can’t be moved out through the temporary Ref<'_, Node>₂."
+    ],
+    [
+     "What the temporary Ref<'_, Node>₂ points to can’t be moved out through the temporary Ref<'_, Node>₂."
+    ]
+   ]
+  ],
+  "refcell_deref_assign_move": [
+   [
+    "hdr:the_temporary_RefMut<'_,_String>",
+    [
+     [
+      0,
+      1
+     ]
+    ],
+    [
+     "What the temporary RefMut<'_, String> points to can’t be moved out through the temporary RefMut<'_, String>."
+    ],
+    [
+     "What the temporary RefMut<'_, String> points to can’t be moved out through the temporary RefMut<'_, String>."
+    ]
+   ]
+  ],
+  "shapes__cxrt1_f4_guard_reference": [
+   [
+    "hdr:writable",
+    [
+     [
+      3,
+      2
+     ]
+    ],
+    [
+     "What writable transitively points to can’t be moved out through writable."
+    ],
+    [
+     "writable is a mutable reference, so passing it on moves or reborrows it.",
+     "writable isn’t mut, so you can’t reassign it or borrow it mutably.",
+     "What writable points to can’t be moved out through writable.",
+     "What writable transitively points to can’t be moved out through writable."
+    ]
+   ]
+  ],
+  "shapes__cxrt1_p28_ref_map": [
+   [
+    "hdr:writable",
+    [
+     [
+      1,
+      1
+     ]
+    ],
+    [
+     "What writable points to can’t be moved out through writable."
+    ],
+    [
+     "RefMut<'_, (String, String)> isn’t Copy, so assigning or passing writable moves it.",
+     "What writable points to can’t be moved out through writable."
+    ]
+   ]
+  ]
+ }
+}
