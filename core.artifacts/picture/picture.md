@@ -1,5 +1,13 @@
 # What the reader sees
 
+## 02:13 UTC · 55 · The heading belongs to the same loop as the marked brace
+
+`headings` reads the actual bold heading, finds the numbered piece of the corresponding item, and requires its live underline at the measured closing character. Follow the item through the recorded sentences to the compiler decisions. A loop ending on that row *and* at that byte must support the printed heading. Translate file rows to displayed rows before comparing. An earlier check repeated the writer's test that the decision lies within the whole operation. That can pick a completed inner loop. A comparison by row alone can also confuse an inner brace with an outer one when a hidden line shifts the display.
+
+3,205 / 7 / 811 marks with loop headings. 772 / 2 / 459 item pieces marking a loop's closing brace. On 65 (44) / 0 / 0 marks a different loop supplies “After the last pass”. Another 17 / 0 / 83 brace pieces have no corresponding loop end in that item's evidence. Those do not imply a wrong introduction. Exchanging “On each pass” and “After the last pass” on a correctly paired item was caught on 444 / 1 / 375 pages.
+
+**Upstream, still open.** The outer drop and its position are correct. The decision supplying the heading has already been chosen when the page receives it. See [the core handoff](for-the-core.md) for witnesses and locations. This check intentionally reports those cases on the original wording.
+
 ## 02:04 UTC · 51 · A number stays on its own range
 
 The viewer put every underline four pixels below its baseline, then moved coincident numbers right by nine pixels or more. A longer range could erase the end of a short one. In `controls/ranges.rs` this can give a capture's number to the adjacent operator. The same conflict happens with the destination, assignment and whole statement in a replacement. `hover_pieces.mjs` checked the correct endpoints separately, then only the left bound of the number.
