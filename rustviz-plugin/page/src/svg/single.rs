@@ -584,6 +584,29 @@ fn assign(d: &mut crate::graph_lines::lines::Drawn, pairs: &[Pair], choices: &[(
     for (p,x) in d.pieces.iter_mut().zip(lane) {p.lane=x;}
 }
 
+/// A join on a row can follow several actions on that row. Do not
+/// turn into the shared slot above the actions. Where the final
+/// interval identifies an action, carry that leg down to its dot,
+/// then take an inlet from the dot into the common continuation.
+fn landings(c: &mut drawing::Shown) {
+    let d=&mut c.drawn;
+    if d.lanes<2 {return;}
+    let mut slots=BTreeMap::<_,BTreeSet<_>>::new();
+    for (dot, why) in d.dots.iter().zip(&c.dots) {
+        for r in &why.causes {
+            slots.entry((dot.row,r.at)).or_default().insert(dot.lane);
+        }
+    }
+    for (i,p) in d.pieces.iter().enumerate() {
+        let y=d.rows[&p.to];
+        let Some(last)=c.lines[i].last() else {continue;};
+        let Some(xs)=slots.get(&(y,last.site.at)) else {continue;};
+        if xs.len()!=1 || !xs.contains(&p.lane) || p.lane==d.meets[&p.to] {continue;}
+        d.landings.insert(i,p.lane);
+        d.inlets.entry(p.to).or_default().insert(p.lane);
+    }
+}
+
 /// Assign physical slots before placing any dots, brackets or arrows.
 /// Grouping the captions still follows the original continuations.
 pub(crate) fn positions(columns: &mut [drawing::Shown]) {
@@ -606,6 +629,7 @@ pub(crate) fn positions(columns: &mut [drawing::Shown]) {
         let mut end = start;
         while end<pairs.len() && pairs[end].column==i {end+=1;}
         assign(&mut c.drawn,&pairs[start..end],&choices[start..end]);
+        landings(c);
         start=end;
     }
 }

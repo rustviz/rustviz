@@ -1,5 +1,12 @@
 # Questions for the core from the painted page
 
+## 26 December, 06:03 UTC · Actions past the last state
+
+* **115.** In [detached.rs](controls/detached.rs) L3–6, body 5, local 2 is assigned at point 5, copied at 17, and goes out of scope at 22. In `checks.picture` the entire list of states of n is `Before 9`. It runs down to L4, where a moves. There is no permission to paint leading into the L5 copy, though n is a Copy result independent of a. Check the holder invalidation in `checker/history.rs` and its precedence over demand in `checker/intervals.rs`.
+* **45.** Same control, body 6, local 2 in column 6 is assigned at 3, copied at 8 and has its scope end at 35. The last state is `Before 6`. A last use for the borrow explains the end of its constraint on s. It doesn't explain the disappearance of the holder c above that separate scope end on L13.
+* **15.** Same control L15–17, body 9, local 4 in column 12. The only state for r is `Before 6`. The borrow starts at 4, the use is at 66. At the latter point the timeline has a sign and a dot, with no incoming stroke since the await. Text's own line has `Before 65`. Please check which states survive suspension.
+* **After suspension.** Two further pages have a visible use after a break in the input. In `stress__src__se05_drop_hold_across_await_multi`, body 38, local 5 (g, column 21) is assigned at 11 and moved at 103 on L25. Its line facts are Before 112, 118, 15. The last visible stroke before the move stops on L23. In `stress__src__se06_mut_ref_across_await_match_multi`, body 38, local 5 (r, column 21) has a single Before 9. The L25 and L26 borrows at 83 and 44 are respectively two and three displayed rows below the last stroke. These three don't have a misplaced incoming leg like `rv3_value_origins`. There is no binding interval to draw there.
+
 ## 26 December, 05:28 UTC · Which call returns, and to whom
 
 * **117.** `unwind_paths_1884`, body 11, L41–42. On the reborrow of slot at point 3, the endpoint is Call(6), bb0[6]. Its only checked successor is cleanup bb1[0]. The written type returns !. Check `CallLimit::UntilReturn` against the presence of a normal edge, before promising “until it returns”.

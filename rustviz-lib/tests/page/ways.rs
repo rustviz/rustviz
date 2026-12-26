@@ -5,7 +5,7 @@
 //! lead there too; and where the page leads, code has to go.
 
 use super::list::{Mark, Point, Shows};
-use super::read::Stroke;
+use super::read::{Stroke, Xy};
 use super::rustc::{Act, At, Body};
 use super::shape::near;
 use super::values::{owns, Has, Track};
@@ -41,9 +41,16 @@ fn passes(p: Point, from: Option<At>, to: At) -> bool {
     match p { Point::Before(l) => l == to, Point::After(l) => Some(l) == from, Point::Edge(a, b) => Some(a) == from && b == to }
 }
 
+/// A joined stroke can descend from several actions on its first row.
+/// Each inlet starts at one of them. The centre path alone follows
+/// just one of the incoming arms.
+fn begins(s: &Stroke, at: Xy) -> bool {
+    near(s.first(), at) || s.inlets.iter().any(|&(p, _)| near(p, at) && near((p.0, s.first().1), p))
+}
+
 /// Which lines each line leads into, over dots only.
 fn leads(lines: &[(&Stroke, &Mark)]) -> Vec<BTreeSet<usize>> {
-    let to: Vec<Vec<usize>> = lines.iter().map(|(a, _)| lines.iter().enumerate().filter(|(_, (b, _))| near(a.last(), b.first())).map(|(j, _)| j).collect()).collect();
+    let to: Vec<Vec<usize>> = lines.iter().map(|(a, _)| lines.iter().enumerate().filter(|(_, (b, _))| begins(b, a.last())).map(|(j, _)| j).collect()).collect();
     (0..lines.len()).map(|i| {
         let (mut seen, mut work) = (BTreeSet::new(), vec![i]);
         while let Some(x) = work.pop() { for &t in &to[x] { if seen.insert(t) { work.push(t); } } }
@@ -66,7 +73,7 @@ fn way_broken(p: &Program) -> Vec<Found> {
         let from_lines = points.iter().filter(|(i, x)| lines[*i].1.shows != Some(Shows::Nothing) && held(*x)).map(|(i, x)| (lines[*i].0.said.id.clone(), row(*i), vec![*i], *x));
         let from_dots = body.instructions().filter(|l| written(*l)).filter_map(|l| {
             let dot = p.page.dots.iter().find(|d| d.said.hash == hash && p.mark(&d.said.id).is_some_and(|m| m.events.iter().any(|e| e.at == l)))?;
-            Some((dot.said.id.clone(), dot.said.line, (0..lines.len()).filter(|i| near(lines[*i].0.first(), dot.at)).collect(), Point::After(l)))
+            Some((dot.said.id.clone(), dot.said.line, (0..lines.len()).filter(|i| begins(lines[*i].0, dot.at)).collect(), Point::After(l)))
         });
         for (name, first, on, start) in from_lines.chain(from_dots) {
             if matches!(start, Point::Edge(a, b) if body.back.contains(&(a, b))) { continue }
@@ -108,7 +115,7 @@ fn way_impossible(p: &Program) -> Vec<Found> {
     for (hash, _, body) in p.columns() {
         let lines: Vec<_> = p.lines(hash).into_iter().filter(|(s, _)| !s.said.pale).collect();
         for (a, m) in &lines {
-            for (b, n) in lines.iter().filter(|(b, _)| near(a.last(), b.first())) {
+            for (b, n) in lines.iter().filter(|(b, _)| begins(b, a.last())) {
                 if goes(body, m, n) == Some(false) { out.push(found(&a.said.id, format!("leads into {}", b.said.id))); }
             }
         }

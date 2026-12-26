@@ -54,7 +54,7 @@ pub fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) ->
     let mut out = Vec::new();
     for (i, p) in d.pieces.iter().enumerate() {
         let (a, b) = (d.rows[&p.from], d.rows[&p.to]);
-        let (xa, xb, xl) = (x(d.meets[&p.from]), x(d.meets[&p.to]), x(p.lane));
+        let (xa, xb, xl) = (x(d.meets[&p.from]), x(*d.landings.get(&i).unwrap_or(&d.meets[&p.to])), x(p.lane));
         for (k, (from, to)) in stretches(d, p).into_iter().enumerate() {
             let mut points = vec![(if from == a { xa } else { xl }, y(from))];
             if from == a && xa != xl { points.push((xl, y(from) + SLANT)); }

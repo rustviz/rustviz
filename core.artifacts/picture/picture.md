@@ -1,5 +1,17 @@
 # What the reader sees
 
+## 06:14 UTC · Two alternatives meet after their actions
+
+At L46 of `rv3_value_origins` the two sides of a fork turned towards each other before reaching the dots for the copies. In the graph they reach the **same** node of the contracted row. At that node points 5 and 8 are still two different actions. One dot was 25 pixels from where its incoming stroke ended. Testing whether the mark and the line had the same owner, or comparing the individual end positions with the common node, accepts this. [Two small matches](controls/meeting.rs) produced the same gap on L5 and L14.
+
+While choosing the positions of the joins, retain a leg through its own action if its last interval identifies a unique dot in that slot. The join into the shared continuation is then **below** that dot. This works whether or not the actions have distinct branch labels.
+
+`detached` follows the live SVG strokes of a binding to each later use, move, copy, borrow or test. It checks visibility and the actual ends of dashes near the dot. Of 26,851 / 436 / 24,222 owner uses, those without an arriving stroke went from 1 / 0 / 1 to 0 / 0 / 1. Where one point identifies one arrival and one of several dots on a row, follow that particular stroke. Of 12 / 0 / 0 such arrivals, 1 (1) / 0 / 0 missed their dot before, 0 / 0 / 0 after. Both cases in the reduced control now meet. Caught hiding the arrivals at an owner 4,480 / 67 / 2,536, at a reference 2,259 / 27 / 687, displacing one particular leg 6 / 0 / 0 and ending a visible stroke too early 4,030 / 64 / 2,439. No changed words.
+
+The 7,153 / 64 / 2,741 reference uses include the two unresolved arrivals on the same generated page as before. See [the core handoff](for-the-core.md) for these and the remaining owner. On those uses the input states end before the gap. The page has no leg there to place. As a separate screen 130 / 3 / 12 scope dots for Copy values and 226 / 3 / 4 for others lacked an incoming leg. The absence of a visible stroke at a scope end alone does not say whether the value should have survived.
+
+The saved geometry reader followed only the primary leg on a joined line. Follow inlets on the **same** row too, for checking both continuity and impossible paths. Rechecked both sides with that reader. One existing report on a silent interval moved. All other reports unchanged. All 7,200 drawing and 1,128 route faults detected. The fault which removes a dot at a join was no longer sampled on this page. The legs now meet below it. Applied every available fault there, caught 1,800 + 116. 387 library tests pass.
+
 ## 05:52 UTC · 46 · One choice has the same side across columns
 
 For the same fork each column independently gave the straight line to the path with the furthest event, then to the one whose code came first. A field moving early could change that choice. The old comparisons checked the right, place, brush and justification of each line by itself. In `learner__lifetimes_field_write_after_view` on L9–10 the very same pair of sites (body 6 points 17 and 32) had the opposite order for the owner and its fields. The screen includes other variables and longer forks. In `inline__field_arms_failed_guard_releases_before_the_next_payload_move` on L5 both sites 3 and 9 can be reached from **both** arms. A site after a join needs its own input in this comparison.
