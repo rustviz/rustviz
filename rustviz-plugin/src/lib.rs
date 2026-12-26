@@ -891,6 +891,24 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn a_refill_names_the_value_that_left_and_keeps_the_two_transfer_instants() {
+    let f="tuple_destructure_assign";
+    let x=explanation(f,"x@L14:dot:");
+    assert_eq!(x["pieces"],serde_json::json!([[[14,17,18]],[[14,14,15]]]));
+    assert_eq!(x["items"],serde_json::json!([
+      {"pieces":[1],"text":"The old value of x is copied into y."},
+      {"pieces":[2],"text":"The old value of y is copied into x."}
+    ]));
+    let b=explanation(f,"b@L17:dot:");
+    assert_eq!(b["pieces"],serde_json::json!([[[17,14,15]],[[17,17,18]]]));
+    assert_eq!(b["items"],serde_json::json!([
+      {"pieces":[1],"text":"The old value of b moves into a."},
+      {"pieces":[2],"text":"The old value of a moves into b."}
+    ]));
+    assert_eq!(actions(f,"a>b@L17:arrow:"),["The old value of a moves into b."]);
+  }
+
+  #[test]
   fn a_receiver_precedes_its_argument_and_the_assignment_input_precedes_its_index() {
     let t = explanation(ORDER_CASES, "v@L42:dot:");
     assert_eq!(t["items"][0]["text"], "push borrows v mutably.");
@@ -899,7 +917,7 @@ mod render_ctx_tests {
     let file = "../../core.artifacts/round5/order/controls/assign";
     let t = explanation(file, "s@b3_p0@L2:dot:");
     assert_eq!(t["pieces"],serde_json::json!([[[2,38,39]],[[2,16,29]]]));
-    assert_eq!(t["items"][0]["text"],"s moves into names[{ s = String::new(); 0 }].");
+    assert_eq!(t["items"][0]["text"],"The old value of s moves into names[{ s = String::new(); 0 }].");
     assert_eq!(t["items"][1]["text"],"String::new moves a String into s.");
     let names = actions(file, "names@b3_p0@L2:dot:");
     assert_eq!(names[2], t["items"][0]["text"].as_str().unwrap());

@@ -1,0 +1,453 @@
+{
+ "stats": {
+  "arrow": 43,
+  "named": 43,
+  "refused omission": 105,
+  "refused pieces": 105,
+  "refused text": 105,
+  "refused x": 105,
+  "refused method": 105,
+  "local order": 34,
+  "refused opposite order": 34
+ },
+ "errors": {
+  "borrow_end_nll": [
+   [
+    "m2>m1@L70:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "m2>m1@L70:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of m2 moves into m1.",
+      "pieces": [
+       [
+        [
+         70,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 10,
+      "method": "Move",
+      "a": 15,
+      "z": 29,
+      "x": "the old value of m2",
+      "px": "{\"local\": 4, \"projection\": []}",
+      "y": "m1",
+      "py": "{\"local\": 3, \"projection\": []}"
+     },
+     {
+      "mid": "m2@L70:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of m2 moves into m1.",
+      "pieces": [
+       [
+        [
+         70,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 10,
+      "method": "Move",
+      "a": 15,
+      "z": 29,
+      "x": "the old value of m2",
+      "px": "{\"local\": 4, \"projection\": []}",
+      "y": "m1",
+      "py": "{\"local\": 3, \"projection\": []}"
+     }
+    ]
+   ],
+   [
+    "m1>m2@L70:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "m1>m2@L70:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of m1 moves into m2.",
+      "pieces": [
+       [
+        [
+         70,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 10,
+      "method": "Move",
+      "a": 17,
+      "z": 33,
+      "x": "the old value of m1",
+      "px": "{\"local\": 3, \"projection\": []}",
+      "y": "m2",
+      "py": "{\"local\": 4, \"projection\": []}"
+     },
+     {
+      "mid": "m1@L70:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of m1 moves into m2.",
+      "pieces": [
+       [
+        [
+         70,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 10,
+      "method": "Move",
+      "a": 17,
+      "z": 33,
+      "x": "the old value of m1",
+      "px": "{\"local\": 3, \"projection\": []}",
+      "y": "m2",
+      "py": "{\"local\": 4, \"projection\": []}"
+     }
+    ]
+   ]
+  ],
+  "destructure_cycle_1343": [
+   [
+    "m2>m1@L21:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "m2>m1@L21:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of m2 moves into m1.",
+      "pieces": [
+       [
+        [
+         21,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 5,
+      "method": "Move",
+      "a": 160,
+      "z": 174,
+      "x": "the old value of m2",
+      "px": "{\"local\": 38, \"projection\": []}",
+      "y": "m1",
+      "py": "{\"local\": 37, \"projection\": []}"
+     },
+     {
+      "mid": "m2@L21:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of m2 moves into m1.",
+      "pieces": [
+       [
+        [
+         21,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 5,
+      "method": "Move",
+      "a": 160,
+      "z": 174,
+      "x": "the old value of m2",
+      "px": "{\"local\": 38, \"projection\": []}",
+      "y": "m1",
+      "py": "{\"local\": 37, \"projection\": []}"
+     }
+    ]
+   ],
+   [
+    "m1>m2@L21:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "m1>m2@L21:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of m1 moves into m2.",
+      "pieces": [
+       [
+        [
+         21,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 5,
+      "method": "Move",
+      "a": 162,
+      "z": 178,
+      "x": "the old value of m1",
+      "px": "{\"local\": 37, \"projection\": []}",
+      "y": "m2",
+      "py": "{\"local\": 38, \"projection\": []}"
+     },
+     {
+      "mid": "m1@L21:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of m1 moves into m2.",
+      "pieces": [
+       [
+        [
+         21,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 5,
+      "method": "Move",
+      "a": 162,
+      "z": 178,
+      "x": "the old value of m1",
+      "px": "{\"local\": 37, \"projection\": []}",
+      "y": "m2",
+      "py": "{\"local\": 38, \"projection\": []}"
+     }
+    ]
+   ]
+  ],
+  "ref_swap_keeps_borrow": [
+   [
+    "r2>r1@L8:arrow:copy",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "r2>r1@L8:arrow:copy",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of r2 is copied into r1.",
+      "pieces": [
+       [
+        [
+         8,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Copy",
+      "a": 15,
+      "z": 29,
+      "x": "the old value of r2",
+      "px": "{\"local\": 4, \"projection\": []}",
+      "y": "r1",
+      "py": "{\"local\": 3, \"projection\": []}"
+     },
+     {
+      "mid": "r2@L8:dot:acquire+duplicate",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of r2 is copied into r1.",
+      "pieces": [
+       [
+        [
+         8,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Copy",
+      "a": 15,
+      "z": 29,
+      "x": "the old value of r2",
+      "px": "{\"local\": 4, \"projection\": []}",
+      "y": "r1",
+      "py": "{\"local\": 3, \"projection\": []}"
+     }
+    ]
+   ],
+   [
+    "r1>r2@L8:arrow:copy",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "r1>r2@L8:arrow:copy",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of r1 is copied into r2.",
+      "pieces": [
+       [
+        [
+         8,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Copy",
+      "a": 17,
+      "z": 33,
+      "x": "the old value of r1",
+      "px": "{\"local\": 3, \"projection\": []}",
+      "y": "r2",
+      "py": "{\"local\": 4, \"projection\": []}"
+     },
+     {
+      "mid": "r1@L8:dot:acquire+duplicate",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of r1 is copied into r2.",
+      "pieces": [
+       [
+        [
+         8,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Copy",
+      "a": 17,
+      "z": 33,
+      "x": "the old value of r1",
+      "px": "{\"local\": 3, \"projection\": []}",
+      "y": "r2",
+      "py": "{\"local\": 4, \"projection\": []}"
+     }
+    ]
+   ],
+   [
+    "m2>m1@L24:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "m2>m1@L24:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of m2 moves into m1.",
+      "pieces": [
+       [
+        [
+         24,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 171,
+      "z": 185,
+      "x": "the old value of m2",
+      "px": "{\"local\": 53, \"projection\": []}",
+      "y": "m1",
+      "py": "{\"local\": 52, \"projection\": []}"
+     },
+     {
+      "mid": "m2@L24:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of m2 moves into m1.",
+      "pieces": [
+       [
+        [
+         24,
+         16,
+         18
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 171,
+      "z": 185,
+      "x": "the old value of m2",
+      "px": "{\"local\": 53, \"projection\": []}",
+      "y": "m1",
+      "py": "{\"local\": 52, \"projection\": []}"
+     }
+    ]
+   ],
+   [
+    "m1>m2@L24:arrow:move",
+    [
+     "missing end"
+    ],
+    [
+     {
+      "mid": "m1>m2@L24:arrow:move",
+      "index": 0,
+      "role": "arrow",
+      "text": "The old value of m1 moves into m2.",
+      "pieces": [
+       [
+        [
+         24,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 173,
+      "z": 189,
+      "x": "the old value of m1",
+      "px": "{\"local\": 52, \"projection\": []}",
+      "y": "m2",
+      "py": "{\"local\": 53, \"projection\": []}"
+     },
+     {
+      "mid": "m1@L24:dot:acquire+move",
+      "index": 0,
+      "role": "start",
+      "text": "The old value of m1 moves into m2.",
+      "pieces": [
+       [
+        [
+         24,
+         20,
+         22
+        ]
+       ]
+      ],
+      "body": 3,
+      "method": "Move",
+      "a": 173,
+      "z": 189,
+      "x": "the old value of m1",
+      "px": "{\"local\": 52, \"projection\": []}",
+      "y": "m2",
+      "py": "{\"local\": 53, \"projection\": []}"
+     }
+    ]
+   ]
+  ]
+ }
+}

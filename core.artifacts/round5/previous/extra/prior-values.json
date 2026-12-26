@@ -1,0 +1,49 @@
+{
+ "stats": {
+  "all gives": 286,
+  "columns Copy": 8,
+  "direct": 103,
+  "columns Move": 112,
+  "marked old": 2,
+  "overlap": 2,
+  "write": 1,
+  "both": 1,
+  "candidates": 2,
+  "missing": 0,
+  "extra": 0
+ },
+ "cases": {
+  "swap_ties_lifetimes": [
+   [
+    "y>x@L9:arrow:move",
+    3,
+    4,
+    15,
+    3,
+    29,
+    "Move",
+    [
+     "x>y@L9:arrow:move"
+    ],
+    [],
+    "the old value of y"
+   ],
+   [
+    "x>y@L9:arrow:move",
+    3,
+    3,
+    17,
+    4,
+    33,
+    "Move",
+    [
+     "y>x@L9:arrow:move"
+    ],
+    [
+     29
+    ],
+    "the old value of x"
+   ]
+  ]
+ }
+}

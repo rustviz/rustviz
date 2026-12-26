@@ -426,7 +426,7 @@ impl Occurrences {
                 // The normal successor of a replacing Drop is the
                 // assignment. Match the instruction, never its caption.
                 match &classes[id].0 {
-                    Meaning::Receipt(Receipt::Into{..}|Receipt::Moved{..})|Meaning::Other(Event::Change{..})=>{
+                    Meaning::Receipt(Receipt::Into{..}|Receipt::Moved{..}|Receipt::Copied{..})|Meaning::Other(Event::Change{..})=>{
                         writes.insert((step.point,step.jump),id);
                     }
                     Meaning::Other(Event::Destruction(Destruction::Old{frequency,..}))=>{

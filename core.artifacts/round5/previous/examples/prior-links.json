@@ -1,0 +1,15 @@
+{
+ "stats": {
+  "arrow": 26,
+  "named": 24,
+  "refused omission": 76,
+  "refused pieces": 76,
+  "refused text": 76,
+  "refused x": 76,
+  "refused method": 76,
+  "local order": 22,
+  "refused opposite order": 22,
+  "component": 2
+ },
+ "errors": {}
+}

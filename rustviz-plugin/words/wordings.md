@@ -148,6 +148,8 @@ The page uses 24 kinds and 98 wordings. Each line is one wording. Braces stand f
 - {c} captures {s} by value, so {s} moves into {c}.
 - {c} captures {s} by value, so {s} is copied into {c}.
 
+**The old value** in 8 and 9 names the operand before a replacement, as in “The old value of y moves into x.” and “The old value of y is copied into x.” A single transfer may have different times at its two ends.
+
 **Introductions** group the claims for one way through a question mark or a loop. The three forms are “When ? succeeds|returns early”, “On each pass” and “After the last pass”.
 
 **Certainty** belongs to the written expression. In a match arm, explain what happens when execution reaches that expression. A state after a fork can depend on which way reached it. Each “may” needs a pair of ways through a written choice. Keep the condition itself in the program.

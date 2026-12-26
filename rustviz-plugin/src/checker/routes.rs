@@ -59,6 +59,9 @@ pub(crate) struct Routes {
     pub borrowed_derefs:BTreeMap<Slot,BTreeSet<usize>>,
     pub indexed:BTreeSet<Slot>,
     pub paths: BTreeMap<Input,Vec<Route>>,
+    /// This operand leaves its place before a replacement that is
+    /// committed or already installed by the time of delivery.
+    pub previous:BTreeSet<Input>,
     /// A pending operand can survive a nested block in a later
     /// argument. Each resumption identifies its store and its gap.
     pub pending:BTreeMap<Point,Vec<Way>>,
@@ -495,6 +498,70 @@ impl Index<'_> {
     }
 }
 
+/// A displayed transfer can span several MIR stores. Its recipient
+/// must still name the value that left at the first input, even if
+/// that place is filled from another operand in the meantime.
+fn previous_values(g:&Graph,vars:&[Variable],steps:&[Step],paths:&BTreeMap<Input,Vec<Route>>)
+    -> BTreeSet<Input> {
+    let mut rank=vec![0;steps.len()];
+    for (i,&n) in g.order.iter().enumerate() {rank[n]=i;}
+    let mut delayed=Vec::new();
+    let mut pending=BTreeMap::<Point,Vec<Slot>>::new();
+    for (&input,routes) in paths {
+        let op=steps[input.at].uses[input.index];
+        if vars[op.slot].temporary() || !matches!(op.op,Operation::Copy|Operation::Move) {continue}
+        let [r]=routes.as_slice() else {continue};
+        let target=match r.to {
+            Sink::Place(dst)|Sink::Component {of:dst,..} if dst!=op.slot=>dst,
+            _=>continue,
+        };
+        let (first,last)=(input.at,r.via.last().unwrap().at);
+        if rank[first]>=rank[last] {continue}
+        delayed.push((input,last,op.slot));
+        if !matches!(r.to,Sink::Place(_)) || vars[target].temporary() {continue}
+
+        // Where is a replacement on its way? The input must already
+        // have occurred, and every continuation must reach the store.
+        // The two frontiers exclude a different arm or another pass.
+        let mut window=BTreeSet::new();
+        g.visit([first],Direction::Forward,false,|n| {
+            if rank[n]>rank[last] {return false}
+            window.insert(rank[n]);
+            n!=last
+        });
+        let mut finishes=BTreeSet::from([last]);
+        for &i in window.iter().rev() {
+            let n=g.order[i];
+            let next=&g.nodes[n].after;
+            if !next.is_empty() && next.iter().all(|&e|finishes.contains(&g.edges[e].to)) {
+                finishes.insert(n);
+            }
+        }
+        let mut started=BTreeSet::from([first]);
+        for i in window {
+            let n=g.order[i];
+            if n==first {continue}
+            if g.nodes[n].before.iter().all(|&e|started.contains(&g.edges[e].from)) {
+                started.insert(n);
+                if finishes.contains(&n) {pending.entry(n).or_default().push(target);}
+            }
+        }
+    }
+
+    let mut previous=BTreeSet::new();
+    for (input,last,slot) in delayed {
+        let covers=|dst:Slot|vars[dst].key.contains(&vars[slot].key);
+        let mut uncovered=false;
+        g.visit([last],Direction::Backward,false,|q| {
+            if q==input.at {uncovered=true;return false}
+            !uncovered && rank[q]>rank[input.at] && !steps[q].dest().is_some_and(covers)
+                && !pending.get(&q).is_some_and(|writes|writes.iter().copied().any(covers))
+        });
+        if !uncovered {previous.insert(input);}
+    }
+    previous
+}
+
 pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>,
                       temporaries:&Temporaries,write_targets:&BTreeMap<Slot,Name>) -> Routes {
     let mut uses: Vec<_> = (0..vars.len()).map(|_| Uses::default()).collect();
@@ -659,5 +726,6 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             ProjectionOp::Index => if result.pointee_sized {indexed.insert(base);}
         }
     }
-    Routes { borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
+    let previous=previous_values(g,vars,steps,&paths);
+    Routes { previous, borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
 }

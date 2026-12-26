@@ -128,6 +128,7 @@ pub enum Captured { Reference(How), Value(Method) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Receipt {
     Moved { from:Name, what:Name },
+    Copied { from:Name, what:Name },
     Borrow { by:By, loan:Loan, reborrow:bool },
     Into { what:Name, noun:TypeName, supply:Assignment },
     Caller { noun:TypeName, producer:Option<super::Callee> },

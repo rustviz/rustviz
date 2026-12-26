@@ -21,6 +21,10 @@ impl Name {
         Self::from(text)
     }
 
+    pub fn old_value(self) -> Self {
+        Self { text: format!("the old value of {}", self.text), ..self }
+    }
+
     pub fn pointed_to(&self) -> Self {
         Self { text: format!("what {} points to", self.text), ..self.clone() }
     }

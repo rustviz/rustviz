@@ -110,6 +110,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [The repository run](core.artifacts/round5/repo/README.md) still has ten failing integration tests, including two drawing suites with thousands of findings. The reader of move and copy routes now handles the checker's list of endpoints. On the same saved dumps 273 of 276 cases became 275, confirmed on a fresh strict run. Nine planted errors failed. The two remaining assertions in 1779 concern a macro element and an unwind. The header length check got worse after adding the restrictions on what references point to.
 
+[An exchange of values](core.artifacts/round5/previous/README.md) now distinguishes the old value on each arrow. This changed 43 arrows and 44 dots on 12 main pages and four marks in the extra set. All 446 compiler trials matched, including reading a moved input inside the index of its own assignment. A stricter comparison of the two ends still flags ten receipts where rustc makes a new reference on the way.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

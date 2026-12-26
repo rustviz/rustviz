@@ -134,13 +134,18 @@ pub(super) fn route_tip(t:&Table,r:&Route) -> Tip {
     terminal(t,r.to,r.via.last().unwrap().at)
 }
 
+fn operand_name(t:&Table,i:Input)->Name {
+    let source=name(t,t.operand(i).slot);
+    if t.routes.previous.contains(&i) {source.old_value()} else {source}
+}
+
 fn transfer(t:&Table,i:Input,e:&mut Entry) {
     let n=i.at;
     let operand=t.operand(i);
     let s=operand.slot;
     let step=&t.steps[n];
     let routes=&t.routes.paths[&i];
-    let what=name(t,s);
+    let what=operand_name(t,i);
     let from=Tip::Column(s,n);
     if operand.op==Operation::Inspect && step.loan.is_some_and(|l|t.borrows[l].guard.is_some()) {
         return e.state(e.site(t),Status::Guard {what,read_only:false});
@@ -204,7 +209,10 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
     if let Supplier::Operand(input)=supply {
         let op=t.operand(input);
         if op.op==Operation::Move && !t.vars[op.slot].ty.copy {
-            return Receipt::Moved {from:name(t,op.slot),what};
+            return Receipt::Moved {from:operand_name(t,input),what};
+        }
+        if op.op==Operation::Copy && t.routes.previous.contains(&input) {
+            return Receipt::Copied {from:operand_name(t,input),what};
         }
     }
     if let Some(how)=v.ty.reference {

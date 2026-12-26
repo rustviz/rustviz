@@ -1,0 +1,420 @@
+{
+ "stats": {
+  "all gives": 75,
+  "columns Move": 32,
+  "columns Copy": 7,
+  "marked old": 26,
+  "overlap": 24,
+  "write": 18,
+  "both": 16,
+  "candidates": 26,
+  "missing": 0,
+  "extra": 0,
+  "direct": 2,
+  "same place": 3
+ },
+ "cases": {
+  "exchange": [
+   [
+    "y>x@L2:arrow:move",
+    3,
+    2,
+    3,
+    1,
+    21,
+    "Move",
+    [
+     "x>y@L2:arrow:move"
+    ],
+    [],
+    "the old value of y"
+   ],
+   [
+    "x>y@L2:arrow:move",
+    3,
+    1,
+    5,
+    2,
+    27,
+    "Move",
+    [
+     "y>x@L2:arrow:move"
+    ],
+    [
+     21
+    ],
+    "the old value of x"
+   ],
+   [
+    "b>a@L6:arrow:copy",
+    4,
+    2,
+    3,
+    1,
+    17,
+    "Copy",
+    [
+     "a>b@L6:arrow:copy"
+    ],
+    [],
+    "the old value of b"
+   ],
+   [
+    "a>b@L6:arrow:copy",
+    4,
+    1,
+    5,
+    2,
+    21,
+    "Copy",
+    [
+     "b>a@L6:arrow:copy"
+    ],
+    [
+     17
+    ],
+    "the old value of a"
+   ],
+   [
+    "k>i@L10:arrow:move",
+    5,
+    3,
+    3,
+    1,
+    27,
+    "Move",
+    [
+     "j>k@L10:arrow:move"
+    ],
+    [],
+    "the old value of k"
+   ],
+   [
+    "i>j@L10:arrow:move",
+    5,
+    1,
+    5,
+    2,
+    33,
+    "Move",
+    [
+     "k>i@L10:arrow:move"
+    ],
+    [
+     27
+    ],
+    "the old value of i"
+   ],
+   [
+    "j>k@L10:arrow:move",
+    5,
+    2,
+    7,
+    3,
+    39,
+    "Move",
+    [
+     "i>j@L10:arrow:move"
+    ],
+    [
+     33
+    ],
+    "the old value of j"
+   ],
+   [
+    "s>v@L18:arrow:move",
+    7,
+    1,
+    5,
+    3,
+    27,
+    "Move",
+    [
+     "t>s@L18:arrow:move"
+    ],
+    [
+     21
+    ],
+    "the old value of s"
+   ],
+   [
+    "d>c@L24:arrow:move",
+    8,
+    2,
+    3,
+    1,
+    21,
+    "Move",
+    [
+     "c>d@L25:arrow:move"
+    ],
+    [],
+    "the old value of d"
+   ],
+   [
+    "c>d@L25:arrow:move",
+    8,
+    1,
+    5,
+    2,
+    27,
+    "Move",
+    [
+     "d>c@L24:arrow:move"
+    ],
+    [
+     21
+    ],
+    "the old value of c"
+   ],
+   [
+    "n>m@L30:arrow:move",
+    9,
+    2,
+    26,
+    1,
+    67,
+    "Move",
+    [
+     "m>n@L30:arrow:move"
+    ],
+    [],
+    "the old value of n"
+   ],
+   [
+    "m>n@L30:arrow:move",
+    9,
+    1,
+    28,
+    2,
+    75,
+    "Move",
+    [
+     "n>m@L30:arrow:move"
+    ],
+    [
+     67
+    ],
+    "the old value of m"
+   ]
+  ],
+  "more": [
+   [
+    "u>v@L9:arrow:move",
+    5,
+    1,
+    5,
+    2,
+    27,
+    "Move",
+    [],
+    [
+     21
+    ],
+    "the old value of u"
+   ],
+   [
+    "r>s@L13:arrow:move",
+    6,
+    1,
+    2,
+    3,
+    14,
+    "Move",
+    [
+     "t>r@L13:arrow:move"
+    ],
+    [
+     7
+    ],
+    "the old value of r"
+   ],
+   [
+    "j>i@L17:arrow:move",
+    7,
+    2,
+    3,
+    1,
+    21,
+    "Move",
+    [
+     "i>j@L17:arrow:move"
+    ],
+    [],
+    "the old value of j"
+   ],
+   [
+    "i>j@L17:arrow:move",
+    7,
+    1,
+    5,
+    2,
+    27,
+    "Move",
+    [
+     "j>i@L17:arrow:move"
+    ],
+    [
+     21
+    ],
+    "the old value of i"
+   ],
+   [
+    "j>i@L17:arrow:move#2",
+    7,
+    2,
+    39,
+    1,
+    57,
+    "Move",
+    [
+     "i>j@L17:arrow:move#2"
+    ],
+    [],
+    "the old value of j"
+   ],
+   [
+    "i>j@L17:arrow:move#2",
+    7,
+    1,
+    41,
+    2,
+    63,
+    "Move",
+    [
+     "j>i@L17:arrow:move#2"
+    ],
+    [
+     57
+    ],
+    "the old value of i"
+   ],
+   [
+    "h@b10_p1.1>h@b10_p1.0@L29:arrow:copy",
+    10,
+    6,
+    1,
+    7,
+    4,
+    "Copy",
+    [
+     "h@b10_p1.0>h@b10_p1.1@L29:arrow:copy"
+    ],
+    [
+     4
+    ],
+    "the old value of h.1"
+   ],
+   [
+    "h@b10_p1.0>h@b10_p1.1@L29:arrow:copy",
+    10,
+    7,
+    3,
+    6,
+    4,
+    "Copy",
+    [
+     "h@b10_p1.1>h@b10_p1.0@L29:arrow:copy"
+    ],
+    [
+     4
+    ],
+    "the old value of h.0"
+   ]
+  ],
+  "pair": [
+   [
+    "q.1>q@L10:arrow:copy",
+    7,
+    7,
+    1,
+    1,
+    4,
+    "Copy",
+    [
+     "z>q.1@L10:arrow:copy"
+    ],
+    [
+     4
+    ],
+    "the old value of q.1"
+   ],
+   [
+    "y>x@L14:arrow:move",
+    8,
+    2,
+    6,
+    1,
+    36,
+    "Move",
+    [
+     "x>y@L14:arrow:move"
+    ],
+    [],
+    "the old value of y"
+   ],
+   [
+    "x>y@L14:arrow:move",
+    8,
+    1,
+    8,
+    2,
+    42,
+    "Move",
+    [
+     "y>x@L14:arrow:move"
+    ],
+    [
+     36
+    ],
+    "the old value of x"
+   ],
+   [
+    "r>s@L18:arrow:copy",
+    9,
+    1,
+    3,
+    2,
+    18,
+    "Copy",
+    [],
+    [
+     14
+    ],
+    "the old value of r"
+   ],
+   [
+    "p.a>p.b@L6:arrow:move",
+    6,
+    7,
+    2,
+    8,
+    11,
+    "Move",
+    [
+     "p.b>p.a@L6:arrow:move"
+    ],
+    [
+     11
+    ],
+    "the old value of p.a"
+   ],
+   [
+    "p.b>p.a@L6:arrow:move",
+    6,
+    8,
+    4,
+    7,
+    11,
+    "Move",
+    [
+     "p.a>p.b@L6:arrow:move"
+    ],
+    [
+     11
+    ],
+    "the old value of p.b"
+   ]
+  ]
+ }
+}

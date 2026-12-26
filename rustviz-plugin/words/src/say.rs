@@ -54,6 +54,7 @@ impl Stretch {
 fn receipt(r:Receipt) -> Claim {
     match r {
         Receipt::Moved {from,what} => Claim::Moves {what:from,to:To::Place(what)},
+        Receipt::Copied {from,what} => Claim::CopiedTo {what:from,to:what,into:false,caller:false},
         Receipt::Borrow {by,loan,reborrow} => Claim::BorrowMade {
             by,loan,then:Then::Made,reborrow
         },

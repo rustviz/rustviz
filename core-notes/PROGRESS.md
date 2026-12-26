@@ -8405,3 +8405,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T02:13:42Z Match Unicode identifiers as rustc does while preserving their written ranges
 2026-12-26T02:13:43Z 23354ae625fe01ececf9702c1085c8aad012cf97 Match Unicode identifiers as rustc does while preserving their written ranges
 2026-12-26T02:16:01Z Require a unique route when the issue test reads a move or copy
+2026-12-26T02:16:01Z e889dc23a2137c2ed40e93d594aa6f7a4d8a7a7b Require a unique route when the issue test reads a move or copy
+2026-12-26T02:27:32Z Tell which value leaves a place before its replacement arrives

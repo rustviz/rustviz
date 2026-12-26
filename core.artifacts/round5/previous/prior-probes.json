@@ -1,0 +1,5974 @@
+[
+ {
+  "case": "index",
+  "tall": false,
+  "point": "before refill",
+  "source": "fn right_first(mut names: Vec<String>, mut s: String) {\n    names[{ let _test = &s; s = String::new(); 0 }] = s;\n    drop(s);\n}\nfn before(mut names: Vec<String>, s: String) {\n    names[{ drop(s); 0 }] = s.clone();\n}\nfn twice(x: i32, flag: bool) -> (i32, i32) {\n    if flag { (x, x) } else { (x, x) }\n}\nfn drop_two(a: String, b: String, c: bool) {\n    let mut s = String::new();\n    if c { s = a; } else { s = b; }\n    drop(s);\n}\n",
+  "inserted": "let _test = &s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    80,
+    82,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "index",
+  "tall": true,
+  "point": "before refill",
+  "source": "fn right_first(mut names: Vec<String>, mut s: String) {\n    names[{ \nlet _test = &s;\n s = String::new();\n0 }] = s;\n    drop(s);\n}\nfn before(mut names: Vec<String>, s: String) {\n    names[{ drop(s);\n0 }] = s.clone();\n}\nfn twice(x: i32, flag: bool) -> (i32, i32) {\n    if flag { (x, x) } else { (x, x) }\n}\nfn drop_two(a: String, b: String, c: bool) {\n    let mut s = String::new();\n    if c { s = a;\n} else { s = b;\n}\n    drop(s);\n}\n",
+  "inserted": "let _test = &s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    81,
+    83,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "index",
+  "tall": false,
+  "point": "after refill",
+  "source": "fn right_first(mut names: Vec<String>, mut s: String) {\n    names[{ s = String::new(); let _test = &s; 0 }] = s;\n    drop(s);\n}\nfn before(mut names: Vec<String>, s: String) {\n    names[{ drop(s); 0 }] = s.clone();\n}\nfn twice(x: i32, flag: bool) -> (i32, i32) {\n    if flag { (x, x) } else { (x, x) }\n}\nfn drop_two(a: String, b: String, c: bool) {\n    let mut s = String::new();\n    if c { s = a; } else { s = b; }\n    drop(s);\n}\n",
+  "inserted": "let _test = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index",
+  "tall": true,
+  "point": "after refill",
+  "source": "fn right_first(mut names: Vec<String>, mut s: String) {\n    names[{ s = String::new();\n\nlet _test = &s;\n 0 }] = s;\n    drop(s);\n}\nfn before(mut names: Vec<String>, s: String) {\n    names[{ drop(s);\n0 }] = s.clone();\n}\nfn twice(x: i32, flag: bool) -> (i32, i32) {\n    if flag { (x, x) } else { (x, x) }\n}\nfn drop_two(a: String, b: String, c: bool) {\n    let mut s = String::new();\n    if c { s = a;\n} else { s = b;\n}\n    drop(s);\n}\n",
+  "inserted": "let _test = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index",
+  "tall": false,
+  "point": "after store",
+  "source": "fn right_first(mut names: Vec<String>, mut s: String) {\n    names[{ s = String::new(); 0 }] = s;\n    let _test = &s; drop(s);\n}\nfn before(mut names: Vec<String>, s: String) {\n    names[{ drop(s); 0 }] = s.clone();\n}\nfn twice(x: i32, flag: bool) -> (i32, i32) {\n    if flag { (x, x) } else { (x, x) }\n}\nfn drop_two(a: String, b: String, c: bool) {\n    let mut s = String::new();\n    if c { s = a; } else { s = b; }\n    drop(s);\n}\n",
+  "inserted": "let _test = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "index",
+  "tall": true,
+  "point": "after store",
+  "source": "fn right_first(mut names: Vec<String>, mut s: String) {\n    names[{ s = String::new();\n0 }] = s;\n    \nlet _test = &s;\n drop(s);\n}\nfn before(mut names: Vec<String>, s: String) {\n    names[{ drop(s);\n0 }] = s.clone();\n}\nfn twice(x: i32, flag: bool) -> (i32, i32) {\n    if flag { (x, x) } else { (x, x) }\n}\nfn drop_two(a: String, b: String, c: bool) {\n    let mut s = String::new();\n    if c { s = a;\n} else { s = b;\n}\n    drop(s);\n}\n",
+  "inserted": "let _test = &s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ let _test = &x; x }, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ \nlet _test = &x;\n x }, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ let _test = &y; x }, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ \nlet _test = &y;\n x }, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, { let _test = &x; y });  }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    63,
+    65,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, { \nlet _test = &x;\n y });\n }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    64,
+    66,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, { let _test = &y; y });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, { \nlet _test = &y;\n y });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, y); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, y);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, y); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from xy",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (x, y);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ let _test = &x; y }, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ \nlet _test = &x;\n y }, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ let _test = &y; y }, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = ({ \nlet _test = &y;\n y }, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, { let _test = &x; x });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, { \nlet _test = &x;\n x });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, { let _test = &y; x });  }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    63,
+    65,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, { \nlet _test = &y;\n x });\n }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    64,
+    66,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, x); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, x);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, x); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y) from yx",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String){ (x, y) = (y, x);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ x=y; y=x; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    56,
+    58,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ x=y;\ny=x;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    57,
+    59,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ x=y; y=x; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ x=y;\ny=x;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ y=x; x=y; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ y=x;\nx=y;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ y=x; x=y; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    56,
+    58,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ y=x;\nx=y;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    57,
+    59,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ let t=y; y=x; x=t; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ let t=y;\ny=x;\nx=t;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ let t=y; y=x; x=t; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ let t=y;\ny=x;\nx=t;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ let t=(y,x); x=t.0; y=t.1; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ let t=(y,x); x=t.0; y=t.1; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &x; x }, y, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &x;\n x }, y, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &y; x }, y, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &y;\n x }, y, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &z; x }, y, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &z;\n x }, y, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { let _test = &x; y }, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    81,
+    83,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { \nlet _test = &x;\n y }, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    82,
+    84,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { let _test = &y; y }, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { \nlet _test = &y;\n y }, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { let _test = &z; y }, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { \nlet _test = &z;\n y }, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, { let _test = &x; z });  }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    84,
+    86,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, { \nlet _test = &x;\n z });\n }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    85,
+    87,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, { let _test = &y; z });  }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    84,
+    86,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, { \nlet _test = &y;\n z });\n }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    85,
+    87,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, { let _test = &z; z });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, { \nlet _test = &z;\n z });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, z); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, z);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, z); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, z);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, z); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, y, z);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &x; x }, z, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &x;\n x }, z, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &y; x }, z, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &y;\n x }, z, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &z; x }, z, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &z;\n x }, z, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { let _test = &x; z }, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    81,
+    83,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { \nlet _test = &x;\n z }, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    82,
+    84,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { let _test = &y; z }, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { \nlet _test = &y;\n z }, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { let _test = &z; z }, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, { \nlet _test = &z;\n z }, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, { let _test = &x; y });  }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    84,
+    86,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, { \nlet _test = &x;\n y });\n }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    85,
+    87,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, { let _test = &y; y });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, { \nlet _test = &y;\n y });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, { let _test = &z; y });  }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    84,
+    86,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, { \nlet _test = &z;\n y });\n }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    85,
+    87,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, y); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, y);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, y); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, y);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, y); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (x, z, y);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &x; y }, x, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &x;\n y }, x, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &y; y }, x, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &y;\n y }, x, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &z; y }, x, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &z;\n y }, x, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { let _test = &x; x }, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { \nlet _test = &x;\n x }, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { let _test = &y; x }, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    81,
+    83,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { \nlet _test = &y;\n x }, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    82,
+    84,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { let _test = &z; x }, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { \nlet _test = &z;\n x }, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, { let _test = &x; z });  }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    84,
+    86,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, { \nlet _test = &x;\n z });\n }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    85,
+    87,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, { let _test = &y; z });  }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    84,
+    86,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, { \nlet _test = &y;\n z });\n }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    85,
+    87,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, { let _test = &z; z });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, { \nlet _test = &z;\n z });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, z); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, z);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, z); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, z);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, z); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, x, z);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &x; y }, z, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &x;\n y }, z, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &y; y }, z, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &y;\n y }, z, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &z; y }, z, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &z;\n y }, z, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { let _test = &x; z }, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { \nlet _test = &x;\n z }, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { let _test = &y; z }, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    81,
+    83,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { \nlet _test = &y;\n z }, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    82,
+    84,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { let _test = &z; z }, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, { \nlet _test = &z;\n z }, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, { let _test = &x; x });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, { \nlet _test = &x;\n x });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, { let _test = &y; x });  }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    84,
+    86,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, { \nlet _test = &y;\n x });\n }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    85,
+    87,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, { let _test = &z; x });  }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    84,
+    86,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, { \nlet _test = &z;\n x });\n }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    85,
+    87,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, x); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, x);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, x); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, x);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, x); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (y, z, x);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &x; z }, x, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &x;\n z }, x, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &y; z }, x, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &y;\n z }, x, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &z; z }, x, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &z;\n z }, x, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { let _test = &x; x }, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { \nlet _test = &x;\n x }, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { let _test = &y; x }, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { \nlet _test = &y;\n x }, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { let _test = &z; x }, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    81,
+    83,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { \nlet _test = &z;\n x }, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    82,
+    84,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, { let _test = &x; y });  }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    84,
+    86,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, { \nlet _test = &x;\n y });\n }",
+  "inserted": "let _test = &x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    85,
+    87,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, { let _test = &y; y });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, { \nlet _test = &y;\n y });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, { let _test = &z; y });  }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    84,
+    86,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, { \nlet _test = &z;\n y });\n }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    85,
+    87,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, y); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, y);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, y); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, y);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, y); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, x, y);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &x; z }, y, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &x;\n z }, y, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &y; z }, y, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &y;\n z }, y, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ let _test = &z; z }, y, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = ({ \nlet _test = &z;\n z }, y, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { let _test = &x; y }, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { \nlet _test = &x;\n y }, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { let _test = &y; y }, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { \nlet _test = &y;\n y }, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { let _test = &z; y }, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    81,
+    83,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, { \nlet _test = &z;\n y }, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    82,
+    84,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, { let _test = &x; x });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, { \nlet _test = &x;\n x });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, { let _test = &y; x });  }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    84,
+    86,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, { \nlet _test = &y;\n x });\n }",
+  "inserted": "let _test = &y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    85,
+    87,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, { let _test = &z; x });  }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    84,
+    86,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, { \nlet _test = &z;\n x });\n }",
+  "inserted": "let _test = &z;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `z`",
+    85,
+    87,
+    "&z"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, x); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, x);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, x); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, x);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, x); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ (x, y, z) = (z, y, x);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ x=y; y=x; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    71,
+    73,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ x=y;\ny=x;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `x`",
+    72,
+    74,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ x=y; y=x; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ x=y;\ny=x;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ x=y; y=x; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String x=y; y=x;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ x=y;\ny=x;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ y=x; x=y; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ y=x;\nx=y;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ y=x; x=y; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    71,
+    73,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ y=x;\nx=y;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `y`",
+    72,
+    74,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ y=x; x=y; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String y=x; x=y;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ y=x;\nx=y;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=y; y=x; x=t; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=y;\ny=x;\nx=t;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=y; y=x; x=t; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=y;\ny=x;\nx=t;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=y; y=x; x=t; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=y;\ny=x;\nx=t;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=(y,x); x=t.0; y=t.1; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=(y,x); x=t.0; y=t.1; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=(y,x); x=t.0; y=t.1; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "String let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: String, mut y: String, mut z: String){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ let _test = &x; x }, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ \nlet _test = &x;\n x }, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ let _test = &y; x }, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ \nlet _test = &y;\n x }, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, { let _test = &x; y });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, { \nlet _test = &x;\n y });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, { let _test = &y; y });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, { \nlet _test = &y;\n y });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, y); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, y);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, y); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from xy",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (x, y);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ let _test = &x; y }, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ \nlet _test = &x;\n y }, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ let _test = &y; y }, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = ({ \nlet _test = &y;\n y }, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, { let _test = &x; x });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, { \nlet _test = &x;\n x });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, { let _test = &y; x });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, { \nlet _test = &y;\n x });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, x); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, x);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, x); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y) from yx",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32){ (x, y) = (y, x);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ x=y; y=x; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ x=y;\ny=x;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ x=y; y=x; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ x=y;\ny=x;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ y=x; x=y; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ y=x;\nx=y;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ y=x; x=y; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ y=x;\nx=y;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=y; y=x; x=t; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=y;\ny=x;\nx=t;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=y; y=x; x=t; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=y;\ny=x;\nx=t;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=(y,x); x=t.0; y=t.1; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=(y,x); x=t.0; y=t.1; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &x; x }, y, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &x;\n x }, y, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &y; x }, y, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &y;\n x }, y, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &z; x }, y, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &z;\n x }, y, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { let _test = &x; y }, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { \nlet _test = &x;\n y }, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { let _test = &y; y }, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { \nlet _test = &y;\n y }, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { let _test = &z; y }, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { \nlet _test = &z;\n y }, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, { let _test = &x; z });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, { \nlet _test = &x;\n z });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, { let _test = &y; z });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, { \nlet _test = &y;\n z });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, { let _test = &z; z });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, { \nlet _test = &z;\n z });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, z); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, z);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, z); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, z);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, z); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xyz",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, y, z);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &x; x }, z, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &x;\n x }, z, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &y; x }, z, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &y;\n x }, z, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &z; x }, z, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &z;\n x }, z, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { let _test = &x; z }, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { \nlet _test = &x;\n z }, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { let _test = &y; z }, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { \nlet _test = &y;\n z }, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { let _test = &z; z }, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, { \nlet _test = &z;\n z }, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, { let _test = &x; y });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, { \nlet _test = &x;\n y });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, { let _test = &y; y });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, { \nlet _test = &y;\n y });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, { let _test = &z; y });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, { \nlet _test = &z;\n y });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, y); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, y);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, y); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, y);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, y); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from xzy",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (x, z, y);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &x; y }, x, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &x;\n y }, x, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &y; y }, x, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &y;\n y }, x, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &z; y }, x, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &z;\n y }, x, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { let _test = &x; x }, z);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { \nlet _test = &x;\n x }, z);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { let _test = &y; x }, z);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { \nlet _test = &y;\n x }, z);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { let _test = &z; x }, z);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { \nlet _test = &z;\n x }, z);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, { let _test = &x; z });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, { \nlet _test = &x;\n z });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, { let _test = &y; z });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, { \nlet _test = &y;\n z });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, { let _test = &z; z });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, { \nlet _test = &z;\n z });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, z); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, z);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, z); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, z);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, z); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yxz",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, x, z);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &x; y }, z, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &x;\n y }, z, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &y; y }, z, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &y;\n y }, z, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &z; y }, z, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &z;\n y }, z, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { let _test = &x; z }, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { \nlet _test = &x;\n z }, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { let _test = &y; z }, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { \nlet _test = &y;\n z }, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { let _test = &z; z }, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, { \nlet _test = &z;\n z }, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, { let _test = &x; x });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, { \nlet _test = &x;\n x });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, { let _test = &y; x });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, { \nlet _test = &y;\n x });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, { let _test = &z; x });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, { \nlet _test = &z;\n x });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, x); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, x);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, x); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, x);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, x); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from yzx",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (y, z, x);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &x; z }, x, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &x;\n z }, x, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &y; z }, x, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &y;\n z }, x, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &z; z }, x, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &z;\n z }, x, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { let _test = &x; x }, y);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { \nlet _test = &x;\n x }, y);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { let _test = &y; x }, y);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { \nlet _test = &y;\n x }, y);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { let _test = &z; x }, y);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { \nlet _test = &z;\n x }, y);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, { let _test = &x; y });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, { \nlet _test = &x;\n y });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, { let _test = &y; y });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, { \nlet _test = &y;\n y });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, { let _test = &z; y });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, { \nlet _test = &z;\n y });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, y); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, y);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, y); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, y);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, y); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zxy",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, x, y);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &x; z }, y, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   0,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &x;\n z }, y, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &y; z }, y, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   0,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &y;\n z }, y, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ let _test = &z; z }, y, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   0,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = ({ \nlet _test = &z;\n z }, y, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { let _test = &x; y }, x);  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   1,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { \nlet _test = &x;\n y }, x);\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { let _test = &y; y }, x);  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   1,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { \nlet _test = &y;\n y }, x);\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { let _test = &z; y }, x);  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   1,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, { \nlet _test = &z;\n y }, x);\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, { let _test = &x; x });  }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   2,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, { \nlet _test = &x;\n x });\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, { let _test = &y; x });  }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   2,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, { \nlet _test = &y;\n x });\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, { let _test = &z; x });  }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   2,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, { \nlet _test = &z;\n x });\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, x); let _test = &x; }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   3,
+   "x"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, x);\n\nlet _test = &x;\n }",
+  "inserted": "let _test = &x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, x); let _test = &y; }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   3,
+   "y"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, x);\n\nlet _test = &y;\n }",
+  "inserted": "let _test = &y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": false,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, x); let _test = &z; }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 (x, y, z) from zyx",
+  "tall": true,
+  "point": [
+   3,
+   "z"
+  ],
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ (x, y, z) = (z, y, x);\n\nlet _test = &z;\n }",
+  "inserted": "let _test = &z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ x=y; y=x; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ x=y;\ny=x;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ x=y; y=x; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ x=y;\ny=x;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ x=y; y=x; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 x=y; y=x;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ x=y;\ny=x;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ y=x; x=y; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ y=x;\nx=y;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ y=x; x=y; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ y=x;\nx=y;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ y=x; x=y; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 y=x; x=y;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ y=x;\nx=y;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=y; y=x; x=t; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=y;\ny=x;\nx=t;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=y; y=x; x=t; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=y;\ny=x;\nx=t;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=y; y=x; x=t; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=y; y=x; x=t;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=y;\ny=x;\nx=t;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=(y,x); x=t.0; y=t.1; let _test=&x; }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "x",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&x;\n }",
+  "inserted": "let _test=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=(y,x); x=t.0; y=t.1; let _test=&y; }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "y",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&y;\n }",
+  "inserted": "let _test=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": false,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=(y,x); x=t.0; y=t.1; let _test=&z; }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "i32 let t=(y,x); x=t.0; y=t.1;",
+  "tall": true,
+  "point": "z",
+  "source": "fn f(mut x: i32, mut y: i32, mut z: i32){ let t=(y,x);\nx=t.0;\ny=t.1;\n\nlet _test=&z;\n }",
+  "inserted": "let _test=&z;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": [
+   "t.0",
+   "before"
+  ],
+  "source": "fn f(mut t:(String,String)){ let _test=&t.0; t=(t.1,{  t.0 });  }",
+  "inserted": "let _test=&t.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": true,
+  "point": [
+   "t.0",
+   "before"
+  ],
+  "source": "fn f(mut t:(String,String)){ \nlet _test=&t.0;\n t=(t.1,{  t.0 });\n }",
+  "inserted": "let _test=&t.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": [
+   "t.0",
+   "between"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{ let _test=&t.0; t.0 });  }",
+  "inserted": "let _test=&t.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": true,
+  "point": [
+   "t.0",
+   "between"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{ \nlet _test=&t.0;\n t.0 });\n }",
+  "inserted": "let _test=&t.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": [
+   "t.0",
+   "after"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{  t.0 }); let _test=&t.0; }",
+  "inserted": "let _test=&t.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": true,
+  "point": [
+   "t.0",
+   "after"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{  t.0 });\n\nlet _test=&t.0;\n }",
+  "inserted": "let _test=&t.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": [
+   "t.1",
+   "before"
+  ],
+  "source": "fn f(mut t:(String,String)){ let _test=&t.1; t=(t.1,{  t.0 });  }",
+  "inserted": "let _test=&t.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": true,
+  "point": [
+   "t.1",
+   "before"
+  ],
+  "source": "fn f(mut t:(String,String)){ \nlet _test=&t.1;\n t=(t.1,{  t.0 });\n }",
+  "inserted": "let _test=&t.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": [
+   "t.1",
+   "between"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{ let _test=&t.1; t.0 });  }",
+  "inserted": "let _test=&t.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.1`",
+    49,
+    53,
+    "&t.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": true,
+  "point": [
+   "t.1",
+   "between"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{ \nlet _test=&t.1;\n t.0 });\n }",
+  "inserted": "let _test=&t.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.1`",
+    50,
+    54,
+    "&t.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": [
+   "t.1",
+   "after"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{  t.0 }); let _test=&t.1; }",
+  "inserted": "let _test=&t.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": true,
+  "point": [
+   "t.1",
+   "after"
+  ],
+  "source": "fn f(mut t:(String,String)){  t=(t.1,{  t.0 });\n\nlet _test=&t.1;\n }",
+  "inserted": "let _test=&t.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": false,
+  "point": [
+   "p.a",
+   "before"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){ let _test=&p.a; p=P{ b:p.a, a:{  p.b } };  }",
+  "inserted": "let _test=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": true,
+  "point": [
+   "p.a",
+   "before"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){ \nlet _test=&p.a;\n p=P{ b:p.a, a:{  p.b } };\n }",
+  "inserted": "let _test=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": false,
+  "point": [
+   "p.a",
+   "between"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{ let _test=&p.a; p.b } };  }",
+  "inserted": "let _test=&p.a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.a`",
+    73,
+    77,
+    "&p.a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": true,
+  "point": [
+   "p.a",
+   "between"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{ \nlet _test=&p.a;\n p.b } };\n }",
+  "inserted": "let _test=&p.a;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.a`",
+    74,
+    78,
+    "&p.a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": false,
+  "point": [
+   "p.a",
+   "after"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{  p.b } }; let _test=&p.a; }",
+  "inserted": "let _test=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": true,
+  "point": [
+   "p.a",
+   "after"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{  p.b } };\n\nlet _test=&p.a;\n }",
+  "inserted": "let _test=&p.a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": false,
+  "point": [
+   "p.b",
+   "before"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){ let _test=&p.b; p=P{ b:p.a, a:{  p.b } };  }",
+  "inserted": "let _test=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": true,
+  "point": [
+   "p.b",
+   "before"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){ \nlet _test=&p.b;\n p=P{ b:p.a, a:{  p.b } };\n }",
+  "inserted": "let _test=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": false,
+  "point": [
+   "p.b",
+   "between"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{ let _test=&p.b; p.b } };  }",
+  "inserted": "let _test=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": true,
+  "point": [
+   "p.b",
+   "between"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{ \nlet _test=&p.b;\n p.b } };\n }",
+  "inserted": "let _test=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": false,
+  "point": [
+   "p.b",
+   "after"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{  p.b } }; let _test=&p.b; }",
+  "inserted": "let _test=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "fields",
+  "tall": true,
+  "point": [
+   "p.b",
+   "after"
+  ],
+  "source": "struct P { a:String,b:String } fn f(mut p:P){  p=P{ b:p.a, a:{  p.b } };\n\nlet _test=&p.b;\n }",
+  "inserted": "let _test=&p.b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

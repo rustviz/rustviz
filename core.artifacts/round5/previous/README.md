@@ -1,0 +1,17 @@
+# A value can leave before either variable is filled
+
+[Two strings](seen-0.png) and [two integers](seen-1.png) exchange values on one row. Each dot must put the old value first. “The old value of x moves into y.” describes the operand that left x. It does not tell the reader to perform `y = x; x = y;`. [Three values](seen-2.png), [two exchanges on one row](seen-3.png) and [two named fields](seen-4.png) keep their own source pieces.
+
+## Why the order check missed this
+
+The visit order of each dot already put its outgoing operand before its receipt. The two separate orders cannot be contracted to a single order of the arrows. Both directions of the sequential assignments leave a moved string. The earlier checker of the step order could accept both orders on their respective columns. Swapping two bullets tested local order only. No one asked whether the source still had its old value at the other end.
+
+A route now records whether its input is replaced or another value is already on its way into that place. A replacement in just another branch does not count. Each operand keeps the original place identifier. The words specify which value left, including for copies. [prior_values.py](../../tools/prior_values.py) compares the two ends with the rustc writes and the other transfers. No coincidence of printed rows is required.
+
+The [independent first pass](main/before.json) covered 10,920 transfers including 3,345 moves and 1,362 copies between columns. It found 43 candidates on 12 pages. 42 overlap another delivery and 26 see a new write by the time they arrive. 25 do both. The [rerun](main/prior-values.json) and [mark comparison](main/mark-pairs.json) found all 43, four of them copies. These 43 arrows and 44 dots are the only changes on 4,706 inputs, including the existing notice. Two more arrows and their dots changed on [74 extra programs](extra/mark-pairs.json). In the [three controls](controls), 26 are marked and the declarations with a written temporary stay separate.
+
+## Independent checks
+
+* [446 rustc trials](prior-probes.json) include 54 expected refusals, all on the inserted expression. In [the existing assignment test](../order/controls/assign.rs) a read of s inside the index gives E0382 before `s = String::new()`. The very same use compiles after that assignment and after the store. The integration assertion now requires “The old value of s” with unchanged ordering and piece checks. [prior_probes.py](../../tools/prior_probes.py) also tries all two and three variable permutations and both orders of the sequential assignments. The [library tests](test.log) pass, 381 active and three ignored.
+* [prior_links.py](../../tools/prior_links.py) requires the earlier value on the arrow, at the sender and at the named recipient. The [controls](examples/prior-links.json) pass, including rejecting omissions, reversed orders and damaged names, methods, text or pieces. [All main hover links](main/hover-links.json) pass their separate check of 365,743 claims.
+* **Ten receipts still need attention.** The stronger check found [eight on three main pages](main/prior-links.json) and [two extra](extra/prior-links.json) where a reference passes through a reborrow. The outgoing move or copy is present. The incoming assignment says only that x receives a reference. The compilation of the exchange first moves or copies the value into a tuple and then borrows through the hidden field. A simple pass-through to a named recipient would lose that distinction. The failing checks and their data are preserved here.
