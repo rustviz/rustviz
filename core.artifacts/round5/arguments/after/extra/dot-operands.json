@@ -1,0 +1,40 @@
+{
+ "counts": {
+  "Copy": 30,
+  "Copy broader": 18,
+  "For": 16,
+  "For broader": 7,
+  "Made": 14,
+  "Made broader": 1,
+  "Move": 98,
+  "Move broader": 80,
+  "OnlyHere": 186,
+  "OnlyHere broader": 135,
+  "Reserved": 1,
+  "broader": 241,
+  "exact": 98,
+  "includes sign": 23,
+  "inputs": 345,
+  "other": 6
+ },
+ "files": 73,
+ "marks": 0,
+ "pages": {
+  "Copy": 18,
+  "Copy broader": 12,
+  "For": 9,
+  "For broader": 4,
+  "Made": 9,
+  "Made broader": 1,
+  "Move": 29,
+  "Move broader": 21,
+  "OnlyHere": 45,
+  "OnlyHere broader": 38,
+  "Reserved": 1,
+  "broader": 59,
+  "exact": 38,
+  "includes sign": 15,
+  "inputs": 68,
+  "other": 5
+ }
+}

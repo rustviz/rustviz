@@ -27,6 +27,9 @@ pub(crate) struct WrittenCall {
     /// link in the code panel and its own spelling on the sign.
     #[serde(skip)]
     pub expression: Span,
+    /// Single input including a method receiver, in the written call.
+    #[serde(skip)]
+    pub sole: Option<Span>,
     #[serde(skip)]
     indirect: Option<(String,Span)>,
 }
@@ -117,7 +120,7 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
                     return Some(WrittenCall {
                         name,
                         token: Some(token),
-                        span: e.span,expression:e.span,indirect:None,
+                        span: e.span,expression:e.span,sole:None,indirect:None,
                     });
                 }
                 break;
@@ -151,7 +154,13 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
         (None,E::Call(callee,_))=>text(tcx,callee.span).map(|s|(s,callee.span)),
         _=>None,
     };
-    Some(WrittenCall { name, token, span,expression:e.span,indirect })
+    let sole=match e.kind {
+        // Calling a value also supplies the callable itself.
+        E::Call(_, [arg]) if indirect.is_none()=>Some(arg.span),
+        E::MethodCall(_,receiver,[],_)|E::Unary(_,receiver)=>Some(receiver.span),
+        _=>None,
+    };
+    Some(WrittenCall { name, token, span,expression:e.span,sole,indirect })
 }
 
 /// Only a direct argument is passed to the function. The body
@@ -237,7 +246,7 @@ impl Calls {
                 .flatten();
             let (name, token) =
                 visible.map_or((Callee::indirect(), None), |(name, at)| (name, Some(at)));
-            Some(WrittenCall { name, token, span,expression:span,indirect:None })
+            Some(WrittenCall { name, token, span,expression:span,sole:None,indirect:None })
         };
         Call {
             signature,

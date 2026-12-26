@@ -1,0 +1,212 @@
+[
+ {
+  "body": 17,
+  "events": [
+   {
+    "at": [
+     2,
+     15
+    ],
+    "callee": "mk",
+    "k": "CallResult",
+    "place": {
+     "local": 6,
+     "projection": []
+    },
+    "successor": [
+     3,
+     0
+    ]
+   },
+   {
+    "at": [
+     3,
+     1
+    ],
+    "k": "DropSite",
+    "place": {
+     "local": 3,
+     "projection": []
+    }
+   },
+   {
+    "at": [
+     3,
+     1
+    ],
+    "k": "LoanEnd",
+    "loan": 0,
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "successor": [
+     4,
+     0
+    ]
+   },
+   {
+    "at": [
+     4,
+     0
+    ],
+    "k": "Move",
+    "place": {
+     "local": 6,
+     "projection": []
+    }
+   },
+   {
+    "at": [
+     4,
+     0
+    ],
+    "callee": null,
+    "k": "Assignment",
+    "place": {
+     "local": 3,
+     "projection": []
+    },
+    "successor": null
+   }
+  ],
+  "fn": "multiline_call",
+  "hover": "The H that h owned is dropped here. The immutable borrow of old ends here. mk moves an H into h.",
+  "key": "known_bugs__1677_drop_holder_rhs",
+  "mid": "h@b17_p3@L72:dot:acquire+drop+return",
+  "sentences": [
+   "OldDropped",
+   "BorrowEnds",
+   "GetsNew"
+  ],
+  "steps": [
+   [
+    [
+     0,
+     3
+    ]
+   ],
+   [
+    [
+     0,
+     2
+    ]
+   ],
+   [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ]
+  ]
+ },
+ {
+  "body": 18,
+  "events": [
+   {
+    "at": [
+     1,
+     8
+    ],
+    "callee": "keep",
+    "k": "CallResult",
+    "place": {
+     "local": 6,
+     "projection": []
+    },
+    "successor": [
+     2,
+     0
+    ]
+   },
+   {
+    "at": [
+     2,
+     1
+    ],
+    "k": "DropSite",
+    "place": {
+     "local": 3,
+     "projection": []
+    }
+   },
+   {
+    "at": [
+     2,
+     1
+    ],
+    "k": "LoanEnd",
+    "loan": 0,
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "successor": [
+     3,
+     0
+    ]
+   },
+   {
+    "at": [
+     3,
+     0
+    ],
+    "k": "Move",
+    "place": {
+     "local": 6,
+     "projection": []
+    }
+   },
+   {
+    "at": [
+     3,
+     0
+    ],
+    "callee": null,
+    "k": "Assignment",
+    "place": {
+     "local": 3,
+     "projection": []
+    },
+    "successor": null
+   }
+  ],
+  "fn": "reassigned",
+  "hover": "The Held that held owned is dropped here. The immutable borrow of x ends here. keep moves a Held into held.",
+  "key": "p4_arm_review",
+  "mid": "held@b18_p0@L34:dot:acquire+drop+return",
+  "sentences": [
+   "OldDropped",
+   "BorrowEnds",
+   "GetsNew"
+  ],
+  "steps": [
+   [
+    [
+     0,
+     3
+    ]
+   ],
+   [
+    [
+     0,
+     2
+    ]
+   ],
+   [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ]
+  ]
+ }
+]

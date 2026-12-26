@@ -1,0 +1,20 @@
+{
+  "Arrow call inputs": 4578,
+  "Arrow no enclosing argument": 87,
+  "Arrow no separate input": 406,
+  "Arrow one entire input": 2956,
+  "Arrow refused widening": 1129,
+  "Arrow require exact": 1129,
+  "Dot call inputs": 26190,
+  "Dot no enclosing argument": 221,
+  "Dot no separate input": 1686,
+  "Dot one entire input": 10305,
+  "Dot refused widening": 13978,
+  "Dot require exact": 13978,
+  "inside argument": 435,
+  "macro argument": 8039,
+  "marks to review": 0,
+  "pages": 4706,
+  "pages to review": 0,
+  "several arguments": 6633
+}

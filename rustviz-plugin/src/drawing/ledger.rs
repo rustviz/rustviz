@@ -68,31 +68,24 @@ pub(super) fn crossing(t:&Table,fact:Key,way:Way) -> Evidence {
 fn decorate_call(t:&Table, site:&mut Evidence, p:&Passage<Tip>) {
     let (from,to)=p.ends();
     let extra=match p { Passage::Lend { also, .. } => also.as_slice(), _ => &[] };
-    if let Some((call_at,call))=[from,to].into_iter().chain(extra).find_map(|tip|match tip {
-        Tip::Call(n)=>t.steps[*n].invocation().map(|c|(*n,c)),_=>None
+    if let Some(call)=[from,to].into_iter().chain(extra).find_map(|tip|match tip {
+        Tip::Call(n)=>t.steps[*n].invocation(),_=>None
     }) {
         let (name,span)=call.spelling();
         let token = t.source.piece(span, false);
         site.sign = Some(rustviz_page::plan::Sign { name: name.to_owned(), token });
-        let expression = t.source.piece(call.expression, false);
-        // A borrow in an argument can already be live, or even
-        // end, before the call is reached. A move or copy inside a
-        // branch of an argument likewise belongs to that arm;
-        // widening its piece to the outer call would cross out of
-        // the arm and overstate which paths move it.
         use rustviz_words::{Duration, Then};
-        let argument = match p {
-            Passage::Lend {
-                duration: Duration::Borrow { then: Then::Made | Then::For(_), .. }, ..
-            } => token.zip(site.piece).zip(expression).is_some_and(|((sign, arg), call)|
-                call.0 <= sign.0 && sign.1 <= arg.0 && arg.1 <= call.1),
-            Passage::Give { .. } => site.arms.iter().any(|arm|
-                !t.source.sites[call_at].arms.contains(arm))
-                && site.piece.zip(expression).is_some_and(|(arg, call)|
-                    call.0 <= arg.0 && arg.1 <= call.1),
-            _ => false,
+        site.piece=match p {
+            Passage::Lend {..} | Passage::Give {..} => {
+                // A loan which can outlast a call begins at the
+                // borrowing expression even in a single-argument call.
+                let precise=matches!(p,Passage::Lend {
+                    duration:Duration::Borrow {then:Then::Made | Then::For(_),..}, ..
+                }) && token.zip(site.piece).is_some_and(|(sign, arg)|sign.1<=arg.0);
+                t.source.input_piece(call,t.graph.nodes[site.at].span,precise)
+            }
+            _=> t.source.piece(call.expression,false),
         };
-        if !argument { site.piece = expression; }
     }
 }
 

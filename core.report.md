@@ -92,6 +92,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Arrays, patterns and holders](core.artifacts/round5/patterns/README.md) added 120 arrows to main and three to extra. All 74 marks with multiple holders keep one sentence per loan. The check for missing arrows still lists 660 + 13 candidates. Two passive reborrow forms from the incoming work await wording review.
 
+[Call inputs](core.artifacts/round5/arguments/README.md) now have separate highlights within a larger call. On main 107 dots where one input covered another became zero. The comparison with raw argument ranges flagged 13,258 dot inputs and 1,101 arrow inputs before, none after. Three indexed expressions now have repeated explanations on distinct pieces. 370 active library tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

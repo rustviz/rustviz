@@ -8382,3 +8382,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T00:28:49Z Trace each browser item through its sentences to the original causes
 2026-12-26T00:28:49Z 97f1883aff7074e7180619e648656f1e70583e39 Trace each browser item through its sentences to the original causes
 2026-12-26T00:39:23Z Merge pattern arrows and joint holders with the ordered ledger
+2026-12-26T00:39:23Z 0f78977adbaa5cd4571d0afbaeb09a9bc45b29cf Merge pattern arrows and joint holders with the ordered ledger
+2026-12-26T00:47:43Z Underline the actual operand within a call, including macro arguments

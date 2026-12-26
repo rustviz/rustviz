@@ -1,0 +1,53 @@
+{
+ "counts": {
+  "details Dot": 14655,
+  "details Arrow": 1915,
+  "claims Call": 35,
+  "claims Dot": 7,
+  "text Dot": 7
+ },
+ "changes": [
+  [
+   "holds_all_literal_arg",
+   "a@L6:dot:borrow+return",
+   "println! borrows an element of a immutably until it returns. a isn’t used after this, so the immutable borrow of s and t ends here.",
+   "println! borrows an element of a immutably until it returns. println! borrows an element of a immutably until it returns. a isn’t used after this, so the immutable borrow of s and t ends here."
+  ],
+  [
+   "joined_call_histories_1884",
+   "ra@b7_p1@L26:dot:borrow+return",
+   "The immutable borrow of a may end here. look reborrows what ra points to immutably until it returns.",
+   "look reborrows what ra points to immutably until it returns. The immutable borrow of a may end here."
+  ],
+  [
+   "joined_call_histories_1884",
+   "ra@b8_p2@L38:dot:borrow+return",
+   "The mutable borrow of a may end here. take reborrows what ra points to mutably until it returns.",
+   "take reborrows what ra points to mutably until it returns. The mutable borrow of a may end here."
+  ],
+  [
+   "learner__slices_bubble_sort",
+   "names@b3_p0@L6:dot:borrow",
+   "&gt; reborrows an element of what names points to immutably until it returns.",
+   "&gt; reborrows an element of what names points to immutably until it returns. &gt; reborrows an element of what names points to immutably until it returns."
+  ],
+  [
+   "learner__slices_windows_count_rises",
+   "w@L16:dot:duplicate+parameter+test",
+   "The caller copies an immutable reference into w. An element of what w transitively points to is read. An element of what w transitively points to is copied into min.",
+   "The caller copies an immutable reference into w. An element of what w transitively points to is read. An element of what w transitively points to is copied into min. An element of what w transitively points to is copied into min."
+  ],
+  [
+   "loop_break_call_arg",
+   "ra@L15:dot:borrow+return",
+   "The mutable borrow of a may end here. take reborrows what ra points to mutably until it returns.",
+   "take reborrows what ra points to mutably until it returns. The mutable borrow of a may end here."
+  ],
+  [
+   "loop_break_call_arg",
+   "re@L31:dot:borrow+return",
+   "The immutable borrow of e may end here. look reborrows what re points to immutably until it returns.",
+   "look reborrows what re points to immutably until it returns. The immutable borrow of e may end here."
+  ]
+ ]
+}

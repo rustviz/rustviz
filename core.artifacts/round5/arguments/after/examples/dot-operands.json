@@ -1,0 +1,32 @@
+{
+ "counts": {
+  "Copy": 6,
+  "Copy broader": 1,
+  "Made": 2,
+  "Move": 40,
+  "Move broader": 21,
+  "OnlyHere": 34,
+  "OnlyHere broader": 24,
+  "Reserved": 1,
+  "broader": 46,
+  "exact": 37,
+  "includes sign": 3,
+  "inputs": 83
+ },
+ "files": 5,
+ "marks": 0,
+ "pages": {
+  "Copy": 4,
+  "Copy broader": 1,
+  "Made": 2,
+  "Move": 5,
+  "Move broader": 5,
+  "OnlyHere": 5,
+  "OnlyHere broader": 5,
+  "Reserved": 1,
+  "broader": 5,
+  "exact": 4,
+  "includes sign": 2,
+  "inputs": 5
+ }
+}

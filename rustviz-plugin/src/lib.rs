@@ -757,7 +757,9 @@ mod render_ctx_tests {
     let tip = explanation("if_exit_borrow_end", "t@L37:dot:");
     assert_eq!(tip["items"][0]["text"], "println! borrows t immutably until it returns.");
     assert_eq!(tip["items"][1]["text"], "first_len borrows t immutably until it returns.");
-    assert_eq!(tip["pieces"], serde_json::json!([[[37,4,51]], [[37,37,50]]]));
+    // rustc borrows the first t at bytes 920..921, distinct from the
+    // later &t in first_len. The macro span 890..937 contains both.
+    assert_eq!(tip["pieces"], serde_json::json!([[[37,34,35]], [[37,37,50]]]));
     let sign = explanation("if_exit_borrow_end", "t@L37:call:");
     assert_eq!(sign["items"][0]["text"], "println!");
     assert_eq!(sign["items"][1]["text"], "first_len");
@@ -801,6 +803,11 @@ mod render_ctx_tests {
       {"text":"String::new moves a String into t.","pieces":[2]},
       {"text":"t moves into drop.","pieces":[3]}
     ]));
+    let t = explanation(ORDER_CASES,"s@b7_p3@L15:dot:");
+    assert_eq!(t["pieces"],serde_json::json!([[[15,11,12]],[[15,20,39]],[[15,41,42]]]));
+    for (i, item) in t["items"].as_array().unwrap().iter().enumerate() {
+      assert_eq!(item["pieces"],serde_json::json!([i+1]));
+    }
     let steps = actions(ORDER_CASES,"s@b7_p3@L15:dot:");
     assert_eq!(steps, [
       "s moves into accept.", "String::from moves a String into s.", "s moves into accept."
@@ -840,6 +847,21 @@ mod render_ctx_tests {
       "println! borrows s immutably until it returns.", "len borrows s immutably until it returns."
     ]);
     assert_eq!(later,earlier.into_iter().rev().collect::<Vec<_>>());
+  }
+
+  #[test]
+  fn an_argument_points_to_the_use_even_inside_a_larger_expression() {
+    let file = "../../core.artifacts/round5/arguments/operands";
+    for (mark, expected) in [
+      ("s@b7_p1@L10:dot:", serde_json::json!([[[10,22,23]],[[10,25,32]]])),
+      ("s@b7_p1@L11:dot:", serde_json::json!([[[11,22,29]],[[11,31,32]]])),
+      ("s@b7_p1@L12:dot:", serde_json::json!([[[12,22,23]],[[12,25,26]]])),
+      ("v@b8_p0@L15:dot:", serde_json::json!([[[15,19,32]],[[15,34,35]],[[15,36,37]]])),
+      ("v@b9_p1@L18:dot:", serde_json::json!([[[18,4,5]],[[18,11,18]],[[18,6,19]]])),
+      ("s@b15_p3@L31:dot:", serde_json::json!([[[31,9,10]]])),
+    ] {
+      assert_eq!(explanation(file, mark)["pieces"], expected, "{mark}");
+    }
   }
 
   #[test]

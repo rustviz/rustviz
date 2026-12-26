@@ -339,7 +339,25 @@ impl BodySource {
     }
 
     pub fn piece(&self,span:Span,ending:bool)->Option<rustviz_page::plan::Piece> {
-        let span=span.source_callsite();
+        self.written_piece(span.source_callsite(),ending)
+    }
+
+    /// MIR can retain the written operand even inside a macro argument.
+    /// Use its exact range only if it is part of this invocation, not
+    /// a span in the macro body, and does not include the call sign.
+    pub fn input_piece(&self,call:&super::calls::WrittenCall,input:Span,precise:bool)
+        ->Option<rustviz_page::plan::Piece> {
+        let expression=call.expression.source_callsite();
+        let sign=call.spelling().1.source_callsite();
+        let single=call.sole.is_some_and(|sole|sole.lo()==input.lo() && sole.hi()==input.hi());
+        if (precise || !single) && !input.is_empty() && contains(expression,input)
+            && (input.hi()<=sign.lo() || sign.hi()<=input.lo()) {
+            return self.written_piece(input,false)
+        }
+        self.written_piece(expression,false)
+    }
+
+    fn written_piece(&self,span:Span,ending:bool)->Option<rustviz_page::plan::Piece> {
         if span.is_dummy() || !self.file.contains(span.lo()) || !self.file.contains(span.hi()) {
             return None;
         }
