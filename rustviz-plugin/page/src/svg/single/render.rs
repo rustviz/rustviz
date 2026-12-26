@@ -42,6 +42,7 @@ pub(super) fn render_with(
         rs.own_marks.sort_by_key(|m| m.row);
         *slot = Some(PlannedArrows {
             events: arrows.events,
+            identities: arrows.identities,
             ends: arrows.ends,
             end_ys: arrows.end_ys,
             drops: rs.pending_dots.iter().filter(|d| d.drop != Falls::Never).map(|d| (d.x, d.y)).collect(),

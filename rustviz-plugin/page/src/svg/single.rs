@@ -63,6 +63,8 @@ pub(super) struct PlannedArrows {
     pub(super) ticks: Vec<crate::svg::arrow_layout::TickSpec>,
     /// Unhomed return marks in the gutter.
     pub(super) own_marks: Vec<OwnMark>,
+    /// Body owning each stand-alone return, including in the planning pass.
+    pub(super) identities:BTreeMap<usize,Identity>,
 }
 
 /// Plans the model's drawn arrows and dot positions on the current provisional

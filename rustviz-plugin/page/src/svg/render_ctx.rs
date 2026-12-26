@@ -31,4 +31,6 @@ pub(crate) struct RenderCtx {
     pub(crate) extra_col_gaps: BTreeMap<i64, i64>,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).
     pub(crate) arrows: ArrowPass,
+    /// Each inline body's horizontal space, including its result arrows.
+    pub(crate) bands: super::timeline_panel::single::closure_inline::Bands,
 }

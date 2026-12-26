@@ -27,3 +27,5 @@ Use `sides` and `points` together. The first compares the visible left-to-right 
 Use `detached` to check for ink at a later use of the same binding, including [two ways to copy](controls/meeting.rs). This check also reports when the input itself ends early, as in [detached.rs](controls/detached.rs). Its extra observations of isolated scope marks are counts only. See [the core handoff](for-the-core.md).
 
 Use `spelling` to compare the ink of a whole variable described in a hover item with the ink of its name inside the corresponding underlines in the same body. [hygiene.rs](controls/hygiene.rs) holds the names fixed and interchanges the two roles. This check uses the per-item evidence in the compiler report and actual pointer helpers. See [the core handoff](for-the-core.md).
+
+Use `frames` to compare each closure's expression with the marks surrounding it, including complete outlines, arrows crossing through from other bodies, sibling and nested frames, and reachable sides. [frames.rs](controls/frames.rs) and [borders.rs](controls/borders.rs) include siblings on one line and a child ending earlier than the enclosing frame.

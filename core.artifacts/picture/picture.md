@@ -1,5 +1,50 @@
 # What the reader sees
 
+## 06:46 UTC · 54 · A frame surrounds the closure it describes
+
+The old layout drew a frame across the entire timeline. It compared the **rows** of the first and last expression, so two closures on one line could look like parent and child. The old frame check matched a border to the evidence for one body. It also required the visible and hover rectangles to agree. Neither condition excludes a foreign mark inside those rectangles. The same problem can put the closure's incoming dot above the border, or leave a return arrow in a common gutter. [frames.rs](controls/frames.rs) varies whether a drop is inside the closure, nests one expression and places several empty closures on a single line.
+
+Order bodies by the start and reverse end of the original expression. Lay out each closure's columns together. Give arrows to the caller a gutter in the **same** body, even with no named column. A parent's border includes the reserved space of all its descendants. Keep that space until the parent ends. Use the rows of raised headers too, or a dot of the preceding function can fall under the top edge (`rv3_facts_review_1833` L106). The extent includes signs, shafts and bends from the chosen routes. Each border keeps a separate seven-pixel target.
+
+On the 1,265 pages found by the first measurement, all the frame tests passed at 1 and 0.85. [borders.rs](controls/borders.rs) puts siblings on a parent's closing line. It had three overlapping sibling pairs and two frames unreachable on both sides. Both counts are now zero. In fifteen further examples varying depth, same-line placement and the kind of result, 345 of 435 unrelated pairs overlapped, with 26 borders unreachable. Now all 435 are separate, 165 nested pairs remain nested, and all 135 borders are reachable.
+
+Actual overlaps included `learner__iter_for_each_builds_line`, `learner__methods_hit_current_player`, `learner__option_or_else_with_default`, `rv3_1954_inline_calls` and the ten pairs on `adjacent_captures`. The four generated pages have a guard and a closure with parameters (0241, 1724, 1844 and 2446).
+
+`frames` obtains the two original byte ranges from closure evidence. Check the real borders in Chromium and try both sides with the pointer. Compare the centre of each header, dot, sign and arrowhead with the actual frame. Then check the whole mark, including glyph extents, both ends of arrows, bracket outlines and lines. For possible intrusions from outside, follow the browser's individual paths at one-pixel intervals. An empty corner of a bounding box need not touch the frame. Admit the marks of a true descendant. Checked 6,529 / 503 / 35,588 local marks. In 844 / 30 / 786 frames there were 774 / 45 / 8 pairs of disjoint expressions and 34 / 6 / 61 parent and child pairs.
+
+| Picture | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Overlap between disjoint closure expressions | 5 (4) | 10 (1) | 4 (4) | 0 |
+| Dot inside another closure | 1,586 (517) | 80 (16) | 3,994 (717) | 0 |
+| Dot outside its own frame | 107 (63) | 31 (11) | 640 (290) | 0 |
+| Borrowing sign inside another closure | 462 (232) | 9 (1) | 336 (197) | 0 |
+| Borrowing sign outside its own frame | 140 (105) | 1 (1) | 209 (137) | 0 |
+| Function sign inside another closure | 492 (256) | 5 (1) | 1,208 (407) | 0 |
+| Function sign outside its own frame | 0 | 1 (1) | 229 (116) | 0 |
+| Arrowhead inside another closure | 901 (434) | 59 (15) | 4,821 (682) | 0 |
+| Arrowhead outside its own frame | 26 (20) | 10 (1) | 124 (77) | 0 |
+| Header inside another closure | 0 | 0 | 16 (12) | 0 |
+| Header outside its own frame | 1,295 (504) | 71 (17) | 5,020 (717) | 0 |
+| Dot escapes in part | 0 | 3 (1) | 10 (10) | 0 |
+| Borrowing sign escapes in part | 35 (24) | 3 (1) | 38 (36) | 0 |
+| Borrowing sign enters an unrelated frame in part | 18 (16) | 0 | 519 (292) | 0 |
+| Function sign escapes in part | 26 (16) | 2 (1) | 63 (38) | 0 |
+| Function sign enters an unrelated frame in part | 4 (3) | 0 | 110 (75) | 0 |
+| Arrow escapes in part | 522 (329) | 20 (6) | 1,249 (349) | 0 |
+| Arrow enters an unrelated frame in part | 179 (91) | 55 (5) | 365 (108) | 0 |
+| Bracket escapes in part | 6 (5) | 2 (1) | 137 (53) | 0 |
+| Bracket enters an unrelated frame in part | 309 (154) | 11 (4) | 314 (72) | 0 |
+| Line escapes in part | 120 (63) | 36 (11) | 684 (290) | 0 |
+| Line enters an unrelated frame in part | 3,590 (526) | 167 (17) | 4,640 (389) | 0 |
+| Branch line enters an unrelated frame in part | 141 (63) | 0 | 212 (73) | 0 |
+| Neither side reachable | 1 (1) | 3 (1) | 0 | 0 |
+
+Caught moving two independent frames over each other 137 / 2 / 8, moving the child outside 25 / 1 / 61, bringing in a foreign dot 528 / 17 / 717, shifting the edge of a header across the border 504 / 17 / 717 and moving a dot outside its own frame 504 / 17 / 717. Also caught running a foreign line through the frame 531 / 17 / 389 and disabling both sides of the border 531 / 17 / 717. No changed words.
+
+Both sets of body-local reasons are identical under `closure_frames.py`. The 17 / 3 / 2,144 bodies without a border are all async polling functions in compiler MIR. The reader recognized all but 24 nested functions directly. Their short fn names and explicit receiver signatures identify all 24 (23 qualified async bodies and one unqualified generic `inner<T>` in 1430). No changed archived routes. Of 1,031 / 64 / 6,105 new drawing reports, 1,031 / 63 / 6,075 concerned the same marks in different positions. One more backwards bend on `adjacent_captures`. Of 30 new and 99 resolved generated reports, 13 / 7 concern backwards bends, 5 / 6 lines alongside arrows, 2 / 5 a bend on a shaft, 1 / 6 overlapping heads, 5 / 25 a shaft over a head, 4 / 7 close arrows. Also resolved 39 marks outside the page and four other reports. In Chromium on generated pages, covered centres fell from 86 to 83 and partly covered heads from 118 to 114. These are changes for the separate routing checks. No regressions in the order, crossings, names, exit placement, skipped rows, detached strokes or use of blank space.
+
+387 library tests pass. Caught all 7,200 archived drawing and 1,128 route faults sampled. On `p4_arm_review` where sampling changed, tried all available faults and caught 2,350 + 107.
+
 ## 06:18 UTC · 120 · Right colour on the wrong s
 
 The code and its column can have the same colour. The underline can cover precisely its assigned text. Is the **name** in the underline the one whose action this item describes? [hygiene.rs](controls/hygiene.rs) gives two controls. In the first the free s in a macro's definition moves, and the s passed to the macro is borrowed. In the second it is the other way round. In both, the free name's action underlines a spelling that refers to the argument.
