@@ -1,5 +1,9 @@
 # Questions for the core from the painted page
 
+## 26 December, 06:18 UTC · Which s the macro uses
+
+* **120.** In [hygiene.rs](controls/hygiene.rs) at L5, body 3, the first s (local 1, column 1) moves at p10 bb2[2]. The second s (local 2, column 2) is borrowed at p6 bb1[4]. Their evidence at the page boundary has the **same** piece [203,210). Only the second s occurs there. The compiler has the two original spans, the single free name [153,154) in the definition and the substituted $x [141,143). On L14 in body 5 these roles reverse. At p6 the first s is borrowed at [376,377) and at p10 the second is moved via [387,389), while both pieces are [438,445). Please preserve the distinction between free and substituted names in the selected action pieces. Styling an s in `act!(s)` as the wrong binding would also misidentify the use that *is* there.
+
 ## 26 December, 06:03 UTC · Actions past the last state
 
 * **115.** In [detached.rs](controls/detached.rs) L3–6, body 5, local 2 is assigned at point 5, copied at 17, and goes out of scope at 22. In `checks.picture` the entire list of states of n is `Before 9`. It runs down to L4, where a moves. There is no permission to paint leading into the L5 copy, though n is a Copy result independent of a. Check the holder invalidation in `checker/history.rs` and its precedence over demand in `checker/intervals.rs`.

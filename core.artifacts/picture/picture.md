@@ -1,5 +1,21 @@
 # What the reader sees
 
+## 06:18 UTC · 120 · Right colour on the wrong s
+
+The code and its column can have the same colour. The underline can cover precisely its assigned text. Is the **name** in the underline the one whose action this item describes? [hygiene.rs](controls/hygiene.rs) gives two controls. In the first the free s in a macro's definition moves, and the s passed to the macro is borrowed. In the second it is the other way round. In both, the free name's action underlines a spelling that refers to the argument.
+
+`spelling` follows the finished item through its sentences to an action on a whole binding in this column. On hover, if there are visible tokens of that spelling belonging to the same body under its lines, compare their computed fill with the column. A name inside a closure can denote the closure's own capture. An unrelated subscript in a header does not change the source spelling. Checked 2,591 / 44 / 7,013 copies, 17,931 / 167 / 13,000 loans and 4,909 / 114 / 21,368 moves with such names. Detected changing the ink on 1,358 / 25 / 2,782, 3,858 / 41 / 4,413 and 2,064 / 32 / 4,510 respectively.
+
+| Source action | Main | Rare | Generated |
+|---|---:|---:|---:|
+| Underlined Copy names another column | 1 (1) | 0 | 0 |
+| Underlined loan names another column | 1 (1) | 0 | 0 |
+| Underlined move names another column | 0 | 0 | 4 (4) |
+
+The counts are the same before and after the change to joining strokes. All six are **guard** bindings on this branch. See `aggregate_hold_end_1941` L154 (pair₂), `p4_arm_review` L40 (held₂) and both spellings of each of the Result and Either examples in the generated guard tests (r₂). On j9432's eval4 pages these six subjects each have both compiler locals in one column. Its older evidence predates per-item links. Matched those six actions by body, point, place and method, checking the item with the same wording after removing the repeated-name subscript and a range covering the same name. The older range at `?` includes that character. On those six actual pages all six underlined names matched their columns with the same Chromium check and all six changes of ink were caught. This is a separate comparison, with no change to the totals above.
+
+The macro controls still need the two original spans. See [the core handoff](for-the-core.md). No words or colours were changed for this observation.
+
 ## 06:14 UTC · Two alternatives meet after their actions
 
 At L46 of `rv3_value_origins` the two sides of a fork turned towards each other before reaching the dots for the copies. In the graph they reach the **same** node of the contracted row. At that node points 5 and 8 are still two different actions. One dot was 25 pixels from where its incoming stroke ended. Testing whether the mark and the line had the same owner, or comparing the individual end positions with the common node, accepts this. [Two small matches](controls/meeting.rs) produced the same gap on L5 and L14.
