@@ -8416,3 +8416,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T03:20:33Z Explain the value copied by a call separately from its container
 2026-12-26T03:20:33Z 7582a90ac35baba40e0adc94d298bf39467d1069 Explain the value copied by a call separately from its container
 2026-12-26T03:34:07Z Distinguish a static initializer, a constant and an actual return
+2026-12-26T03:34:07Z bc9076555b886eaa203b6f729e5e54d7911d4b8c Distinguish a static initializer, a constant and an actual return
+2026-12-26T03:43:50Z Explain which static fields can be copied and which cannot move

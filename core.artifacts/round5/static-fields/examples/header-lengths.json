@@ -1,0 +1,49 @@
+{
+ "examples": {
+  "Assigning NotMut ImmutableReference BehindReference": [
+   49,
+   "access",
+   "hdr:n",
+   "&amp;String is Copy, so assigning or passing n copies it. n isn’t mut, so you can’t reassign it or borrow it mutably. n is an immutable reference, so you can’t reassign what n points to or borrow it mutably. What n points to can’t be moved out through n."
+  ],
+  "Assigning Static ImmutableReference BehindReference": [
+   50,
+   "items",
+   "hdr:SOURCE@b6_p1",
+   "&amp;str is Copy, so assigning or passing SOURCE copies it. SOURCE is a static, so you can’t reassign it or borrow it mutably. SOURCE is an immutable reference, so you can’t reassign what SOURCE points to or borrow it mutably. What SOURCE points to can’t be moved out through SOURCE."
+  ],
+  "Assigning Static ImmutableReference BehindReference ThroughIndex": [
+   58,
+   "access",
+   "hdr:WORDS@b20_p1",
+   "&amp;[String; 2] is Copy, so assigning or passing WORDS copies it. WORDS is a static, so you can’t reassign it or borrow it mutably. WORDS is an immutable reference, so you can’t reassign what WORDS points to or borrow it mutably. What WORDS points to can’t be moved out through WORDS. WORDS[i] can’t be moved out of WORDS."
+  ]
+ },
+ "groups": {
+  "Assigning": 4,
+  "Assigning NotMut": 4,
+  "Assigning NotMut ImmutableReference": 1,
+  "Assigning NotMut ImmutableReference BehindReference": 1,
+  "Assigning NotMut ThroughIndex": 1,
+  "Assigning Static": 7,
+  "Assigning Static ImmutableReference": 2,
+  "Assigning Static ImmutableReference BehindReference": 4,
+  "Assigning Static ImmutableReference BehindReference ThroughIndex": 2,
+  "Assigning StaticField": 1,
+  "Static": 9,
+  "StaticField": 2,
+  "StaticMove": 3,
+  "StaticMove ThroughIndex": 2
+ },
+ "long": {
+  "Assigning NotMut ImmutableReference BehindReference": 1,
+  "Assigning Static ImmutableReference BehindReference": 4,
+  "Assigning Static ImmutableReference BehindReference ThroughIndex": 2
+ },
+ "stats": {
+  "headers": 43,
+  "headers over 45": 7,
+  "pages": 2,
+  "pages affected": 2
+ }
+}

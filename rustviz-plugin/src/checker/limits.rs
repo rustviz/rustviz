@@ -29,7 +29,7 @@ impl Variable {
     /// mutable static permits unsafe access without a local conflict.
     fn shared_place(&self, slot:Slot)->Option<Slot> {
         if self.writable {return None}
-        if self.static_def.is_some() && (self.static_item() || self.field) {
+        if self.in_static() {
             return Some(self.written.unwrap_or(slot));
         }
         (self.behind_ref==Some(How::Shared) && (self.field || self.captured==Some(slot))).then_some(slot)

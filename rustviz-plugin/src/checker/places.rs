@@ -116,10 +116,22 @@ impl Variable {
         self.incoming_static() && self.parent.is_none()
     }
 
+    /// A static use goes through the MIR pointer. Its first
+    /// dereference is absent in the source, including on fields.
+    pub fn static_path(&self)->Option<(DefId,&[Part])> {
+        let def=self.static_def?;
+        let path=self.key.projection.as_slice();
+        Some((def,if self.incoming_static() {path.strip_prefix(&[Part::Deref])?} else {path}))
+    }
+
     pub fn static_item(&self)->bool {
-        self.static_def.is_some() && if self.root()==0 {
-            self.parent.is_none()
-        } else {self.key.projection==[Part::Deref]}
+        matches!(self.static_path(),Some((_,[])))
+    }
+
+    /// Once another indirection is crossed, the storage belongs
+    /// to the referent and the static's own rules stop applying.
+    pub fn in_static(&self)->bool {
+        self.static_path().is_some_and(|(_,path)|path.iter().all(|p| matches!(p,Part::Field(_))))
     }
 
     /// A struct or tuple field that can be named at the end of its

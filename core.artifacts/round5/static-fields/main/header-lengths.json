@@ -1,0 +1,92 @@
+{
+ "examples": {
+  "Assigning NotMut ImmutableReference BehindReference": [
+   54,
+   "learner__closures_optional_check",
+   "hdr:check",
+   "&amp;Box&lt;dyn for&lt;'a&gt; Fn(&amp;'a str) -&gt; bool&gt; is Copy, so assigning or passing check copies it. check isn’t mut, so you can’t reassign it or borrow it mutably. check is an immutable reference, so you can’t reassign what check points to or borrow it mutably. What check points to can’t be moved out through check."
+  ],
+  "Assigning NotMut ImmutableReference BehindReference ThroughDeref": [
+   56,
+   "no_crash__caption_dropped_string",
+   "hdr:name₂",
+   "&amp;String is Copy, so assigning or passing name₂ copies it. name₂ isn’t mut, so you can’t reassign it or borrow it mutably. name₂ is an immutable reference, so you can’t reassign what name₂ points to or borrow it mutably. What name₂ points to can’t be moved out through name₂. **name₂ can’t be moved out through name₂."
+  ],
+  "Assigning NotMut ImmutableReference BehindReference ThroughDeref ThroughDeref": [
+   65,
+   "inline__corpus_txfix24_intermediate_deref_receiver",
+   "hdr:pair",
+   "&amp;Ref&lt;'_, Rc&lt;(String, String)&gt;&gt; is Copy, so assigning or passing pair copies it. pair isn’t mut, so you can’t reassign it or borrow it mutably. pair is an immutable reference, so you can’t reassign what pair points to or borrow it mutably. What pair points to can’t be moved out through pair. **pair can’t be moved out through pair. ***pair can’t be moved out through pair."
+  ],
+  "Assigning NotMut ImmutableReference BehindReference ThroughIndex": [
+   59,
+   "interior_mut_opaque",
+   "hdr:r",
+   "&amp;Vec&lt;Box&lt;dyn Fn() -&gt; usize&gt;&gt; is Copy, so assigning or passing r copies it. r isn’t mut, so you can’t reassign it or borrow it mutably. r is an immutable reference, so you can’t reassign what r points to or borrow it mutably. What r points to can’t be moved out through r. r[i] can’t be moved out of r."
+  ],
+  "Assigning Static ImmutableReference BehindReference": [
+   50,
+   "static_mut_ref_assign_1162",
+   "hdr:OTHER@b7_p1",
+   "&amp;str is Copy, so assigning or passing OTHER copies it. OTHER is a static, so you can’t reassign it or borrow it mutably. OTHER is an immutable reference, so you can’t reassign what OTHER points to or borrow it mutably. What OTHER points to can’t be moved out through OTHER."
+  ]
+ },
+ "groups": {
+  "": 1321,
+  "Assigning": 6534,
+  "Assigning HasDrop": 76,
+  "Assigning ImmutableReference": 113,
+  "Assigning ImmutableReference BehindReference": 765,
+  "Assigning ImmutableReference BehindReference ThroughIndex": 4,
+  "Assigning NotMut": 17740,
+  "Assigning NotMut HasDrop": 116,
+  "Assigning NotMut ImmutableReference": 803,
+  "Assigning NotMut ImmutableReference BehindReference": 4134,
+  "Assigning NotMut ImmutableReference BehindReference ThroughDeref": 3,
+  "Assigning NotMut ImmutableReference BehindReference ThroughDeref ThroughDeref": 1,
+  "Assigning NotMut ImmutableReference BehindReference ThroughIndex": 168,
+  "Assigning NotMut ThroughDeref": 3,
+  "Assigning NotMut ThroughDeref ThroughIndex": 1,
+  "Assigning NotMut ThroughIndex": 699,
+  "Assigning Static": 43,
+  "Assigning Static ImmutableReference BehindReference": 19,
+  "Assigning StaticField": 6,
+  "Assigning ThroughDeref": 7,
+  "Assigning ThroughDeref ThroughIndex": 1,
+  "Assigning ThroughIndex": 593,
+  "BehindReference": 537,
+  "BehindReference BehindReference": 10,
+  "BehindReference ThroughIndex": 119,
+  "HasDrop": 35,
+  "ImmutableReference": 6,
+  "ImmutableReference BehindReference": 6,
+  "NotMut": 125,
+  "NotMut BehindReference": 2,
+  "NotMut ThroughIndex": 9,
+  "PassingMutable": 45,
+  "PassingMutable BehindReference": 167,
+  "PassingMutable BehindReference ThroughIndex": 1,
+  "PassingMutable NotMut": 553,
+  "PassingMutable NotMut BehindReference": 2001,
+  "PassingMutable NotMut BehindReference ThroughDeref": 1,
+  "PassingMutable NotMut BehindReference ThroughIndex": 116,
+  "Static": 25,
+  "Static ThroughIndex": 2,
+  "StaticMove ThroughIndex": 2,
+  "ThroughDeref": 6,
+  "ThroughIndex": 81
+ },
+ "long": {
+  "Assigning NotMut ImmutableReference BehindReference": 4134,
+  "Assigning NotMut ImmutableReference BehindReference ThroughDeref": 3,
+  "Assigning NotMut ImmutableReference BehindReference ThroughDeref ThroughDeref": 1,
+  "Assigning NotMut ImmutableReference BehindReference ThroughIndex": 168,
+  "Assigning Static ImmutableReference BehindReference": 19
+ },
+ "stats": {
+  "headers": 36999,
+  "headers over 45": 4325,
+  "pages": 4706,
+  "pages affected": 1815
+ }
+}

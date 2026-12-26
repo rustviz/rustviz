@@ -1,0 +1,2514 @@
+[
+ {
+  "case": "static Row",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    140,
+    141,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { T=Row { count:2, label:String::new() }; } }",
+  "inserted": "T=Row { count:2, label:String::new() };",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    135,
+    136,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&T; } }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&mut T; } }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    142,
+    148,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let r=&T; drop(T); drop(r); } }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    150,
+    151,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    140,
+    141,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nT=Row { count:2, label:String::new() };\n} }",
+  "inserted": "T=Row { count:2, label:String::new() };",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    135,
+    136,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&T;\n} }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&mut T;\n} }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    142,
+    148,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet r=&T; drop(T); drop(r);\n} }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    150,
+    151,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { drop(T.count); } }",
+  "inserted": "drop(T.count);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { T.count=8; } }",
+  "inserted": "T.count=8;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.count`, as `T` is an immutable static item",
+    135,
+    144,
+    "T.count=8"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&T.count; } }",
+  "inserted": "let _r=&T.count;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&mut T.count; } }",
+  "inserted": "let _r=&mut T.count;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.count` as mutable, as `T` is an immutable static item",
+    142,
+    154,
+    "&mut T.count"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let r=&T.count; drop(T.count); drop(r); } }",
+  "inserted": "let r=&T.count; drop(T.count); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\ndrop(T.count);\n} }",
+  "inserted": "drop(T.count);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nT.count=8;\n} }",
+  "inserted": "T.count=8;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.count`, as `T` is an immutable static item",
+    135,
+    144,
+    "T.count=8"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&T.count;\n} }",
+  "inserted": "let _r=&T.count;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&mut T.count;\n} }",
+  "inserted": "let _r=&mut T.count;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.count` as mutable, as `T` is an immutable static item",
+    142,
+    154,
+    "&mut T.count"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.count",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet r=&T.count; drop(T.count); drop(r);\n} }",
+  "inserted": "let r=&T.count; drop(T.count); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { drop(T.label); } }",
+  "inserted": "drop(T.label);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.label` as `T` is a static item",
+    140,
+    147,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { T.label=String::new(); } }",
+  "inserted": "T.label=String::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.label`, as `T` is an immutable static item",
+    135,
+    142,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&T.label; } }",
+  "inserted": "let _r=&T.label;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&mut T.label; } }",
+  "inserted": "let _r=&mut T.label;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.label` as mutable, as `T` is an immutable static item",
+    142,
+    154,
+    "&mut T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let r=&T.label; drop(T.label); drop(r); } }",
+  "inserted": "let r=&T.label; drop(T.label); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.label` as `T` is a static item",
+    156,
+    163,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\ndrop(T.label);\n} }",
+  "inserted": "drop(T.label);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.label` as `T` is a static item",
+    140,
+    147,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nT.label=String::new();\n} }",
+  "inserted": "T.label=String::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.label`, as `T` is an immutable static item",
+    135,
+    142,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&T.label;\n} }",
+  "inserted": "let _r=&T.label;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&mut T.label;\n} }",
+  "inserted": "let _r=&mut T.label;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.label` as mutable, as `T` is an immutable static item",
+    142,
+    154,
+    "&mut T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Row.label",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet r=&T.label; drop(T.label); drop(r);\n} }",
+  "inserted": "let r=&T.label; drop(T.label); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.label` as `T` is a static item",
+    156,
+    163,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { drop(T.x); } }",
+  "inserted": "drop(T.x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { T.x=1; } }",
+  "inserted": "T.x=1;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.x`, as `T` is an immutable static item",
+    113,
+    118,
+    "T.x=1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let _r=&T.x; } }",
+  "inserted": "let _r=&T.x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let _r=&mut T.x; } }",
+  "inserted": "let _r=&mut T.x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.x` as mutable, as `T` is an immutable static item",
+    120,
+    128,
+    "&mut T.x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let r=&T.x; drop(T.x); drop(r); } }",
+  "inserted": "let r=&T.x; drop(T.x); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\ndrop(T.x);\n} }",
+  "inserted": "drop(T.x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nT.x=1;\n} }",
+  "inserted": "T.x=1;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.x`, as `T` is an immutable static item",
+    113,
+    118,
+    "T.x=1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet _r=&T.x;\n} }",
+  "inserted": "let _r=&T.x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet _r=&mut T.x;\n} }",
+  "inserted": "let _r=&mut T.x;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.x` as mutable, as `T` is an immutable static item",
+    120,
+    128,
+    "&mut T.x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.x",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet r=&T.x; drop(T.x); drop(r);\n} }",
+  "inserted": "let r=&T.x; drop(T.x); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { drop(T.y); } }",
+  "inserted": "drop(T.y);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { T.y=1; } }",
+  "inserted": "T.y=1;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.y`, as `T` is an immutable static item",
+    113,
+    118,
+    "T.y=1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let _r=&T.y; } }",
+  "inserted": "let _r=&T.y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let _r=&mut T.y; } }",
+  "inserted": "let _r=&mut T.y;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.y` as mutable, as `T` is an immutable static item",
+    120,
+    128,
+    "&mut T.y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let r=&T.y; drop(T.y); drop(r); } }",
+  "inserted": "let r=&T.y; drop(T.y); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\ndrop(T.y);\n} }",
+  "inserted": "drop(T.y);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nT.y=1;\n} }",
+  "inserted": "T.y=1;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.y`, as `T` is an immutable static item",
+    113,
+    118,
+    "T.y=1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet _r=&T.y;\n} }",
+  "inserted": "let _r=&T.y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet _r=&mut T.y;\n} }",
+  "inserted": "let _r=&mut T.y;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.y` as mutable, as `T` is an immutable static item",
+    120,
+    128,
+    "&mut T.y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Pt.y",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet r=&T.y; drop(T.y); drop(r);\n} }",
+  "inserted": "let r=&T.y; drop(T.y); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Vec<String>=Vec::new(); fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Vec<String>=Vec::new(); fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    122,
+    123,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Vec<String>=Vec::new(); fn f() { unsafe { T=Vec::new(); } }",
+  "inserted": "T=Vec::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    117,
+    118,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Vec<String>=Vec::new(); fn f() { unsafe { let _r=&T; } }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Vec<String>=Vec::new(); fn f() { unsafe { let _r=&mut T; } }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    124,
+    130,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:Vec<String>=Vec::new(); fn f() { unsafe { let r=&T; drop(T); drop(r); } }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    132,
+    133,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Vec<String>=Vec::new();\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Vec<String>=Vec::new();\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    122,
+    123,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Vec<String>=Vec::new();\nfn f() { unsafe {\nT=Vec::new();\n} }",
+  "inserted": "T=Vec::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    117,
+    118,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Vec<String>=Vec::new();\nfn f() { unsafe {\nlet _r=&T;\n} }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Vec<String>=Vec::new();\nfn f() { unsafe {\nlet _r=&mut T;\n} }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    124,
+    130,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static Vec<String>",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:Vec<String>=Vec::new();\nfn f() { unsafe {\nlet r=&T; drop(T); drop(r);\n} }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    132,
+    133,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { drop(T.0); } }",
+  "inserted": "drop(T.0);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { T.0=7; } }",
+  "inserted": "T.0=7;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.0`, as `T` is an immutable static item",
+    124,
+    129,
+    "T.0=7"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { let _r=&T.0; } }",
+  "inserted": "let _r=&T.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { let _r=&mut T.0; } }",
+  "inserted": "let _r=&mut T.0;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.0` as mutable, as `T` is an immutable static item",
+    131,
+    139,
+    "&mut T.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { let r=&T.0; drop(T.0); drop(r); } }",
+  "inserted": "let r=&T.0; drop(T.0); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\ndrop(T.0);\n} }",
+  "inserted": "drop(T.0);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nT.0=7;\n} }",
+  "inserted": "T.0=7;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.0`, as `T` is an immutable static item",
+    124,
+    129,
+    "T.0=7"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet _r=&T.0;\n} }",
+  "inserted": "let _r=&T.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet _r=&mut T.0;\n} }",
+  "inserted": "let _r=&mut T.0;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.0` as mutable, as `T` is an immutable static item",
+    131,
+    139,
+    "&mut T.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).0",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet r=&T.0; drop(T.0); drop(r);\n} }",
+  "inserted": "let r=&T.0; drop(T.0); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { drop(T.1); } }",
+  "inserted": "drop(T.1);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.1` as `T` is a static item",
+    129,
+    132,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { T.1=String::new(); } }",
+  "inserted": "T.1=String::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.1`, as `T` is an immutable static item",
+    124,
+    127,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { let _r=&T.1; } }",
+  "inserted": "let _r=&T.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { let _r=&mut T.1; } }",
+  "inserted": "let _r=&mut T.1;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.1` as mutable, as `T` is an immutable static item",
+    131,
+    139,
+    "&mut T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:(u8,String)=(0,String::new()); fn f() { unsafe { let r=&T.1; drop(T.1); drop(r); } }",
+  "inserted": "let r=&T.1; drop(T.1); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.1` as `T` is a static item",
+    141,
+    144,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\ndrop(T.1);\n} }",
+  "inserted": "drop(T.1);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.1` as `T` is a static item",
+    129,
+    132,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nT.1=String::new();\n} }",
+  "inserted": "T.1=String::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to `T.1`, as `T` is an immutable static item",
+    124,
+    127,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet _r=&T.1;\n} }",
+  "inserted": "let _r=&T.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet _r=&mut T.1;\n} }",
+  "inserted": "let _r=&mut T.1;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow `T.1` as mutable, as `T` is an immutable static item",
+    131,
+    139,
+    "&mut T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static (u8,String).1",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet r=&T.1; drop(T.1); drop(r);\n} }",
+  "inserted": "let r=&T.1; drop(T.1); drop(r);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.1` as `T` is a static item",
+    141,
+    144,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:u32=0; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:u32=0; fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:u32=0; fn f() { unsafe { T=2; } }",
+  "inserted": "T=2;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    100,
+    103,
+    "T=2"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:u32=0; fn f() { unsafe { let _r=&T; } }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:u32=0; fn f() { unsafe { let _r=&mut T; } }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    107,
+    113,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:u32=0; fn f() { unsafe { let r=&T; drop(T); drop(r); } }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:u32=0;\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:u32=0;\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:u32=0;\nfn f() { unsafe {\nT=2;\n} }",
+  "inserted": "T=2;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    100,
+    103,
+    "T=2"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:u32=0;\nfn f() { unsafe {\nlet _r=&T;\n} }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:u32=0;\nfn f() { unsafe {\nlet _r=&mut T;\n} }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    107,
+    113,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static u32",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:u32=0;\nfn f() { unsafe {\nlet r=&T; drop(T); drop(r);\n} }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:&'static str=\"a\"; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:&'static str=\"a\"; fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:&'static str=\"a\"; fn f() { unsafe { T=\"b\"; } }",
+  "inserted": "T=\"b\";",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    111,
+    116,
+    "T=\"b\""
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": false,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:&'static str=\"a\"; fn f() { unsafe { let _r=&T; } }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": false,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:&'static str=\"a\"; fn f() { unsafe { let _r=&mut T; } }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    118,
+    124,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": false,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static T:&'static str=\"a\"; fn f() { unsafe { let r=&T; drop(T); drop(r); } }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:&'static str=\"a\";\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:&'static str=\"a\";\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:&'static str=\"a\";\nfn f() { unsafe {\nT=\"b\";\n} }",
+  "inserted": "T=\"b\";",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `T`",
+    111,
+    116,
+    "T=\"b\""
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": true,
+  "point": "borrow",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:&'static str=\"a\";\nfn f() { unsafe {\nlet _r=&T;\n} }",
+  "inserted": "let _r=&T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": true,
+  "point": "mut",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:&'static str=\"a\";\nfn f() { unsafe {\nlet _r=&mut T;\n} }",
+  "inserted": "let _r=&mut T;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `T` as mutable",
+    118,
+    124,
+    "&mut T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static &'static str",
+  "tall": true,
+  "point": "under loan",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic T:&'static str=\"a\";\nfn f() { unsafe {\nlet r=&T; drop(T); drop(r);\n} }",
+  "inserted": "let r=&T; drop(T); drop(r);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    144,
+    145,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { T=Row { count:2, label:String::new() }; } }",
+  "inserted": "T=Row { count:2, label:String::new() };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&raw mut T; } }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    144,
+    145,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nT=Row { count:2, label:String::new() };\n} }",
+  "inserted": "T=Row { count:2, label:String::new() };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&raw mut T;\n} }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { drop(T.count); } }",
+  "inserted": "drop(T.count);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { T.count=8; } }",
+  "inserted": "T.count=8;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&raw mut T.count; } }",
+  "inserted": "let _r=&raw mut T.count;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\ndrop(T.count);\n} }",
+  "inserted": "drop(T.count);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nT.count=8;\n} }",
+  "inserted": "T.count=8;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.count",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&raw mut T.count;\n} }",
+  "inserted": "let _r=&raw mut T.count;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { drop(T.label); } }",
+  "inserted": "drop(T.label);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.label` as `T` is a static item",
+    144,
+    151,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { T.label=String::new(); } }",
+  "inserted": "T.label=String::new();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Row=Row { count:3, label:String::new() }; fn f() { unsafe { let _r=&raw mut T.label; } }",
+  "inserted": "let _r=&raw mut T.label;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\ndrop(T.label);\n} }",
+  "inserted": "drop(T.label);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.label` as `T` is a static item",
+    144,
+    151,
+    "T.label"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nT.label=String::new();\n} }",
+  "inserted": "T.label=String::new();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Row.label",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Row=Row { count:3, label:String::new() };\nfn f() { unsafe {\nlet _r=&raw mut T.label;\n} }",
+  "inserted": "let _r=&raw mut T.label;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { drop(T.x); } }",
+  "inserted": "drop(T.x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { T.x=1; } }",
+  "inserted": "T.x=1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let _r=&raw mut T.x; } }",
+  "inserted": "let _r=&raw mut T.x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\ndrop(T.x);\n} }",
+  "inserted": "drop(T.x);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nT.x=1;\n} }",
+  "inserted": "T.x=1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.x",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet _r=&raw mut T.x;\n} }",
+  "inserted": "let _r=&raw mut T.x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { drop(T.y); } }",
+  "inserted": "drop(T.y);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { T.y=1; } }",
+  "inserted": "T.y=1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Pt=Pt { x:0, y:0 }; fn f() { unsafe { let _r=&raw mut T.y; } }",
+  "inserted": "let _r=&raw mut T.y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\ndrop(T.y);\n} }",
+  "inserted": "drop(T.y);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nT.y=1;\n} }",
+  "inserted": "T.y=1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Pt.y",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Pt=Pt { x:0, y:0 };\nfn f() { unsafe {\nlet _r=&raw mut T.y;\n} }",
+  "inserted": "let _r=&raw mut T.y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Vec<String>=Vec::new(); fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Vec<String>=Vec::new(); fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    126,
+    127,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Vec<String>=Vec::new(); fn f() { unsafe { T=Vec::new(); } }",
+  "inserted": "T=Vec::new();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:Vec<String>=Vec::new(); fn f() { unsafe { let _r=&raw mut T; } }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Vec<String>=Vec::new();\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Vec<String>=Vec::new();\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `T`",
+    126,
+    127,
+    "T"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Vec<String>=Vec::new();\nfn f() { unsafe {\nT=Vec::new();\n} }",
+  "inserted": "T=Vec::new();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut Vec<String>",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:Vec<String>=Vec::new();\nfn f() { unsafe {\nlet _r=&raw mut T;\n} }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe { drop(T.0); } }",
+  "inserted": "drop(T.0);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe { T.0=7; } }",
+  "inserted": "T.0=7;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe { let _r=&raw mut T.0; } }",
+  "inserted": "let _r=&raw mut T.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\ndrop(T.0);\n} }",
+  "inserted": "drop(T.0);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nT.0=7;\n} }",
+  "inserted": "T.0=7;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).0",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet _r=&raw mut T.0;\n} }",
+  "inserted": "let _r=&raw mut T.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe { drop(T.1); } }",
+  "inserted": "drop(T.1);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.1` as `T` is a static item",
+    133,
+    136,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe { T.1=String::new(); } }",
+  "inserted": "T.1=String::new();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:(u8,String)=(0,String::new()); fn f() { unsafe { let _r=&raw mut T.1; } }",
+  "inserted": "let _r=&raw mut T.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\ndrop(T.1);\n} }",
+  "inserted": "drop(T.1);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `T.1` as `T` is a static item",
+    133,
+    136,
+    "T.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nT.1=String::new();\n} }",
+  "inserted": "T.1=String::new();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut (u8,String).1",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:(u8,String)=(0,String::new());\nfn f() { unsafe {\nlet _r=&raw mut T.1;\n} }",
+  "inserted": "let _r=&raw mut T.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:u32=0; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:u32=0; fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:u32=0; fn f() { unsafe { T=2; } }",
+  "inserted": "T=2;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:u32=0; fn f() { unsafe { let _r=&raw mut T; } }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:u32=0;\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:u32=0;\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:u32=0;\nfn f() { unsafe {\nT=2;\n} }",
+  "inserted": "T=2;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut u32",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:u32=0;\nfn f() { unsafe {\nlet _r=&raw mut T;\n} }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": false,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:&'static str=\"a\"; fn f() { unsafe {  } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": false,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:&'static str=\"a\"; fn f() { unsafe { drop(T); } }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": false,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:&'static str=\"a\"; fn f() { unsafe { T=\"b\"; } }",
+  "inserted": "T=\"b\";",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": false,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 } struct Row { count:u32, label:String } static mut T:&'static str=\"a\"; fn f() { unsafe { let _r=&raw mut T; } }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": true,
+  "point": "base",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:&'static str=\"a\";\nfn f() { unsafe {\n\n} }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": true,
+  "point": "move",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:&'static str=\"a\";\nfn f() { unsafe {\ndrop(T);\n} }",
+  "inserted": "drop(T);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": true,
+  "point": "assign",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:&'static str=\"a\";\nfn f() { unsafe {\nT=\"b\";\n} }",
+  "inserted": "T=\"b\";",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static mut &'static str",
+  "tall": true,
+  "point": "address",
+  "source": "struct Pt { x:i32, y:i32 }\nstruct Row { count:u32, label:String }\nstatic mut T:&'static str=\"a\";\nfn f() { unsafe {\nlet _r=&raw mut T;\n} }",
+  "inserted": "let _r=&raw mut T;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

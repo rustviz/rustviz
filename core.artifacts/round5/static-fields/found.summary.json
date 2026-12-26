@@ -1,0 +1,35 @@
+{
+  "pages_dir": "/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/114/b/permissions",
+  "n_programs": 34,
+  "elapsed_sec": 7.88,
+  "probe_timeout_s": 6,
+  "stats": {
+    "programs": 34,
+    "probes_generated": 8301,
+    "agree:yes": 4069,
+    "agree:no": 3999,
+    "skip_non_own:E0277": 96,
+    "skip_non_own:E0133": 74,
+    "skip_non_own:E0425": 20,
+    "skip_loop_self_disturb": 6,
+    "disagree:page_yes_rustc_no": 21,
+    "agree:elem_explained": 2,
+    "disagree:page_unsaid_rustc_no": 14
+  },
+  "by_cause": {
+    "C02_static_empty_hdr": {
+      "probes": 21,
+      "programs": 4
+    },
+    "C11_elem_holder_missing": {
+      "probes": 14,
+      "programs": 1
+    }
+  },
+  "by_disagreement": {
+    "page_yes_rustc_no": 21,
+    "page_unsaid_rustc_no": 14
+  },
+  "timeouts": [],
+  "compare": null
+}

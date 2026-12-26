@@ -2245,12 +2245,31 @@ fn the_result_slot_can_initialize_an_item_without_a_caller() {
     });
     in_body(f,"VALUE",|t| {
         let pic=project(t).draw(t).unwrap();
-        assert_eq!(pic.columns[0].header.text().words(),"VALUE is a static, so you can’t reassign it or borrow it mutably.");
+        assert_eq!(pic.columns[0].header.text().words(),"usize is Copy, so assigning or passing VALUE copies it. VALUE is a static, so you can’t reassign it or borrow it mutably.");
     });
     in_body(f,"CHANGED",|t| {
         assert!(t.vars[0].writable);
-        assert!(project(t).draw(t).unwrap().columns[0].header.text().is_empty());
+        assert_eq!(project(t).draw(t).unwrap().columns[0].header.text().words(),
+            "usize is Copy, so assigning or passing CHANGED copies it.");
     });
+}
+
+#[test]
+fn an_immutable_static_can_have_both_copy_and_move_only_fields() {
+    let fixture="../../core.artifacts/round5/static-fields/controls/access";
+    for (function,field,words) in [
+        ("see","TABLE.count","u32 is Copy, so assigning or passing TABLE.count copies it. TABLE is a static, so you can’t reassign TABLE.count or borrow it mutably."),
+        ("see","TABLE.label","TABLE is a static, so you can’t move TABLE.label, reassign it or borrow it mutably."),
+        ("edit","CELL.label","CELL.label can’t be moved out of a static."),
+        ("replace","LOG","LOG can’t be moved out of a static. LOG[i] can’t be moved out of LOG."),
+    ] {
+        in_body(fixture,function,|t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|t.vars[c.slot].label==field).unwrap();
+            assert!(t.vars[col.slot].in_static());
+            assert_eq!(col.header.text().words(),words);
+        });
+    }
 }
 
 #[test]
