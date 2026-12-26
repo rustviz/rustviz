@@ -958,6 +958,30 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn an_end_at_a_replacement_still_names_the_previous_target() {
+    let f="rv3_issues/1625_repoint_with_live_reborrow";
+    let ended="The mutable borrow of what r pointed to ends here.";
+    let dot=explanation(f,"r@L6:dot:");
+    assert_eq!(dot["pieces"],serde_json::json!([[[6,8,14]],[[6,4,14]]]));
+    assert_eq!(dot["items"],serde_json::json!([
+      {"text":"r borrows y mutably.","pieces":[1]},
+      {"text":ended,"pieces":[2]}
+    ]));
+    assert_eq!(actions(f,"a@L6:dot:"),[ended]);
+    assert_eq!(actions(f,"a>r@L6:arrow:"),[ended]);
+    let f="../../core.artifacts/round5/referent/controls/targets";
+    assert_eq!(actions(f,"p@b5_p2>r@b5_p2@L18:arrow:"),["The immutable borrow of what r pointed to ends here."]);
+    // The old loan already ended at p.clear() before the assignment,
+    // even though the two statements occupy the same line.
+    let current="p isn’t used after this, so the mutable borrow of what r points to ends here.";
+    assert_eq!(actions(f,"p@b8_p5>r@b8_p5@L37:arrow:"),[current]);
+    assert_eq!(actions(f,"p@b6_p3>r@b6_p3@L25:arrow:"),[current]);
+    let f="../../core.artifacts/round5/referent/controls/written";
+    assert_eq!(actions(f,"p@b6_p0>h.target@L5:arrow:"),["The mutable borrow of what h.target pointed to ends here."]);
+    assert_eq!(actions(f,"p@b7_p1>pair@b7_p0.0@L11:arrow:"),["The mutable borrow of what pair.0 pointed to ends here."]);
+  }
+
+  #[test]
   fn a_reference_slot_and_its_referent_are_distinct_at_both_ends_of_an_arrow() {
     let f="../../core.artifacts/round5/addresses/controls/direct";
     for (from,to,line,words) in [

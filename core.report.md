@@ -126,6 +126,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [A single sentence about the target](core.artifacts/round5/immutable/README.md) covers all three restrictions for a shared reference to a non-Copy value. 600 compiler checks agreed. 173 main headers still exceed 45 words, down from 4,325. I kept the repository length check. Its page test still fails with 141 new reports, down from 3,899, including one missing triangle.
 
+[The former target of a reference](core.artifacts/round5/referent/README.md) is named in the past tense when an assignment ends the borrow. 54 dots and 20 arrows changed on 24 pages. 288 compiler trials agreed. A lifetime can still restrict the former target after the replacement.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

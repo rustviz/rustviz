@@ -8422,3 +8422,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T03:54:57Z Underline the selected field at the column’s own source occurrence
 2026-12-26T03:54:58Z 8018cd7c35e86e62038ebb455ccbbeeadc0db9f7 Underline the selected field at the column’s own source occurrence
 2026-12-26T04:02:17Z Explain the restrictions on one shared target together
+2026-12-26T04:02:17Z fccc0b05637d0752857bb732187bbe689d8d77de Explain the restrictions on one shared target together
+2026-12-26T04:11:03Z Name the previous target when replacing a reference ends its reborrow

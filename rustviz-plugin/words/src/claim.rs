@@ -25,12 +25,14 @@ impl Name {
         Self { text: format!("the old value of {}", self.text), ..self }
     }
 
-    pub fn pointed_to(&self) -> Self {
-        Self { text: format!("what {} points to", self.text), ..self.clone() }
-    }
+    pub fn pointed_to(&self) -> Self { self.target(false, false) }
 
-    pub fn transitively_pointed_to(&self) -> Self {
-        Self { text: format!("what {} transitively points to", self.text), ..self.clone() }
+    pub fn transitively_pointed_to(&self) -> Self { self.target(true, false) }
+
+    pub fn target(&self, transitive:bool, previous:bool) -> Self {
+        let depth=if transitive { " transitively" } else { "" };
+        let verb=if previous { "pointed" } else { "points" };
+        Self { text: format!("what {}{depth} {verb} to", self.text), ..self.clone() }
     }
 
     pub fn inside(&self) -> Self {

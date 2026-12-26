@@ -89,7 +89,7 @@ pub(crate) struct Variable {
 }
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
 impl Variable {
-    pub(super) fn dereferenced(&self,vars:&[Variable])->String {
+    pub(super) fn dereferenced(&self,vars:&[Variable],previous:bool)->String {
         if self.ty.is_box {return self.name.inside().text}
         let mut start=self;
         while start.capture.is_none() && start.written.is_none() &&
@@ -98,8 +98,7 @@ impl Variable {
             if base.ty.reference.is_none() || base.static_address() {break;}
             start=base;
         }
-        if start.key==self.key {self.name.pointed_to().text}
-        else {start.name.transitively_pointed_to().text}
+        start.name.target(start.key!=self.key,previous).text
     }
     /// Slot zero is an output even when there is no caller.
     pub fn returns_to_caller(&self)->bool {
@@ -582,7 +581,7 @@ impl<'tcx> Places<'tcx> {
                     format!("the field {label} of {}",parent.name.text)
                 }
             }
-            Part::Deref if !parent.static_address()=>parent.dereferenced(&self.vars),
+            Part::Deref if !parent.static_address()=>parent.dereferenced(&self.vars,false),
             Part::Index(_)|Part::ConstantIndex{..}=>format!("an element of {}",parent.name.text),
             Part::Subslice{..}=>{
                 if matches!(place.ty(self.body,self.tcx).ty.kind(),ty::Array(..)) { parent.name.part_of().text }

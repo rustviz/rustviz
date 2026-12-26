@@ -1,0 +1,3986 @@
+[
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; x.clear(); r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    104,
+    105,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; let _=&x; r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    110,
+    112,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; x.clear(); drop(p); let _=r.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    114,
+    115,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; let _=&x; drop(p); let _=r.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    120,
+    122,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); x.clear(); let _=r.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    123,
+    124,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=&x; let _=r.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    129,
+    131,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=r.len(); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=r.len(); let _=&x; }",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; y.clear(); r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; let _=&y; r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; y.clear(); drop(p); let _=r.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    114,
+    115,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; let _=&y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    120,
+    122,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); y.clear(); let _=r.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    123,
+    124,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=&y; let _=r.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    129,
+    131,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=r.len(); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=r.len(); let _=&y; }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r.clear(); r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `*r` as mutable because it is also borrowed as immutable",
+    104,
+    113,
+    "r.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; let _=&r; r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; r.clear(); drop(p); let _=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; let _=&r; drop(p); let _=r.len(); }",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); r.clear(); let _=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=&r; let _=r.len(); }",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=r.len(); r.clear(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&*r; r=&mut y; drop(p); let _=r.len(); let _=&r; }",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nx.clear();\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    104,
+    105,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nlet _=&x;\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    110,
+    112,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\nx.clear();\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    114,
+    115,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\nlet _=&x;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    120,
+    122,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nx.clear();\nlet _=r.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    123,
+    124,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=&x;\nlet _=r.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    129,
+    131,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nx.clear();\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nlet _=&x;\n}",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\ny.clear();\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nlet _=&y;\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ny.clear();\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    114,
+    115,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\nlet _=&y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    120,
+    122,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\ny.clear();\nlet _=r.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    123,
+    124,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=&y;\nlet _=r.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    129,
+    131,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\ny.clear();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nlet _=&y;\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr.clear();\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "r.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `*r` as mutable because it is also borrowed as immutable",
+    104,
+    113,
+    "r.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nlet _=&r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\nr.clear();\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\nlet _=&r;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nr.clear();\nlet _=r.len();\n}",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=&r;\nlet _=r.len();\n}",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nr.clear();\n}",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&*r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nlet _=&r;\n}",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; x.clear(); r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    108,
+    109,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; let _=&x; r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    114,
+    116,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; x.clear(); drop(p); let _=r.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    118,
+    119,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; let _=&x; drop(p); let _=r.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    124,
+    126,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); x.clear(); let _=r.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    127,
+    128,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=&x; let _=r.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    133,
+    135,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=r.len(); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=r.len(); let _=&x; }",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; y.clear(); r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; let _=&y; r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; y.clear(); drop(p); let _=r.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    118,
+    119,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; let _=&y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    124,
+    126,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); y.clear(); let _=r.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    127,
+    128,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=&y; let _=r.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    133,
+    135,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=r.len(); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=r.len(); let _=&y; }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r.clear(); r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*r` as mutable more than once at a time",
+    108,
+    109,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; let _=&r; r=&mut y; drop(p); let _=r.len(); }",
+  "inserted": "let _=&r;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `r` as immutable because it is also borrowed as mutable",
+    114,
+    116,
+    "&r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; r.clear(); drop(p); let _=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; let _=&r; drop(p); let _=r.len(); }",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); r.clear(); let _=r.len(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=&r; let _=r.len(); }",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=r.len(); r.clear(); }",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut r=&mut x; let p=&mut *r; r=&mut y; drop(p); let _=r.len(); let _=&r; }",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nx.clear();\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    108,
+    109,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nlet _=&x;\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    114,
+    116,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\nx.clear();\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    118,
+    119,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\nlet _=&x;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    124,
+    126,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nx.clear();\nlet _=r.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    127,
+    128,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=&x;\nlet _=r.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    133,
+    135,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nx.clear();\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nlet _=&x;\n}",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\ny.clear();\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nlet _=&y;\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ny.clear();\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    118,
+    119,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\nlet _=&y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    124,
+    126,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\ny.clear();\nlet _=r.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    127,
+    128,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=&y;\nlet _=r.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    133,
+    135,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\ny.clear();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nlet _=&y;\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr.clear();\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "r.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*r` as mutable more than once at a time",
+    108,
+    109,
+    "r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nlet _=&r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&r;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `r` as immutable because it is also borrowed as mutable",
+    114,
+    116,
+    "&r"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\nr.clear();\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\nlet _=&r;\ndrop(p);\nlet _=r.len();\n}",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nr.clear();\nlet _=r.len();\n}",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=&r;\nlet _=r.len();\n}",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nr.clear();\n}",
+  "inserted": "r.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "r&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut r=&mut x; let p=&mut *r;\nr=&mut y;\ndrop(p);\nlet _=r.len();\nlet _=&r;\n}",
+  "inserted": "let _=&r;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; x.clear(); h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    124,
+    125,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; let _=&x; h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    130,
+    132,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; x.clear(); drop(p); let _=h.target.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    141,
+    142,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; let _=&x; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    147,
+    149,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); x.clear(); let _=h.target.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    150,
+    151,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=&x; let _=h.target.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    156,
+    158,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=h.target.len(); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=h.target.len(); let _=&x; }",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; y.clear(); h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; let _=&y; h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; y.clear(); drop(p); let _=h.target.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    141,
+    142,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; let _=&y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    147,
+    149,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); y.clear(); let _=h.target.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    150,
+    151,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=&y; let _=h.target.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    156,
+    158,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=h.target.len(); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=h.target.len(); let _=&y; }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target.clear(); h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "h.target.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `*h.target` as mutable because it is also borrowed as immutable",
+    124,
+    140,
+    "h.target.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; let _=&h.target; h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; h.target.clear(); drop(p); let _=h.target.len(); }",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; let _=&h.target; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); h.target.clear(); let _=h.target.len(); }",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=&h.target; let _=h.target.len(); }",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=h.target.len(); h.target.clear(); }",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&*h.target; h.target=&mut y; drop(p); let _=h.target.len(); let _=&h.target; }",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nx.clear();\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    124,
+    125,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nlet _=&x;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    130,
+    132,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\nx.clear();\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    141,
+    142,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\nlet _=&x;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    147,
+    149,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nx.clear();\nlet _=h.target.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    150,
+    151,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=&x;\nlet _=h.target.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    156,
+    158,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nx.clear();\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nlet _=&x;\n}",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\ny.clear();\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nlet _=&y;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ny.clear();\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    141,
+    142,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\nlet _=&y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    147,
+    149,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\ny.clear();\nlet _=h.target.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    150,
+    151,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=&y;\nlet _=h.target.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    156,
+    158,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\ny.clear();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nlet _=&y;\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target.clear();\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "h.target.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `*h.target` as mutable because it is also borrowed as immutable",
+    124,
+    140,
+    "h.target.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nlet _=&h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\nh.target.clear();\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\nlet _=&h.target;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nh.target.clear();\nlet _=h.target.len();\n}",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=&h.target;\nlet _=h.target.len();\n}",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nh.target.clear();\n}",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&*h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nlet _=&h.target;\n}",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; x.clear(); h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    128,
+    129,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; let _=&x; h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    134,
+    136,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; x.clear(); drop(p); let _=h.target.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    145,
+    146,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; let _=&x; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    151,
+    153,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); x.clear(); let _=h.target.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    154,
+    155,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=&x; let _=h.target.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    160,
+    162,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=h.target.len(); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=h.target.len(); let _=&x; }",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; y.clear(); h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; let _=&y; h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; y.clear(); drop(p); let _=h.target.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    145,
+    146,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; let _=&y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    151,
+    153,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); y.clear(); let _=h.target.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    154,
+    155,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=&y; let _=h.target.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    160,
+    162,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=h.target.len(); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=h.target.len(); let _=&y; }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target.clear(); h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "h.target.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*h.target` as mutable more than once at a time",
+    128,
+    136,
+    "h.target"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; let _=&h.target; h.target=&mut y; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&h.target;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `h.target` as immutable because it is also borrowed as mutable",
+    134,
+    143,
+    "&h.target"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; h.target.clear(); drop(p); let _=h.target.len(); }",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; let _=&h.target; drop(p); let _=h.target.len(); }",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); h.target.clear(); let _=h.target.len(); }",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=&h.target; let _=h.target.len(); }",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=h.target.len(); h.target.clear(); }",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut h=Hold{target:&mut x}; let p=&mut *h.target; h.target=&mut y; drop(p); let _=h.target.len(); let _=&h.target; }",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nx.clear();\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    128,
+    129,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nlet _=&x;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    134,
+    136,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\nx.clear();\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    145,
+    146,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\nlet _=&x;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    151,
+    153,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nx.clear();\nlet _=h.target.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    154,
+    155,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=&x;\nlet _=h.target.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    160,
+    162,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nx.clear();\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nlet _=&x;\n}",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\ny.clear();\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nlet _=&y;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ny.clear();\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    145,
+    146,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\nlet _=&y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    151,
+    153,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\ny.clear();\nlet _=h.target.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    154,
+    155,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=&y;\nlet _=h.target.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    160,
+    162,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\ny.clear();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nlet _=&y;\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target.clear();\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "h.target.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*h.target` as mutable more than once at a time",
+    128,
+    136,
+    "h.target"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nlet _=&h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&h.target;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `h.target` as immutable because it is also borrowed as mutable",
+    134,
+    143,
+    "&h.target"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\nh.target.clear();\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\nlet _=&h.target;\ndrop(p);\nlet _=h.target.len();\n}",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nh.target.clear();\nlet _=h.target.len();\n}",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=&h.target;\nlet _=h.target.len();\n}",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nh.target.clear();\n}",
+  "inserted": "h.target.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.target&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut h=Hold{target:&mut x}; let p=&mut *h.target;\nh.target=&mut y;\ndrop(p);\nlet _=h.target.len();\nlet _=&h.target;\n}",
+  "inserted": "let _=&h.target;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; x.clear(); pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    116,
+    117,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; let _=&x; pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    122,
+    124,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; x.clear(); drop(p); let _=pair.0.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    131,
+    132,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; let _=&x; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    137,
+    139,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); x.clear(); let _=pair.0.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    140,
+    141,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=&x; let _=pair.0.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    146,
+    148,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); let _=&x; }",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; y.clear(); pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; let _=&y; pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; y.clear(); drop(p); let _=pair.0.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    131,
+    132,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; let _=&y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    137,
+    139,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); y.clear(); let _=pair.0.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    140,
+    141,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=&y; let _=pair.0.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    146,
+    148,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); let _=&y; }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0.clear(); pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "pair.0.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `*pair.0` as mutable because it is also borrowed as immutable",
+    116,
+    130,
+    "pair.0.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; let _=&pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; pair.0.clear(); drop(p); let _=pair.0.len(); }",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; let _=&pair.0; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); pair.0.clear(); let _=pair.0.len(); }",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=&pair.0; let _=pair.0.len(); }",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); pair.0.clear(); }",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&*pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); let _=&pair.0; }",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\nx.clear();\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    116,
+    117,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\nlet _=&x;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    122,
+    124,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\nx.clear();\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    131,
+    132,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\nlet _=&x;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    137,
+    139,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nx.clear();\nlet _=pair.0.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    140,
+    141,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=&x;\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    146,
+    148,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nx.clear();\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nlet _=&x;\n}",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\ny.clear();\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\nlet _=&y;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ny.clear();\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    131,
+    132,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\nlet _=&y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    137,
+    139,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\ny.clear();\nlet _=pair.0.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    140,
+    141,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=&y;\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    146,
+    148,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\ny.clear();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nlet _=&y;\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0.clear();\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `*pair.0` as mutable because it is also borrowed as immutable",
+    116,
+    130,
+    "pair.0.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\nlet _=&pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\npair.0.clear();\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\nlet _=&pair.0;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\npair.0.clear();\nlet _=pair.0.len();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=&pair.0;\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\npair.0.clear();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&*pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nlet _=&pair.0;\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; x.clear(); pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    120,
+    121,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; let _=&x; pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    126,
+    128,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; x.clear(); drop(p); let _=pair.0.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    135,
+    136,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; let _=&x; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    141,
+    143,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); x.clear(); let _=pair.0.len(); }",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    144,
+    145,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=&x; let _=pair.0.len(); }",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    150,
+    152,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); x.clear(); }",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); let _=&x; }",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; y.clear(); pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; let _=&y; pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; y.clear(); drop(p); let _=pair.0.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    135,
+    136,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; let _=&y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    141,
+    143,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); y.clear(); let _=pair.0.len(); }",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    144,
+    145,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=&y; let _=pair.0.len(); }",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    150,
+    152,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); y.clear(); }",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); let _=&y; }",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0.clear(); pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "pair.0.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*pair.0` as mutable more than once at a time",
+    120,
+    126,
+    "pair.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; let _=&pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&pair.0;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `pair.0` as immutable because it is also borrowed as mutable",
+    126,
+    133,
+    "&pair.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; pair.0.clear(); drop(p); let _=pair.0.len(); }",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; let _=&pair.0; drop(p); let _=pair.0.len(); }",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); pair.0.clear(); let _=pair.0.len(); }",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=&pair.0; let _=pair.0.len(); }",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); pair.0.clear(); }",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": false,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){ let mut pair=(&mut x,1); let p=&mut *pair.0; pair.0=&mut y; drop(p); let _=pair.0.len(); let _=&pair.0; }",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\nx.clear();\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    120,
+    121,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\nlet _=&x;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    126,
+    128,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\nx.clear();\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    135,
+    136,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\nlet _=&x;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    141,
+    143,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nx.clear();\nlet _=pair.0.len();\n}",
+  "inserted": "x.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `x` as mutable more than once at a time",
+    144,
+    145,
+    "x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=&x;\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&x;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `x` as immutable because it is also borrowed as mutable",
+    150,
+    152,
+    "&x"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nx.clear();\n}",
+  "inserted": "x.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nlet _=&x;\n}",
+  "inserted": "let _=&x;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\ny.clear();\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\nlet _=&y;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ny.clear();\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    135,
+    136,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\nlet _=&y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    141,
+    143,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\ny.clear();\nlet _=pair.0.len();\n}",
+  "inserted": "y.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `y` as mutable more than once at a time",
+    144,
+    145,
+    "y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=&y;\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&y;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `y` as immutable because it is also borrowed as mutable",
+    150,
+    152,
+    "&y"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\ny.clear();\n}",
+  "inserted": "y.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nlet _=&y;\n}",
+  "inserted": "let _=&y;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0.clear();\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": "E0499",
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*pair.0` as mutable more than once at a time",
+    120,
+    126,
+    "pair.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\nlet _=&pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `pair.0` as immutable because it is also borrowed as mutable",
+    126,
+    133,
+    "&pair.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\npair.0.clear();\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\nlet _=&pair.0;\ndrop(p);\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\npair.0.clear();\nlet _=pair.0.len();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 2,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=&pair.0;\nlet _=pair.0.len();\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\npair.0.clear();\n}",
+  "inserted": "pair.0.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0&mut ",
+  "tall": true,
+  "point": 3,
+  "source": "struct Hold<'a> { target:&'a mut String } fn f(mut x:String,mut y:String){\nlet mut pair=(&mut x,1); let p=&mut *pair.0;\npair.0=&mut y;\ndrop(p);\nlet _=pair.0.len();\nlet _=&pair.0;\n}",
+  "inserted": "let _=&pair.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

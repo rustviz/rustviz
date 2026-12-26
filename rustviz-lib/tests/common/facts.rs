@@ -139,6 +139,8 @@ fn parse_name(raw: &str) -> (bool, bool, String) {
             .and_then(|s| {
                 s.strip_suffix(" transitively points to")
                     .or_else(|| s.strip_suffix(" points to"))
+                    .or_else(|| s.strip_suffix(" transitively pointed to"))
+                    .or_else(|| s.strip_suffix(" pointed to"))
                     .or_else(|| s.strip_suffix(" holds"))
             })
         {
@@ -470,6 +472,12 @@ mod unit {
         }}}]);
         assert!(!holds(&reborrow, &Borrows("k", Mutable)));
         assert!(holds(&reborrow, &Borrows("*k", Mutable)));
+
+        for past in ["what r pointed to","what r transitively pointed to"] {
+            assert!(is(past, "*r"));
+            assert!(!is(past, "r"));
+            assert!(!is(past, "*s"));
+        }
 
         let trans = json!([{"claim": {"BorrowMade": {
             "by": {"Call": "println!"}, "what": {"text": "what b transitively points to"},

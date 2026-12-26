@@ -1,0 +1,830 @@
+{
+ "stats": {
+  "all marks": 118,
+  "rejected reversed words": 45,
+  "rejected reversed evidence and words": 45,
+  "rejected missing target": 27,
+  "Arrow past": 9,
+  "Dot past": 18,
+  "ends all": 40,
+  "pages all": 3,
+  "ends projection": 15,
+  "pages projection": 3,
+  "ends replaced": 9,
+  "pages replaced": 3,
+  "ends compiler end": 9,
+  "pages compiler end": 3,
+  "ends named replacement": 9,
+  "pages named replacement": 3,
+  "ends past": 9,
+  "pages past": 3,
+  "ends current": 6,
+  "pages current": 2
+ },
+ "cases": {
+  "later": [
+   {
+    "mark": "p@b3_p0>r@b3_p0@L4:arrow:mutable_die",
+    "step": [
+     3,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     83,
+     91
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b4_p1>r@b4_p1@L12:arrow:mutable_die",
+    "step": [
+     4,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     227,
+     235
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "r@b3_p0@L4:dot:acquire+return",
+    "step": [
+     3,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     83,
+     91
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b3_p0@L4:dot:return",
+    "step": [
+     3,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     83,
+     91
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "r@b4_p1@L12:dot:acquire+return",
+    "step": [
+     4,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     227,
+     235
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b4_p1@L12:dot:return",
+    "step": [
+     4,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     227,
+     235
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   }
+  ],
+  "targets": [
+   {
+    "mark": "p@b3_p0>r@b3_p0@L4:arrow:mutable_die",
+    "step": [
+     3,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     85,
+     93
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b4_p1>r@b4_p1@L11:arrow:mutable_die",
+    "step": [
+     4,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     215,
+     223
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b5_p2>r@b5_p2@L18:arrow:static_die",
+    "step": [
+     5,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     335,
+     343
+    ],
+    "name": "what r pointed to",
+    "words": "The immutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "r@b3_p0@L4:dot:acquire+return",
+    "step": [
+     3,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     85,
+     93
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b3_p0@L4:dot:return",
+    "step": [
+     3,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     85,
+     93
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "r@b4_p1@L11:dot:acquire+return",
+    "step": [
+     4,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     215,
+     223
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b4_p1@L11:dot:return",
+    "step": [
+     4,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     215,
+     223
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "r@b5_p2@L18:dot:acquire+return",
+    "step": [
+     5,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     335,
+     343
+    ],
+    "name": "what r pointed to",
+    "words": "The immutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b5_p2@L18:dot:return",
+    "step": [
+     5,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     335,
+     343
+    ],
+    "name": "what r pointed to",
+    "words": "The immutable borrow of what r pointed to ends here.",
+    "status": "past"
+   }
+  ],
+  "written": [
+   {
+    "mark": "p@b6_p0>h.target@L5:arrow:mutable_die",
+    "step": [
+     6,
+     [
+      0,
+      16
+     ],
+     2
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     148,
+     163
+    ],
+    "name": "what h.target pointed to",
+    "words": "The mutable borrow of what h.target pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b7_p1>pair@b7_p0.0@L11:arrow:mutable_die",
+    "step": [
+     7,
+     [
+      0,
+      13
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     274,
+     287
+    ],
+    "name": "what pair.0 pointed to",
+    "words": "The mutable borrow of what pair.0 pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b9_p3>r@b9_p0@L24:arrow:mutable_die",
+    "step": [
+     9,
+     [
+      1,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     544,
+     552
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to may end here. What r points to may be borrowed mutably by p. Until L25, you can\u2019t use what r points to.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b11_p4>r@b11_p1@L31:arrow:mutable_die",
+    "step": [
+     11,
+     [
+      1,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     707,
+     721
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b6_p0@L5:dot:return",
+    "step": [
+     6,
+     [
+      0,
+      16
+     ],
+     2
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     148,
+     163
+    ],
+    "name": "what h.target pointed to",
+    "words": "The mutable borrow of what h.target pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b7_p1@L11:dot:return",
+    "step": [
+     7,
+     [
+      0,
+      13
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     274,
+     287
+    ],
+    "name": "what pair.0 pointed to",
+    "words": "The mutable borrow of what pair.0 pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "r@b9_p0@L24:dot:acquire+borrow+return",
+    "step": [
+     9,
+     [
+      1,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     544,
+     552
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to may end here. What r points to may be borrowed mutably by p. Until L25, you can\u2019t use what r points to.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b9_p3@L24:dot:return",
+    "step": [
+     9,
+     [
+      1,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     544,
+     552
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to may end here. What r points to may be borrowed mutably by p. Until L25, you can\u2019t use what r points to.",
+    "status": "past"
+   },
+   {
+    "mark": "r@b11_p1@L31:dot:acquire+return",
+    "step": [
+     11,
+     [
+      1,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     707,
+     721
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "p@b11_p4@L31:dot:return",
+    "step": [
+     11,
+     [
+      1,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     707,
+     721
+    ],
+    "name": "what r pointed to",
+    "words": "The mutable borrow of what r pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "h.target@L5:dot:acquire+return",
+    "step": [
+     6,
+     [
+      0,
+      16
+     ],
+     2
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     148,
+     163
+    ],
+    "name": "what h.target pointed to",
+    "words": "The mutable borrow of what h.target pointed to ends here.",
+    "status": "past"
+   },
+   {
+    "mark": "pair@b7_p0.0@L11:dot:acquire+return",
+    "step": [
+     7,
+     [
+      0,
+      13
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     274,
+     287
+    ],
+    "name": "what pair.0 pointed to",
+    "words": "The mutable borrow of what pair.0 pointed to ends here.",
+    "status": "past"
+   }
+  ]
+ }
+}

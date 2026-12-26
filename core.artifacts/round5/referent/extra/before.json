@@ -1,0 +1,14 @@
+{
+ "stats": {
+  "all marks": 319,
+  "ends all": 119,
+  "pages all": 40,
+  "ends projection": 12,
+  "pages projection": 9,
+  "rejected reversed words": 20,
+  "rejected reversed evidence and words": 20,
+  "ends current": 8,
+  "pages current": 5
+ },
+ "cases": {}
+}

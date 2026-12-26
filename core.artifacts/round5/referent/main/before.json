@@ -1,0 +1,3297 @@
+{
+ "stats": {
+  "all marks": 23475,
+  "rejected reversed words": 1587,
+  "rejected reversed evidence and words": 1587,
+  "ends all": 9139,
+  "pages all": 2428,
+  "ends projection": 895,
+  "pages projection": 371,
+  "ends current": 619,
+  "pages current": 256,
+  "Dot wrong": 54,
+  "ends replaced": 47,
+  "pages replaced": 35,
+  "ends compiler end": 47,
+  "pages compiler end": 35,
+  "ends named replacement": 34,
+  "pages named replacement": 24,
+  "ends wrong": 34,
+  "pages wrong": 24,
+  "Dot other spelling": 23,
+  "Arrow other spelling": 10,
+  "Arrow wrong": 20
+ },
+ "cases": {
+  "assign_branch_keeps_ref_1430": [
+   {
+    "mark": "m@L23:dot:acquire+borrow+return",
+    "step": [
+     3,
+     [
+      37,
+      2
+     ],
+     23
+    ],
+    "place": {
+     "local": 63,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 63,
+     "projection": []
+    },
+    "range": [
+     996,
+     1036
+    ],
+    "name": "what m points to",
+    "words": "The mutable borrow of what m points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "c2__box_list_append": [
+   {
+    "mark": "current.next@L10:dot:borrow+return",
+    "step": [
+     3,
+     [
+      6,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     191,
+     231
+    ],
+    "name": "current.next",
+    "words": "The mutable borrow of current.next ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "cons_walks_2026": [
+   {
+    "mark": "next@b10_p0>cur@b10_p0@L12:arrow:mutable_die",
+    "step": [
+     10,
+     [
+      5,
+      3
+     ],
+     1
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     477,
+     487
+    ],
+    "name": "the field 1 of the value inside Cons",
+    "words": "The mutable borrow of the field 1 of the value inside Cons ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "cur@b10_p0@L12:dot:acquire+return",
+    "step": [
+     10,
+     [
+      5,
+      3
+     ],
+     1
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     477,
+     487
+    ],
+    "name": "the field 1 of the value inside Cons",
+    "words": "The mutable borrow of the field 1 of the value inside Cons ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "next@b10_p0@L12:dot:borrow+return",
+    "step": [
+     10,
+     [
+      5,
+      3
+     ],
+     1
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     477,
+     487
+    ],
+    "name": "the field 1 of the value inside Cons",
+    "words": "The mutable borrow of the field 1 of the value inside Cons ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "cursor_as_deref_mut_2023": [
+   {
+    "mark": "n>cur@L7:arrow:mutable_die",
+    "step": [
+     6,
+     [
+      6,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     257,
+     274
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "cur@L7:dot:acquire+return",
+    "step": [
+     6,
+     [
+      6,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     257,
+     274
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "n@L7:dot:return",
+    "step": [
+     6,
+     [
+      6,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     257,
+     274
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "cursor_as_mut_2023": [
+   {
+    "mark": "n>cur@L10:arrow:mutable_die",
+    "step": [
+     5,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     536,
+     553
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "cur@L10:dot:acquire+borrow+return",
+    "step": [
+     5,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     536,
+     553
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "n@L10:dot:acquire+return",
+    "step": [
+     5,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     536,
+     553
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "cursor_as_mut_main_2023": [
+   {
+    "mark": "n>cur@L9:arrow:mutable_die",
+    "step": [
+     6,
+     [
+      12,
+      5
+     ],
+     1
+    ],
+    "place": {
+     "local": 8,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 8,
+     "projection": []
+    },
+    "range": [
+     402,
+     419
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "cur@L9:dot:acquire+return",
+    "step": [
+     6,
+     [
+      12,
+      5
+     ],
+     1
+    ],
+    "place": {
+     "local": 8,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 8,
+     "projection": []
+    },
+    "range": [
+     402,
+     419
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "n@L9:dot:return",
+    "step": [
+     6,
+     [
+      12,
+      5
+     ],
+     1
+    ],
+    "place": {
+     "local": 8,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 8,
+     "projection": []
+    },
+    "range": [
+     402,
+     419
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "cursor_loop_match_2023": [
+   {
+    "mark": "n>cur@L11:arrow:mutable_die",
+    "step": [
+     6,
+     [
+      7,
+      10
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     352,
+     369
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "cur@L11:dot:acquire+return",
+    "step": [
+     6,
+     [
+      7,
+      10
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     352,
+     369
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "n@L11:dot:return",
+    "step": [
+     6,
+     [
+      7,
+      10
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     352,
+     369
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "cursor_nested_option_box_2023": [
+   {
+    "mark": "n>cur@L11:arrow:mutable_die",
+    "step": [
+     8,
+     [
+      11,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     432,
+     449
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "cur@L11:dot:acquire+return",
+    "step": [
+     8,
+     [
+      11,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     432,
+     449
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "n@L11:dot:return",
+    "step": [
+     8,
+     [
+      11,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     432,
+     449
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "inline__held_loans_a_cursor_is_lent_until_it_moves_on": [
+   {
+    "mark": "node>cur@L10:arrow:mutable_die",
+    "step": [
+     6,
+     [
+      5,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     188,
+     208
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "cur@L10:dot:acquire+return",
+    "step": [
+     6,
+     [
+      5,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     188,
+     208
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@L10:dot:return",
+    "step": [
+     6,
+     [
+      5,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     188,
+     208
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "inline__indexed_places_an_earlier_method_return_does_not_release_the_still_use_2": [
+   {
+    "mark": "r>v@L3:arrow:mutable_die",
+    "step": [
+     3,
+     [
+      1,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     109,
+     114
+    ],
+    "name": "what v points to",
+    "words": "The mutable borrow of what v points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "v@L3:dot:acquire+return",
+    "step": [
+     3,
+     [
+      1,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     109,
+     114
+    ],
+    "name": "what v points to",
+    "words": "The mutable borrow of what v points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@L3:dot:return",
+    "step": [
+     3,
+     [
+      1,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     109,
+     114
+    ],
+    "name": "what v points to",
+    "words": "The mutable borrow of what v points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "inline__indexed_places_element_end_never_reuses_a_changed_index_or_base_3": [
+   {
+    "mark": "r>v@L3:arrow:mutable_die",
+    "step": [
+     3,
+     [
+      1,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     115,
+     120
+    ],
+    "name": "what v points to",
+    "words": "The mutable borrow of what v points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "v@L3:dot:acquire+return",
+    "step": [
+     3,
+     [
+      1,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     115,
+     120
+    ],
+    "name": "what v points to",
+    "words": "The mutable borrow of what v points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@L3:dot:return",
+    "step": [
+     3,
+     [
+      1,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     115,
+     120
+    ],
+    "name": "what v points to",
+    "words": "The mutable borrow of what v points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "inline__review_intervals_the_cursor_loan_outlasts_the_implicit_unit_at_the_loo": [
+   {
+    "mark": "node>cur@L15:arrow:mutable_die",
+    "step": [
+     12,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     231,
+     251
+    ],
+    "name": "the value inside More",
+    "words": "The mutable borrow of the value inside More ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "cur@L15:dot:acquire+return",
+    "step": [
+     12,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     231,
+     251
+    ],
+    "name": "the value inside More",
+    "words": "The mutable borrow of the value inside More ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@L15:dot:return",
+    "step": [
+     12,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     231,
+     251
+    ],
+    "name": "the value inside More",
+    "words": "The mutable borrow of the value inside More ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "inline__tooltip_source_arguments_saved_before_reassignment": [
+   {
+    "mark": "p@L11:dot:acquire+borrow+return",
+    "step": [
+     7,
+     [
+      6,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 7,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 7,
+     "projection": []
+    },
+    "range": [
+     226,
+     240
+    ],
+    "name": "what p points to",
+    "words": "The mutable borrow of what p points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "known_bugs__1123_self_reslice": [
+   {
+    "mark": "slice@L6:dot:acquire+borrow+return",
+    "step": [
+     3,
+     [
+      5,
+      4
+     ],
+     3
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     266,
+     289
+    ],
+    "name": "what slice points to",
+    "words": "The mutable borrow of what slice points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "known_bugs__1621_two_phase_reborrow": [
+   {
+    "mark": "q@L22:dot:acquire+borrow+return",
+    "step": [
+     4,
+     [
+      14,
+      13
+     ],
+     8
+    ],
+    "place": {
+     "local": 29,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 29,
+     "projection": []
+    },
+    "range": [
+     839,
+     849
+    ],
+    "name": "what q points to",
+    "words": "The mutable borrow of what q points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "known_bugs__1625_repoint_live_reborrow": [
+   {
+    "mark": "a>r@b3_p0@L8:arrow:mutable_die",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     266,
+     276
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "first>cursor@L21:arrow:mutable_die",
+    "step": [
+     5,
+     [
+      1,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     549,
+     576
+    ],
+    "name": "what cursor points to",
+    "words": "The mutable borrow of what cursor points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@b3_p0@L8:dot:acquire+return",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     266,
+     276
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "a@L8:dot:return",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     266,
+     276
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "cursor@L21:dot:acquire+return",
+    "step": [
+     5,
+     [
+      1,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     549,
+     576
+    ],
+    "name": "what cursor points to",
+    "words": "The mutable borrow of what cursor points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "first@L21:dot:return",
+    "step": [
+     5,
+     [
+      1,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     549,
+     576
+    ],
+    "name": "what cursor points to",
+    "words": "The mutable borrow of what cursor points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "learner__box_cursor_append": [
+   {
+    "mark": "node@b6_p0>cursor@L8:arrow:mutable_die",
+    "step": [
+     6,
+     [
+      4,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     186,
+     209
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "cursor@L8:dot:acquire+return",
+    "step": [
+     6,
+     [
+      4,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     186,
+     209
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@b6_p0@L8:dot:return",
+    "step": [
+     6,
+     [
+      4,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     186,
+     209
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "learner__box_walk_to_the_end": [
+   {
+    "mark": "stop.next@L11:dot:borrow+return",
+    "step": [
+     6,
+     [
+      6,
+      2
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     280,
+     314
+    ],
+    "name": "stop.next",
+    "words": "The mutable borrow of stop.next ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "learner__methods_child_or_insert": [
+   {
+    "mark": "here@L21:dot:acquire+borrow+return",
+    "step": [
+     10,
+     [
+      11,
+      3
+     ],
+     3
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     581,
+     604
+    ],
+    "name": "what here points to",
+    "words": "The mutable borrow of what here points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "learner__y46": [
+   {
+    "mark": "cur.next@L9:dot:borrow+return",
+    "step": [
+     6,
+     [
+      10,
+      2
+     ],
+     2
+    ],
+    "place": {
+     "local": 6,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "dest": {
+     "local": 6,
+     "projection": []
+    },
+    "range": [
+     226,
+     258
+    ],
+    "name": "cur.next",
+    "words": "The mutable borrow of cur.next ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "no_crash__cycle_three_types": [
+   {
+    "mark": "c>cur@L11:arrow:mutable_die",
+    "step": [
+     9,
+     [
+      12,
+      7
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     377,
+     391
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "cur@L11:dot:acquire+return",
+    "step": [
+     9,
+     [
+      12,
+      7
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     377,
+     391
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "c@L11:dot:return",
+    "step": [
+     9,
+     [
+      12,
+      7
+     ],
+     0
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     377,
+     391
+    ],
+    "name": "what cur points to",
+    "words": "The mutable borrow of what cur points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "no_crash__tree_walk_either_side": [
+   {
+    "mark": "node>cur@L7:arrow:mutable_die",
+    "step": [
+     7,
+     [
+      7,
+      2
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     248,
+     315
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "cur@L7:dot:acquire+return",
+    "step": [
+     7,
+     [
+      7,
+      2
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     248,
+     315
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@L7:dot:return",
+    "step": [
+     7,
+     [
+      7,
+      2
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     248,
+     315
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "nrfix2_twophase_repoint": [
+   {
+    "mark": "q@L19:dot:acquire+borrow+return",
+    "step": [
+     7,
+     [
+      6,
+      13
+     ],
+     1
+    ],
+    "place": {
+     "local": 7,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 7,
+     "projection": []
+    },
+    "range": [
+     623,
+     633
+    ],
+    "name": "what q points to",
+    "words": "The mutable borrow of what q points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "p@L24:dot:acquire+borrow+return",
+    "step": [
+     7,
+     [
+      18,
+      13
+     ],
+     9
+    ],
+    "place": {
+     "local": 35,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 35,
+     "projection": []
+    },
+    "range": [
+     767,
+     777
+    ],
+    "name": "what p points to",
+    "words": "The mutable borrow of what p points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "m@L36:dot:acquire+return",
+    "step": [
+     7,
+     [
+      43,
+      6
+     ],
+     26
+    ],
+    "place": {
+     "local": 93,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 93,
+     "projection": []
+    },
+    "range": [
+     1108,
+     1118
+    ],
+    "name": "what m points to",
+    "words": "The mutable borrow of what m points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "h.r@L29:dot:acquire+borrow+return",
+    "step": [
+     7,
+     [
+      30,
+      19
+     ],
+     18
+    ],
+    "place": {
+     "local": 63,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 63,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     927,
+     939
+    ],
+    "name": "what h.r points to",
+    "words": "The mutable borrow of what h.r points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "p4_reference_segments": [
+   {
+    "mark": "old@b10_p0>r@b10_p2@L20:arrow:mutable_die",
+    "step": [
+     10,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     431,
+     439
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "before>r@b13_p4@L44:arrow:mutable_die",
+    "step": [
+     13,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     953,
+     961
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "middle>r@b13_p4.left@L44:arrow:mutable_die",
+    "step": [
+     13,
+     [
+      0,
+      12
+     ],
+     2
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     989,
+     997
+    ],
+    "name": "r.left",
+    "words": "The mutable borrow of r.left ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "kept@b17_p0>slot@b17_p0@L68:arrow:mutable_die",
+    "step": [
+     17,
+     [
+      3,
+      4
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     1603,
+     1614
+    ],
+    "name": "what slot points to",
+    "words": "The mutable borrow of what slot points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "old@b31_p1>slot@b31_p2@L118:arrow:mutable_die",
+    "step": [
+     31,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     2568,
+     2579
+    ],
+    "name": "what slot points to",
+    "words": "The mutable borrow of what slot points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@b10_p2@L20:dot:acquire+borrow+return",
+    "step": [
+     10,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     431,
+     439
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "old@b10_p0@L20:dot:acquire+return",
+    "step": [
+     10,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     431,
+     439
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@b13_p4@L44:dot:acquire+return",
+    "step": [
+     13,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     953,
+     961
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "before@L44:dot:return",
+    "step": [
+     13,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     953,
+     961
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "middle@L44:dot:acquire+return",
+    "step": [
+     13,
+     [
+      0,
+      12
+     ],
+     2
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     989,
+     997
+    ],
+    "name": "r.left",
+    "words": "The mutable borrow of r.left ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "slot@b17_p0@L68:dot:acquire+return",
+    "step": [
+     17,
+     [
+      3,
+      4
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     1603,
+     1614
+    ],
+    "name": "what slot points to",
+    "words": "The mutable borrow of what slot points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "kept@b17_p0@L68:dot:return",
+    "step": [
+     17,
+     [
+      3,
+      4
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     1603,
+     1614
+    ],
+    "name": "what slot points to",
+    "words": "The mutable borrow of what slot points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "slot@b31_p2@L118:dot:acquire+return",
+    "step": [
+     31,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     2568,
+     2579
+    ],
+    "name": "what slot points to",
+    "words": "The mutable borrow of what slot points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "old@b31_p1@L118:dot:return",
+    "step": [
+     31,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     2568,
+     2579
+    ],
+    "name": "what slot points to",
+    "words": "The mutable borrow of what slot points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@b13_p4.left@L44:dot:borrow+return",
+    "step": [
+     13,
+     [
+      0,
+      12
+     ],
+     2
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     989,
+     997
+    ],
+    "name": "r.left",
+    "words": "The mutable borrow of r.left ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "p4_replay_review": [
+   {
+    "mark": "old>r@b3_p0@L6:arrow:static_die",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     115,
+     125
+    ],
+    "name": "what r points to",
+    "words": "The immutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@b3_p0@L6:dot:acquire+borrow+return",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     115,
+     125
+    ],
+    "name": "what r points to",
+    "words": "The immutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "old@L6:dot:borrow+return",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     115,
+     125
+    ],
+    "name": "what r points to",
+    "words": "The immutable borrow of what r points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "reborrow_outlives_repoint_1182": [
+   {
+    "mark": "first>r@L13:arrow:static_die",
+    "step": [
+     3,
+     [
+      2,
+      11
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     644,
+     654
+    ],
+    "name": "what r points to",
+    "words": "The immutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "kept>w@L60:arrow:static_die",
+    "step": [
+     9,
+     [
+      3,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     1662,
+     1672
+    ],
+    "name": "what w points to",
+    "words": "The immutable borrow of what w points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@L13:dot:acquire+return",
+    "step": [
+     3,
+     [
+      2,
+      11
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     644,
+     654
+    ],
+    "name": "what r points to",
+    "words": "The immutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "first@L13:dot:return",
+    "step": [
+     3,
+     [
+      2,
+      11
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     644,
+     654
+    ],
+    "name": "what r points to",
+    "words": "The immutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "w@L60:dot:acquire+return",
+    "step": [
+     9,
+     [
+      3,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     1662,
+     1672
+    ],
+    "name": "what w points to",
+    "words": "The immutable borrow of what w points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "kept@L60:dot:return",
+    "step": [
+     9,
+     [
+      3,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     1662,
+     1672
+    ],
+    "name": "what w points to",
+    "words": "The immutable borrow of what w points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "ref_column_styles_1860": [
+   {
+    "mark": "kept>w@L35:arrow:static_die",
+    "step": [
+     5,
+     [
+      3,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     958,
+     968
+    ],
+    "name": "what w points to",
+    "words": "The immutable borrow of what w points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "w@L35:dot:acquire+return",
+    "step": [
+     5,
+     [
+      3,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     958,
+     968
+    ],
+    "name": "what w points to",
+    "words": "The immutable borrow of what w points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "kept@L35:dot:return",
+    "step": [
+     5,
+     [
+      3,
+      4
+     ],
+     1
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     958,
+     968
+    ],
+    "name": "what w points to",
+    "words": "The immutable borrow of what w points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "reference_two_phase_reservation_1861": [
+   {
+    "mark": "r@b4_p1@L12:dot:acquire+return",
+    "step": [
+     4,
+     [
+      0,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref",
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": []
+    },
+    "range": [
+     221,
+     230
+    ],
+    "name": "what r transitively points to",
+    "words": "The mutable borrow of what r transitively points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "reslice_in_place_1123": [
+   {
+    "mark": "slice@L7:dot:acquire+borrow+return",
+    "step": [
+     3,
+     [
+      5,
+      4
+     ],
+     3
+    ],
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 4,
+     "projection": []
+    },
+    "range": [
+     312,
+     335
+    ],
+    "name": "what slice points to",
+    "words": "The mutable borrow of what slice points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@L28:dot:acquire+borrow+return",
+    "step": [
+     6,
+     [
+      0,
+      10
+     ],
+     1
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     711,
+     722
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "rv3_issues__1625_repoint_with_live_reborrow": [
+   {
+    "mark": "a>r@L6:arrow:mutable_die",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     99,
+     109
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "r@L6:dot:acquire+return",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     99,
+     109
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "a@L6:dot:return",
+    "step": [
+     3,
+     [
+      0,
+      16
+     ],
+     1
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     99,
+     109
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "rv3_write_targets": [
+   {
+    "mark": "kept>slot@L37:arrow:mutable_die",
+    "step": [
+     13,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref",
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "range": [
+     1029,
+     1041
+    ],
+    "name": "what slot transitively points to",
+    "words": "The mutable borrow of what slot transitively points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "slot@L37:dot:acquire+return",
+    "step": [
+     13,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref",
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "range": [
+     1029,
+     1041
+    ],
+    "name": "what slot transitively points to",
+    "words": "The mutable borrow of what slot transitively points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "kept@L37:dot:return",
+    "step": [
+     13,
+     [
+      0,
+      5
+     ],
+     0
+    ],
+    "place": {
+     "local": 1,
+     "projection": [
+      "deref",
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "range": [
+     1029,
+     1041
+    ],
+    "name": "what slot transitively points to",
+    "words": "The mutable borrow of what slot transitively points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "self_assign_mut_ref_1556": [
+   {
+    "mark": "r@L13:dot:acquire+borrow+return",
+    "step": [
+     6,
+     [
+      1,
+      6
+     ],
+     1
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": []
+    },
+    "range": [
+     426,
+     431
+    ],
+    "name": "what r points to",
+    "words": "The mutable borrow of what r points to ends here.",
+    "status": "wrong"
+   },
+   {
+    "mark": "p.r@L24:dot:acquire+borrow+return",
+    "step": [
+     7,
+     [
+      1,
+      12
+     ],
+     2
+    ],
+    "place": {
+     "local": 2,
+     "projection": [
+      {
+       "field": 0
+      },
+      "deref"
+     ]
+    },
+    "dest": {
+     "local": 2,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "range": [
+     688,
+     697
+    ],
+    "name": "what p.r points to",
+    "words": "The mutable borrow of what p.r points to ends here.",
+    "status": "wrong"
+   }
+  ],
+  "vfix2_list_append_cursor": [
+   {
+    "mark": "node>cur@L11:arrow:mutable_die",
+    "step": [
+     6,
+     [
+      4,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     343,
+     363
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "cur@L11:dot:acquire+return",
+    "step": [
+     6,
+     [
+      4,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     343,
+     363
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@L11:dot:return",
+    "step": [
+     6,
+     [
+      4,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     343,
+     363
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "vfix2_loop_cursor_insert": [
+   {
+    "mark": "node>slot@L14:arrow:mutable_die",
+    "step": [
+     7,
+     [
+      9,
+      2
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     408,
+     476
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "slot@L14:dot:acquire+return",
+    "step": [
+     7,
+     [
+      9,
+      2
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     408,
+     476
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@L14:dot:return",
+    "step": [
+     7,
+     [
+      9,
+      2
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     408,
+     476
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   }
+  ],
+  "vfix2_tree_insert_cursor": [
+   {
+    "mark": "node>slot@L13:arrow:mutable_die",
+    "step": [
+     7,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     411,
+     432
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node>slot@L15:arrow:mutable_die",
+    "step": [
+     7,
+     [
+      6,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     463,
+     485
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "slot@L15:dot:acquire+return",
+    "step": [
+     7,
+     [
+      6,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     463,
+     485
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "slot@L13:dot:acquire+return",
+    "step": [
+     7,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     411,
+     432
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@L15:dot:return",
+    "step": [
+     7,
+     [
+      6,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     463,
+     485
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   },
+   {
+    "mark": "node@L13:dot:return",
+    "step": [
+     7,
+     [
+      5,
+      6
+     ],
+     0
+    ],
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "dest": {
+     "local": 3,
+     "projection": []
+    },
+    "range": [
+     411,
+     432
+    ],
+    "name": "the value inside Some",
+    "words": "The mutable borrow of the value inside Some ends here.",
+    "status": "other spelling"
+   }
+  ]
+ }
+}

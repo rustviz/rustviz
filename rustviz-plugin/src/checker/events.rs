@@ -175,7 +175,7 @@ impl Table {
                 .with_others(more.iter().map(|&s|subject(s))));
         }
         if let Some((v,depth))=source {
-            what.text=if depth==1 {v.dereferenced(&self.vars)}
+            what.text=if depth==1 {v.dereferenced(&self.vars,false)}
                 else {v.name.transitively_pointed_to().text};
             what.var.clone_from(&v.name.var);
         }
@@ -184,6 +184,25 @@ impl Table {
 
     pub fn loan(&self,id:usize)->Option<rustviz_words::Loan> {
         self.loan_from(&self.borrows[id],None,None)
+    }
+
+    /// At an assignment to the reference itself, a release still
+    /// concerns the previous target. A write through it, or a write
+    /// to a sibling field, leaves the target's name unchanged.
+    pub fn ending_loan(&self,r:&Release)->Option<rustviz_words::Loan> {
+        let b=&self.borrows[r.loan];
+        let v=&self.vars[b.place];
+        if b.through.is_empty() && v.key.projection.last()==Some(&Part::Deref) {
+            if let (Some(holder),Some(to))=(v.parent,self.steps[r.at].dest()) {
+                let base=&self.vars[holder];
+                if base.ty.reference.is_some() && self.vars[to].key.contains(&base.key) {
+                    let mut target=v.name.clone();
+                    target.text=base.dereferenced(&self.vars,true);
+                    return self.reloan(r.loan,target);
+                }
+            }
+        }
+        self.loan(r.loan)
     }
 
     /// A reborrow retains the original source name while its

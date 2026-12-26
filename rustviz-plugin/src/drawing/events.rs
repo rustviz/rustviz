@@ -418,7 +418,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let mut site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
     site.entering|=edge.is_some() && t.made_again(b.id,site.at);
     let at=site.at;
-    let loan=t.loan(b.id).unwrap();
+    let loan=t.ending_loan(r).unwrap();
     let ending=match t.limits.ends[i].last.as_slice() {
         [from] if *from!=s => Event::Transfer(Passage::Back {
             from:Located::new(Tip::Column(*from,at),None),to:Located::new(Tip::Column(s,at),loan),
