@@ -204,7 +204,9 @@ impl List {
                         let e = &c["data"]["Event"];
                         let what = &e["what"];
                         let fate = &what["Leaves"]["then"];
-                        c["jump"].is_number() && !e["when"].is_null() && (
+                        // An early return can have no introduction.
+                        // The jump still owns the fate of the value.
+                        c["jump"].is_number() && (
                             matches!(name(fate).as_str(), "Dropped" | "IfPresent") || what["Destruction"].get("Part").is_some())
                     }),
                 has_events: !events.is_empty() || m["events"].as_array().is_some_and(|a| !a.is_empty()),

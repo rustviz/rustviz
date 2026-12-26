@@ -426,10 +426,12 @@ fn follow_both_sites_of_a_transfer_through_a_temporary() {
     debate("arrows", |t| {
         if t.name != "f" { return; }
         let mut seen = Vec::new();
-        for (input,route) in &t.routes.paths {
+        for (input,routes) in &t.routes.paths {
             let u = t.operand(*input);
             let name = &t.vars[u.slot].label;
             if !["x","y"].contains(&name.as_str()) { continue; }
+            assert_eq!(routes.len(), 1);
+            let route = &routes[0];
             let Sink::Call(n) = route.to else { panic!("{route:?}") };
             assert_eq!(t.steps[n].call.as_ref().unwrap().name,"sink");
             assert_eq!(u.op,Operation::Copy);
@@ -455,7 +457,9 @@ fn the_expected_type_changes_the_route_but_the_spelling_does_not() {
             _ => return,
         };
         let v = var(t,"v");
-        let (&i,route) = t.routes.paths.iter().find(|(i,_)| t.vars[t.operand(**i).slot].root() == v).unwrap();
+        let (&i,routes) = t.routes.paths.iter().find(|(i,_)| t.vars[t.operand(**i).slot].root() == v).unwrap();
+        assert_eq!(routes.len(), 1);
+        let route = &routes[0];
         let from = t.operand(i);
         assert_eq!(from.op,wanted);
         assert_eq!(t.vars[from.slot].behind_ref.is_some(), wanted==Operation::Borrow);
@@ -644,7 +648,7 @@ fn a_pattern_test_can_release_a_loan_on_one_way_only() {
             let marks=p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
                 .filter(|(dot,_)|dot.row==row).map(|(_,m)|m).collect::<Vec<_>>();
             assert!(marks.iter().flat_map(|m|&m.causes).any(|r|
-                matches!((r.fact,&r.data),(crate::drawing::Key::End(_),Fact::Event {may:rustviz_words::Certainty::Possible(_),when:None,..}))),
+                matches!((r.fact,&r.data),(crate::drawing::Key::End(_),Fact::Event {when:None,..})) && r.data.possible()),
                 "{file} {marks:?}");
         });
     }

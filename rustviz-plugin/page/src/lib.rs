@@ -14,3 +14,4 @@ pub mod width;
 mod render;
 mod svg;
 pub use render::{Export, Figure, Panels};
+pub use svg::templates::matching_hash;

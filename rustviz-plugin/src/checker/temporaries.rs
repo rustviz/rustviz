@@ -48,7 +48,7 @@ pub(super) fn analyze(g:&Graph,vars:&[Variable], source:&BodySource, drops:&BTre
             if b.guard.is_some() || vars[b.place].temporary() {continue}
             let mut keepers=relations.kept[at].iter().filter(|k|k.loan==loan);
             let Some(holder)=keepers.next() else {continue};
-            if !vars[holder.by].temporary() || keepers.next().is_some() {continue}
+            if !vars[holder.by].temporary() || vars[holder.by].guard_of.is_some() || keepers.next().is_some() {continue}
             needed.life.entry(holder.by).or_insert(Lifetime::Keeper {at,loan,chain:holder.chain});
         }
     }

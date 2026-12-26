@@ -60,6 +60,17 @@ pub(crate) struct Rect { pub left: f64, pub top: f64, pub right: f64, pub bottom
 
 impl Rect {
     pub(crate) fn new(left: f64, top: f64, right: f64, bottom: f64) -> Self { Self { left, top, right, bottom } }
+    /// Keep the routing margin on both sides of the baseline. A shaft
+    /// under the name needs room even below the descenders.
+    pub(crate) fn label(x: f64, baseline: f64, half: f64) -> Self {
+        Self::new(x - half, baseline - 8.5, x + half, baseline + 8.5)
+    }
+    /// The target of a 14px name reaches 14px above the alphabetic
+    /// baseline and 4px below it, with another half pixel of stroke.
+    fn lettering(self) -> Self {
+        let y = self.middle().1;
+        Self::new(self.left, y - 14.5, self.right, y + 4.5)
+    }
     fn shrunk(self, dx: f64, dy: f64) -> Self { Self { left: self.left + dx, top: self.top + dy, right: self.right - dx, bottom: self.bottom - dy } }
     fn middle(self) -> P { ((self.left + self.right) * 0.5, (self.top + self.bottom) * 0.5) }
     fn has(self, p: P) -> bool { p.0 >= self.left && p.0 <= self.right && p.1 >= self.top && p.1 <= self.bottom }
@@ -76,11 +87,27 @@ pub(crate) struct SignObstacle { pub area: Rect, pub beside: bool }
 impl SignObstacle {
     pub(crate) fn on_call(x: f64, y: f64) -> Self { Self { area: Rect::new(x - 5.5, y - 9.5, x + 5.5, y + 9.5), beside: false } }
     pub(crate) fn beside_fn(x: f64, y_base: f64) -> Self { Self { area: Rect::new(x - 2.0, y_base - 14.0, x + 11.0, y_base + 5.0), beside: true } }
+    // A pointer can hit more than the dark strokes of the italic f.
+    // The call icon uses a central baseline and a radius-7 target. The
+    // free-standing sign is a 20px label on an alphabetic baseline.
+    fn covers_name(self, headers: &[Rect]) -> bool {
+        let r = self.area;
+        let target = if self.beside {
+            Rect::new(r.left, r.top - 5.0, r.right + 2.0, r.bottom + 1.0)
+        } else {
+            let (x, y) = r.middle();
+            Rect::new(x - 8.0, y - 12.0, x + 8.0, y + 13.0)
+        };
+        headers.iter().any(|h| {
+            let (w, t) = h.lettering().shares(&target);
+            w > 0.0 && t > 0.0
+        })
+    }
     fn ink(self) -> Rect { if self.beside { self.area.shrunk(2.0, 3.0) } else { self.area.shrunk(1.0, 2.0) } }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TickSpec { pub at: P, pub drops: bool }
+pub(crate) struct TickSpec { pub at: P, pub radius: f64 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GutterItem { pub key: Key, pub logo_x: f64, pub row_y: f64, pub has_logo: bool }
@@ -275,9 +302,11 @@ impl Route {
             if l_last < spec.gap + MIN_END_PIECE { extra_fault += 10; }
             if spec.tail_pullback > 0.0 && l_first < spec.tail_pullback + MIN_END_PIECE { extra_fault += 10; }
         }
-        if pull > 0.0 { p[0] = towards(tail, p[1], pull); }
+        // On a straight shaft the first corner also sets the direction
+        // of the head. Measure it before clipping either end.
         let base = towards(end, p[n - 2], gap);
         let (cos, sin) = ((end.0 - p[n - 2].0) / l_last, (end.1 - p[n - 2].1) / l_last);
+        if pull > 0.0 { p[0] = towards(tail, p[1], pull); }
         p[n - 1] = base;
         let head = [(base.0 + 6.0 * sin, base.1 - 6.0 * cos), (base.0 + 12.75 * cos, base.1 + 12.75 * sin), (base.0 - 6.0 * sin, base.1 + 6.0 * cos)];
         let pieces: Vec<(P, P)> = p.windows(2).map(|w| (w[0], w[1])).collect();
@@ -381,11 +410,11 @@ fn unit(a: P, b: P) -> Option<P> { let l = dist(a, b); (l > 1e-6).then(|| ((b.0 
 fn towards(a: P, b: P, d: f64) -> P { let l = dist(a, b).max(1e-9); (a.0 + (b.0 - a.0) / l * d, a.1 + (b.1 - a.1) / l * d) }
 fn cross2(a: P, b: P, c: P) -> f64 { (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0) }
 
-fn cross((a, b): (P, P), (c, d): (P, P)) -> bool {
+pub(super) fn cross((a, b): (P, P), (c, d): (P, P)) -> bool {
     cross2(a, b, c) * cross2(a, b, d) < -1e-6 && cross2(c, d, a) * cross2(c, d, b) < -1e-6
 }
 
-fn seg_cross_pt(a: (P, P), b: (P, P)) -> Option<P> {
+pub(super) fn seg_cross_pt(a: (P, P), b: (P, P)) -> Option<P> {
     let (dx1, dy1) = (a.1.0 - a.0.0, a.1.1 - a.0.1);
     let (dx2, dy2) = (b.1.0 - b.0.0, b.1.1 - b.0.1);
     let den = dx1 * dy2 - dy1 * dx2;
@@ -836,6 +865,15 @@ fn build_verified_shaft(corners: &[P], obs: &Obstacles, spec: VerifySpec) -> Opt
 
 const TICK_DIRS: [(f64, f64); 8] = [(1.0, 0.0), (-1.0, 0.0), (0.8, 0.8), (-0.8, 0.8), (0.8, -0.8), (-0.8, -0.8), (0.0, 1.0), (0.0, -1.0)];
 
+/// Use the very same options during route selection and painting.
+/// A crowded dot can have arrows at every ordinary angle.
+fn directions() -> impl Iterator<Item=P> {
+    TICK_DIRS.iter().copied().chain((0..32).map(|i| {
+        let angle=std::f64::consts::TAU * (i as f64 / 32.);
+        (angle.cos(),angle.sin())
+    }))
+}
+
 fn tick_dir_clear(
     td: TickSpec,
     dir: (f64, f64),
@@ -846,10 +884,10 @@ fn tick_dir_clear(
     other_lines: &[(P, P)],
 ) -> bool {
     let (at, (dx, dy)) = (td.at, dir);
-    let len = if td.drops { 10.0 } else { 11.0 };
+    let len = if td.radius > 0. { 10.0 } else { 11.0 };
     let to = (at.0 + dx * len, at.1 + dy * len);
     let circle_c = (at.0 + dx * 14.0, at.1 + dy * 14.0);
-    let far_end = if td.drops { 19.0 } else { 15.0 };
+    let far_end = if td.radius > 0. { 14.0 + td.radius } else { 15.0 };
     let tip = (at.0 + dx * far_end, at.1 + dy * far_end);
     if tip.0 < 3.0 || tip.1 < 3.0 { return false; }
     let seg = (at, to);
@@ -858,10 +896,17 @@ fn tick_dir_clear(
         if a.bbox.right < at.0.min(tip.0) - 11.0 || a.bbox.left > at.0.max(tip.0) + 11.0
             || a.bbox.bottom < at.1.min(tip.1) - 11.0 || a.bbox.top > at.1.max(tip.1) + 11.0 { return true; }
         let uses = dist(a.tail_pt, at) < AT_DOT || dist(a.tip, at) < AT_DOT || dist(a.tail_dot, at) < 1.0 || dist(a.head_dot, at) < 1.0;
+        // The tick stops at ten units, the circle is centred at
+        // fourteen. Check each with its own width, including the
+        // larger outline used for a conditional drop.
+        if td.radius > 0.0 {
+            let extra = td.radius - 5.0;
+            if a.pieces.iter().any(|&s| off(circle_c, s) < SHAFT_DOT_MIN + extra)
+                || tri_pt_dist(a.head, circle_c) < HEAD_DOT_MIN + extra { return false; }
+        }
         if uses {
-            let (ns, nh) = if td.drops { (SHAFT_DOT_MIN, HEAD_DOT_MIN) } else { (SHAFT_TICK_MIN, HEAD_TICK_MIN) };
-            if a.pieces.iter().any(|&s| off(to, s) < ns || off(tip, s) < ns || (td.drops && off(circle_c, s) < ns)) { return false; }
-            if tri_pt_dist(a.head, to) < nh || tri_pt_dist(a.head, tip) < nh || (td.drops && tri_pt_dist(a.head, circle_c) < nh) { return false; }
+            if a.pieces.iter().any(|&s| off(to, s) < SHAFT_TICK_MIN)
+                || tri_pt_dist(a.head, to) < HEAD_TICK_MIN { return false; }
             let mid = (at.0 + dx * (far_end * 0.6), at.1 + dy * (far_end * 0.6));
             for &s in &a.pieces {
                 let near_s = dist(s.0, at) < AT_DOT + 1.0 || dist(s.1, at) < AT_DOT + 1.0;
@@ -871,14 +916,18 @@ fn tick_dir_clear(
                 }
             }
         } else {
-            if a.pieces.iter().any(|&s| seg_gap(seg, s) < SHAFT_TICK_MIN || (td.drops && (off(to, s) < SHAFT_DOT_MIN || off(circle_c, s) < SHAFT_DOT_MIN))) { return false; }
-            if tri_seg_dist(a.head, seg) < HEAD_TICK_MIN || (td.drops && (tri_pt_dist(a.head, to) < HEAD_DOT_MIN || tri_pt_dist(a.head, circle_c) < HEAD_DOT_MIN)) { return false; }
+            if a.pieces.iter().any(|&s| seg_gap(seg, s) < SHAFT_TICK_MIN) { return false; }
+            if tri_seg_dist(a.head, seg) < HEAD_TICK_MIN { return false; }
         }
         true
     };
     if extra.is_some_and(|e| !check_arr(e)) || arrows.iter().any(|a| !check_arr(a)) { return false; }
     if signs.iter().any(|g| (g.beside || dist(g.area.middle(), at) >= AT_DOT) && g.ink().off_seg(full) < 1.5) { return false; }
-    if brackets.iter().any(|&b| seg_gap(full, b) < 2.0) { return false; }
+    if brackets.iter().any(|&b| {
+        if off(at,b)<0.6 {
+            off(to, b) < 2.0 || td.radius > 0. && off(circle_c, b) < td.radius + 2.
+        } else {seg_gap(full,b)<2.0}
+    }) {return false;}
     if other_lines.iter().any(|&l| seg_gap(full, l) < 2.5) { return false; }
     true
 }
@@ -890,9 +939,35 @@ pub(crate) fn pick_tick_dir(
     brackets: &[(P, P)],
     other_lines: &[(P, P)],
 ) -> (f64, f64) {
-    TICK_DIRS.iter().copied()
-        .find(|&d| tick_dir_clear(td, d, arrows, None, signs, brackets, other_lines))
-        .unwrap_or((1.0, 0.0))
+    if let Some(dir)=directions().find(|&d|tick_dir_clear(td,d,arrows,None,signs,brackets,other_lines)) {
+        return dir;
+    }
+    // Even a minimum-fault arrow layout needs its exit. A fixed
+    // fallback direction can put it directly on a transfer head.
+    let room=|&(dx,dy):&P| {
+        let (x,y)=td.at;
+        let reach=if td.radius > 0. {14.} else {11.};
+        let end=(x+dx*reach,y+dy*reach);
+        let mut space=end.0.min(end.1)-7.;
+        for a in arrows {
+            space=space.min(tri_pt_dist(a.head,end)-HEAD_DOT_MIN);
+            for &s in &a.pieces {space=space.min(off(end,s)-SHAFT_DOT_MIN);}
+        }
+        for sign in signs {space=space.min(sign.ink().off_seg((end,end))-SIGN_DOT_MIN);}
+        for &s in brackets.iter().chain(other_lines) {space=space.min(off(end,s)-7.);}
+        space
+    };
+    directions().max_by(|a,b|room(a).total_cmp(&room(b))).unwrap()
+}
+
+#[test]
+fn an_exit_keeps_clear_of_a_head_on_a_crowded_dot() {
+    let tick=TickSpec {at:(60.,60.),radius:6.};
+    let arrow=PlacedArrow::from_fixed(vec![((82.,60.),(78.,60.))],
+        [(78.,66.),(65.25,60.),(78.,54.)],(82.,60.),tick.at);
+    let through=[((42.,60.),(60.,60.))];
+    let (dx,dy)=pick_tick_dir(tick,std::slice::from_ref(&arrow),&[],&[],&through);
+    assert!(tri_pt_dist(arrow.head,(60.+dx*14.,60.+dy*14.))>6.);
 }
 
 fn departure_clear(origin: P, seg: (P, P), other: &PlacedArrow) -> bool {
@@ -1187,7 +1262,7 @@ fn eval_route_faults(
                     && p.0.max(q.0) >= td.at.0 - 24.0 && p.0.min(q.0) <= td.at.0 + 24.0
                     && p.1.max(q.1) >= td.at.1 - 24.0 && p.1.min(q.1) <= td.at.1 + 24.0)
                 .collect();
-            if !TICK_DIRS.iter().any(|&dir| tick_dir_clear(td, dir, &obs.arrows, Some(ca), &obs.signs, &obs.brackets, &other_lines)) {
+            if !directions().any(|dir| tick_dir_clear(td, dir, &obs.arrows, Some(ca), &obs.signs, &obs.brackets, &other_lines)) {
                 if early_exit { return 1; }
                 cost += 25;
             }
@@ -1948,10 +2023,11 @@ fn dot_clearance_for_sign(d: P, obs: &Obstacles) -> f64 {
     if obs.hollow_dots.iter().any(|&h| dist(h, d) < 1.0) { SIGN_HOLLOW_DOT_MIN } else { SIGN_DOT_MIN }
 }
 
-fn verify_logo_sign(r: Rect, dot: P, obs: &Obstacles) -> bool {
+fn verify_logo_sign(sg: SignObstacle, dot: P, obs: &Obstacles) -> bool {
+    let r = sg.area;
     if r.left < 3.0 || r.top < 3.0 { return false; }
-    let ink = r.shrunk(2.0, 3.0);
-    if obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 }) { return false; }
+    let ink = sg.ink();
+    if sg.covers_name(&obs.headers) { return false; }
     if obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 }) { return false; }
     // Property (k): every beside sign keeps >= 2 px clear background to every dot (including its own!).
     if r.off_seg((dot, dot)) < dot_clearance_for_sign(dot, obs)
@@ -1974,7 +2050,7 @@ fn verify_raised_call(pos: P, own_dot: P, obs: &Obstacles) -> bool {
     let r = sg.area;
     let ink = sg.ink();
     if r.left < 3.0 || r.top < 3.0 { return false; }
-    if obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 }) { return false; }
+    if sg.covers_name(&obs.headers) { return false; }
     if obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 }) { return false; }
     if r.off_seg((own_dot, own_dot)) < dot_clearance_for_sign(own_dot, obs)
         || obs.dots.iter().any(|&d| r.off_seg((d, d)) < dot_clearance_for_sign(d, obs))
@@ -2037,9 +2113,8 @@ fn place_raised_call(dot: P, obs: &Obstacles, between: &[Between]) -> P {
     for p in cands {
         let sg = SignObstacle::on_call(p.0, p.1);
         let r = sg.area;
-        let ink = sg.ink();
         if r.left >= 3.0 && r.top >= 3.0
-            && !obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 })
+            && !sg.covers_name(&obs.headers)
             && !obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 })
             && r.off_seg((dot, dot)) >= dot_clearance_for_sign(dot, obs)
             && obs.dots.iter().all(|&d| r.off_seg((d, d)) >= dot_clearance_for_sign(d, obs))
@@ -2077,11 +2152,12 @@ fn least_cost_side<T: Copy, S: Copy>(
     (best.1, 0, best.0.max(1))
 }
 
-fn sign_fault_cost(r: Rect, dot: P, obs: &Obstacles) -> u32 {
+fn sign_fault_cost(sg: SignObstacle, dot: P, obs: &Obstacles) -> u32 {
+    let r = sg.area;
     let mut cost = 0u32;
     if r.left < 3.0 || r.top < 3.0 { cost += 500; }
-    let ink = r.shrunk(2.0, 3.0);
-    if obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 }) { cost += 250; }
+    let ink = sg.ink();
+    if sg.covers_name(&obs.headers) { cost += 250; }
     if obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 }) { cost += 200; }
     if r.off_seg((dot, dot)) < dot_clearance_for_sign(dot, obs)
         || obs.dots.iter().any(|&d| r.off_seg((d, d)) < dot_clearance_for_sign(d, obs))
@@ -2182,7 +2258,7 @@ fn place_side(
                 let y2 = (s.dot.1 + dy).round();
                 let (tail, head, lx, gap, pull) = logo_geom(right, s.base_ext + ext_add, y2);
                 let sign = SignObstacle::beside_fn(lx, y2 + 5.0);
-                if !verify_logo_sign(sign.area, s.dot, obs_u) { continue; }
+                if !verify_logo_sign(sign, s.dot, obs_u) { continue; }
                 let spec = VerifySpec { gap, tail_pullback: pull, tail_dot: tail, head_dot: head, allow_below_row: None, check_ceiling: false, allow_hops: false, tail_is_sign: false };
                 if let Some(route) = Route::verify(vec![tail, head], obs_u, spec) {
                     let lc = line_crosses(&route, obs_u);
@@ -2210,7 +2286,7 @@ fn place_side(
                 let y2 = (cy + dy).round();
                 let (tail, head, lx, gap, pull) = logo_geom(right, s.base_ext + ext_add, y2);
                 let sign = SignObstacle::beside_fn(lx, y2 + 5.0);
-                if !verify_logo_sign(sign.area, s.dot, obs_u) { continue; }
+                if !verify_logo_sign(sign, s.dot, obs_u) { continue; }
                 let spec = VerifySpec { gap, tail_pullback: pull, tail_dot: tail, head_dot: head, allow_below_row: None, check_ceiling: false, allow_hops: false, tail_is_sign: false };
                 let dir = if right { 1.0 } else { -1.0 };
                 let max_off = (s.base_ext + ext_add - 4.0).max(0.0);
@@ -2248,7 +2324,7 @@ fn place_side(
                 allow_below_row: None, check_ceiling: false, allow_hops: false, tail_is_sign: false,
             };
             let (route, cost) = Route::score_shaft(&[tail, head], obs, spec, None);
-            let total = cost + sign_fault_cost(sign.area, s.dot, obs);
+            let total = cost + sign_fault_cost(sign, s.dot, obs);
             let arrow = route.as_placed(tail, head);
             let logo = PlacedLogo { x, y_base: y + 5., route };
             (total, SidePlaced { caller: None, logo: Some(logo), sign: Some(sign), arrow })
@@ -2275,19 +2351,25 @@ pub(crate) fn place_apart_sign(
             || dots.iter().any(|p| (p.0 - x).abs() < 16.0 && (p.1 - y).abs() < 16.0)
             || lines.iter().any(|&l| r.off_seg(l) < 2.0)
             || brackets.iter().any(|&b| r.off_seg(b) < 2.0)
-            || headers.iter().any(|h| { let (w, t) = h.shares(&r); w > 0.0 && t > 1.0 })
+            || SignObstacle::beside_fn(x - 5.0, y + 5.0).covers_name(headers)
     };
     let passed = |x: f64| ends_info.iter().filter(|&&(head, tail)| {
         (tail.1 - y).abs() < 1.0 || (head.1 - y).abs() < 1.0
     }).filter(|&&(head, tail)| head.0.min(tail.0) < x && x < head.0.max(tail.0) + if head.0 > tail.0 { 0.0 } else { 8.0 }).count();
+    // A result going back up to an earlier dot must pass the earlier
+    // operands already approaching that dot from below. At a tie, give
+    // those arrows their side. Ordinary downward transfers keep their lanes.
+    let earlier = |x: f64| ends_info.iter().filter(|&&(head, tail)| {
+        head == dot && dot.1 < tail.1 && tail.1 < y && (tail.0 - dot.0) * (x - dot.0) > 0.0
+    }).count();
     let beyond = |x: f64| dots.iter().any(|p| {
         ((p.0 > dot.0 + 30.0 && p.0 < x + 16.0) || (p.0 < dot.0 - 30.0 && p.0 > x - 16.0))
-            && p.1 >= y - ROW && p.1 <= dot.1 + ROW
+            && p.1 >= y.min(dot.1) - ROW && p.1 <= y.max(dot.1) + ROW
     });
     [-40.0, -32.0, 40.0, 65.0, 90.0, -65.0, 115.0].into_iter()
         .map(|d| dot.0 + d)
         .filter(|&x| !taken(x))
-        .min_by_key(|&x| passed(x) + usize::from(turns && x > dot.0) * 2 + usize::from(beyond(x)) * 4)
+        .min_by_key(|&x| (passed(x) + usize::from(turns && x > dot.0) * 2 + usize::from(beyond(x)) * 4, earlier(x)))
         .unwrap_or_else(|| { let mut x = dot.0 + 115.0; while taken(x) && x < dot.0 + 600.0 { x += 25.0; } x })
 }
 
@@ -2330,6 +2412,22 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side]) -> Laid {
             best_fb = fb2;
             best_fs = fs2;
             best_cost = cost2;
+        }
+    }
+    // A call may need horizontal room even when every column
+    // arrow fitted. Widen the gap facing the obstructed sign.
+    if !scene.settled {
+        for s in beside {
+            if !best_fs.contains(&s.key) { continue; }
+            let Some(sign) = best_laid.logos.get(&s.key) else { continue };
+            let col = if sign.x < s.dot.0 {
+                Some(s.dot.0)
+            } else {
+                scene.col_xs.iter().copied().filter(|x| *x > s.dot.0 + 1.0).min_by(f64::total_cmp)
+            };
+            if let Some(x) = col {
+                best_laid.extra_col_gap.insert(x.round() as i64, 30);
+            }
         }
     }
     debug_assert_eq!(best_laid.routes.len(), between.len());
@@ -2436,8 +2534,9 @@ fn lay_inner(
         let cur_pcs = [((sx, gi.row_y), (bx, gi.row_y)), ((bx, gi.row_y), (bx, hey))];
         let hits = obs.headers.iter().any(|h| cur_pcs.iter().any(|&s| h.off_seg(s) < SHAFT_HDR_MIN) || tri_rect_dist(cur_head, h) < HEAD_HDR_MIN)
             || (gi.has_logo && {
-                let sr = SignObstacle::beside_fn(gi.logo_x, gi.row_y + 5.0).area;
-                obs.dots.iter().any(|&d| sr.off_seg((d, d)) < dot_clearance_for_sign(d, &obs))
+                let sign = SignObstacle::beside_fn(gi.logo_x, gi.row_y + 5.0);
+                sign.covers_name(&obs.headers)
+                    || obs.dots.iter().any(|&d| sign.area.off_seg((d, d)) < dot_clearance_for_sign(d, &obs))
             });
         if !hits { continue; }
         let old_arr = obs.arrows.iter().position(|a| dist(a.tip, cur_head[1]) <= 0.5 && dist(a.tail_dot, (sx, gi.row_y)) <= 0.5).map(|i| obs.arrows.remove(i));
@@ -2448,7 +2547,7 @@ fn lay_inner(
             for &lx in &[gi.logo_x, 8.0, 4.0, gi.logo_x - 8.0, gi.logo_x + 46.0, gi.logo_x + 92.0] {
                 if lx < 4.0 { continue; }
                 let (bx2, sx2, y) = (lx + 30.0, if gi.has_logo { lx + 16.0 } else { lx + 4.0 }, gi.row_y + dy as f64);
-                if gi.has_logo && !verify_logo_sign(SignObstacle::beside_fn(lx, y + 5.0).area, (sx2, y), &obs) { continue; }
+                if gi.has_logo && !verify_logo_sign(SignObstacle::beside_fn(lx, y + 5.0), (sx2, y), &obs) { continue; }
                 if let Some(route) = Route::verify_caller_l(vec![(sx2, y), (bx2, y), (bx2, y - CALLER_NECK)], &obs, (sx2, y), Some(y + 4.0)) {
                     placed = Some((lx, dy, route));
                     break 'g;
@@ -2697,6 +2796,23 @@ mod tests {
     fn arr(n: usize, tail: P, head: P) -> Between { Between { key: (n, 0), tail, head, tail_is_dot: true, head_gap: 18.0 } }
 
     #[test]
+    fn shortening_the_start_of_a_straight_shaft_keeps_the_size_of_the_head() {
+        let start = (180., 125.);
+        for end in [(65., 125.), (208., 125.), (211., 157.)] {
+            for (pull, gap) in [(5.25, 18.), (5., 12.75)] {
+                let spec = VerifySpec { gap, tail_pullback: pull, tail_dot: start, head_dot: end,
+                    allow_below_row: None, check_ceiling: true, allow_hops: false, tail_is_sign: false };
+                let (route, _) = Route::score_shaft(&[start, end], &Obstacles::default(), spec, None);
+                let [a, tip, b] = route.head();
+                let base = route.pieces().last().unwrap().1;
+                assert!((dist(a, b) - 12.).abs() < 1e-8);
+                assert!((dist(base, tip) - 12.75).abs() < 1e-8);
+                assert!((dist(tip, end) - (gap - 12.75)).abs() < 1e-8);
+            }
+        }
+    }
+
+    #[test]
     fn shared_departures_keep_every_arrow_in_both_directions() {
         for s in [1., -1.] {
             let tail = (if s > 0. { 140. } else { 630. }, 95.);
@@ -2846,6 +2962,18 @@ mod tests {
     }
 
     #[test]
+    fn a_result_going_back_up_leaves_room_for_earlier_operands() {
+        let dot = (200.0, 155.0);
+        for dx in [-100.0, 100.0] {
+            for dy in [30.0, 60.0] {
+                let ends = [(dot, (dot.0 + dx, dot.1 + dy)), (dot, (dot.0 + dx, dot.1 + 2.0 * dy))];
+                let x = place_apart_sign(dot, dot.1 + 3.0 * dy, &[], &[dot], &[], &[], &[], false, &ends);
+                assert!((x - dot.0) * dx < 0.0);
+            }
+        }
+    }
+
+    #[test]
     fn a_sign_goes_to_the_free_side() {
         let scene = Scene { dots: vec![(100.0, 65.0), (200.0, 65.0)], ..Default::default() };
         let side = Side { key: (9, 0), dot: (100.0, 65.0), turns: false, prefer_right: true, incoming: true, base_ext: 20.0, head_gap: 18.0 };
@@ -2897,6 +3025,19 @@ mod tests {
         assert_eq!(laid.routes.len(), 4);
         let heads: Vec<[P; 3]> = laid.routes.values().map(Route::head).collect();
         for i in 0..4 { for j in (i + 1)..4 { assert!(tri_overlap_area(heads[i], heads[j]) <= HEAD_OVERLAP_MAX); } }
+    }
+
+    #[test]
+    fn column_names_clear_both_kinds_of_function_sign() {
+        let lower = Rect::label(80.0, 95.0, 24.0);
+        let upper = Rect::label(80.0, 35.0, 24.0);
+        let obs = Obstacles { headers: vec![upper, lower], ..Default::default() };
+        let dot = (94.0, 65.0);
+        assert!(!verify_raised_call((80.0, 79.0), dot, &obs));
+        let (x, y) = place_raised_call(dot, &obs, &[]);
+        assert!(!SignObstacle::on_call(x, y).covers_name(&obs.headers));
+        assert!(!verify_logo_sign(SignObstacle::beside_fn(77.0, 55.0), dot, &obs));
+        assert!(verify_logo_sign(SignObstacle::beside_fn(116.0, 55.0), dot, &obs));
     }
 
     #[test]

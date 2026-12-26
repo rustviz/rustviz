@@ -255,10 +255,28 @@ fn num(n: roxmltree::Node, a: &str) -> f64 {
 /// corner. (What is painted beside it, two lines for one that can only be
 /// read, goes with that.)
 pub(super) fn legs(n: roxmltree::Node) -> Option<Vec<((f64, f64), (f64, f64))>> {
-    let hover = n.children().find(|c| c.has_tag_name("polyline") && c.attribute("style").is_some_and(|s| s.contains("stroke: transparent")))?;
-    let points: Vec<(f64, f64)> = hover.attribute("points")?.split_whitespace()
-        .filter_map(|p| p.split_once(',')).filter_map(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).collect();
-    Some(points.windows(2).map(|w| (w[0], w[1])).collect())
+    let parse_pts = |p: roxmltree::Node| -> Option<Vec<(f64, f64)>> {
+        let pts: Vec<(f64, f64)> = p.attribute("points")?.split_whitespace()
+            .filter_map(|p| p.split_once(',')).filter_map(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).collect();
+        (pts.len() >= 2).then_some(pts)
+    };
+    if let Some(hover) = n.children().find(|c| c.has_tag_name("polyline") && c.attribute("style").is_some_and(|s| s.contains("stroke: transparent"))) {
+        let pts = parse_pts(hover)?;
+        return Some(pts.windows(2).map(|w| (w[0], w[1])).collect());
+    }
+    // Stretches without a tooltip (`Stretch::Inside`) omit the transparent hover polyline
+    // and carry only the painted polyline(s) (two side polylines when hollow).
+    let painted: Vec<Vec<(f64, f64)>> = n.children()
+        .filter(|c| c.has_tag_name("polyline"))
+        .filter_map(parse_pts)
+        .collect();
+    let pts = match painted.as_slice() {
+        [one] => one.clone(),
+        [a, b] if a.len() == b.len() => a.iter().zip(b).map(|(&(x1, y1), &(x2, y2))| ((x1 + x2) / 2.0, (y1 + y2) / 2.0)).collect(),
+        [first, ..] => first.clone(),
+        [] => return None,
+    };
+    Some(pts.windows(2).map(|w| (w[0], w[1])).collect())
 }
 
 /// The points of `points="x y x y"` (or `x,y x,y`).

@@ -7,7 +7,7 @@ use std::{fs, path::Path, process::Command};
 
 const SRC: &str = "fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{t}\");\n}\n";
 /// The text of the arrow from `s` to `t`.
-const MOVED: &str = "s moves to t. You can’t use s after this.";
+const MOVED: &str = "s moves into t.";
 
 /// The plugin's output for `SRC` in a file of this name, with one more
 /// variable in its environment.
@@ -76,8 +76,9 @@ fn an_unused_mut_is_known_and_told_only_where_the_program_asks() {
         assert!(out.status.success() && !told.contains(LINT), "{level}: {told}");
         let page: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         let (a, b) = (name(page["timeline_panel"].as_str().unwrap(), "a"), name(page["timeline_panel"].as_str().unwrap(), "b"));
-        assert!(b.contains("b must be mut: L4 "), "{level}: {b}");
-        assert!(a.starts_with("a is an i32") && !a.contains(" mut"), "{level}: nothing needs this mut, and it is there: {a}");
+        // wordings.md §16: a missing `mut` is told, a needed or unused `mut` is not.
+        assert_eq!(b, "i32 is Copy, so assigning or passing b copies it.", "{level}: {b}");
+        assert_eq!(a, "i32 is Copy, so assigning or passing a copies it.", "{level}: {a}");
     }
     let denied = run(&format!("#![deny(unused_mut)]{BODY}"), "main.rs", None);
     let told = String::from_utf8_lossy(&denied.stderr);

@@ -39,8 +39,8 @@ pub(super) fn analyze(t:&Table) -> Expansions {
                 if loan.how!=Some(How::Shared) || loan.source!=Source::Reference ||
                     !t.temporaries.hidden(&t.vars[loan.into]) {continue;}
                 let start=g.id(loan.made).unwrap();
-                if !source.together(n,start) || matches!(t.routes.result[start],Some(Sink::Caller|Sink::Place(_))) {continue;}
-                if let Some(Sink::Call(f))=t.routes.result[start] {
+                if !source.together(n,start) || matches!(t.routes.result(start),Some(Sink::Caller|Sink::Place(_))) {continue;}
+                if let Some(Sink::Call(f))=t.routes.result(start) {
                     if g.nodes[f].after.iter().any(|&w|source.visible(w)) {continue;}
                 }
                 result.reads.entry(r.loan).or_insert(Input{at:n,index});

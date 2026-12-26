@@ -98,6 +98,29 @@ type Ever = EverInitializedPlacesDomain;
 type Missing = MaybeUninitializedPlacesDomain;
 type Locals = <MaybeLiveLocals as Analysis<'static>>::Domain;
 
+/// Already needed when choosing headings. Retain the same compiler
+/// result for the later queries about states on individual edges.
+pub(super) type Stored<'tcx> = ResultsCursor<'tcx,'tcx,MaybeStorageLive<'tcx>>;
+
+pub(super) fn storage<'tcx>(tcx:TyCtxt<'tcx>, b:&'tcx Body<'tcx>) -> Stored<'tcx> {
+    let always=impls::always_storage_live_locals(b);
+    MaybeStorageLive::new(std::borrow::Cow::Owned(always)).iterate_to_fixpoint(tcx,b,None).into_results_cursor(b)
+}
+
+/// The storage at a visible point must identify at most one local.
+/// Include checked predecessors at joins. A shared panic cleanup can
+/// receive either live local but has no column on the page.
+pub(super) fn apart<'tcx>(b:&'tcx Body<'tcx>, stored:&mut Stored<'tcx>, group:&[Slot])->bool {
+    for (block,bb) in mir::traversal::preorder(b) {
+        if bb.is_cleanup {continue;}
+        for statement_index in 0..=bb.statements.len() {
+            stored.seek_before_primary_effect(Location{block,statement_index});
+            if group.iter().filter(|&&s|stored.get().contains(Local::from_usize(s))).nth(1).is_some() {return false;}
+        }
+    }
+    true
+}
+
 struct Values {
     has: Init,
     missing: Missing,
@@ -243,7 +266,7 @@ fn after<'a, 'tcx, A: Analysis<'tcx>>(cursor: &mut ResultsCursor<'a, 'tcx, A>, b
 
 pub(super) fn analyze<'tcx>(
     tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
-    p: &Places<'tcx>, loans: &[Borrow], moves: &MoveData<'tcx>,
+    p: &mut Places<'tcx>, loans: &[Borrow], moves: &MoveData<'tcx>,
     path_slots: &[Slot], source: &BodySource, steps: &[Step], detached: &[Detached],
 ) -> Flow {
     let b = &raw.body;
@@ -291,8 +314,6 @@ pub(super) fn analyze<'tcx>(
         reasons[part.local.index()].push((i,Taken { place, operand, at, row }));
     }
     let mut origins = MoveOrigins { body: b, moves }.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
-    let always = impls::always_storage_live_locals(b);
-    let mut stored = MaybeStorageLive::new(std::borrow::Cow::Borrowed(&always)).iterate_to_fixpoint(tcx, b, None).into_results_cursor(b);
     let mut has = MaybeInitializedPlaces::new(tcx, b, moves).iterate_to_fixpoint(tcx, b, None).into_results_cursor(b);
     let mut absent = MaybeUninitializedPlaces::new(tcx, b, moves).iterate_to_fixpoint(tcx, b, None).into_results_cursor(b);
     let mut ever = EverInitializedPlaces::new(b, moves).iterate_to_fixpoint(tcx, b, None).into_results_cursor(b);
@@ -306,15 +327,15 @@ pub(super) fn analyze<'tcx>(
             after(&mut absent, b, at);
             after(&mut ever, b, at);
             after(&mut origins, b, at);
-            after(&mut stored, b, at);
+            after(&mut p.stored, b, at);
         } else {
             has.seek_before_primary_effect(at);
             absent.seek_before_primary_effect(at);
             ever.seek_before_primary_effect(at);
             origins.seek_before_primary_effect(at);
-            stored.seek_before_primary_effect(at);
+            p.stored.seek_before_primary_effect(at);
         }
-        Values { taken: origins.get().clone(), has: has.get().clone(), missing: absent.get().clone(), ever: ever.get().clone(), stored: stored.get().clone() }
+        Values { taken: origins.get().clone(), has: has.get().clone(), missing: absent.get().clone(), ever: ever.get().clone(), stored: p.stored.get().clone() }
     };
     let mut before = Vec::new();
     let mut exits = BTreeMap::new();
@@ -413,9 +434,17 @@ pub(super) enum Sample {
     Edge(usize,usize),
 }
 
+/// Borrow checker's states can include imaginary edges. An event
+/// in the drawing needs two normal paths to its operation.
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Paths { Checked, Normal }
+
 impl Table {
     fn witness(&self,inputs:&[At],test:impl Fn(&Values,Option<&Output>)->(bool,bool))->Option<rustviz_words::Fork> {
-        self.witness_by(inputs,|sample|match sample {
+        self.on_paths(inputs,Paths::Checked,test)
+    }
+    fn on_paths(&self,inputs:&[At],paths:Paths,test:impl Fn(&Values,Option<&Output>)->(bool,bool))->Option<rustviz_words::Fork> {
+        self.fork_between(inputs,paths,|sample|match sample {
             Sample::Input(at)=>test(self.flow.values(&self.graph,at),None),
             Sample::Edge(bb,_)=>{
                 let out=&self.flow.after[&bb];
@@ -428,7 +457,11 @@ impl Table {
     /// A pair of opposite, single-valued inputs is the evidence for
     /// uncertainty here. Keep the path from each input to this exact
     /// point. A cut can select just a subset of the incoming ways.
-    pub(super) fn witness_by(&self,inputs:&[At],mut test:impl FnMut(Sample)->(bool,bool))->Option<rustviz_words::Fork> {
+    pub(super) fn witness_by(&self,inputs:&[At],test:impl FnMut(Sample)->(bool,bool))->Option<rustviz_words::Fork> {
+        self.fork_between(inputs,Paths::Checked,test)
+    }
+
+    fn fork_between(&self,inputs:&[At],paths:Paths,mut test:impl FnMut(Sample)->(bool,bool))->Option<rustviz_words::Fork> {
         let flow=&self.flow;
         let g=&self.graph;
         let forks=&self.source.forks;
@@ -451,7 +484,7 @@ impl Table {
             let bb=g.at(n).block.index();
             if let At::Entering(id,_)=at {
                 let cut=&self.source.ops.cuts[id.0];
-                let prev=cut.ways.iter().map(|&w|g.at(g.edges[w].from)).chain(cut.analysis.iter().copied());
+                let prev=cut.ways.iter().map(|&w|g.at(g.edges[w].from)).chain(cut.analysis.iter().copied().filter(|_|paths==Paths::Checked));
                 let last=links.len();
                 links.push((bb,None));
                 for loc in prev {
@@ -469,9 +502,14 @@ impl Table {
         while let Some(i)=queue.pop_front() {
             if ends.iter().all(Option::is_some) {break;}
             budget::Work::Graph.charge(1);
-            for &prev in &forks.incoming[links[i].0] {
-                let answer=test(Sample::Edge(prev,links[i].0));
+            let block=links[i].0;
+            let add=|prev| {
+                let answer=test(Sample::Edge(prev,block));
                 enter(prev,Some(i),answer,&mut links,&mut queue,&mut ends);
+            };
+            match paths {
+                Paths::Checked=>forks.incoming[block].iter().copied().for_each(add),
+                Paths::Normal=>g.previous_blocks(block).for_each(add),
             }
         }
         let trace=|mut end:Option<usize>| {
@@ -483,7 +521,11 @@ impl Table {
             }
             path
         };
-        forks.between(&trace(ends[0]),&trace(ends[1]))
+        let [left,right]=ends.map(trace);
+        match paths {
+            Paths::Checked=>forks.checked(&left,&right),
+            Paths::Normal=>forks.normal(g,&left,&right),
+        }
     }
 
     pub fn value_choice(&self,s:Slot,inputs:&[At])->Option<rustviz_words::Fork> {
@@ -509,44 +551,81 @@ impl Table {
         })
     }
 
+    /// Show uncertainty only with two actual paths to the same holder.
+    /// BorrowSet bits cannot distinguish an untracked shared origin.
+    pub(super) fn shared_choice(&self,at:At,by:Slot,lender:Slot)->Option<rustviz_words::Fork> {
+        let key=&self.vars[by].key;
+        let choose=|at,key:&PlaceId|self.witness(&[at],|_,out| {
+            let Some(out)=out else {return (true,true)};
+            let Some(n)=out.point else {return (false,false)};
+            let history=self.reaching.after(n);
+            let present=history.contents(key).any(|r|r.current && r.invalidated.is_none() &&
+                self.borrows[r.loan].shared_lender(&self.vars)==Some(lender));
+            (present,!history.required(key,lender))
+        });
+        choose(at,key).or_else(|| {
+            let (n,src)=self.reaching.get(&self.graph,at).prior(key,lender)?;
+            choose(At::Before(n),src)
+        })
+    }
+
     pub fn loan_choice(&self,at:At,id:usize)->Option<rustviz_words::Fork> {
-        self.witness(&[at],|_,out| {
+        self.loan_fork(at,&[id],Paths::Checked)
+    }
+
+    pub(super) fn issue_choice(&self,n:Point,ids:&[usize])->Option<rustviz_words::Fork> {
+        self.loan_fork(At::Before(n),ids,Paths::Normal)
+    }
+
+    fn loan_fork(&self,at:At,ids:&[usize],paths:Paths)->Option<rustviz_words::Fork> {
+        self.on_paths(&[at],paths,|_,out| {
             let Some(out)=out else {return (true,true);};
-            let active=out.loans.contains(&id);
+            let active=ids.iter().any(|id|out.loans.contains(id));
             // The issuing instruction is conclusive on an imaginary
             // pattern arm too, even if that arm has no drawing nodes.
-            let certain=out.block==self.borrows[id].made.block.index() ||
-                out.point.is_some_and(|n|self.limits.certain[n].contains(id));
+            let certain=ids.iter().any(|&id|out.loans.contains(&id) &&
+                (out.block==self.borrows[id].made.block.index() ||
+                    out.point.is_some_and(|n|self.limits.certain[n].contains(id))));
             (active,!active || !certain)
         })
     }
 }
 
 impl Flow {
-    /// If the flags of two parts differ on even one predecessor,
-    /// their common owner cannot speak for both. For a mixed input
-    /// follow every predecessor until the flags are definite. Within
-    /// a block each write either fixes a flag or leaves it unchanged.
-    pub(super) fn together(&self,g:&Graph,source:&BodySource,slots:&[Slot],inputs:&[At])->bool {
+    /// Count surviving parts together, keeping the correlation between
+    /// move paths. A block fixes a flag or leaves it alone. At a mixed
+    /// input only the flags still in doubt need predecessors. In particular
+    /// a write in this block must not be undone while resolving a sibling.
+    pub(super) fn part_counts(&self,g:&Graph,source:&BodySource,slots:&[Slot],inputs:&[At])->Option<BTreeSet<usize>> {
         let mut todo=vec![];
-        let mut visited=BTreeSet::new();
-        let mut compare=|bb:usize,v:&Values,todo:&mut Vec<usize>| {
-            let status=|s| {let r=self.status(s,v);(r.present,r.absent,r.partial)};
-            let value=status(slots[0]);
-            if !slots.iter().all(|&s|status(s)==value) || value.2 {return false;}
-            if value.0 && value.1 && visited.insert(bb) {todo.push(bb);}
-            true
-        };
         for &at in inputs {
-            let n=match at {At::Before(n)=>n,At::Along(e)=>g.edges[e].from,At::Entering(..)=>return false};
-            if !compare(g.at(n).block.index(),self.values(g,at),&mut todo) {return false;}
+            let n=match at {At::Before(n)=>n,At::Along(e)=>g.edges[e].from,At::Entering(..)=>return None};
+            todo.push((g.at(n).block.index(),self.values(g,at),slots.to_vec(),0));
         }
-        while let Some(bb)=todo.pop() {
-            budget::Work::Graph.charge(1);
-            for &prev in &source.forks.incoming[bb] {
-                if !compare(prev,&self.after[&prev].values,&mut todo) {return false;}
+        let mut counts=BTreeSet::new();
+        let mut visited=BTreeSet::new();
+        while let Some((bb,v,check,mut present))=todo.pop() {
+            budget::Work::Graph.charge(check.len());
+            let mut mixed=vec![];
+            for slot in check {
+                let r=self.status(slot,v);
+                if r.partial {return None}
+                match (r.present,r.absent) {
+                    (true,false)=>present+=1,
+                    (false,true)=>{}
+                    (true,true)=>mixed.push(slot),
+                    _=>return None,
+                }
+            }
+            if mixed.is_empty() {counts.insert(present);}
+            else if visited.insert((bb,mixed.clone(),present)) {
+                let inputs=&source.forks.incoming[bb];
+                if inputs.is_empty() {return None}
+                for &prev in inputs {
+                    todo.push((prev,&self.after[&prev].values,mixed.clone(),present));
+                }
             }
         }
-        true
+        (!counts.is_empty()).then_some(counts)
     }
 }

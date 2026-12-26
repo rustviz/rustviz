@@ -212,7 +212,7 @@ impl Selection {
             let yes=targets.target_for_value(*tags.get(&i)?);
             let no=tags.values().map(|&d|targets.target_for_value(d)).find(|&t|t!=yes)?;
             let path=|to:BasicBlock|[bb.index(),to.index()];
-            source.forks.between(&path(yes),&path(no))
+            source.forks.checked(&path(yes),&path(no))
         })
     }
 }

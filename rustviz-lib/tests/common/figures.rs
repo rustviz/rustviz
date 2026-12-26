@@ -151,8 +151,20 @@ pub fn page_of(rv: &Rustviz) -> Page {
 /// Whether a mark's text states the fact. (`mark`: as in the tables; empty:
 /// any mark of the page.)
 pub fn states(page: &Page, mark: &str, fact: &Fact) -> bool {
-    if mark.is_empty() { return page.claims.as_object().is_some_and(|all| all.values().any(|c| super::facts::holds(c, fact))); }
-    marks::legacy(&page.timeline, mark).unwrap_or_default().iter().any(|m| page.claims.get(&m.id).is_some_and(|c| super::facts::holds(c, fact)))
+    if mark.is_empty() {
+        let meta: std::collections::HashMap<String, (String, Option<String>)> = marks::marks(&page.timeline)
+            .into_iter().map(|m| (m.id, (m.label, m.to_label))).collect();
+        return page.claims.as_object().is_some_and(|all| all.iter().any(|(id, c)| {
+            let (col, to_col) = match meta.get(id) {
+                Some((l, t)) => (Some(l.as_str()), t.as_deref()),
+                None => (None, None),
+            };
+            super::facts::holds_on(col, to_col, c, fact)
+        }));
+    }
+    marks::legacy(&page.timeline, mark).unwrap_or_default().iter().any(|m| {
+        page.claims.get(&m.id).is_some_and(|c| super::facts::holds_on(Some(&m.label), m.to_label.as_deref(), c, fact))
+    })
 }
 
 /// `states`, or a failure with what is told there.
@@ -344,7 +356,29 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
         // can run the lane of a path that skips these rows.)
         Usable(var, a, b) => (a..b).all(|row| { let s = strokes(var, row); s.is_empty() || s.iter().any(|m| readable(m, row)) })
             && marks.iter().any(|m| m.label == var),
-        Unusable(var, a, b) => !(a..b).any(|row| strokes(var, row).iter().any(|m| readable(m, row))),
+        Unusable(var, a, b) => {
+            // When a variable is captured by a closure, the outer column and the
+            // closure's inner column share `m.label` but have distinct `m.var` identities.
+            // Check the outer column (the one declared earliest) so an inner capture
+            // being readable inside the closure body doesn't mask an unusable outer binding.
+            let active_vars: BTreeSet<&str> = (a..b)
+                .flat_map(|row| strokes(var, row))
+                .map(|m| m.var.as_str())
+                .collect();
+            let target = active_vars.into_iter().min_by_key(|&vid| {
+                marks.iter()
+                    .filter(|m| m.var == vid && matches!(m.kind.as_str(), "line" | "branch_line" | "dot"))
+                    .map(|m| m.line)
+                    .min()
+                    .unwrap_or(usize::MAX)
+            });
+            !(a..b).any(|row| {
+                strokes(var, row)
+                    .into_iter()
+                    .filter(|m| target.is_none_or(|t| m.var == t))
+                    .any(|m| readable(m, row))
+            })
+        }
         ReadableOnlyOnBypass(var, start, a, b) => start < a && a < b && (a..b).all(|row| {
             let s = strokes(var, row);
             !s.is_empty() && s.iter().all(|m| m.kind == "branch_line" && m.other_arm

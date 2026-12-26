@@ -21,12 +21,32 @@ pub enum Kind {
 /// The graph the rows are read off: every edge goes down. Each edge and
 /// node names the one of the input it stands for.
 pub(super) struct Unrolled { pub nodes: Vec<(usize, Option<usize>)>, pub edges: Vec<(usize, usize, usize)>, pub kinds: Vec<(usize, Kind)>,
-    /// A loop's start again, at the loop's end.
-    pub copies: std::ops::Range<usize>,
+    /// A loop's start at its end or a boundary between evaluations.
+    pub copies: BTreeSet<usize>,
     /// Per node, the edges into it and out of it (`joined`).
     pub into: Vec<Vec<usize>>, pub out: Vec<Vec<usize>> }
 
 impl Unrolled {
+    /// A new pass through earlier source starts at the same height
+    /// as its first evaluation. As at a loop, the edge leaves the old
+    /// row and enters the new one. It has no stroke between them.
+    /// Both boundaries keep that exact edge and neither adds a mark.
+    pub fn passes(&mut self, g:&Graph, row:&mut Vec<usize>) {
+        if g.retries.is_empty() {return;}
+        let mut arrivals=Vec::new();
+        for &mut (from,ref mut to,e) in &mut self.edges {
+            if row[from]<=row[*to] {continue;}
+            assert!(g.retries.contains_key(&e));
+            let end=self.nodes.len();
+            self.nodes.extend([self.nodes[*to],self.nodes[from]]);
+            self.kinds.extend([(0,Kind::Silent);2]);
+            self.copies.extend([end,end+1]);
+            row.extend([row[from],row[*to]]);
+            arrivals.push((end+1,*to,e));
+            *to=end;
+        }
+        self.edges.extend(arrivals);
+    }
     /// Once all edges are there.
     pub(super) fn joined(mut self) -> Self {
         (self.into, self.out) = (vec![Vec::new(); self.nodes.len()], vec![Vec::new(); self.nodes.len()]);
@@ -68,7 +88,8 @@ pub fn pass(g:&Graph)->Pass {
         for &e in &next[node] {
             let (_, to, goes_back) = g.edges[e];
             if goes_back { back.push((n, to, e)); continue; }
-            let on = jump.or(jumps.contains(&node).then_some(node));
+            let on = g.cuts.get(&e).copied().filter(|j|jumps.contains(j))
+                .or(jump).or(jumps.contains(&node).then_some(node));
             // (A jump leaves the way out it was on; a meeting point on the
             // way out is on it too.)
             let on = on.filter(|&j| tails.contains(&(to, j)) || g.nodes[to].kind == Kind::Meet
@@ -144,7 +165,6 @@ pub(super) fn from_pass(g:&Graph,p:Pass)->Unrolled {
         edges.retain(|e| !(copies.contains(&e.0) && copies.contains(&e.1) && !from.contains(&e.1)));
         if edges.len() == before { break; }
     }
-    let copies = index.len()..nodes.len();
     // A cut belongs to the edge, before its successor. Both halves
     // still refer to that exact edge for dataflow. Multiple visits to
     // a loop test reach the same exit cut, after the last pass.
@@ -222,7 +242,22 @@ pub(super) fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
     let order = order(u.nodes.len(), &pairs);
     let mut next = vec![Vec::new(); u.nodes.len()];
     let mut prev = vec![Vec::new(); u.nodes.len()];
-    for &(a, b) in &pairs { next[a].push(b); prev[b].push(a); }
+    // Another candidate can evaluate the same guard again. Keep
+    // the actual edge for every question about order and state.
+    // Only its row floor is the floor at the previous candidate's
+    // entry. This is an earlier point in the same pass.
+    let mut entry=BTreeMap::new();
+    if !g.retries.is_empty() {
+        for (i,&(n,jump)) in u.nodes.iter().enumerate() {
+            if jump.is_none() && !u.copies.contains(&i) {entry.insert(n,i);}
+        }
+    }
+    for &(a,b,e) in &u.edges {
+        next[a].push(b);
+        let prior=g.retries.get(&e).filter(|_|u.nodes[b].0==g.edges[e].1)
+            .and_then(|test|entry.get(test)).copied();
+        prev[b].push(prior.unwrap_or(a));
+    }
     // The rows of the next code after a node, one per way.
     let mut below: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); u.nodes.len()];
     // The last straight part of a pass ends at the copy of the
@@ -244,8 +279,9 @@ pub(super) fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
         // below that expression. Keep both at the floor in that case.
         let first = below[n].first().copied().unwrap_or(usize::MAX);
         row[n] = match kind {
-            // (R2: on a jump's way out nothing has a row of its own.)
-            _ if u.nodes[n].1.is_some() => floor,
+            // R2. The position of an edge jump is its own. Only its
+            // successors have to stay on the row of that jump.
+            _ if u.nodes[n].1.is_some_and(|j|j!=u.nodes[n].0) => floor,
             Kind::Code => own.max(floor),
             Kind::Meet if u.copies.contains(&n) => own.max(floor),
             Kind::ScopeEnd if returning[n] =>

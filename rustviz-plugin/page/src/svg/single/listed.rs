@@ -5,7 +5,26 @@ use super::*;
 use crate::plan::{Point,Arrow, End as Tip, What};
 
 /// Where a dot is on the page: its row, and its middle.
-pub(super) type Tips = BTreeMap<(BodyId, usize, usize), (usize, i64, i64)>;
+pub(super) struct Position {
+    pub row: usize,
+    pub x: i64,
+    pub y: i64,
+    /// A distinct position for an assignment to the reference itself.
+    pub other: Option<(i64, Vec<rustviz_words::Place>)>,
+}
+
+impl Position {
+    fn for_arrow(&self, a: &Arrow) -> i64 {
+        if let Some((left, roots)) = &self.other {
+            // Incoming transfers name their actual write. A return
+            // from the last holder leaves the binding itself.
+            if !Writes::of(&a.mark, roots).referent { return *left; }
+        }
+        self.x
+    }
+}
+
+pub(super) type Tips = BTreeMap<(BodyId, usize, usize), Position>;
 
 /// What the page says of an arrow by itself.
 fn event(what: What, from: ResourceTy, to: ResourceTy, id: usize) -> GivenArrow {
@@ -38,35 +57,55 @@ pub(super) fn arrows(bodies: &[SingleBody], vd: &VisualizationData, tips: &Tips,
 fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: BodyId, a: &Arrow, vd:&VisualizationData, tips: &Tips, place: &dyn Fn(usize) -> usize) -> Option<()> {
     let column = |c: usize| Some(ResourceTy::Value(vd.timelines.get(&body.graph.columns[c].drawn.hash)?.resource_access_point.clone()));
     let (tail, head) = (a.from, a.to);
-    let dot = |t: Tip| if let Tip::Dot(c, d) = t { tips.get(&(ix, c, d)).map(|&(row, x, y)| (body.graph.columns[c].drawn.hash, row, x, y)) } else { None };
+    let dot = |t: Tip| if let Tip::Dot(c, d) = t { tips.get(&(ix, c, d)).map(|p| (p.row, p.for_arrow(a), p.y)) } else { None };
     // (A dot the page has no column for.)
     let ends = [tail, head].map(|t| (t, dot(t)));
     if ends.iter().any(|(t, d)| matches!(t, Tip::Dot(..)) && d.is_none()) { return None; }
     let [(_, from), (_, to)] = ends;
     let sides = [tail, head].map(|t| if let Tip::Dot(c, _) = t { column(c) } else { None });
     let [mut f, mut t] = sides;
-    let called = |l: Point| body.rows.get(l).map(|&r| place(r));
-    // The transfer is made where the operand is used. The receiving
-    // dot can be on another row, outside the source binding's scope.
-    let mut row = from.or(to).map(|d| d.1);
+    let row = transfer_row(tail, from.map(|d| d.0), to.map(|d| d.0),
+        |l| body.rows.get(l).map(|&r| place(r)))?;
     for (tip, side) in [(tail, &mut f), (head, &mut t)] {
         match tip {
             Tip::Call(l) => {
                 *side = Some(ResourceTy::Value(ResourceAccessPoint::Function(body.calls.get(&l)?.clone())));
-                if tip == tail { let at = called(l)?; row = Some(row.map_or(at, |r| r.min(at))); }
             }
             Tip::Caller => *side = Some(ResourceTy::Caller),
             Tip::Expression{..} => unreachable!("caller gutter"),
             Tip::Dot(..) => {}
         }
     }
-    let row = row?;
     let id = GIVEN_ARROW_IDS + out.events.len();
-    for (hash, _, x, y) in [from, to].into_iter().flatten() {
-        out.ends.insert((id, hash), x);
-        if y != get_y_axis_pos(row) { out.end_ys.insert((id, hash), y); }
-    }
+    let position = |(_, x, y)| (x, y);
+    out.ends.insert(id, ArrowDots { from: from.map(position), to: to.map(position) });
     out.identities.insert(id,Identity::of(ix.0,&a.mark));
     out.events.push((row, if tail == Tip::Caller { let ResourceTy::Value(param) = t? else { return None }; GivenArrow::InitParam { param, id } } else { event(a.what, f?, t?, id) }));
     Some(())
+}
+
+/// The source fixes the transfer row. An aggregate's receiving dot
+/// can be above a call in its last argument. Only an incoming parameter
+/// has no source position of its own.
+fn transfer_row(tail: Tip, from: Option<usize>, to: Option<usize>,
+                called: impl FnOnce(Point) -> Option<usize>) -> Option<usize> {
+    match tail {
+        Tip::Call(n) => called(n),
+        Tip::Dot(..) => from,
+        Tip::Caller => to,
+        Tip::Expression { .. } => unreachable!(),
+    }
+}
+
+#[test]
+fn result_starts_at_the_call_whichever_way_the_arrow_runs() {
+    assert_eq!(transfer_row(Tip::Caller, None, Some(3), |_| None), Some(3));
+    for origin in 1..=6 {
+        for arrival in [None, Some(1), Some(3), Some(6)] {
+            let row = transfer_row(Tip::Call(0), None, arrival, |_| Some(origin));
+            assert_eq!(row, Some(origin));
+            let dot = transfer_row(Tip::Dot(0, 0), Some(origin), arrival, |_| None);
+            assert_eq!(dot, Some(origin));
+        }
+    }
 }

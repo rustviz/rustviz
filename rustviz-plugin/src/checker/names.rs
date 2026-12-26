@@ -4,7 +4,7 @@
 use rustc_hir::{ExprKind, HirId, Pat, PatKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) use rustviz_page::code::{display_text, SCOPE_MARK};
 
@@ -31,6 +31,10 @@ pub fn written_name(name: &str) -> &str {
 /// Per-fn-body table built by `collect_binding_names`.
 #[derive(Default)]
 pub struct BindingNames {
+    /// Introductions on a line marked with a real skip comment. All
+    /// alternatives of a pattern and any later captures share these ids.
+    pub(super) skipped: HashSet<HirId>,
+    pub(super) marked_lets: HashSet<usize>,
     /// Name of each binding, by the binding pattern's `HirId` (what a
     /// path's `Res::Local` points to).
     pub by_hir: HashMap<HirId, String>,
@@ -43,6 +47,7 @@ pub struct BindingNames {
 /// Owned by the checker so compiler ids never outlive a compilation.
 #[derive(Default)]
 pub struct BindingNameCache {
+    pub(super) skip_rows: HashSet<usize>,
     tables: std::cell::RefCell<HashMap<rustc_hir::def_id::LocalDefId, std::rc::Rc<BindingNames>>>,
 }
 
@@ -65,7 +70,7 @@ impl BindingNameCache {
         if let Some(t) = self.tables.borrow().get(&owner).cloned() {
             return t;
         }
-        let t = std::rc::Rc::new(collect_binding_names(tcx, owner));
+        let t = std::rc::Rc::new(collect_binding_names(tcx, owner, &self.skip_rows));
         self.tables.borrow_mut().insert(owner, t.clone());
         t
     }
@@ -82,20 +87,7 @@ impl BindingNameCache {
     }
 }
 
-/// `x`, `x₂`, `x₃`, …: the display name of the `n`th (1-based) variable
-/// called `ident` in a fn body.
-pub fn numbered_name(ident: &str, n: usize) -> String {
-    if n <= 1 {
-        return ident.to_owned();
-    }
-    const SUB: [char; 10] = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
-    let digits: String = n
-        .to_string()
-        .chars()
-        .map(|d| SUB[d.to_digit(10).unwrap() as usize])
-        .collect();
-    format!("{}{}", ident, digits)
-}
+pub use rustviz_words::numbered_name;
 
 /// If `name` was made by `numbered_name` with `n >= 2`, the plain
 /// identifier and `n`.
@@ -115,7 +107,10 @@ pub fn split_numbered_name(name: &str) -> Option<(&str, usize)> {
 }
 
 /// `owner`: a function, not a closure in it (whose variables are in its table).
-fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> BindingNames {
+fn collect_binding_names(
+    tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, skip_rows: &HashSet<usize>,
+) -> BindingNames {
+    use super::RowOf;
     use rustc_hir::intravisit::{self, Visitor};
 
     struct Binding {
@@ -129,6 +124,8 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
         tcx: &'a TyCtxt<'tcx>,
         body: rustc_hir::def_id::LocalDefId,
         out: Vec<Binding>,
+        skip_rows: &'a HashSet<usize>,
+        marked: HashMap<usize, (Span, Vec<HirId>)>,
     }
     impl<'v> Visitor<'v> for Collector<'_, '_> {
         // (Closure bodies are nested bodies, which the default visitor
@@ -142,6 +139,21 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
             self.body = c.def_id;
             self.visit_body(body);
             self.body = outer;
+        }
+        fn visit_local(&mut self, l: &'v rustc_hir::LetStmt<'v>) {
+            // The directive names the last written let starting on
+            // its line. It can share that line with the fn or a sibling.
+            if !self.skip_rows.is_empty() && !l.span.from_expansion() {
+                let row = self.tcx.row_of(l.span).0;
+                if self.skip_rows.contains(&row) &&
+                    self.marked.get(&row).is_none_or(|(span, _)| span.lo() < l.span.lo())
+                {
+                    let mut ids = vec![];
+                    l.pat.each_binding(|_, id, _, _| ids.push(id));
+                    self.marked.insert(row, (l.span, ids));
+                }
+            }
+            intravisit::walk_local(self, l);
         }
         fn visit_pat(&mut self, p: &'v Pat<'v>) {
             match p.kind {
@@ -178,8 +190,14 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
         tcx,
         body: owner,
         out: Vec::new(),
+        skip_rows,
+        marked: HashMap::new(),
     };
     c.visit_body(body);
+    for (row, (_, ids)) in c.marked {
+        names.marked_lets.insert(row);
+        names.skipped.extend(ids);
+    }
     c.out.sort_by_key(|b| (b.span.lo(), b.span.hi()));
 
     // Two introductions of one written argument are one name.

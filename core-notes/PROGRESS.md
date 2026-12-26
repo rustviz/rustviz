@@ -8358,3 +8358,278 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T09:03:01Z Name the fields lost on every path and keep their own move lines
 2026-12-25T09:03:02Z cb7a42a60c25003b2e9f41843812f25047a52c5c Name the fields lost on every path and keep their own move lines
 2026-12-25T09:06:23Z Match each move index to its own operand occurrence
+2026-12-25T09:06:23Z 935ed366792ed699119e55dadf96a51ef4091147 Match each move index to its own operand occurrence
+2026-12-25T22:52:22Z Resumed. Brought cx/cx-rv3-core forward through e1b2b7e2e and cc420b831. Taking the combined work as baseline, checking tests up to a83bc085b and adapting #127.3 for P8. I will start with the repository gaps in #148 since j9432-g2 is on strict and move_lines. Unseen programs stay closed.
+2026-12-25T23:04:06Z 356 unit tests on combined. Unfinished #127.3 first trial clears 584 potentially misleading paths, loses 106 known positive routes too. Strengthening proof around projected reborrows and exchanged fields before taking. #149 reproduced. #150 applied to both.
+2026-12-25T23:06:24Z #151 proposed parameters and a question on const and static in outbox/wordings151.md. #127.3 13 unsupported removals down to 1 in focus set, improving.
+2026-12-25T23:11:55Z Record the combined core and test baseline with its outstanding checks
+2026-12-25T23:11:55Z 2ee6a2befad5dca4acb0e55be90bf96563fbbcbb Record the combined core and test baseline with its outstanding checks
+2026-12-25T23:20:03Z After 2ee6a2bef, 95/f full 4706 requested. 60 compiler controls, 27 drawing assertions. 95/d main lost 10 positives, trial f retained them. #149 on d found 61 stretches with the definition on a different jump, includes bare declarations. Through #153.
+2026-12-25T23:27:18Z Name the lenders of a container only when they reach it together
+2026-12-25T23:27:18Z 54fa02101d36ad36ab50f00e5dc6c4d746253b4d Name the lenders of a container only when they reach it together
+2026-12-25T23:39:25Z Require a path through the actual call argument before naming lenders of a result
+2026-12-25T23:39:25Z e1556675d743b3017f046baeca9f41cdf85483a6 Require a path through the actual call argument before naming lenders of a result
+2026-12-25T23:42:51Z 96a 360 tests passed. Removed exactly 10/2/3 bad scope exits on controls/focus/extra, 30 compiler trials. Main SIGTERM after 737 files, restarted in resume96a.
+2026-12-25T23:47:26Z Only end bindings and temporaries on the exits that entered them
+2026-12-25T23:47:26Z 47af122f098a17433556c725d6bee50b4a600407 Only end bindings and temporaries on the exits that entered them
+2026-12-25T23:53:35Z Record the exact reasons behind each dot sentence and measure order against both rustc graphs
+2026-12-25T23:53:35Z 89f90483cecc2d57eaf9d3787f7547626a68bbba Record the exact reasons behind each dot sentence and measure order against both rustc graphs
+2026-12-26T00:04:51Z Measured every dot action pair, #151 order in progress after 89f90483c. Two controls 21→0 reversed by steps and 80 compiler checks match. Larger suite still shows alternatives, early releases and merged drops. No new head yet.
+2026-12-26T00:15:18Z Explain dot actions in visit order and keep successive moves and replacements distinct
+2026-12-26T00:15:19Z 37c75150bc89fe18aec94f8c665f06099696f644 Explain dot actions in visit order and keep successive moves and replacements distinct
+2026-12-26T00:20:05Z State a continuing restriction after every release it depends on
+2026-12-26T00:20:05Z 6c2c98a937731f1501f416c29bdb092a5131e119 State a continuing restriction after every release it depends on
+2026-12-26T00:28:49Z Trace each browser item through its sentences to the original causes
+2026-12-26T00:28:49Z 97f1883aff7074e7180619e648656f1e70583e39 Trace each browser item through its sentences to the original causes
+2026-12-26T00:39:23Z Merge pattern arrows and joint holders with the ordered ledger
+2026-12-26T00:39:23Z 0f78977adbaa5cd4571d0afbaeb09a9bc45b29cf Merge pattern arrows and joint holders with the ordered ledger
+2026-12-26T00:47:43Z Underline the actual operand within a call, including macro arguments
+2026-12-26T00:47:43Z bbfbc7ea73d46ae30c5c4188c3a1145558f6cd9e Underline the actual operand within a call, including macro arguments
+2026-12-26T00:57:13Z Combine consecutive uses of a place after matching each occurrence across arms
+2026-12-26T00:57:13Z 84ffe545c360f9e3e6321f1c05ac904fa46985f5 Combine consecutive uses of a place after matching each occurrence across arms
+2026-12-26T01:08:43Z Keep distinct temporary holders and name each nested iterator in a list
+2026-12-26T01:08:43Z 451bde36b23029525cc9b09a110cbf98faeafe27 Keep distinct temporary holders and name each nested iterator in a list
+2026-12-26T01:12:43Z Record Copy answers for reference targets and indexed elements in the independent inventory
+2026-12-26T01:12:43Z 0c2ba2f26f75dc379cd557647de97970153e86c7 Record Copy answers for reference targets and indexed elements in the independent inventory
+2026-12-26T01:21:29Z Introduce a guarded binding at its loan and keep it read-only until the guard succeeds
+2026-12-26T01:21:29Z 9425f69a7263f1c6438aabaacb07885435f66d41 Introduce a guarded binding at its loan and keep it read-only until the guard succeeds
+2026-12-26T01:31:02Z 103a. All 394 probes including original disputed cases, 2 controls and 73 extra drawn with no missing target rule. Main running.
+2026-12-26T01:35:00Z Header restrictions done, see round5/targets. 103d. 25 guard diagnostics checked using exact replay.
+2026-12-26T01:35:00Z Separate the move rule behind a reference from copying it or an indexed element
+2026-12-26T01:35:00Z ed226315b586f37d129733a3babcb72015627b73 Separate the move rule behind a reference from copying it or an indexed element
+2026-12-26T01:48:30Z 104/c targeted 24/24 main, 21/21 controls, 2/2 extra overloaded Deref rules traced to actual receiver. 106 index classification reported.
+2026-12-26T01:54:42Z Carry the move restriction of an overloaded dereference back to the written receiver
+2026-12-26T01:54:42Z f3f4888c9acbf456e83de237886dda61ffc9d014 Carry the move restriction of an overloaded dereference back to the written receiver
+2026-12-26T02:01:25Z Follow Index and IndexMut to the selected field or binding for the move rule
+2026-12-26T02:01:25Z c4e680c02204944532675eb6ab63f10b10cf4d0b Follow Index and IndexMut to the selected field or binding for the move rule
+2026-12-26T02:13:42Z Match Unicode identifiers as rustc does while preserving their written ranges
+2026-12-26T02:13:43Z 23354ae625fe01ececf9702c1085c8aad012cf97 Match Unicode identifiers as rustc does while preserving their written ranges
+2026-12-26T02:16:01Z Require a unique route when the issue test reads a move or copy
+2026-12-26T02:16:01Z e889dc23a2137c2ed40e93d594aa6f7a4d8a7a7b Require a unique route when the issue test reads a move or copy
+2026-12-26T02:27:32Z Tell which value leaves a place before its replacement arrives
+2026-12-26T02:27:32Z dcdc91e30b7bb9f4943a9ffd91efaa8c88f355a9 Tell which value leaves a place before its replacement arrives
+2026-12-26T02:39:49Z 110/a review of shared adjustments, 54 named +5 call dots, 152 later restrictions, 319→0 wrong or missing claims, 336 probes all matched rustc, 383 active tests. Enhanced swap receipts passed all 43+2.
+2026-12-26T02:57:13Z Carry the received loan and its possible sources through a shared assignment
+2026-12-26T02:57:13Z f52c5f0f0c90cecb37b20ec9fa7548e94269c650 Carry the received loan and its possible sources through a shared assignment
+2026-12-26T03:06:51Z Use the delivered loan at both ends and follow nested reference adjustments
+2026-12-26T03:06:51Z 5045138e3a0831898578aba63d927a49ead0bef7 Use the delivered loan at both ends and follow nested reference adjustments
+2026-12-26T03:20:33Z Explain the value copied by a call separately from its container
+2026-12-26T03:20:33Z 7582a90ac35baba40e0adc94d298bf39467d1069 Explain the value copied by a call separately from its container
+2026-12-26T03:34:07Z Distinguish a static initializer, a constant and an actual return
+2026-12-26T03:34:07Z bc9076555b886eaa203b6f729e5e54d7911d4b8c Distinguish a static initializer, a constant and an actual return
+2026-12-26T03:43:50Z Explain which static fields can be copied and which cannot move
+2026-12-26T03:43:50Z 3f863efb3155dec02e0d52297ad2388283612756 Explain which static fields can be copied and which cannot move
+2026-12-26T03:54:57Z Underline the selected field at the column’s own source occurrence
+2026-12-26T03:54:58Z 8018cd7c35e86e62038ebb455ccbbeeadc0db9f7 Underline the selected field at the column’s own source occurrence
+2026-12-26T04:02:17Z Explain the restrictions on one shared target together
+2026-12-26T04:02:17Z fccc0b05637d0752857bb732187bbe689d8d77de Explain the restrictions on one shared target together
+2026-12-26T04:11:03Z Name the previous target when replacing a reference ends its reborrow
+2026-12-26T04:11:03Z 9a513e33275f96814313e95bb91a50b164696ae6 Name the previous target when replacing a reference ends its reborrow
+2026-12-26T04:21:37Z Prove alternative deliveries along both ordinary arms of the written choice
+2026-12-26T04:21:37Z fd0c2dfddd2cacc01e07c8acd2a9ba585424d2c2 Prove alternative deliveries along both ordinary arms of the written choice
+2026-12-26T04:39:13Z 118/d 4705 + macro message and 74, 393 active unit tests, pictures seen. Six shared-reference self-arrows removed. 34 hovers changed. New copy check 30/30 named, one raw opaque type difference. Hub queue.
+2026-12-26T04:43:49Z Name the optional copy and keep the store of an unchanged reference
+2026-12-26T04:43:49Z 5b6bb3c63d60fea23a0306b6825923f08866f950 Name the optional copy and keep the store of an unchanged reference
+2026-12-26T04:55:57Z 119/a 4705 + same notice and 74 extra. Two more main lines. 395 unit passed. 520/520 inserted uses. 35 corrected mutable cases, 42 shared need words.
+2026-12-26T04:55:57Z Distinguish a live lifetime constraint from receipt of the reference
+2026-12-26T04:55:57Z 2bf073b1939e48128edc4c59bdf9aa54a545220f Distinguish a live lifetime constraint from receipt of the reference
+2026-12-26T05:05:11Z 120/a 522 accepted/refused uses matched. Active guard check 11/11 focus, 26/26 examples, full page run through 3500. HEAD 2bf073b19.
+2026-12-26T05:07:55Z Keep the guard restriction on the binding through the entire test
+2026-12-26T05:07:56Z 788062f9f27cac21812ea4ec8f1add9afb6cdb04 Keep the guard restriction on the binding through the entire test
+2026-12-26T05:29:23Z Explain one self transfer once and keep successive inputs distinct
+2026-12-26T05:29:23Z 04ee7eec83af6dd1f95f8bf1230fe421ecfc1b1f Explain one self transfer once and keep successive inputs distinct
+2026-12-26T05:41:39Z Keep checked-only moves out of unconditional cleanup
+2026-12-26T05:41:39Z 2f0efdce7a64be8069efb377826dd66441687737 Keep checked-only moves out of unconditional cleanup
+2026-12-26T05:52:23Z Require a continuation on the borrowing path before promising a return
+2026-12-26T05:52:23Z 92a5e9c6a4cdb83f72f519b7205459c78cc52509 Require a continuation on the borrowing path before promising a return
+2026-12-26T06:00:53Z 124/a #182 checked all 24 restricted targets in headers. 17 changed on 12 pages, approved names, +1 long header. Depths 2 & 3 have the same words on lengths. 284 compiler trials and 402 active tests pass. Next skip binding.
+2026-12-26T06:00:53Z Name dereference targets consistently in headers and retain each depth
+2026-12-26T06:00:53Z e2382dddeb808441ed984a4828809c4cbe803251 Name dereference targets consistently in headers and retain each depth
+2026-12-26T06:15:22Z 125/b #182 let marker. 20 headers and 35 colors removed on 12 pages. All 189 removals accounted for incl 7 explicit drops (missing marks 21→28). Both targeted repo passes, 404 library tests, 228 compiler checks. #183 45 conditional parts hidden on25 confirmed. #184 read.
+2026-12-26T06:15:22Z Apply skip to the marked HIR bindings and keep every visible endpoint
+2026-12-26T06:15:22Z 74201126d8d00904d5682240b9084321b6e48b3b Apply skip to the marked HIR bindings and keep every visible endpoint
+2026-12-26T06:26:45Z 126/b 406 tests, 1342 compiler trials. Four certain groups fixed across 217 affected input pages. Main ongoing. #185 regression and y>y next.
+2026-12-26T06:32:11Z Count what survives each way through a group of conditional field drops
+2026-12-26T06:32:11Z 14d887b73b9dabdf642f13c950fc2a930f652d81 Count what survives each way through a group of conditional field drops
+2026-12-26T06:49:24Z Require incoming ownership for a definite drop, including each field of an opened box
+2026-12-26T06:49:24Z 1bf67c004528cf08270b3dbf69411d04e560d66b Require incoming ownership for a definite drop, including each field of an opened box
+2026-12-26T06:59:51Z #187 Staged 33,492 MiB in this run's trash. Steve destination read only here. See outbox/disk187.md. 128/b full main one arrow corrected, 142 on V5. Checking tall self-transfer layout.
+2026-12-26T07:03:18Z Use the departure dot to qualify a transfer on a shared row
+2026-12-26T07:03:18Z db219df56f39e3b57910f193f4a7244f120515e9 Use the departure dot to qualify a transfer on a shared row
+2026-12-26T07:18:06Z Carry the two dot positions through both arrow layout passes
+2026-12-26T07:18:07Z 6f8382efc91f4b8b6646e4fe12a8724891c9a061 Carry the two dot positions through both arrow layout passes
+2026-12-26T07:24:54Z 130/d measured 49,347 arrowheads. Two corrected. Inspecting residual collisions. #186 partial product drop trial compiled 1060 checks, work saved under 129/working.
+2026-12-26T07:35:29Z Arrow sizes and call space, verified 409 tests, 4706 + 76 + 4 pages. Reader unchanged 142/12/56. Returning to #186 partial drops.
+2026-12-26T07:35:29Z Keep arrowheads at full size and reserve space beside crowded calls
+2026-12-26T07:35:29Z f1b6bf2675096bc83076765d7ed0e2366073f951 Keep arrowheads at full size and reserve space beside crowded calls
+2026-12-26T07:46:35Z 129/c #186.131 product drops done. Two main dots and 33 example dots. 170 deliberate errors rejected on 34 fields. 1060 insertions, 411 active tests. New valid pick, known do not draw at enum cleanup, working on that and #189.
+2026-12-26T07:46:35Z Follow one product drop to its surviving fields and the loans they hold
+2026-12-26T07:46:35Z 7eefce91f3c51a4b10f534d4718d03336f0d71fa Follow one product drop to its surviving fields and the loans they hold
+2026-12-26T08:10:22Z 131c nested enum field cases 48/72 undrawn to 72/72 drawn, V5 0, validating individual types and joint guarantees against tags and rendered triangles. Incoming #190 read.
+2026-12-26T08:18:07Z 131/c enum sibling drop proof and mixed triangles 72/72 checked. V5 145/16 (+3/+4 shared dot moved vs dropped). Starting #189 143.
+2026-12-26T08:18:07Z Count the surviving variants at each scope exit
+2026-12-26T08:18:07Z 3cb0f3f26d53a43c0f0022ceab5e93e05a8272dc Count the surviving variants at each scope exit
+2026-12-26T08:38:59Z 132/d #189 joint release 350+34→0, 440 preserved, 1/9 multi misses. V5 150 (+5 ambiguous Some), extra16. 415 tests, 1776 compiler probes.
+2026-12-26T08:38:59Z Prove that the borrow reaches the point where it ends
+2026-12-26T08:38:59Z 764b19e6ffdfdd5b9ce35f587ac21c2ab667f831 Prove that the borrow reaches the point where it ends
+2026-12-26T08:56:30Z 133/c names 112 ambiguous → 0. 158 first with sibling and 182 declared → 0. 406 probes and 432/432 dot/arrow checks. 418 tests. Reader 146 (-4) and 16, 1 strict extra order change documented.
+2026-12-26T08:56:30Z Name the owner and position of each selected payload
+2026-12-26T08:56:30Z 5cf0008b60befc9cef7a15609a82a7ef972ee712 Name the owner and position of each selected payload
+2026-12-26T09:07:40Z 134a 1-to-1 2027→71, 10→710 in reverse direction, 684 flagged at the same mark in both directions. See outbox/ways134.md. 134b branch wording retest.
+2026-12-26T09:19:22Z #193 Unique payloads shortened on 109 main pages. No collision or change of meaning, 141 remaining extended single owners all checked. 419 active tests. V5 146/18 on 4706 and 80. 75 more generated programs and 96 previous pass.
+2026-12-26T09:19:22Z Keep a variant name short when it identifies the place
+2026-12-26T09:19:22Z a5373d02875b49683ebd1b77cecc5907138026a8 Keep a variant name short when it identifies the place
+2026-12-26T09:39:10Z 136d trial after #194. 420 active, 4705 drawn + 1 notice, 80 extra. Same-event disagreement by loan, arm or operand 0. Independent 2026→60 cross mark pairs each involving distinct instructions or loans. Reverse now 724 incl 723 forced by #194. 112 new exercises pass, 173 inserted uses agree. 136e proof refinement in Steve.
+2026-12-26T09:55:05Z Steve recovered. 136/e 420 active incl fork proof, main underway. #195 read, can combine the two drop outcomes using the current proof type. 136/d unqualified disjoint pair(s) found on 202 programs by pass over MIR.
+2026-12-26T09:58:00Z 136/e #194 420 active tests, 4705 + 1 notice, 80 extra. 37204 linked supplier groups 792 disagreements to 0. 112 generated pages and 173 uses as expected. Matching disagreement 2026→60 distinct locations or loans. Reverse 10→724 incl 723 opposite inputs. 1134→1137 unmatched words. V5 146/18 unchanged. 137pre 431 focus.
+2026-12-26T09:58:00Z Share each transfer choice between the arrow and both dots
+2026-12-26T09:58:00Z aa525f6b2a6f90fcc6f92036a07d156c6bfc27d4 Share each transfer choice between the arrow and both dots
+2026-12-26T10:14:26Z aa525f6b2. 137b full 4,705+1 80 extra and 76 new controls drawn. 513 pairs of disjoint steps on one dot with one or both sounding certain → none but overqualified 42 end marks, lost two old-value drops. 137c checked 431, pursuing #196 before commit.
+2026-12-26T10:22:57Z aa525f6b2 137/d trial. 424 active tests, main 4705+1, 80, 7, 76+60 generated, 464 rustc probes pass. 513 unqualified disjoint pairs → 21 all with loan releases guaranteed on every way, 105 marks agreed. Matcher misses 43 more steps. Looking into split-row cases and controls before commit.
+2026-12-26T10:45:06Z 137g full draw complete. All 2369 action links on changed marks retained. #197 focused inputs prepared.
+2026-12-26T10:47:10Z 137g verified. Main 4705+1 macro. All 80 extra, 152 generated, 512 compiler insertions. 427 active tests. #195/196 shared scope and repeated releases. #197 follows.
+2026-12-26T10:47:10Z Compare actions across paths that share a mark and keep each source link
+2026-12-26T10:47:10Z 16757c480ec3dbe6085c43e4a9d95131520f2310 Compare actions across paths that share a mark and keep each source link
+2026-12-26T11:05:06Z 137b/f #198 3 affected entrance pairs only. 429 active library tests, V5 stable, 4604→4606 independent reports, 582140→582128 marks. See outbox/entrances198checked.md.
+2026-12-26T11:06:57Z Place a loan end at its choice when another entry never carries it
+2026-12-26T11:06:57Z 520f88ea6fe7fba9376a01c4f73ba2032b914a79 Place a loan end at its choice when another entry never carries it
+2026-12-26T11:26:41Z 137c/c #199 806/806 and 80/80 extra. 202 single-supply may arrows to 0. 13 disjoint certain pairs are successful bindings opposite common ends. 336 generated, 30 fixture insertion checks match rustc. d in progress. One-to-one on focus 2225→2436, V5 64 unchanged.
+2026-12-26T11:51:30Z #203 trial 137d/b asks at departure and receipt separately, removes cross-end propagation. 514 focus cases drawn, 127 arrows still conditional. Checking their paths and five failing tests. #201 A proposal in outbox/structure201 accepted, B going to j11823.
+2026-12-26T12:06:57Z #203 Graph::reaches on all 172 affected pages confirms 231 paths to an exit bypassing the named destination. A 232nd is an async cancellation. V5 stable, pre-203 matcher on these pages 328→574, cross-mark difference 7→272. 137d/d. Checker inventory by j9432, we consume and verify.
+2026-12-26T12:21:20Z 137d/g confirmed #208 counts and matched secondary arrows. #210 confirmed explicit macro calls. 137d/h in progress. New matcher on full run still to do.
+2026-12-26T12:28:36Z 137d/h draws 4705 main, one existing macro notice, 80 extra, 84 spot checks, 23 examples. 431 tests passed. Raw 232 delayed supplies subdivide by written piece as in outbox/count208.md. Both frozen readers now being compared.
+2026-12-26T12:32:02Z Count the inputs to a successful binding separately from pattern rejection
+
+A failed test does not introduce the name. Keep rustc's pattern and
+writes so competing successful inputs remain distinguishable. Follow
+copies through visible temporaries too. Trial 137c/d separates this
+decision before quantifying transfers at their individual spots.
+
+Change a_distinct_payload_needs_no_owner_even_behind_a_reference_or_in_a_tuple,
+one_scope_end_can_have_three_jumps_and_a_shared_cleanup and
+test_then_take_and_compute_then_replace. Each had counted the failure
+against the certain move from Some at its single successful binding.
+The rejecting path can still leave scope or end a loan.
+Add a_successful_pattern_has_one_input_even_with_an_exit_or_a_guard and
+distinct_supplies_of_one_name_each_keep_their_choice to check both cases.
+The 30 fixture insertions and 336 generated ones agree with rustc.
+2026-12-26T12:32:02Z d3b13813fdec344abaa93dc1d746ef354cf5863e Count the inputs to a successful binding separately from pattern rejection
+2026-12-26T12:40:48Z 137d/h 431 active tests, 4705 drawings + same macro notice, 80 extra. 229 conditional transfer arrows all traced, see outbox/spots203.md. Two tuple claims left on basic_match2 L16. R9 7167 to 6008, old 4983 to 6394. V5 1975 unchanged. 188 additional raw assignment reports accounted for.
+2026-12-26T12:40:48Z Ask whether a transfer occurs at its own departure and receipt
+
+Use the code underlined at the mark. An input can be certain at its
+source and one of several options at the receipt. Preserve both spots
+in the typed evidence and compare competing actions on each dot.
+An operand spanning the binding includes its successful introduction.
+The paths for all 229 conditional arrows are in round5/transfer-spots.
+Two tuple claims still refer to a later delivery in basic_match2 L16.
+
+Changes to expectations and the reasons for each
+
+* each_call_still_supplies_its_own_result_after_a_shared_store checks
+  certain calls at separate sources and a possible receipt.
+* distinct_supplies_of_one_name_each_keep_their_choice becomes
+  each_supply_is_quantified_at_its_own_written_spot. The arrow has
+  the certainty of the departure. Dots may be shared or separate.
+* a_receipt_has_all_the_alternatives_but_only_the_common_result_is_certain
+  checks both written ref a8 pieces in source order at the receipt.
+* ordinary_continuations_and_written_failure_operands_are_separate
+  checks that the explicit drop inside debug_assert is certain there.
+* a_guard_inside_a_macro_still_has_a_written_fork becomes
+  a_written_guard_operand_inside_an_expansion_has_its_own_spot.
+  The guard call has its own underlined code.
+* the_right_operand_of_an_assertion_has_its_own_condition and
+  a_hidden_test_only_gates_the_operands_it_encloses (now
+  a_written_call_stays_definite_inside_a_macro_argument) check that
+  explicit calls in macro arguments are certain when reached.
+  An implicit format borrow underlining the invocation may be skipped.
+
+431 active tests passed. 630 inserted uses and 84 controls agree.
+Round 9 reports 7167 to 6008. Earlier matcher 4983 to 6394.
+2026-12-26T12:40:49Z 19b77a88a472fe4f79d017a734b99db8c0cc7a2c Ask whether a transfer occurs at its own departure and receipt
+2026-12-26T12:55:23Z Merged draft 138a/a failed on 7 of 4706, same jump index error. Second draft in queue with branch and edge fixes. Independent 92 from #210 span 61 programs in 139a/cases-in. Will report silent leftovers by kind first as #213 requests.
+2026-12-26T13:09:24Z Merge combined-3 with certainty at the written operation
+
+Bring in 89743e7e9 as a whole, retaining the departure/receipt proof
+and each loan's first losses. For a written jump on an edge use the
+two ends of that edge. Its label is outside the instruction array.
+When the heading selects one outcome, quantify over that selection.
+A later unrelated decision still counts against a certain arrival.
+
+The first combined drawing failed on seven edge jumps and said
+"When ? succeeds, n may be assigned an i32." 138a/b draws all
+4,705 main inputs and the same macro notice, plus 80 extra.
+72 page, 373 plugin and 21 words library tests pass, 3 ignored.
+The independent comparisons follow on these same pages.
+
+Tests from both parents are retained. The test of a departure in
+page/plan.rs now supplies the spot and individual proof fields.
+boundaries.rs and syntax.rs test routed components, exit ticks,
+headings and holders. A drop on a tick must be present on that tick.
+The existing tests of post-? delivery and shared cleanup caught the
+two conflicts. Neither expectation changed.
+
+Combined test changes, with their reasons in the parent commits and
+core.artifacts/combine-2/tests-3.md:
+- fixture_facts, regressions/p02,p03,p05 and learner follow vec! via
+  its call sign, the written ..user1 operand, last use/invalidation,
+  unfinished expression gaps and the restriction behind &mut.
+- pages.rs and page/{arrows,damage,events,list,read,shape,ways}
+  follow the separate exit ticks, arriving legs and reference side.
+  The joined header and index rule use the length decision of 176.
+  pages_known.tsv removes the fixed t drop from the exception list.
+- No new exemptions. The closed wording of returned references stays.
+2026-12-26T13:09:24Z b8c6b5efd6a4ea348845985f574c3c2c847996cd Merge combined-3 with certainty at the written operation
+2026-12-26T13:10:23Z 466 active tests with 3 ignored. Merge b8c6b5efd 4705+1 and all 80, V5 main 141 incl nine triangle findings, extra 10 incl six. Inventory staged. Starting 92 first then 320 cases across full.
+2026-12-26T13:18:34Z Merge the compiler's independent step inventory
+
+1f6029c15 adds immutable identities for each incoming argument,
+storage boundary, operand, loan issue and end, drop and its visits,
+member, saved place and detached instruction. It gives the drawing
+a completeness test independent of its own producers.
+
+checker/tests/inventory and its operand, loan, drop and oracle checks
+require missing, repeated and extra steps to be rejected. Register the
+new checker module in checks/limits.tsv with both allowances at zero.
+No existing expectation changes. With the comparison probe, 72 page,
+376 plugin and 21 words tests pass, three ignored.
+
+Before consumption, 3,456 of 25,061 identities in the 61-program
+trial had no receipt in the old drawing and no omission. The first
+92 disputed inputs all have a key. The diagnostic patch and full
+measurement are separate from this commit.
+2026-12-26T13:18:34Z 9ae613a57fb633da6d95f7216cea9df1e1ebdc97 Merge the compiler's independent step inventory
+2026-12-26T13:28:52Z 139a/a main measured on inventory. 1,231,866 identities, 158,271 missing/empty. 320 records found. 140a in progress focuses on 319 cases for the transfer spot and call result questions. Investigating restrictions on different ways after ends.
+2026-12-26T13:37:00Z 9ae613a57 + draft arrival value and call parts. Both basic_match2 transfers certain and VacantEntry moved out of Vacant. 329 focused pages, 220 conditional arrows vs 549 in 138a/b. 471 active tests green, three ignored. Verifying the whole-value and forwarding cases before full round.
+2026-12-26T13:54:01Z Full evidence now archived for b8c6b5efd and 9ae613a57. 140a/e passes 471 active tests and draws 329 + 435 focused pages. ? gives the right type and heading, checked_add names value inside Some. Verifying receiving pieces.
+2026-12-26T13:54:01Z Record the integration comparison and the first compiler inventory trial
+2026-12-26T13:54:01Z 31414f170bdf62a4bd18e9910f0f6dd090fba200 Record the integration comparison and the first compiler inventory trial
+2026-12-26T14:01:48Z Tie a transfer's certainty and words to the value actually delivered
+
+Carry the action and its graphical endpoints separately. Test
+delivery at the loan, aggregate or selected operand that the
+sentence describes. Use the same product for the call sign, the
+arrow and the recipient. A projected return cannot credit a call
+with returning its field. A whole value caught by a final arm
+still belongs to the original caller. Keep the expression of an
+implicit adapter, with the type received on its successful way.
+
+Test changes
+* Add tests/rare/call_parts.rs to distinguish the call's own
+  type from a field copied or moved out, a returned reference,
+  a complete default binding and a value taken through Try.
+* Add three checker/tests/boundaries.rs checks. Inspect the
+  compiler input, spot, arrow, dot, text and source fragment.
+  Cover both arrows of a match which makes a tuple before
+  choosing a binding, forwarding through scratch storage and
+  returning a field to the caller. Keep all earlier expectations.
+
+472 active library tests, 3 ignored. Both focused drawings
+(329 and 435), all 82 current rare inputs and all 84 compiler
+checks pass. The full population is being compared separately.
+2026-12-26T14:01:49Z 532106bb87fbae8c8ffa01c8154e48fbe34f9fa2 Tie a transfer's certainty and words to the value actually delivered
+2026-12-26T14:15:58Z 532106bb8 full across 4706,80,82 and focused 329 and 435 complete, 472 library tests, 3 ignored. All 84 added compiler trials as predicted. Main 1344 changed captions on 464 pages. P4 47→0, R10 4844→6177. Report in progress.
+2026-12-26T14:22:30Z Full transfer report and portable replay verified on the same 11679 marks. Main 57 type flags plus extra six all proven whole casts. 1097 extra unmatched sentences link to exact selected operands. P10 339→758. No weakening.
+2026-12-26T14:22:30Z Record the complete delivery comparison and portable replay
+2026-12-26T14:22:30Z 3c17589e099c1ad1c7ed88b7fbdef25d869a75ed Record the complete delivery comparison and portable replay
+2026-12-26T14:24:48Z Prepare the verified delivery drawing for the machine transfer

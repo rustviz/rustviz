@@ -3,7 +3,7 @@
 //! appearance table and the words layer.
 use super::{explain::*, ledger::*};
 use crate::checker::*;
-use rustviz_words::{Assignment,Passing,How,By,Duration,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
+use rustviz_words::{Arrival,Assignment,Passing,How,By,Duration,Event,Keeper,Located,Method,Name,NonEmpty,Passage,Receipt,Then,To};
 use rustviz_words::{Destruction as Disposal, ScopeDrop,Frequency as Rate,State as Status};
 use std::collections::BTreeSet;
 
@@ -11,23 +11,24 @@ fn terminal(t:&Table, mut sink:Sink, mut n:Point) -> Tip {
     let mut visited=BTreeSet::new();
     loop {
         match sink {
-            Sink::Place(0)|Sink::Caller => return Tip::Caller,
-            Sink::Place(s)|Sink::Value(s) => return Tip::Column(s,n),
+            Sink::Caller => return Tip::Caller,
+            Sink::Place(s)|Sink::Target(s)|Sink::Value(s) => return Tip::Column(s,n),
             Sink::Call(f) => return Tip::Call(f),
             Sink::Component {at,of} => {
                 if !visited.insert(at) {return Tip::Column(of,at);}
-                sink=t.routes.result[at].expect("aggregate has destination");
+                sink=t.routes.result(at).expect("aggregate has destination");
                 if sink==Sink::Read {return Tip::Column(of,at);}
-                n=t.routes.destination[at].unwrap();
+                n=t.routes.destination(at).unwrap();
             }
             Sink::Read => return Tip::Column(t.steps[n].dest().expect("computed value"),n),
         }
     }
 }
 
-fn destination(t:&Table,r:&Route) -> Located<Tip,To> {
+fn destination(t:&Table,r:&Route) -> Arrival<Tip,To> {
     let n=r.via.last().unwrap().at;
     let to=match r.to {
+        Sink::Target(s) => To::Place(t.source.write_targets[&s].clone()),
         Sink::Value(s) => To::New {noun:t.vars[s].ty.noun.clone()},
         Sink::Caller => To::Caller,
         Sink::Call(f) => To::Into(call_name(t,f)),
@@ -38,7 +39,12 @@ fn destination(t:&Table,r:&Route) -> Located<Tip,To> {
         Sink::Component {of,..} => To::New {noun:t.vars[of].ty.noun.clone()},
         Sink::Read => unreachable!("an inspection has no destination"),
     };
-    Located::new(terminal(t,r.to,n),to)
+    let tip=terminal(t,r.to,n);
+    let receiver=match r.to {
+        Sink::Component {at,of}=>Tip::Column(of,at),
+        _=>tip,
+    };
+    Arrival::via(tip,receiver,to)
 }
 
 fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
@@ -47,15 +53,19 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Call(n) if t.source.loop_call(n) => By::ForLoop,
         Sink::Call(n) => {
             let by=By::Call(call_name(t,n));
-            let limit=t.limits.calls.get(&b.id);
-            if limit==Some(&CallLimit::Reservation) {return (by,Duration::Reserved);}
-            if limit==Some(&CallLimit::UntilReturn(n)) {then=Then::OnlyHere;}
-            else if let Some(Sink::Place(s))=t.routes.result[n] {
-                if !t.vars[s].temporary() {then=Then::For(vec![Keeper(name(t,s))]);}
+            match t.limits.calls.get(&b.id) {
+                Some(CallLimit::Reservation)=>return (by,Duration::Reserved),
+                Some(&CallLimit::Within{call,returns}) if call==n=>{
+                    then=if returns {Then::OnlyHere} else {Then::NoReturn};
+                }
+                _=>if let Some(Sink::Place(s))=t.routes.result(n) {
+                    if !t.vars[s].temporary() {then=Then::For(vec![Keeper(name(t,s))]);}
+                }
             }
             by
         }
-        Sink::Caller|Sink::Component {of:0,..} => By::Holder(Keeper("the caller".into())),
+        Sink::Caller => By::Holder(Keeper(Name::caller())),
+        Sink::Component {of,..} if t.vars[of].returns_to_caller() => By::Holder(Keeper(Name::caller())),
         Sink::Place(s) if !t.temporaries.hidden(&t.vars[s]) => By::Holder(Keeper(name(t,s))),
         Sink::Component {at,of} if t.steps[at].closure.is_some() =>
             if t.vars[of].temporary() {By::ThisLine}
@@ -64,7 +74,101 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Component {of,..} if !t.temporaries.hidden(&t.vars[of]) => By::Holder(Keeper(name(t,of))),
         _ => By::ThisLine,
     };
-    (by,Duration::Borrow {then,reborrow:!b.through.is_empty() || t.vars[b.place].behind_ref.is_some()})
+    (by,Duration::Borrow {then,shared:t.shared_again(b.id),reborrow:!b.through.is_empty() || t.vars[b.place].behind_source_ref})
+}
+
+fn combine_by(items: Vec<By>) -> By {
+    let mut distinct = Vec::new();
+    for by in items {
+        if !distinct.contains(&by) { distinct.push(by); }
+    }
+    if distinct.len() <= 1 {
+        return distinct.pop().unwrap_or(By::ThisLine);
+    }
+    let mut keepers = Vec::new();
+    for by in &distinct {
+        match by {
+            By::Holder(k) => if !keepers.contains(k) { keepers.push(k.clone()); },
+            By::Holders(ks) => for k in ks.as_slice() {
+                if !keepers.contains(k) { keepers.push(k.clone()); }
+            },
+            By::Call(f) => {
+                let k = Keeper(f.clone().into());
+                if !keepers.contains(&k) { keepers.push(k); }
+            }
+            By::Closure(c) | By::AsyncBlock(c) => {
+                let k = Keeper(c.clone());
+                if !keepers.contains(&k) { keepers.push(k); }
+            }
+            By::ForLoop => {
+                let k = Keeper(Name::loop_name(None,1));
+                if !keepers.contains(&k) { keepers.push(k); }
+            }
+            By::ThisLine => {}
+        }
+    }
+    match keepers.len() {
+        0 => By::ThisLine,
+        1 => distinct.into_iter().find(|b| !matches!(b, By::ThisLine)).unwrap_or(By::ThisLine),
+        _ => By::Holders(NonEmpty::collect(keepers).unwrap()),
+    }
+}
+
+/// Both ends use the same loan and final permission. A reference
+/// variable can lend either its slot or the place it points to.
+struct LoanTransfer {
+    loan:rustviz_words::Loan,
+    by:By,
+    receiver:Tip,
+    duration:Duration,
+    tips:Vec<Tip>,
+}
+
+fn loan_transfer(t: &Table, i: Input) -> LoanTransfer {
+    let n = i.at;
+    let (b,loan)=t.delivered(t.steps[n].loan.expect("MIR Ref without its origin"));
+    let routes = &t.routes.paths[&i];
+    let mut bys = Vec::with_capacity(routes.len());
+    let mut tips = Vec::with_capacity(routes.len());
+    let mut duration = None;
+    let made=Tip::Column(b.into,n);
+    let mut receiver=None;
+    for r in routes {
+        let (by, dur) = borrow(t, b, r);
+        let (at,receives)=if r.to==Sink::Read {(made,made)} else {
+            let dest=destination(t,r);
+            (dest.at,dest.delivered.receiver)
+        };
+        // Anonymous loans and loans for a call begin at evaluation
+        // of this argument, even if another argument exits early.
+        let here=match by {
+            By::ThisLine|By::Call(_)|By::ForLoop=>made,
+            _=>receives,
+        };
+        receiver.get_or_insert(here);
+        bys.push(by);
+        if !tips.contains(&at) { tips.push(at); }
+        if duration.is_none() { duration = Some(dur); }
+    }
+    // Keep any call tip first so the dot's serialized Passage::Lend matches its call sign's key.
+    tips.sort_by_key(|tip| !matches!(tip, Tip::Call(_)));
+    let by = combine_by(bys);
+    let reborrow = !b.through.is_empty() || t.vars[b.place].behind_source_ref;
+    let duration = if matches!(by, By::Holders(_)) {
+        Duration::Borrow { then: Then::Made, shared:t.shared_again(b.id), reborrow }
+    } else {
+        duration.unwrap_or(Duration::Borrow { then: Then::Made, shared:t.shared_again(b.id), reborrow })
+    };
+    LoanTransfer { loan,by,receiver:receiver.unwrap_or(made),duration,tips }
+}
+
+pub(super) fn route_tip(t:&Table,r:&Route) -> Tip {
+    terminal(t,r.to,r.via.last().unwrap().at)
+}
+
+fn operand_name(t:&Table,i:Input)->Name {
+    let source=name(t,t.operand(i).slot);
+    if t.routes.previous.contains(&i) {source.old_value()} else {source}
 }
 
 fn transfer(t:&Table,i:Input,e:&mut Entry) {
@@ -72,37 +176,42 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
     let operand=t.operand(i);
     let s=operand.slot;
     let step=&t.steps[n];
-    let r=&t.routes.paths[&i];
-    let what=name(t,s);
+    let routes=&t.routes.paths[&i];
+    let what=operand_name(t,i);
     let from=Tip::Column(s,n);
     if operand.op==Operation::Inspect && step.loan.is_some_and(|l|t.borrows[l].guard.is_some()) {
-        return e.state(e.site(t),Status::Guard {what});
+        return e.state(e.site(t),Status::Guard {what,read_only:false});
     }
     match operand.op {
         Operation::Borrow => {
-            let id=step.loan.expect("MIR Ref without its origin");
-            let (b,loan)=t.delivered(id);
-            let (by,duration)=borrow(t,b,r);
-            let at=if r.to==Sink::Read { Tip::Column(b.into,n) } else { destination(t,r).at };
-            e.event(t,Event::Transfer(Passage::Lend {
-                from:Located::new(from,loan),to:Located::new(at,by),duration,
-            }));
+            let LoanTransfer {loan,by,receiver,duration,mut tips}=loan_transfer(t,i);
+            if let Some(first)=tips.first().copied() {
+                let also=tips.split_off(1);
+                e.event(t,Event::Transfer(Passage::Lend {
+                    from:Located::new(from,loan),to:Arrival::via(first,receiver,by),also,duration,
+                }));
+            }
         }
         Operation::Address => {
             // A raw address can be passed or packed immediately. A
             // scratch local only serves to carry it to that operation.
-            let pointer=match if r.to==Sink::Read { Tip::Column(step.dest().unwrap(),n) } else { terminal(t,r.to,r.via.last().unwrap().at) } {
-                Tip::Call(f)=>call_name(t,f).into(),
-                Tip::Caller=>"the caller".into(),
-                Tip::Column(p,_) if !t.temporaries.hidden(&t.vars[p])=>name(t,p),
-                Tip::Column(..)=>"this line".into(),
-                Tip::Expression=>unreachable!("expressions are sources"),
-            };
-            e.event(t,Event::Address {pointer,target:what});
+            for r in routes {
+                let pointer=match if r.to==Sink::Read { Tip::Column(step.dest().unwrap(),n) } else { terminal(t,r.to,r.via.last().unwrap().at) } {
+                    Tip::Call(f)=>call_name(t,f).into(),
+                    Tip::Caller=>Name::caller(),
+                    Tip::Column(p,_) if !t.temporaries.hidden(&t.vars[p])=>name(t,p),
+                    Tip::Column(..)=>"this line".into(),
+                    Tip::Expression=>unreachable!("expressions are sources"),
+                };
+                e.event(t,Event::Address {pointer,target:what.clone()});
+            }
         }
-        Operation::Copy|Operation::Move if r.to!=Sink::Read => {
+        Operation::Copy|Operation::Move if routes.iter().any(|r| r.to!=Sink::Read) => {
             let method=if operand.op==Operation::Copy {Method::Copy} else {Method::Move};
-            e.event(t,Event::Transfer(Passage::Give {from:Located::new(from,what),to:destination(t,r),method}));
+            for r in routes {
+                if r.to==Sink::Read { continue; }
+                e.event(t,Event::Transfer(Passage::Give {from:Located::new(from,what.clone()),to:destination(t,r),method}));
+            }
         }
         Operation::Read|Operation::Inspect|Operation::Move|Operation::Copy =>
             e.event(t,Event::Inspect {what,discriminant:step.form==Form::Test}),
@@ -117,43 +226,71 @@ fn passing(v:&Variable)->Passing {
     else {Passing::Move}
 }
 
+pub(super) fn copied(t:&Table,input:Input,what:Name)->Receipt {
+    Receipt::Copied {from:operand_name(t,input),what}
+}
+
 fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
     let v=&t.vars[s];
     let producer=match supply {
-        Supplier::Call(n) if !v.ty.copy=>Some(call_name(t,n)),
+        Supplier::Call(Product {call,output:Output::Whole}) if !v.ty.copy=>Some(call_name(t,call)),
         _=>None,
     };
     let noun=noun(v);
-    if s==0 {return Receipt::Caller {noun,producer}}
+    if v.returns_to_caller() {return Receipt::Caller {noun,producer}}
     let what=name(t,s);
     let mut assignment=Assignment::Value;
-    if let Supplier::Operand(input)=supply {
-        let op=t.operand(input);
-        if op.op==Operation::Move && !t.vars[op.slot].ty.copy {
-            return Receipt::Moved {from:name(t,op.slot),what};
+    let part=match supply {
+        Supplier::Operand(i)=>Some((i,t.routes.previous.contains(&i))),
+        Supplier::Call(Product {output:Output::Part(i),..}) if v.ty.reference.is_none()=>Some((i,true)),
+        _=>None,
+    };
+    if let Some((i,show_copy))=part {
+        let read=t.operand(i);
+        if read.op==Operation::Move && !t.vars[read.slot].ty.copy {
+            return Receipt::Moved {from:operand_name(t,i),what};
+        }
+        if show_copy && matches!(read.op,Operation::Move|Operation::Copy) {
+            return copied(t,i,what);
         }
     }
     if let Some(how)=v.ty.reference {
         match supply {
-            Supplier::Literal(_)=>assignment=Assignment::StringLiteral,
-            Supplier::Reference(n)=>{
-                let id=t.steps[n].loan.unwrap();
-                let b=&t.borrows[id];
-                if let Some(loan)=t.loan(id) {
-                    return Receipt::Borrow {what,loan,reborrow:t.vars[b.place].behind_ref.is_some()};
+            Supplier::Reborrow(input,id)=>{
+                let target=operand_name(t,input).pointed_to();
+                if let Some(loan)=t.reloan(id,target) {
+                    return Receipt::Borrow {by:By::Holder(Keeper(what)),loan,reborrow:true};
                 }
             }
-            Supplier::Call(n)=>{
+            Supplier::Literal(_)=>assignment=Assignment::StringLiteral,
+            Supplier::Reference(i)=>{
+                let LoanTransfer {loan,by,duration,..}=loan_transfer(t,i);
+                if let Duration::Borrow {reborrow,shared,..}=duration {
+                    let by=if matches!(by,By::Holders(_)) {by} else {By::Holder(Keeper(what))};
+                    return Receipt::Borrow {by,reborrow:reborrow || shared.is_some(),loan:shared.unwrap_or(loan)};
+                }
+            }
+            Supplier::Call(Product{call:n,..})=>{
                 let mut names=vec![];
                 for loan in t.supplied_loans(n) {
                     if !names.contains(loan.what()) {names.push(loan.what().clone());}
                 }
                 if let Some(lenders)=NonEmpty::collect(names) {assignment=Assignment::Reference {how,lenders};}
+                else if let Some(f)=producer {assignment=Assignment::Produced(f);}
             }
             Supplier::Operand(_)|Supplier::InPlace=>{}
         }
     } else if let Some(f)=producer {assignment=Assignment::Produced(f);}
     Receipt::Into {what,noun,supply:assignment}
+}
+
+fn product_piece(t:&Table,p:Product)->Option<rustviz_page::plan::Piece> {
+    let span=match p.output {
+        Output::Part(i)=>t.source.operand(i.at),
+        Output::Converted(n)=>t.source.sites[n].span,
+        Output::Whole=>t.steps[p.call].invocation()?.expression,
+    };
+    t.source.piece(span,false)
 }
 
 fn received(t:&Table,e:&mut Entry) {
@@ -162,98 +299,148 @@ fn received(t:&Table,e:&mut Entry) {
         // A store shared by several suppliers retains each expression.
         // A constant in the aggregate itself already has its field span.
         let at=match supply {
-            Supplier::Call(n)|Supplier::Literal(n)|Supplier::Reference(n)=>n,
-            Supplier::Operand(i)=>i.at,
+            Supplier::Call(product)=>product.at(),
+            Supplier::Literal(n)=>n,
+            Supplier::Operand(i)=>{
+                if t.operand(i).op==Operation::Copy {site.copied=Some(i);}
+                i.at
+            }
+            Supplier::Reference(i)|Supplier::Reborrow(i,_)=>i.at,
             Supplier::InPlace=>e.at,
         };
         if at!=e.at {
-            let span=t.steps[at].invocation().map_or(t.source.sites[at].span,|f|f.expression);
-            site.piece=t.source.piece(span,false);
+            site.supplier=Some(at);
+            site.piece=match supply {
+                Supplier::Operand(i)=>written(t,Key::Access(i),at),
+                Supplier::Call(p)=>product_piece(t,p),
+                _=>t.source.piece(t.source.sites[at].span,false),
+            };
         }
         e.facts.push(event(t,site,Event::Store(receipt(t,e.slot,supply))));
     }
 }
 
+fn result_transfer(t:&Table,n:Point,s:Slot,route:&Route,e:&mut Entry) {
+    let target=match route.to {
+        Sink::Read|Sink::Target(_)|Sink::Value(_) => Tip::Column(s,n),
+        end => terminal(t,end,route.at(n)),
+    };
+    let product=route.product(n);
+    let dv=&t.vars[route.delivered(&t.steps,s)];
+    let method=if dv.ty.copy {Method::Copy} else {Method::Move};
+    let arrival=match route.to {
+        Sink::Component { at, of } => {
+            let what=t.steps[at].closure.map_or_else(
+                || Name::new_value(&t.vars[of].ty.noun),
+                rustviz_words::Environment::name,
+            );
+            let part=match product.output {
+                Output::Part(i)=>Some(operand_name(t,i)),
+                Output::Converted(q)=>t.steps[q].call.as_ref().unwrap().success.as_deref()
+                    .map(|variant|Name::from(variant).inside()),
+                Output::Whole=>None,
+            };
+            match (part,method) {
+                (Some(from),Method::Copy)=>Receipt::Copied {from,what},
+                (Some(from),Method::Move)=>Receipt::Moved {from,what},
+                (None,method)=>Receipt::Into {what,noun:noun(dv),supply:match method {
+                    Method::Copy=>Assignment::Copied(call_name(t,n)),
+                    Method::Move=>Assignment::Produced(call_name(t,n)),
+                }},
+            }
+        }
+        _ => {
+            let supply=Supplier::Call(product);
+            match target {
+                Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
+                Tip::Caller => receipt(t,0,supply),
+                Tip::Expression => unreachable!("a return expression is a source"),
+                Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(dv)},
+            }
+        }
+    };
+    let receiver=match route.to {
+        Sink::Component {at,of}=>Tip::Column(of,at),
+        _ if matches!(arrival,Receipt::Temporary {..})=>Tip::Column(s,n),
+        _=>target,
+    };
+    let mut to=Arrival::via(target,receiver,arrival);
+    if let Output::Part(i)=product.output {
+        to=to.selected(Tip::Column(t.operand(i).slot,i.at));
+    }
+    let mut site=e.site(t);
+    site.piece=product_piece(t,product);
+    let result=Passage::Result {from:Tip::Call(n),to,method};
+    e.facts.push(event(t,site,Event::Transfer(result)));
+}
+
 fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     let v=&t.vars[s];
     let step=&t.steps[n];
-    if step.form==Form::Diverge || s==0 && v.ty.unit || v.static_address() {return;}
+    if step.form==Form::Diverge || v.returns_to_caller() && v.ty.unit || v.static_address() {return;}
     if t.source.parameters.contains(&n) {
         return e.event(t,Event::Transfer(Passage::Parameter {
             passing:passing(v),from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
         }));
     }
-    let init=t.flow.certainty(&t.graph,s,At::Before(n));
     if step.invocation().is_some() && !v.ty.unit {
-        let target=match t.routes.result[n] {
-            Some(Sink::Read|Sink::Value(_))|None => Tip::Column(s,n),
-            Some(end) => terminal(t,end,t.routes.destination[n].unwrap()),
-        };
-        // The call supplies a component rather than the whole
-        // aggregate when the field has no column of its own.
-        let supply=if matches!(t.routes.result[n],Some(Sink::Component{..})) {
-            Supplier::InPlace
-        } else {Supplier::Call(n)};
-        let arrival=match target {
-            Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
-            Tip::Caller => receipt(t,0,supply),
-            Tip::Expression => unreachable!("a return expression is a source"),
-            Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(v)},
-        };
-        let method=if v.ty.copy {Method::Copy} else {Method::Move};
-        e.event(t,Event::Transfer(Passage::Result {from:Tip::Call(n),to:Located::new(target,arrival),method}));
-    } else if s == 0 {
+        let rs=&t.routes.results[n];
+        if rs.len()==1 {
+            result_transfer(t,n,s,&rs[0],e);
+        } else if rs.is_empty() {
+            let fallback=Route::new(vec![],Sink::Value(s));
+            result_transfer(t,n,s,&fallback,e);
+        }
+    } else if v.returns_to_caller() {
         // For a forwarded value the source operation already delivers
         // this exact store. A freshly computed result leaves directly
         // from the expression, without a variable column.
         if !t.routes.forwarded.contains(&n) {
             let method = if v.ty.copy { Method::Copy } else { Method::Move };
             e.event(t, Event::Transfer(Passage::Result {
-                from: Tip::Expression, to: Located::new(Tip::Caller, receipt(t,s,Supplier::InPlace)), method,
+                from: Tip::Expression, to: Arrival::new(Tip::Caller, receipt(t,s,Supplier::InPlace)), method,
             }));
         }
+    } else if v.storage==Storage::Indirect {
+        received(t,e);
     } else if v.behind_ref.is_some() {
         let base=&t.vars[v.root()];
         let address=t.referent(v.root(),At::Before(n)).one();
-        let (what,through)=if let Some(target)=address.filter(|&q|
+        if let Some(target)=address.filter(|&q|
             v.key.projection.len()==1 && !t.temporaries.hidden(&t.vars[q])) {
-            (name(t,target),Some(base.name.clone()))
-        } else {(name(t,s),None)};
-        e.event(t,Event::Change {what,noun:noun(v),through});
-    } else if s!=0 && init.whole() && v.ty.copy && v.ty.reference.is_none() {
-        e.event(t,Event::Change {what:name(t,s),noun:noun(v),through:None});
+            e.event(t,Event::Change {what:name(t,target),noun:noun(v),through:Some(base.name.clone())});
+        } else {received(t,e);}
     } else {received(t,e);}
 }
 
-fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry {
+fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:Option<ScopeDrop>) -> Entry {
     let s=c.subject().0;
     let d=&t.destruction[&c.at];
     let mut e=Entry::new(Key::Cleanup(id),c.at,s);
     let v=&t.vars[s];
     let frequency=match answer {
         Outcome::Whole(rate)=>rate,
-        Outcome::InParts(rate) if joint=>{
-            e.includes.push(Key::Member(id));
-            rate
-        }
+        Outcome::InParts(None) if d.replaced=>return e,
         Outcome::InParts(_)=> {
-            e.event(t,Event::Leaves {part:None,what:t.scope_name(s).unwrap(),noun:noun(v),then:ScopeDrop::None});
+            if joint.is_some() {e.includes.push(Key::Member(id));}
+            e.event(t,Event::Leaves {part:None,what:t.scope_name(s).unwrap(),noun:noun(v),
+                then:joint.unwrap_or(ScopeDrop::None)});
             return e
         }
     };
     let event=if d.replaced {
         let Some(frequency)=frequency else {return e};
-        Event::Destruction(Disposal::Old {of:name(t,s),noun:noun(v),frequency})
+        let value=c.contents_of(s).map_or(v,|p|&t.vars[p.slot]);
+        Event::Destruction(Disposal::Old {of:name(t,s),noun:noun(value),frequency})
     } else {
         let then=match frequency {
-            Some(Rate::Always)=>ScopeDrop::Dropped {
-                noun:if joint {t.vars[c.member_value().0].ty.spelling.clone()} else {noun(v)},
-            },
+            Some(Rate::Always)=>ScopeDrop::Dropped {noun:noun(v).into()},
             Some(Rate::Conditional(f))=>ScopeDrop::IfPresent(f),
-            None if c.lost.is_empty()=>return e,
             None=>{
-                let lines=NonEmpty::collect(rows(t,&c.lost)).unwrap();
-                if c.lost.iter().all(|m|t.consumes(s,m)) {ScopeDrop::Moved {lines}}
+                let (value,lost)=c.contents_of(s).map_or((s,&c.lost),|v|(v.slot,&v.moved));
+                if lost.is_empty() {return e}
+                let lines=NonEmpty::collect(rows(t,lost)).unwrap();
+                if lost.iter().all(|m|t.consumes(value,m)) {ScopeDrop::Moved {lines}}
                 else {ScopeDrop::Partial {lines}}
             }
         };
@@ -268,7 +455,6 @@ fn access(t:&Table,i:Input) -> Entry {
     let step=&t.steps[n];
     let u=t.operand(i);
     let s=u.slot;
-    let v=&t.vars[s];
     let mut e=Entry::new(Key::Access(i),n,s);
     if step.check() {return e;}
     match u.op {
@@ -287,7 +473,7 @@ fn access(t:&Table,i:Input) -> Entry {
         }
         Operation::Store => store(t,n,s,&mut e),
         Operation::Drop => e.includes.push(Key::Drop(n)),
-        Operation::Move if step.form==Form::Return && v.storage==Storage::Return => {}
+        Operation::Move if step.form==Form::Return && s==0 => {}
         Operation::Mention|Operation::Check => {}
         Operation::Borrow|Operation::Address|Operation::Copy|Operation::Move|Operation::Read|Operation::Inspect =>
             transfer(t,i,&mut e),
@@ -301,22 +487,24 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let n=r.at;
     let mut e=Entry::new(Key::End(i),n,s);
     if b.source!=Source::Reference || b.guard.is_some() || b.made==t.graph.at(n) {return e;}
-    if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::UntilReturn(_))) {return e;}
-    let reason=&t.limits.ends[i];
-    let last=match reason.last.as_slice() {
-        [l] if reason.unused_after && reason.drop.is_none() && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),
-        _ => None,
-    };
-    let branch=reason.branch;
+    if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::Within{..})) {return e;}
     let edge=r.edge.filter(|_|!r.certain);
-    let site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
+    let site=match edge {
+        None=>e.site(t),
+        Some(_) if t.limits.ends[i].missing_on.is_some()=>Evidence {way:edge,..e.site(t)},
+        Some(w)=>{
+            let mut site=crossing(t,e.fact,w);
+            site.entering|=t.made_again(b.id,site.at);
+            site
+        }
+    };
     let at=site.at;
-    let loan=t.loan(b.id).unwrap();
-    let ending=match reason.last.as_slice() {
-        [from] if *from!=s => Event::Transfer(Passage::Back {
-            from:Located::new(Tip::Column(*from,at),last),to:Located::new(Tip::Column(s,at),loan),branch,
+    let loan=t.ending_loan(r).unwrap();
+    let ending=match t.limits.ends[i].last.as_slice() {
+        [from] if *from!=s && !t.limits.ends[i].checked_only => Event::Transfer(Passage::Back {
+            from:Located::new(Tip::Column(*from,at),None),to:Located::new(Tip::Column(s,at),loan),
         }),
-        _=>Event::End {last,loan,branch},
+        _=>Event::End {cause:None,loan},
     };
     e.facts.push(event(t,site,ending));
     e
@@ -327,7 +515,7 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     let mut arguments=BTreeSet::new();
     for (s,v) in t.vars.iter().enumerate() {
         if v.parent.is_none() && v.storage==Storage::Argument || v.captured==Some(s) ||
-            v.static_item() && v.written.is_none() {
+            v.incoming_static() && v.static_item() && v.written.is_none() {
             let mut e=Entry::new(Key::Entry(s),0,s);
             let mut site=e.site(t);
             site.row=t.source.first;
@@ -351,6 +539,18 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     }
     for (n,step) in t.steps.iter().enumerate() {
         for index in 0..step.uses.len() {entries.push(access(t,Input {at:n,index}));}
+        if step.invocation().is_some() && step.form!=Form::Diverge {
+            if let Some(s)=step.dest().filter(|&s|!t.vars[s].ty.unit && !t.vars[s].static_address()) {
+                let rs=&t.routes.results[n];
+                if rs.len()>1 {
+                    for (k,route) in rs.iter().enumerate() {
+                        let mut d=Entry::new(Key::Delivery(n,k),n,s);
+                        result_transfer(t,n,s,route,&mut d);
+                        entries.push(d);
+                    }
+                }
+            }
+        }
         if let Some(s)=step.dest().filter(|_|!step.check() && step.form!=Form::Diverge) {
             for &part in t.routes.fields(s) {
                 let mut a=Entry::new(Key::Field(n,part),n,part);
@@ -405,25 +605,34 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
         let then=match &field.fate {
             FieldFate::Scope=>ScopeDrop::None,
             FieldFate::Moved(m)=>ScopeDrop::Moved {lines:NonEmpty::collect(rows(t,m)).unwrap()},
-            FieldFate::Drop(Rate::Always)=>ScopeDrop::Dropped {noun:term.clone()},
+            FieldFate::Drop(Rate::Always)=>ScopeDrop::Dropped {noun:term.clone().into()},
             FieldFate::Drop(Rate::Conditional(f))=>ScopeDrop::IfPresent(*f),
         };
         e.event(t,Event::Leaves {what:t.scope_name(c.subject().0).unwrap(),part:Some(name(t,s)),
             noun:term,then});
         entries.push(e);
     }
-    let shared=t.common_fate(&members);
+    let mut shared=t.common_fate(&members);
     for (id,c) in t.cleanup.iter().enumerate() {
-        let joint=shared.contains(&id) && !assigned.contains(&id);
+        let joint=shared.remove(&id).filter(|_|!assigned.contains(&id));
+        let covered=joint.is_some() || assigned.contains(&id);
         let outcome=c.outcome?;
-        entries.push(destruction(t,id,c,outcome,joint));
-        if joint || assigned.contains(&id) {continue;}
+        let mut cleanup=destruction(t,id,c,outcome,joint);
+        let drop=&t.destruction[&c.at];
+        // A replacement can also drop a field never mentioned
+        // in the source. Keep that event with the written store.
+        if drop.replaced && t.vars[cleanup.slot].named_field() && !members.contains(&cleanup.slot) {
+            cleanup.slot=drop.place;
+        }
+        entries.push(cleanup);
+        if covered {continue;}
         if let Outcome::InParts(Some(frequency))=outcome {
             let s=c.member_value().0;
             let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};
             let mut e=Entry::new(Key::Member(id),c.at,column);
             let ty=if column==s {noun(&t.vars[s])} else {t.vars[s].ty.spelling.clone()};
-            e.event(t,Event::Destruction(Disposal::Part {of:name(t,s),noun:ty,frequency}));
+            let named=column!=s && t.vars[s].named_field();
+            e.event(t,Event::Destruction(Disposal::Part {of:name(t,s),noun:ty,frequency,named}));
             entries.push(e);
         }
     }
@@ -432,7 +641,10 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     }
     for b in &t.borrows {
         let mut e=Entry::new(Key::Issue(b.id),t.graph.id(b.made).unwrap_or(0),b.place);
-        if let Some(input)=t.expansions.reads.get(&b.id) {
+        if let Some(s)=t.guard_binding(b.id) {
+            e.slot=s;
+            e.state(e.site(t),guard(t,s));
+        } else if let Some(input)=t.expansions.reads.get(&b.id) {
             e.at=input.at;
             e.event(t,Event::Inspect{ what:name(t,b.place),discriminant:false });
         }

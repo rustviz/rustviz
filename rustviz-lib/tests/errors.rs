@@ -60,6 +60,7 @@ fn render(src: &str) -> Result<Rustviz, Box<dyn std::error::Error>> {
 
 /// Run `cargo rv-plugin` directly on `src` (what `rustviz-lib`'s local
 /// backend does) and return (success, stderr).
+#[allow(dead_code)] // kept ready for any future active refusal fixture
 fn run_plugin_raw(src: &str) -> (bool, String) {
     ensure_plugin_installed();
     let dir = tempfile::tempdir().unwrap();
@@ -89,6 +90,11 @@ fn run_plugin_raw(src: &str) -> (bool, String) {
 /// RustViz declines these programs on purpose, so the message is a refusal
 /// ("RustViz can't visualize this program yet: <reason>."), not a crash's
 /// "internal error at …" / "Please report it" (walkthrough item 7).
+///
+/// Currently zero non-test call sites of `refuse()` remain in `rustviz-plugin/src/`
+/// (every previously refused construct now renders); the refusal wire format
+/// (`UNSUPPORTED_PREFIX`) is still unit-tested directly in `rustviz-plugin/src/lib.rs`.
+#[allow(dead_code)]
 fn refuses(src: &str, reason: &str) {
     let (ok, stderr) = run_plugin_raw(src);
     assert!(!ok, "the program now renders; update the active refusal fixture");
@@ -110,9 +116,17 @@ fn refuses(src: &str, reason: &str) {
     assert_eq!(err.to_string(), format!("RustViz can't visualize this program yet: {reason}."));
 }
 
+/// Previously refused (`or_pattern_mut_ref.rs`): now drawn directly with
+/// mutable borrows of both `a` and `b`, reborrow for `push`, and drops on L8.
 #[test]
-fn refusal_prints_one_clean_unsupported_line() {
-    refuses(OR_PATTERN_MUT_REF, "or-patterns that bind the mutable reference `r` from different places in the value being matched aren't supported yet");
+fn or_pattern_mut_ref_is_now_drawn_correctly() {
+    let rv = render(OR_PATTERN_MUT_REF).expect("or_pattern_mut_ref now renders");
+    let tl = rv.timeline_panel_string();
+    assert!(tl.contains("r borrows a mutably."));
+    assert!(tl.contains("r borrows b mutably."));
+    assert!(tl.contains("push reborrows what r points to mutably until it returns."));
+    assert!(tl.contains("a goes out of scope. The String it owns is dropped here."));
+    assert!(tl.contains("b goes out of scope. The String it owns is dropped here."));
 }
 
 #[test]

@@ -22,7 +22,8 @@ impl Audit {
             if !d.unmapped.is_empty() {self.flag(t,"7.unmapped-drop",(n,&d.unmapped));}
         }
         let mut events = BTreeSet::new();
-        let mut transfers = BTreeMap::new();
+        let mut transfers = BTreeMap::<Key,Vec<&Arrow>>::new();
+        let mut seen_transfers = BTreeSet::new();
         let mut returned = BTreeSet::new();
         let mut expected_returns = BTreeSet::new();
         let mut calls = BTreeSet::new();
@@ -90,6 +91,10 @@ impl Audit {
             }
             if d.dots.len()!=col.dots.len() {self.flag(t,"3.orphan-dot",&v.label);}
             for (dot,m) in d.dots.iter().zip(&col.dots) {
+                let dup_loans = m.text().duplicate_loan_starts();
+                if !dup_loans.is_empty() {
+                    self.flag(t,"2.duplicate-loan-start",(&v.label,dot.row,dup_loans));
+                }
                 if dot.marks.is_empty() || m.causes.is_empty() || m.text().is_empty()
                     || m.causes.iter().any(|r|match (r.fact,&r.data) {
                         (Key::Line(..)|Key::Header(_)|Key::Strand{..},_)=>true,
@@ -97,11 +102,16 @@ impl Audit {
                         // A match guard starts a restriction at a specific
                         // compiler read. It is not a transfer or a line.
                         (Key::Access(i),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
-                            rustviz_words::State::Guard {what})))=> {
+                            rustviz_words::State::Guard {what,read_only:false})))=> {
                             let read=t.operand(i);
                             read.op!=Operation::Inspect || i.at!=r.at ||
                                 !t.steps[r.at].loan.is_some_and(|l|t.borrows[l].guard.is_some()) ||
                                 t.vars[read.slot].name!=*what
+                        }
+                        (Key::Issue(loan),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
+                            rustviz_words::State::Guard {what,read_only})))=> {
+                            t.graph.id(t.borrows[loan].made)!=Some(r.at) ||
+                                t.guard_binding(loan)!=Some(s) || *what!=v.name || *read_only==v.ty.copy
                         }
                         (Key::Entry(_),rustviz_words::Fact::State(_))=>false,
                         (Key::Access(_),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
@@ -133,7 +143,11 @@ impl Audit {
                         let interval=t.interval(s,m.point(),&p.intervals[c]);
                         let raw=&interval.state;
                         if let State::Moved{first,also,whole,may,..}=state {
-                            let agrees=t.movement(s,m.point(),&raw.lost).is_some_and(|loss| {
+                            let settled=|m:&Taken|t.graph.id(m.at)
+                                .and_then(|n|picture.moved.get(&(super::plan::owner(t,m.operand),n)).copied()
+                                    .or_else(||picture.settled.get(n).copied()))
+                                .unwrap_or(m.row);
+                            let agrees=t.movement(s,m.point(),&raw.lost,settled).is_some_and(|loss| {
                                 expected=loss.by_lines.len();
                                 loss.partial==whole.is_some() && loss.possible==may.possible() &&
                                     expected==1+also.len() && std::iter::once(first).chain(also)
@@ -180,7 +194,17 @@ impl Audit {
                     if v.ty.reference.is_some() && !p.intervals[c][e].needed {
                         self.flag(t,"4.after-last-use",(&v.label,a,b,e));
                     }
-                    if !t.flow.certainty(&t.graph,s,At::Along(e)).stored {
+                    let storage=if let Some(loan)=p.intervals[c][e].state.guard {
+                        assert_eq!(t.guard_binding(loan),Some(s));
+                        let pointer=t.borrows[loan].into;
+                        assert!(t.reaching.get(&t.graph,At::Along(e)).contents(&t.vars[pointer].key)
+                            .any(|r|r.loan==loan && r.definition));
+                        assert!(t.flow.loans(At::Along(e)).iter().any(|l|l.id==loan) ||
+                            t.source.in_guard(t.graph.id(t.borrows[loan].made).unwrap(),_edge.to));
+                        assert!(t.flow.certainty(&t.graph,pointer,At::Along(e)).whole());
+                        pointer
+                    } else {s};
+                    if !t.flow.certainty(&t.graph,storage,At::Along(e)).stored {
                         self.flag(t,"4.after-scope",(&v.label,a,b,e));
                     }
                 }
@@ -217,7 +241,9 @@ impl Audit {
                     End::Dot(c,i) => if !picture.columns.get(c).is_some_and(|col| i<col.dots.len()) {
                         self.flag(t,"2.missing-end",(c,i));
                     }
-                    End::Caller => {}
+                    End::Caller => if !t.vars[0].returns_to_caller() {
+                        self.flag(t,"1.initializer-caller",a.at);
+                    }
                     End::Expression{..} => if a.to!=End::Caller {
                         self.flag(t,"2.expression-without-caller",a.at);
                     }
@@ -227,14 +253,16 @@ impl Audit {
                 self.flag(t,"2.route-count",(a.at,a.via.len(),a.mark.causes.len()));
             }
             for (r,via) in a.mark.causes.iter().zip(&a.via) {
-                let path=match r.fact {
-                    Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.as_slice()),
-                    _=>None,
+                let ok=match r.fact {
+                    Key::Access(i)=>t.routes.paths.get(&i)
+                        .map_or(via.is_empty(), |rs| rs.iter().any(|rt| rt.via.as_slice()==via.as_slice())),
+                    _=>via.is_empty(),
                 };
-                if via!=path.unwrap_or_default() {self.flag(t,"2.changed-route",r.fact);}
+                if !ok {self.flag(t,"2.changed-route",r.fact);}
             }
             for r in &a.mark.causes {
-                let seen=transfers.insert(r.fact,a).is_some();
+                transfers.entry(r.fact).or_default().push(a);
+                let seen=!seen_transfers.insert((r.fact,a.from,a.to));
                 if let Key::End(i)=r.fact {
                     // A shared drop has one MIR edge, but a separate
                     // return arrow and two dots on every drawn exit.
@@ -242,39 +270,30 @@ impl Audit {
                     if !returned.insert(occurrence) {self.flag(t,"2.duplicate",occurrence);}
                     if !expected_returns.remove(&occurrence) {self.flag(t,"2.wrong-exit",occurrence);}
                     if !matches!(a.what,What::Back{..}) {self.flag(t,"2.end-kind",i);}
+                    if r.data.possible() && r.data.forks().next().is_none() {self.flag(t,"2.no-choice",occurrence);}
+                    let lender=if let End::Dot(c,j)=a.to {picture.columns[c].drawn.dots[j].row} else {r.row};
                     for tip in [a.from,a.to] {
                         if let End::Dot(c,j)=tip {
                             let col=&picture.columns[c];
-                            let choice=r.way.filter(|_|tip==a.from)
-                                .and_then(|e|t.release_fork(i,&p.intervals[c][e]));
-                            let expected=choice.map(|f|at_fork(r.clone(),f));
-                            if !col.dots[j].causes.contains(expected.as_ref().unwrap_or(r)) {
+                            let dot=&col.dots[j];
+                            // The holder may stop at the choice, on a row of
+                            // its own with other ways through it.
+                            let apart=col.drawn.dots[j].row!=lender;
+                            if !dot.causes.iter().any(|x|x.site==r.site && (apart || x==r)) {
                                 self.flag(t,"2.unrelated-dot",(tip,occurrence));
                             }
-                            let next=if choice.is_some() {None} else {a.mark.following.get(&i)};
-                            if col.dots[j].following.get(&i)!=next {
+                            if !apart && dot.following.get(&i)!=a.mark.following.get(&i) {
                                 self.flag(t,"2.different-continuation",(tip,occurrence));
-                            }
-                            if let Some(f)=choice {
-                                let edge=r.way.unwrap();
-                                let at=t.graph.edges[edge].from;
-                                let other=t.graph.nodes[at].after.iter().any(|&e| {
-                                    let to=t.graph.edges[e].to;
-                                    t.graph.at(to).block.as_u32() as usize==f.along[1] &&
-                                        t.flow.loans(At::Along(e)).iter().any(|l|l.id==t.relations.ends[i].loan)
-                                });
-                                if !other || f.at!=t.graph.at(at).block.as_u32() as usize ||
-                                    f.along[0]!=t.graph.at(t.graph.edges[edge].to).block.as_u32() as usize ||
-                                    !col.drawn.dots[j].marks.iter().any(|&(k,jump)|jump==r.jump &&
-                                        p.graph.columns[c].marks[k].node==at && p.pins[c][k].fact==r.fact) {
-                                    self.flag(t,"2.unproved-fork",(tip,occurrence,f));
-                                }
                             }
                         }
                     }
                 } else if seen {self.flag(t,"2.duplicate",r.fact);}
             }
             if a.mark.causes.is_empty() { self.flag(t,"2.orphan",a.at); }
+            let dup_loans = a.mark.text().duplicate_loan_starts();
+            if !dup_loans.is_empty() {
+                self.flag(t,"2.duplicate-loan-start",(a.at,dup_loans));
+            }
         }
         for missing in expected_returns {self.flag(t,"1.missing-return-visit",missing);}
         let hidden:BTreeSet<_>=p.hidden.entries.iter().map(|(_,e)|e.fact)
@@ -298,12 +317,21 @@ impl Audit {
             }
         }
         for link in &p.ledger.arrows {
-            if let Some(a)=transfers.get(&link.site.fact) {
+            if let Some(arrows)=transfers.get(&link.site.fact) {
                 let (&from,&to)=link.transfer.ends();
-                for (tip,end) in [(from,a.from),(to,a.to)] {
-                    if let Tip::Column(slot,_)=tip {
-                        if t.vars[slot].field && !matches!(end,End::Dot(c,_) if picture.columns[c].slot==slot) {
-                            self.flag(t,"7.field-arrow",(link.site.fact,tip,end));
+                for &a in arrows {
+                    for (tip,end) in [(from,a.from),(to,a.to)] {
+                        if let Tip::Call(n)=tip {
+                            if matches!(end,End::Call(m) if t.call_origin(m)==t.call_origin(n)) {
+                                calls.insert(n);
+                            } else {
+                                self.flag(t,"6.wrong-sign",(link.site.fact,tip,end));
+                            }
+                        }
+                        if let Tip::Column(slot,_)=tip {
+                            if t.vars[slot].field && arrows.len()==1 && !matches!(end,End::Dot(c,_) if picture.columns[c].slot==slot) {
+                                self.flag(t,"7.field-arrow",(link.site.fact,tip,end));
+                            }
                         }
                     }
                 }
@@ -322,10 +350,10 @@ impl Audit {
                 for (index,u) in step.uses.iter().enumerate() {
                     if !matches!(u.op,Operation::Borrow|Operation::Copy|Operation::Move) {continue;}
                     let i=Input {at:n,index};
-                    let path=&t.routes.paths[&i];
-                    if path.via.first()!=Some(&i) || path.to==Sink::Call(n) ||
-                        Some(path.to)!=t.routes.result[n] || calls.contains(&n) {
-                        self.flag(t,"6.adjustment",(n,i,path,t.routes.result[n]));
+                    let routes=&t.routes.paths[&i];
+                    if routes.iter().any(|path| path.via.first()!=Some(&i) || path.to==Sink::Call(n) ||
+                        (routes.len()==1 && Some(path.to)!=t.routes.result(n))) || calls.contains(&n) {
+                        self.flag(t,"6.adjustment",(n,i,routes,t.routes.result(n)));
                     }
                 }
                 *self.totals.entry("calls.adjustment".into()).or_default()+=1;
@@ -350,6 +378,17 @@ impl Audit {
                 };
                 *self.totals.entry(category.into()).or_default()+=1;
             }
+            if step.invocation().is_some() && step.form!=Form::Diverge
+                && step.dest().is_some_and(|s|!t.vars[s].ty.unit && !t.vars[s].static_address())
+                && t.routes.results[n].len()>1
+            {
+                for k in 0..t.routes.results[n].len() {
+                    let key=Key::Delivery(n,k);
+                    if !hidden.contains(&key) && transfers.remove(&key).is_none() {
+                        self.flag(t,"1.result",(key,&t.routes.results[n][k]));
+                    }
+                }
+            }
             for (index,u) in step.uses.iter().enumerate() {
                 let input=Input {at:n,index};
                 let key=Key::Access(input);
@@ -363,7 +402,7 @@ impl Audit {
                         if matches!(src.op,Operation::Move|Operation::Copy) &&
                             v.storage==Storage::Capture && v.captured.is_none() && v.root()==1 &&
                             matches!(v.key.projection.as_slice(),[rustviz_words::Part::Field(_)]) {
-                            let arrow=transfers.remove(&key);
+                            let arrow=transfers.remove(&key).and_then(|v|v.into_iter().next());
                             if !t.source.parameters.contains(&n) || hidden.contains(&key) ||
                                 !arrow.is_some_and(|a| a.from==End::Caller && a.at==n &&
                                     matches!(a.to,End::Dot(c,_) if picture.columns[c].slot==u.slot) &&
@@ -379,18 +418,28 @@ impl Audit {
                     }
                 }
                 if hidden.contains(&key) { continue; }
-                if u.op==Operation::Store && (step.invocation().is_some() || u.slot==0 && !t.routes.forwarded.contains(&n))
+                if u.op==Operation::Store && u.slot==0 && t.vars[0].static_item() &&
+                    step.form!=Form::Diverge && !events.contains(&(0,key)) {
+                    self.flag(t,"1.static-receipt",input);
+                }
+                if u.op==Operation::Store && (step.invocation().is_some() || t.vars[u.slot].returns_to_caller() && !t.routes.forwarded.contains(&n))
                     && step.form!=Form::Diverge &&
                     !t.vars[u.slot].ty.unit {
-                    if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result[n])); }
+                    if step.invocation().is_some() && t.routes.results[n].len()>1 {
+                        continue;
+                    }
+                    if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result(n))); }
                     continue;
                 }
                 match u.op {
                     Operation::Move | Operation::Copy | Operation::Borrow => {
                         if u.slot==0 && step.form==Form::Return {continue;}
-                        let route=&t.routes.paths[&input];
-                        if (u.op==Operation::Borrow || route.to!=Sink::Read) && transfers.remove(&key).is_none() {
-                            self.flag(t,"1.operand",(input,u,route.to));
+                        let routes=&t.routes.paths[&input];
+                        if u.op!=Operation::Borrow && routes.len()>1 {
+                            self.flag(t,"2.multi-non-borrow",(input,u,routes));
+                        }
+                        if (u.op==Operation::Borrow || routes.iter().any(|r| r.to!=Sink::Read)) && transfers.remove(&key).is_none() {
+                            self.flag(t,"1.operand",(input,u,routes));
                         }
                     }
                     Operation::Read | Operation::Address | Operation::Inspect | Operation::Begin |
@@ -401,7 +450,7 @@ impl Audit {
         for (i,end) in t.relations.ends.iter().enumerate() {
             let loan=&t.borrows[end.loan];
             if !loan.tracked || loan.guard.is_some() || loan.made==t.graph.at(end.at) ||
-                hidden.contains(&Key::End(i)) || matches!(t.limits.calls.get(&loan.id),Some(CallLimit::UntilReturn(_))) {continue;}
+                hidden.contains(&Key::End(i)) || matches!(t.limits.calls.get(&loan.id),Some(CallLimit::Within{..})) {continue;}
             if let [from]=&t.limits.ends[i].last[..] {
                 // A release at Drop requires the origin at that
                 // instruction. The owner can be drop-live even if

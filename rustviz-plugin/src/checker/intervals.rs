@@ -168,6 +168,36 @@ impl State {
 }
 
 impl Table {
+    /// A release can be certain on every successor of this point
+    /// while its issue belongs to just one incoming arm. Different
+    /// issues can prove the same end only if the same restriction
+    /// reaches the same holder and ends on this very edge.
+    pub fn release_choice(&self,i:usize)->Option<rustviz_words::Fork> {
+        let r=&self.relations.ends[i];
+        let must=&self.limits.certain[r.at];
+        if must.contains(r.loan) {return None}
+        let loan=&self.borrows[r.loan];
+        let reason=&self.limits.ends[i];
+        let same=|&id:&usize| {
+            let b=&self.borrows[id];
+            loan.place==b.place && loan.how==b.how && loan.through==b.through &&
+                self.limits.future[r.at].get(&id).is_some_and(|ends|ends.iter().any(|&j| {
+                    let other=&self.relations.ends[j];
+                    let why=&self.limits.ends[j];
+                    other.at==r.at && other.edge==r.edge && other.certain==r.certain &&
+                        reason.last==why.last && reason.drop==why.drop && reason.unused_after==why.unused_after
+                }))
+        };
+        if must.0.as_ref().and_then(|p|p.alternatives.get(&loan.place))
+            .is_some_and(|ids|ids.iter().all(same)) {return None;}
+        if reason.checked_only {return self.loan_choice(At::Before(r.at),r.loan)}
+        // A second use of the lender may have introduced a newer
+        // restriction. Follow the equivalent issues ending here
+        // together, even when that new restriction has gone away.
+        let group=self.limits.future[r.at].keys().copied().filter(same).collect::<Vec<_>>();
+        self.issue_choice(r.at,&group)
+    }
+
     /// A single loan can be certain, or all its alternatives can
     /// establish exactly the same claim. A change of lender, mode
     /// or holder cannot be used as evidence for that second case.
@@ -197,6 +227,7 @@ impl Table {
             At::Entering(id,_)=>Some(&self.source.ops.cuts[id.0].ways),
         };
         let before=self.graph.nodes[n].before.iter().filter(|e|included.is_none_or(|set|set.contains(e)));
+        let slot=self.evaluation(slot,at);
         let state=self.state(slot,at);
         let restriction=state.restriction(self,slot);
         let may=self.possible(&state,restriction,before.clone().copied());
@@ -211,8 +242,40 @@ impl Table {
         std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed,tenure })
     }
 
+    /// The enclosing place whose tenure bounds a projected field's tenure.
+    /// Captures inside a closure body and static items are their own roots.
+    fn enclosing_owner(&self, slot: Slot) -> Option<Slot> {
+        let v = &self.vars[slot];
+        if v.captured == Some(slot) || v.static_item() || v.storage == Storage::Indirect {
+            return None;
+        }
+        v.parent
+    }
+
     pub fn live(&self,slot:Slot,n:Point)->bool {
         self.flow.local_live(slot,n) && !self.relations.cleanup_only.contains(&(n,slot))
+    }
+
+    /// Which instance of a repeated source binding has storage on
+    /// this way? The name and the column stay the same throughout.
+    pub fn evaluation(&self,slot:Slot,at:At)->Slot {
+        self.source.evaluations.get(&slot).and_then(|others|
+            others.iter().copied().find(|&s|self.flow.certainty(&self.graph,s,at).stored)).unwrap_or(slot)
+    }
+
+    pub fn column_intervals(&self, slot:Slot)->Vec<Interval> {
+        let mut base=self.intervals(slot);
+        if let Some(others)=self.source.evaluations.get(&slot) {
+            for &other in others {
+                for (here,there) in base.iter_mut().zip(self.intervals(other)) {
+                    if there.state.value.stored {
+                        assert!(!here.state.value.stored);
+                        *here=there;
+                    }
+                }
+            }
+        }
+        base
     }
 
     /// One answer per edge. Find both the next assignment and the first
@@ -297,21 +360,41 @@ impl Table {
         // after which to retire this parameter's line.
         let incoming=v.storage==Storage::Argument && v.parent.is_none() &&
             self.routes.uses[slot].inputs.is_empty() && self.routes.uses[slot].stores.is_empty();
+        // A join with a spent incoming edge is itself spent, even if the
+        // other arm never stored a tracked reference in `history.references`.
+        let spent_join: Vec<bool> = g.nodes.iter().map(|node| {
+            node.before.len() > 1 && node.before.iter().any(|&e| intervals[e].state.spent())
+        }).collect();
         for (i,edge) in g.edges.iter().enumerate() {
             let future = &future[edge.to];
             let a = &mut intervals[i];
             let live=self.live(slot,edge.to);
             // A live reborrow is a use of the lender even where
             // MaybeLiveLocals has no further read of its MIR local.
-            let in_use = incoming || live || !a.state.limits.is_empty();
+            let in_use = incoming || live || a.state.guard.is_some() || !a.state.limits.is_empty();
             a.needed = in_use || future.store && !a.state.value.whole();
             a.tenure=if a.state.spent() ||
-                (!in_use && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {
+                (a.state.value.whole() &&
+                    (spent_join[edge.to] || !in_use && future.expires && !a.state.carries.is_empty())) {
                 Tenure::Spent
             } else if !a.needed && v.ty.reference.is_some() { Tenure::AfterUse }
             else { Tenure::Within };
             a.until_new = !a.state.value.whole() && future.assigned;
             a.finish=a.restriction.and_then(|r|future.last.get(&r)?.as_ref()).cloned();
+        }
+        // A projected field cannot outlive an enclosing reference's last
+        // use or an enclosing borrow-carrying holder's invalidation.
+        if let Some(parent) = self.enclosing_owner(slot) {
+            let outer = self.intervals(parent);
+            for (a, p) in intervals.iter_mut().zip(&outer) {
+                if a.tenure == Tenure::Within {
+                    match p.tenure {
+                        Tenure::Spent => a.tenure = Tenure::Spent,
+                        Tenure::AfterUse if a.mode().is_none() => a.tenure = Tenure::AfterUse,
+                        _ => {}
+                    }
+                }
+            }
         }
         intervals
     }

@@ -675,6 +675,10 @@ struct BodyF {
     ends: Vec<(usize, u32, u32, u32)>,
     /// None for the spike, whose facts have no arm or loan-phase information.
     version: Option<u64>,
+    /// Rows that exist only in non-cleanup `off_graph` (unreachable imaginary-edge
+    /// blocks): `Inventory` intentionally omits `values` there; those cases are
+    /// checked on the page's marks in `rv3_issues_page_marks`.
+    detached_rows: std::collections::BTreeSet<u32>,
 }
 
 /// The producer's borrow kind, normalised: `mut(two-phase)` is mut, a
@@ -796,6 +800,9 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
                 }
                 (b.clone(), false)
             }
+            (ver, Some(Value::Array(_))) if ver.is_none() && o.contains_key("counts") => {
+                return load_inventory(v);
+            }
             (ver, _) => return Err(format!("fact dump version {ver:?}: teach load_facts this shape")),
         },
         _ => return Err("fact dump is neither an object nor an array".into()),
@@ -872,7 +879,7 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
         // entries take the kind from the loan's record. RustViz 3 rows
         // (v2 to v5: shared | mut | unique | reserved) are kept as they are, so a
         // row that contradicts its record is caught.
-        if !matches!(version, Some(2..=6)) {
+        if !matches!(version, Some(2..=7)) {
             for r in rows.values_mut() {
                 for ls in r.lent.values_mut() {
                     for lt in ls.iter_mut() {
@@ -900,7 +907,1179 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
                 }
             }
         }
-        out.push(BodyF { func: b["func"].as_str().unwrap_or("").into(), rows, loans, ends, version });
+        out.push(BodyF { func: b["func"].as_str().unwrap_or("").into(), rows, loans, ends, version, detached_rows: Default::default() });
+    }
+    Ok(out)
+}
+
+/// A Move or Copy has one route, even when a loan fed by the
+/// same statement reaches several places. Accept the earlier single
+/// record as well. An ambiguous transfer must not acquire an arbitrary
+/// endpoint by falling through to the scratch store.
+fn transfer_sink(routes: &Value) -> Result<&Value, String> {
+    let route = match routes.as_array().map(Vec::as_slice) {
+        None => routes,
+        Some([only]) => only,
+        Some(many) => return Err(format!("expected one move or copy route, got {}", many.len())),
+    };
+    route.get("to").filter(|v| !v.is_null()).ok_or_else(|| "move or copy route has no sink".into())
+}
+
+/// Read the checker's inventory dump (`RV3_FACTS=<file>`, `rustviz-plugin/src/checker/inventory.rs`).
+fn load_inventory(v: &Value) -> Result<Vec<BodyF>, String> {
+    use std::collections::{BTreeSet, HashMap, VecDeque};
+
+    let Some(bodies) = v.get("bodies").and_then(Value::as_array) else {
+        return Err("inventory dump has no bodies array".into());
+    };
+    if let Some(unk) = v.get("unknown").and_then(Value::as_array).filter(|u| !u.is_empty()) {
+        return Err(format!("inventory dump recorded unknown items: {unk:?}"));
+    }
+    if bodies.is_empty() {
+        return Err("the fact dump has no bodies".into());
+    }
+
+    let mut out = Vec::new();
+    for b in bodies {
+        let func = b["name"].as_str().unwrap_or("").to_owned();
+        let places = b["places"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let sites = b["sites"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let steps = b["steps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let edges: Vec<(usize, usize, bool)> = b["edges"].as_array().into_iter().flatten().filter_map(|e| {
+            Some((e[0].as_u64()? as usize, e[1].as_u64()? as usize, e[2].as_bool().unwrap_or(false)))
+        }).collect();
+        let locations: HashMap<(u64, u64), usize> = b["locations"].as_array().into_iter().flatten().enumerate()
+            .filter_map(|(i, loc)| Some(((loc[0].as_u64()?, loc[1].as_u64()?), i)))
+            .collect();
+
+        // Map temporary slots stored by a single Call to `<call_name>()` (e.g. `t₍4₎ -> make_o()`),
+        // and map generated iterator temps to `into_iter(<arg>)`.
+        let mut temp_call_name: HashMap<usize, String> = HashMap::new();
+        let mut temp_moved_from: HashMap<usize, usize> = HashMap::new();
+        let mut iter_temp_origin: HashMap<usize, String> = HashMap::new();
+        for st in steps {
+            let uses = st["uses"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            if let (Some(dst), Some(src)) = (
+                uses.iter().find(|u| u["op"] == "Store").and_then(|u| u["slot"].as_u64()).map(|x| x as usize),
+                uses.iter().find(|u| matches!(u["op"].as_str(), Some("Move" | "Copy"))).and_then(|u| u["slot"].as_u64()).map(|x| x as usize),
+            ) {
+                temp_moved_from.entry(dst).or_insert(src);
+            }
+            if let Some(cname) = st["call"].get("name").and_then(Value::as_str) {
+                if let Some(dst) = uses.iter().find(|u| u["op"] == "Store").and_then(|u| u["slot"].as_u64()).map(|x| x as usize) {
+                    if places.get(dst).is_some_and(|p| p["storage"].as_str() == Some("Temporary")) {
+                        temp_call_name.entry(dst).or_insert_with(|| format!("{cname}()"));
+                        if cname.contains("into_iter") || (cname == "the loop" && places[dst]["ty"]["spelling"].as_str().is_some_and(|t| t.contains("Iter"))) {
+                            if let Some(mut arg) = uses.iter().find(|u| matches!(u["op"].as_str(), Some("Move" | "Copy"))).and_then(|u| u["slot"].as_u64()).map(|x| x as usize) {
+                                // Unwrap one temporary hop (`t7 = move v; t6 = into_iter(t7)`).
+                                if places.get(arg).is_some_and(|p| p["storage"].as_str() == Some("Temporary")) {
+                                    if let Some(&orig_arg) = temp_moved_from.get(&arg) {
+                                        arg = orig_arg;
+                                    }
+                                }
+                                if let Some(albl) = places.get(arg).and_then(|p| p["label"].as_str()) {
+                                    iter_temp_origin.insert(dst, format!("into_iter({albl})"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Propagate `into_iter(v)` across `iter = move t_iter` into generated iterator bindings.
+        for st in steps {
+            let uses = st["uses"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            if let (Some(dst), Some(src)) = (
+                uses.iter().find(|u| u["op"] == "Store").and_then(|u| u["slot"].as_u64()).map(|x| x as usize),
+                uses.iter().find(|u| u["op"] == "Move").and_then(|u| u["slot"].as_u64()).map(|x| x as usize),
+            ) {
+                if let Some(orig) = iter_temp_origin.get(&src).cloned() {
+                    iter_temp_origin.insert(dst, orig);
+                }
+            }
+        }
+        // Build lookup from `(local, projection)` to place label so downcast paths preserve named fields (e.g. `.opt`).
+        let mut label_by_key: HashMap<(u64, Vec<Value>), &str> = HashMap::new();
+        for p in places {
+            if let (Some(loc), Some(proj), Some(lbl)) = (
+                p["key"]["local"].as_u64(),
+                p["key"]["projection"].as_array(),
+                p["label"].as_str(),
+            ) {
+                label_by_key.insert((loc, proj.clone()), lbl);
+            }
+        }
+
+        // Build place path names (`x`, `p.a`, `*b`, `**r`, `(opt as Some).0`, `v[_]`).
+        let mut slot_paths: Vec<String> = Vec::with_capacity(places.len());
+        for s in 0..places.len() {
+            let p = &places[s];
+            let proj = p["key"]["projection"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let label = p["label"].as_str().unwrap_or("");
+            // Count trailing derefs (e.g. `*b`, `**r`, `*s.p`).
+            let mut tail_derefs = 0usize;
+            for elem in proj.iter().rev() {
+                if elem.as_str() == Some("deref") {
+                    tail_derefs += 1;
+                } else {
+                    break;
+                }
+            }
+            let path = if tail_derefs > 0 {
+                let mut base = s;
+                for _ in 0..tail_derefs {
+                    if let Some(par) = places[base]["parent"].as_u64().map(|x| x as usize) {
+                        base = par;
+                    }
+                }
+                let base_lbl = places[base]["label"].as_str().unwrap_or(label);
+                format!("{}{base_lbl}", "*".repeat(tail_derefs))
+            } else if proj.iter().any(|e| e.get("downcast").is_some()) {
+                // Reconstruct `(root as Variant).field` for downcast projections, preserving named fields and call temps.
+                let root_local = places[s]["key"]["local"].as_u64().unwrap_or(0);
+                let root_slot = root_local as usize;
+                let root_lbl = places.get(root_slot).and_then(|r| r["label"].as_str()).unwrap_or(label);
+                let mut cur = temp_call_name.get(&root_slot).cloned().unwrap_or_else(|| root_lbl.to_owned());
+                let text = p["name"]["text"].as_str().unwrap_or("");
+                let variant_from_text = text.split("inside ").nth(1)
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .map(|w| w.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_'));
+                let mut prefix_proj: Vec<Value> = Vec::new();
+                for elem in proj {
+                    let prev_lbl = label_by_key.get(&(root_local, prefix_proj.clone())).copied();
+                    prefix_proj.push(elem.clone());
+                    let cur_lbl = label_by_key.get(&(root_local, prefix_proj.clone())).copied();
+                    if let Some(dv) = elem.get("downcast") {
+                        let vname = dv.as_str().or(variant_from_text).unwrap_or("Variant");
+                        cur = format!("({cur} as {vname})");
+                    } else if let Some(fidx) = elem.get("field").and_then(Value::as_u64) {
+                        let fname = cur_lbl.and_then(|cl| {
+                            prev_lbl.and_then(|pl| cl.strip_prefix(pl)).and_then(|r| r.strip_prefix('.'))
+                        });
+                        match fname {
+                            Some(f) if !f.is_empty() => cur = format!("{cur}.{f}"),
+                            _ => cur = format!("{cur}.{fidx}"),
+                        }
+                    } else if elem.as_str() == Some("deref") {
+                        cur = format!("*{cur}");
+                    }
+                }
+                cur
+            } else if proj.last().is_some_and(|e| matches!(e.as_str(), Some("index" | "constant_index" | "subslice"))) {
+                let base_lbl = p["parent"].as_u64().and_then(|par| places.get(par as usize))
+                    .and_then(|par| par["label"].as_str()).unwrap_or(label);
+                format!("{base_lbl}[_]")
+            } else {
+                label.to_owned()
+            };
+            slot_paths.push(path);
+        }
+
+        let is_named_binder = |s: usize| -> bool {
+            places.get(s).is_some_and(|p| {
+                matches!(p["storage"].as_str(), Some("Binding" | "Argument" | "Static" | "Capture"))
+                    && (p["parent"].is_null() || p["field"] == true || p["captured"].as_u64() == Some(s as u64))
+            })
+        };
+        let root_slot_of = |s: usize| -> usize {
+            places.get(s).and_then(|p| p["key"]["local"].as_u64()).unwrap_or(s as u64) as usize
+        };
+        let is_temp = |s: usize| -> bool {
+            places.get(s).is_some_and(|p| {
+                matches!(p["storage"].as_str(), Some("Temporary" | "Generated"))
+                    || (p["storage"].as_str() == Some("Capture") && p["captured"].is_null())
+            })
+        };
+
+        // Precompute outgoing edges per point and incoming edges per point.
+        let n_pts = sites.len();
+        let mut out_edges: Vec<Vec<usize>> = vec![vec![]; n_pts];
+        let mut in_edges: Vec<Vec<usize>> = vec![vec![]; n_pts];
+        for (ei, &(fr, to, _)) in edges.iter().enumerate() {
+            if fr < n_pts { out_edges[fr].push(ei); }
+            if to < n_pts { in_edges[to].push(ei); }
+        }
+
+        let site_row = |pt: usize| -> u32 { sites.get(pt).and_then(|s| s["row"].as_u64()).unwrap_or(0) as u32 };
+        let site_stmt = |pt: usize| -> Option<u64> { sites.get(pt).and_then(|s| s["statement"].as_u64()) };
+        let site_arms = |pt: usize| -> Vec<usize> {
+            sites.get(pt).and_then(|s| s["arms"].as_array()).into_iter().flatten()
+                .filter_map(|a| a.as_u64().map(|x| x as usize)).collect()
+        };
+
+        // Collect holders across into, kept, last, assigned, and call sinks.
+        let raw_loans = b["loans"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let kept = b["kept"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let raw_ends = b["ends"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let raw_last = b["last"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let raw_assigned = b["assigned"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let raw_sinks = b["sinks"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+
+        let mut loan_holders: Vec<BTreeSet<String>> = vec![BTreeSet::new(); raw_loans.len()];
+        let mut loan_call_holders: Vec<BTreeSet<String>> = vec![BTreeSet::new(); raw_loans.len()];
+        let add_holder = |set: &mut BTreeSet<String>, s: usize| {
+            if is_named_binder(s) {
+                set.insert(slot_paths[s].clone());
+                let root = root_slot_of(s);
+                if root != s && is_named_binder(root) {
+                    set.insert(slot_paths[root].clone());
+                }
+            }
+        };
+        for (li, l) in raw_loans.iter().enumerate() {
+            if let Some(into) = l["into"].as_u64().map(|x| x as usize) {
+                add_holder(&mut loan_holders[li], into);
+            }
+            if let Some(made_pt) = l["made"].as_array()
+                .and_then(|m| locations.get(&(m.first()?.as_u64()?, m.get(1)?.as_u64()?)).copied())
+            {
+                if let Some(call_pt) = raw_sinks.get(made_pt).and_then(|s| s.get("Call")).and_then(Value::as_u64) {
+                    if let Some(cname) = steps.get(call_pt as usize).and_then(|st| st["call"].get("name")).and_then(Value::as_str) {
+                        loan_call_holders[li].insert(format!("{cname}()"));
+                    }
+                }
+            }
+        }
+        for (pt, asg) in raw_assigned.iter().enumerate() {
+            let store_slot = steps.get(pt).and_then(|st| st["uses"].as_array()).into_iter().flatten()
+                .find(|u| u["op"] == "Store").and_then(|u| u["slot"].as_u64()).map(|x| x as usize);
+            if let Some(dst) = store_slot {
+                for li in asg.as_array().into_iter().flatten().filter_map(|x| x.as_u64().map(|u| u as usize)) {
+                    if li < loan_holders.len() {
+                        add_holder(&mut loan_holders[li], dst);
+                    }
+                }
+            }
+        }
+        for ks in kept {
+            for k in ks.as_array().into_iter().flatten() {
+                if let (Some(li), Some(by)) = (k["loan"].as_u64().map(|x| x as usize), k["by"].as_u64().map(|x| x as usize)) {
+                    if li < loan_holders.len() {
+                        add_holder(&mut loan_holders[li], by);
+                    }
+                }
+            }
+        }
+        for (ei, e) in raw_ends.iter().enumerate() {
+            let li = e["loan"].as_u64().unwrap_or(usize::MAX as u64) as usize;
+            if li >= loan_holders.len() { continue; }
+            for arr in [&e["last"], raw_last.get(ei).map_or(&Value::Null, |l| &l["last"])] {
+                for s in arr.as_array().into_iter().flatten().filter_map(|x| x.as_u64().map(|u| u as usize)) {
+                    add_holder(&mut loan_holders[li], s);
+                }
+            }
+        }
+        for li in 0..raw_loans.len() {
+            loan_holders[li].extend(loan_call_holders[li].iter().cloned());
+        }
+
+        // Helper to find early-exit jump rows reaching a ScopeEnd point.
+        // `return_exits_to` tracks only function-leaving jumps (`Return`/`Diverge`/`Question`), not block `Break`/`Continue`.
+        let mut jump_exits_to: HashMap<usize, BTreeSet<u32>> = HashMap::new();
+        let mut return_exits_to: BTreeSet<usize> = BTreeSet::new();
+        let mut jump_exit_from_pt: HashMap<usize, Vec<usize>> = HashMap::new();
+        for pt in 0..n_pts {
+            if let Some(jkind) = sites[pt]["jump"].as_str() {
+                let jrow = site_row(pt);
+                let is_fn_exit = !matches!(jkind, "Break" | "Continue");
+                let mut q = VecDeque::from([pt]);
+                let mut seen = BTreeSet::from([pt]);
+                while let Some(cur) = q.pop_front() {
+                    for &ei in &out_edges[cur] {
+                        let nxt = edges[ei].1;
+                        if seen.insert(nxt) {
+                            let pos = sites[nxt]["position"].as_str().unwrap_or("");
+                            if pos == "ScopeEnd" || pos == "Silent" || pos == "Meet" {
+                                jump_exits_to.entry(nxt).or_default().insert(jrow);
+                                jump_exit_from_pt.entry(nxt).or_default().push(pt);
+                                if is_fn_exit {
+                                    return_exits_to.insert(nxt);
+                                }
+                                q.push_back(nxt);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let raw_arms = b["arms"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        // Build LoanF records and end_lines, following silent/same-row edges to find the next row.
+        let mut loan_end_lines: Vec<Vec<u32>> = vec![vec![]; raw_loans.len()];
+        let mut ends: Vec<(usize, u32, u32, u32)> = Vec::new();
+        let mut skipped_ends: BTreeSet<usize> = BTreeSet::new();
+        for (ei_idx, e) in raw_ends.iter().enumerate() {
+            let loan = e["loan"].as_u64().unwrap_or(usize::MAX as u64) as usize;
+            let at = e["at"].as_u64().unwrap_or(0) as usize;
+            let vis = raw_last.get(ei_idx).and_then(|l| l["visible"].as_bool()).unwrap_or(true);
+            let mut row = site_row(at);
+            if sites.get(at).is_some_and(|s| s["position"] == "ScopeEnd") {
+                if let Some(jrows) = jump_exits_to.get(&at) {
+                    if jrows.len() == 1 {
+                        row = *jrows.iter().next().unwrap();
+                    }
+                }
+            }
+            let (to_line, to_pt_tag) = e["edge"].as_u64().map(|ei| {
+                let first_to = edges.get(ei as usize).map_or(0, |ed| ed.1);
+                let mut cur = first_to;
+                let mut steps_left = 32usize;
+                // Follow single-successor silent/ScopeEnd/empty-block transitions to the next code/join row.
+                while steps_left > 0 && out_edges.get(cur).is_some_and(|v| v.len() == 1) {
+                    let cur_row = site_row(cur);
+                    let pos = sites.get(cur).and_then(|s| s["position"].as_str()).unwrap_or("");
+                    let empty_code = pos == "Code" && steps.get(cur).is_some_and(|st| st["form"] == "Assign" && st["uses"].as_array().is_some_and(|u| u.len() <= 1));
+                    let is_arm_entry_empty = empty_code && cur == first_to && cur_row != row
+                        && site_arms(cur).last().and_then(|&a| raw_arms.get(a)).and_then(|a| a["first"].as_u64()) == Some(cur_row as u64);
+                    // For `let .. else { ... };`, scrutinee cleanup sits at `ScopeEnd` on `};` before entering the `else` body on an earlier row.
+                    let scope_before_else = pos == "ScopeEnd" && cur_row > row && {
+                        let mut p = cur;
+                        let mut found_earlier_code = false;
+                        for _ in 0..16 {
+                            if !out_edges.get(p).is_some_and(|v| v.len() == 1) { break; }
+                            let np = edges[out_edges[p][0]].1;
+                            if np == p { break; }
+                            let npos = sites.get(np).and_then(|s| s["position"].as_str()).unwrap_or("");
+                            let nrow = site_row(np);
+                            if npos == "Code" {
+                                found_earlier_code = nrow > 0 && nrow < cur_row;
+                                break;
+                            }
+                            if !matches!(npos, "ScopeEnd" | "Silent") { break; }
+                            p = np;
+                        }
+                        found_earlier_code
+                    };
+                    let keep_going = (cur_row == row && (empty_code || !(pos == "Code" && site_stmt(cur) != site_stmt(at))))
+                        || (pos == "Silent" && cur_row != row)
+                        || (empty_code && cur_row != row && !is_arm_entry_empty)
+                        || scope_before_else;
+                    if !keep_going { break; }
+                    let nxt = edges[out_edges[cur][0]].1;
+                    if nxt == cur { break; }
+                    cur = nxt;
+                    steps_left -= 1;
+                }
+                (site_row(cur), first_to as u32)
+            }).unwrap_or((0, 0));
+            if !vis && raw_ends.iter().enumerate().any(|(j, o)| o["loan"] == e["loan"] && raw_last.get(j).and_then(|l| l["visible"].as_bool()) == Some(true)) {
+                if sites.get(at).is_some_and(|s| s["position"] == "Silent") || sites.get(to_pt_tag as usize).is_some_and(|s| s["position"] == "Silent") {
+                    skipped_ends.insert(ei_idx);
+                    continue;
+                }
+            }
+            ends.push((loan, row, to_line, to_pt_tag));
+            if loan < loan_end_lines.len() && !loan_end_lines[loan].contains(&row) {
+                loan_end_lines[loan].push(row);
+            }
+        }
+
+        let loans: Vec<LoanF> = raw_loans.iter().enumerate().map(|(li, l)| {
+            let id = l["id"].as_u64().unwrap_or(li as u64) as usize;
+            let made_pt = l["made"].as_array()
+                .and_then(|m| locations.get(&(m.first()?.as_u64()?, m.get(1)?.as_u64()?)).copied());
+            let line = made_pt.map(site_row).unwrap_or(0);
+            let place = l["place"].as_u64().unwrap_or(0) as usize;
+            let lender = slot_paths.get(place).cloned().unwrap_or_default();
+            let unique = l["unique"] == true;
+            let guard = !l["guard"].is_null();
+            let kind = if unique {
+                "unique".to_owned()
+            } else if guard {
+                "shallow".to_owned()
+            } else {
+                match l["how"].as_str() {
+                    Some("Mutable") => "mut".to_owned(),
+                    Some("Shared") => "shared".to_owned(),
+                    _ => "shallow".to_owned(),
+                }
+            };
+            let tracked = l["tracked"] == true && l["source"].as_str() == Some("Reference") && !guard;
+            let mut el = loan_end_lines.get(li).cloned().unwrap_or_default();
+            el.sort();
+            el.dedup();
+            LoanF {
+                id,
+                line,
+                col: None,
+                lender,
+                kind,
+                two_phase: l["two_phase"] == true,
+                holders: loan_holders.get(li).map(|h| h.iter().cloned().collect()).unwrap_or_default(),
+                end_lines: Some(el),
+                tracked,
+            }
+        }).collect();
+
+        // Index `values` by edge: edge -> Vec<(slot, &Value)>
+        let mut vals_by_edge: HashMap<usize, Vec<(usize, &Value)>> = HashMap::new();
+        for entry in b["values"].as_array().into_iter().flatten() {
+            if let (Some(slot), Some(edge)) = (entry[0].as_u64().map(|x| x as usize), entry[1].as_u64().map(|x| x as usize)) {
+                vals_by_edge.entry(edge).or_default().push((slot, &entry[2]));
+            }
+        }
+
+        // Index `along` by edge: edge -> Vec<(loan_id, active)>
+        let along = b["along"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+
+        // Precompute sub-places by root slot, and whether any drop of a sub-place is conditional.
+        let mut subs_by_root: HashMap<usize, Vec<usize>> = HashMap::new();
+        for s in 0..places.len() {
+            if !places[s]["parent"].is_null() && !is_temp(s) {
+                let root = root_slot_of(s);
+                if root != s && is_named_binder(root) {
+                    subs_by_root.entry(root).or_default().push(s);
+                }
+            }
+        }
+        let mut sub_sometimes_dropped: BTreeSet<usize> = BTreeSet::new();
+        for d in b["drops"].as_object().into_iter().flatten().map(|(_, v)| v) {
+            for (pk, pv) in d["parts"].as_object().into_iter().flatten() {
+                if pv["frequency"] == "Sometimes" {
+                    if let Ok(ps) = pk.parse::<usize>() { sub_sometimes_dropped.insert(ps); }
+                }
+            }
+        }
+
+        // Group outgoing edges leaving row `R` or leaving a statement on row `R`.
+        let mut row_all_edges: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (ei, &(fr, to, _)) in edges.iter().enumerate() {
+            let r1 = site_row(fr);
+            let r2 = site_row(to);
+            if r1 != 0 && (r1 != r2 || (site_stmt(fr).is_some() && site_stmt(fr) != site_stmt(to))) {
+                row_all_edges.entry(r1).or_default().push(ei);
+            }
+        }
+
+        // Helper: find statement-boundary outgoing edges for row `R`.
+        let mut rows: BTreeMap<u32, RowF> = BTreeMap::new();
+        let all_rows: BTreeSet<u32> = sites.iter().filter_map(|s| s["row"].as_u64().map(|r| r as u32)).filter(|&r| r > 0).collect();
+
+        // Build arm parent map for each row from `b["arms"]` and `sites`.
+        let mut arm_parent: Vec<Option<usize>> = vec![None; raw_arms.len()];
+        for s in sites {
+            let as_ = s["arms"].as_array().into_iter().flatten().filter_map(|a| a.as_u64().map(|x| x as usize)).collect::<Vec<_>>();
+            for w in as_.windows(2) {
+                if w[1] < arm_parent.len() && arm_parent[w[1]].is_none() {
+                    arm_parent[w[1]] = Some(w[0]);
+                }
+            }
+        }
+        let body_arms: Vec<(usize, Option<usize>)> = raw_arms.iter().enumerate().map(|(ai, a)| {
+            (a["group"].as_u64().unwrap_or(0) as usize, arm_parent[ai])
+        }).collect();
+
+        // Helper to resolve destination of a Move/Copy operand `(pt, use_index)` via `routes`.
+        let raw_routes = b["routes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let mut route_to: HashMap<(usize, usize), String> = HashMap::new();
+        for pair in raw_routes {
+            let Some(key) = pair.get(0) else { continue };
+            let Some(val) = pair.get(1) else { continue };
+            let (Some(at), Some(idx)) = (key["at"].as_u64(), key["index"].as_u64()) else { continue };
+            let input = steps.get(at as usize).and_then(|step| step["uses"].get(idx as usize))
+                .ok_or_else(|| format!("inventory route has no matching input at {at}/{idx}"))?;
+            if !matches!(input["op"].as_str(), Some("Move" | "Copy")) {
+                continue;
+            }
+            let sink = transfer_sink(val)?;
+            let dest = if let Some(pl) = sink.get("Place").and_then(Value::as_u64) {
+                let s = pl as usize;
+                if is_named_binder(s) { Some(slot_paths[s].clone()) } else { None }
+            } else if let Some(cp) = sink.get("Call").and_then(Value::as_u64) {
+                steps.get(cp as usize).and_then(|st| st["call"].get("name")).and_then(Value::as_str).map(|n| format!("{n}()"))
+            } else {
+                None
+            };
+            if let Some(d) = dest {
+                route_to.insert((at as usize, idx as usize), d);
+            }
+        }
+
+        // Remove duplicate jump_exits_to block (computed above) and compute exact per-point must/may-moved for sub-places.
+        let proj_of = |s: usize| -> &[Value] {
+            places[s]["key"]["projection"].as_array().map(Vec::as_slice).unwrap_or(&[])
+        };
+        let all_sub_slots: Vec<usize> = subs_by_root.values().flatten().copied().collect();
+        // Forward dataflow over CFG edges: for each sub-place, can it be moved / unmoved at point `pt`?
+        let mut sub_can_be_present: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_pts];
+        let mut sub_can_be_moved: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_pts];
+        if n_pts > 0 && !all_sub_slots.is_empty() {
+            // Initialize at entry point 0: all sub-places start present (unless moved later).
+            for &sub in &all_sub_slots {
+                sub_can_be_present[0].insert(sub);
+            }
+            let mut changed = true;
+            let mut iters = 0usize;
+            while changed && iters < 64 {
+                changed = false;
+                iters += 1;
+                for &(fr, to, _) in &edges {
+                    if fr >= n_pts || to >= n_pts { continue; }
+                    let step = &steps[fr];
+                    let uses = step["uses"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    let mut out_pres = sub_can_be_present[fr].clone();
+                    let mut out_mov = sub_can_be_moved[fr].clone();
+                    for u in uses {
+                        let op = u["op"].as_str().unwrap_or("");
+                        let u_slot = u["slot"].as_u64().unwrap_or(0) as usize;
+                        let u_root = root_slot_of(u_slot);
+                        let u_proj = proj_of(u_slot);
+                        if op == "Move" {
+                            if let Some(subs) = subs_by_root.get(&u_root) {
+                                for &sub in subs {
+                                    if proj_of(sub).starts_with(u_proj) {
+                                        out_pres.remove(&sub);
+                                        out_mov.insert(sub);
+                                    }
+                                }
+                            }
+                        } else if op == "Store" {
+                            if let Some(subs) = subs_by_root.get(&u_root) {
+                                for &sub in subs {
+                                    if proj_of(sub).starts_with(u_proj) {
+                                        out_mov.remove(&sub);
+                                        out_pres.insert(sub);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let bp = sub_can_be_present[to].len();
+                    let bm = sub_can_be_moved[to].len();
+                    sub_can_be_present[to].extend(out_pres);
+                    sub_can_be_moved[to].extend(out_mov);
+                    if sub_can_be_present[to].len() != bp || sub_can_be_moved[to].len() != bm {
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        // Track which slots are moved on-graph vs only off-graph (non-cleanup imaginary paths)
+        // so we can distinguish `maybe-imaginary` from runtime `maybe-moved`.
+        let mut on_graph_moved_slots: BTreeSet<usize> = BTreeSet::new();
+        let mut off_graph_moved_slots: BTreeSet<usize> = BTreeSet::new();
+        let mark_moved_tree = |set: &mut BTreeSet<usize>, u_slot: usize| {
+            set.insert(u_slot);
+            let u_root = root_slot_of(u_slot);
+            let u_proj = proj_of(u_slot);
+            if let Some(subs) = subs_by_root.get(&u_root) {
+                for &sub in subs {
+                    if proj_of(sub).starts_with(u_proj) {
+                        set.insert(sub);
+                    }
+                }
+            }
+        };
+        for st in steps {
+            for u in st["uses"].as_array().into_iter().flatten() {
+                if u["op"] == "Move" {
+                    if let Some(s) = u["slot"].as_u64().map(|x| x as usize) {
+                        mark_moved_tree(&mut on_graph_moved_slots, s);
+                    }
+                }
+            }
+        }
+        for det in b["off_graph"].as_array().into_iter().flatten() {
+            if det["cleanup"] == true { continue; }
+            for u in det["step"]["uses"].as_array().into_iter().flatten() {
+                if u["op"] == "Move" {
+                    if let Some(s) = u["slot"].as_u64().map(|x| x as usize) {
+                        mark_moved_tree(&mut off_graph_moved_slots, s);
+                    }
+                }
+            }
+        }
+        // Forward dataflow over CFG edges: can a named root binding still be unassigned (`ever == false`) at point `pt`?
+        let mut root_can_be_uninit: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_pts];
+        if n_pts > 0 {
+            let mut changed = true;
+            let mut iters = 0usize;
+            while changed && iters < 64 {
+                changed = false;
+                iters += 1;
+                for &(fr, to, _) in &edges {
+                    if fr >= n_pts || to >= n_pts { continue; }
+                    let mut out_u = root_can_be_uninit[fr].clone();
+                    for u in steps[fr]["uses"].as_array().into_iter().flatten() {
+                        let op = u["op"].as_str().unwrap_or("");
+                        let u_slot = u["slot"].as_u64().unwrap_or(0) as usize;
+                        if op == "Begin" && is_named_binder(u_slot) && places[u_slot]["parent"].is_null() {
+                            out_u.insert(u_slot);
+                        } else if op == "Store" && places.get(u_slot).is_some_and(|p| p["parent"].is_null()) {
+                            out_u.remove(&u_slot);
+                        }
+                    }
+                    let before = root_can_be_uninit[to].len();
+                    root_can_be_uninit[to].extend(out_u);
+                    if root_can_be_uninit[to].len() != before { changed = true; }
+                }
+            }
+        }
+
+        // Populate state, lent, holds, parts, cause per row.
+        for &r in &all_rows {
+            let mut rf = RowF { has_holds: true, arms: body_arms.clone(), ..Default::default() };
+            if let Some(cands) = row_all_edges.get(&r) {
+                // Prefer cross-row edges over same-row edges if any exist.
+                let cross: Vec<usize> = cands.iter().copied().filter(|&ei| site_row(edges[ei].1) != r).collect();
+                let pool = if !cross.is_empty() { &cross } else { cands };
+                // Exclude function-exit jumps (`return`/`?`) when normal continuing edges exist.
+                let non_jump: Vec<usize> = pool.iter().copied().filter(|&ei| {
+                    let (fr, to, _) = edges[ei];
+                    sites[fr]["jump"].is_null() && !return_exits_to.contains(&to)
+                }).collect();
+                // If every edge on row `r` is a `return` exit (e.g. `};` of `let .. else { ... return; };`),
+                // check for a continuing edge jumping directly over `r` from an earlier row to `r + 1`.
+                let pool1 = if !non_jump.is_empty() {
+                    non_jump
+                } else {
+                    let skip_over: Vec<usize> = edges.iter().enumerate().filter_map(|(ei, &(fr, to, _))| {
+                        let (r1, r2) = (site_row(fr), site_row(to));
+                        if r1 > 0 && r1 < r && r2 == r + 1 && sites[fr]["jump"].is_null() && !return_exits_to.contains(&to) {
+                            Some(ei)
+                        } else {
+                            None
+                        }
+                    }).collect();
+                    if !skip_over.is_empty() { skip_over } else { pool.clone() }
+                };
+                // If an edge steps directly to the next line `r + 1` inside a multi-line call (`v.remove(\n v.len() - 1\n)`),
+                // prefer it over a post-statement `Silent` edge from `r` that skips over the multi-line call body.
+                let next_line_in_stmt: Vec<usize> = pool1.iter().copied().filter(|&ei| {
+                    let (fr, to, _) = edges[ei];
+                    site_row(to) == r + 1 && site_stmt(fr).is_some() && site_stmt(fr) == site_stmt(to) && sites[fr]["position"] == "Code"
+                }).collect();
+                let chosen = if !next_line_in_stmt.is_empty() && pool1.iter().any(|&ei| site_row(edges[ei].1) > r + 1) {
+                    next_line_in_stmt
+                } else {
+                    // Prefer edges that leave the statement on row `r` (not internal jumps inside the same `if`/`match`).
+                    let boundary: Vec<usize> = pool1.iter().copied().filter(|&ei| {
+                        let (fr, to, _) = edges[ei];
+                        site_stmt(fr) != site_stmt(to) || site_stmt(fr).is_none()
+                    }).collect();
+                    let pool2 = if !boundary.is_empty() { boundary } else { pool1 };
+                    // Exclude loop back-edges (including 1-hop `Silent` into `again == true`) when forward exit edges exist.
+                    let non_back: Vec<usize> = pool2.iter().copied().filter(|&ei| {
+                        let (_, to, again) = edges[ei];
+                        !again && !out_edges.get(to).is_some_and(|oe| oe.len() == 1 && edges[oe[0]].2)
+                    }).collect();
+                    let pool3 = if !non_back.is_empty() { non_back } else { pool2 };
+                    // Exclude back-edges to an enclosing `if` header on an earlier row when forward edges exist.
+                    let fwd: Vec<usize> = pool3.iter().copied().filter(|&ei| {
+                        let (fr, to, _) = edges[ei];
+                        !(sites[fr]["position"] == "Code" && sites[to]["position"] == "Silent" && site_row(to) < r)
+                    }).collect();
+                    if !fwd.is_empty() { fwd } else { pool3 }
+                };
+
+                // Aggregate values across `chosen` edges for each root slot.
+                let mut slot_states: BTreeMap<usize, Vec<(usize, &Value)>> = BTreeMap::new();
+                for &ei in &chosen {
+                    if let Some(vs) = vals_by_edge.get(&ei) {
+                        for &(slot, st) in vs {
+                            if is_named_binder(slot) {
+                                slot_states.entry(slot).or_default().push((ei, st));
+                            }
+                        }
+                    }
+                }
+
+                for (slot, sts) in &slot_states {
+                    let name = &slot_paths[*slot];
+                    let any_present = sts.iter().any(|(_, s)| s["value"]["present"] == true);
+                    let any_absent = sts.iter().any(|(_, s)| s["value"]["absent"] == true);
+                    let any_partial = sts.iter().any(|(_, s)| s["value"]["partial"] == true);
+                    let any_ever = sts.iter().any(|(_, s)| s["value"]["ever"] == true);
+                    let all_stored = sts.iter().any(|(_, s)| s["value"]["stored"] == true);
+                    if !all_stored { continue; }
+
+                    // Collect moved subplaces from `lost`. Also peek 1 hop past a block-entry `Silent` join
+                    // (since `At::Along(e)` at `stmt == 0` precedes the block's join with off-graph predecessors).
+                    let mut lost_slots: BTreeSet<usize> = BTreeSet::new();
+                    for (ei, s) in sts {
+                        for m in s["lost"].as_array().into_iter().flatten() {
+                            if let Some(p) = m["place"].as_u64().map(|x| x as usize) {
+                                lost_slots.insert(p);
+                            }
+                        }
+                        let to = edges[*ei].1;
+                        if sites.get(to).is_some_and(|st| st["position"] == "Silent")
+                            && steps.get(to).is_some_and(|st| st["uses"].as_array().is_some_and(|us| us.iter().all(|u| matches!(u["op"].as_str(), Some("Begin" | "Close")))))
+                            && out_edges.get(to).is_some_and(|oe| oe.len() == 1)
+                        {
+                            let nxt_ei = out_edges[to][0];
+                            if let Some(vs) = vals_by_edge.get(&nxt_ei) {
+                                for &(sl, nst) in vs {
+                                    if sl == *slot {
+                                        for m in nst["lost"].as_array().into_iter().flatten() {
+                                            if let Some(p) = m["place"].as_u64().map(|x| x as usize) {
+                                                lost_slots.insert(p);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    let can_be_uninit = sts.iter().any(|(ei, _)| root_can_be_uninit[edges[*ei].1].contains(slot));
+                    let only_imaginary_move = !on_graph_moved_slots.contains(slot) && off_graph_moved_slots.contains(slot);
+                    let (st_str, cause_str) = if !any_present && any_absent {
+                        if (any_ever || !lost_slots.is_empty()) && can_be_uninit {
+                            ("maybe-moved", Some("moved"))
+                        } else if any_ever || !lost_slots.is_empty() {
+                            ("moved", None)
+                        } else {
+                            ("unassigned", None)
+                        }
+                    } else if any_present && any_absent {
+                        if !lost_slots.is_empty() {
+                            if only_imaginary_move {
+                                ("maybe", Some("imaginary"))
+                            } else {
+                                ("maybe-moved", Some("moved"))
+                            }
+                        } else {
+                            ("maybe-unassigned", Some("unassigned"))
+                        }
+                    } else if any_partial {
+                        ("partly", None)
+                    } else {
+                        ("own", None)
+                    };
+                    rf.state.insert(name.clone(), st_str.to_owned());
+                    if let Some(c) = cause_str {
+                        rf.cause.insert(name.clone(), c.to_owned());
+                    }
+
+                    // Populate `lent` from `limits` on `State`.
+                    let mut root_lents: Vec<Lent> = Vec::new();
+                    for (_, s) in sts {
+                        for lim in s["limits"].as_array().into_iter().flatten() {
+                            let loan_id = lim["loan"].as_u64().unwrap_or(u64::MAX) as usize;
+                            let mode = lim["mode"].as_str().unwrap_or("");
+                            let is_unique = loans.iter().find(|l| l.id == loan_id).is_some_and(|l| l.kind == "unique");
+                            let kind = match mode {
+                                "Shared" => Some("shared".to_owned()),
+                                "Reserved" => Some("reserved".to_owned()),
+                                "Exclusive" => Some(if is_unique { "unique" } else { "mut" }.to_owned()),
+                                "Fixed" => Some("shallow".to_owned()),
+                                _ => None,
+                            };
+                            let mut holders: Vec<String> = lim["by"].as_array().into_iter().flatten()
+                                .filter_map(|x| x.as_u64().map(|u| u as usize))
+                                .filter(|&u| is_named_binder(u))
+                                .map(|u| slot_paths[u].clone())
+                                .collect();
+                            if let Some(l) = loans.iter().find(|l| l.id == loan_id) {
+                                for h in &l.holders {
+                                    if holders.is_empty() || h.ends_with("()") {
+                                        if !holders.contains(h) { holders.push(h.clone()); }
+                                    }
+                                }
+                            }
+                            let lt = Lent { loan: loan_id, kind, holders };
+                            if !root_lents.iter().any(|x| x.loan == lt.loan && x.kind == lt.kind) {
+                                root_lents.push(lt);
+                            }
+                        }
+                    }
+                    if !root_lents.is_empty() {
+                        rf.lent.entry(name.clone()).or_default().extend(root_lents.iter().cloned());
+                    }
+
+                    // Record `parts` and synthesize sub-field states for named sub-places of this root.
+                    let mut moved_parts = Vec::new();
+                    for &ls in &lost_slots {
+                        if ls != *slot && ls < slot_paths.len() {
+                            let lp = &slot_paths[ls];
+                            if !lp.is_empty() && lp != name {
+                                moved_parts.push(lp.clone());
+                            }
+                        }
+                    }
+                    if !moved_parts.is_empty() {
+                        rf.parts.insert(name.clone(), (moved_parts.clone(), vec![]));
+                    }
+                    if let Some(subs) = subs_by_root.get(slot) {
+                        for &sub in subs {
+                            let sp = &slot_paths[sub];
+                            if sp.is_empty() || sp == name { continue; }
+                            let sub_proj = proj_of(sub);
+                            let self_or_anc_lost = lost_slots.iter().any(|&ls| {
+                                let lp = proj_of(ls);
+                                sub_proj.starts_with(lp)
+                            });
+                            let strict_child_lost = lost_slots.iter().any(|&ls| {
+                                let lp = proj_of(ls);
+                                lp.len() > sub_proj.len() && lp.starts_with(sub_proj)
+                            });
+                            let df_pres = chosen.iter().any(|&ei| sub_can_be_present[edges[ei].1].contains(&sub));
+                            let df_mov = chosen.iter().any(|&ei| sub_can_be_moved[edges[ei].1].contains(&sub));
+                            let sub_only_imag = !on_graph_moved_slots.contains(&sub) && off_graph_moved_slots.contains(&sub);
+                            let (sub_st, sub_cause) = if self_or_anc_lost {
+                                if sub_only_imag {
+                                    ("maybe", Some("imaginary"))
+                                } else if any_absent || (df_pres && df_mov) {
+                                    ("maybe-moved", Some("moved"))
+                                } else {
+                                    ("moved", None)
+                                }
+                            } else if strict_child_lost {
+                                ("partly", None)
+                            } else if st_str == "unassigned" || st_str == "maybe-unassigned" {
+                                (st_str, cause_str)
+                            } else {
+                                ("own", None)
+                            };
+                            rf.state.entry(sp.clone()).or_insert_with(|| sub_st.to_owned());
+                            if let Some(c) = sub_cause {
+                                rf.cause.entry(sp.clone()).or_insert_with(|| c.to_owned());
+                            }
+                            // Propagate loans restricting the whole root (or a prefix of `sub`) to `sub`.
+                            for lt in &root_lents {
+                                if let Some(l) = loans.iter().find(|x| x.id == lt.loan) {
+                                    let lp = l.lender.trim_start_matches('*').split('[').next().unwrap_or(&l.lender);
+                                    if lp == name || lp == sp || sp.starts_with(&format!("{lp}.")) {
+                                        let entry = rf.lent.entry(sp.clone()).or_default();
+                                        if !entry.iter().any(|x| x.loan == lt.loan && x.kind == lt.kind) {
+                                            entry.push(lt.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Populate `holds` from `kept[to]` and field-level `lent` from `along[ei]`.
+                for &ei in &chosen {
+                    let to = edges[ei].1;
+                    if let Some(ks) = kept.get(to).and_then(Value::as_array) {
+                        for k in ks {
+                            let Some(by) = k["by"].as_u64().map(|x| x as usize) else { continue };
+                            let Some(loan_id) = k["loan"].as_u64().map(|x| x as usize) else { continue };
+                            if is_named_binder(by) && loans.iter().any(|l| l.id == loan_id) {
+                                let entry = rf.holds.entry(slot_paths[by].clone()).or_default();
+                                if !entry.contains(&loan_id) {
+                                    entry.push(loan_id);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(al) = along.get(ei).and_then(Value::as_array) {
+                        for inf in al {
+                            let Some(loan_id) = inf["id"].as_u64().map(|x| x as usize) else { continue };
+                            let active = inf["active"] == true;
+                            let Some(l) = loans.iter().find(|x| x.id == loan_id) else { continue };
+                            if !l.tracked { continue; }
+                            let kind = if !active && l.two_phase {
+                                Some("reserved".to_owned())
+                            } else {
+                                Some(l.kind.clone())
+                            };
+                            let mut holders: Vec<String> = kept.get(to).and_then(Value::as_array).into_iter().flatten()
+                                .filter(|k| k["loan"].as_u64() == Some(loan_id as u64))
+                                .filter_map(|k| k["by"].as_u64().map(|u| u as usize))
+                                .filter(|&u| is_named_binder(u))
+                                .map(|u| slot_paths[u].clone())
+                                .collect();
+                            holders.sort();
+                            holders.dedup();
+                            if holders.is_empty() { holders = l.holders.clone(); }
+                            // Also attach to the lender's field/deref column if it is a sub-place (e.g. `p.a`, `h.r`).
+                            let col = l.lender.trim_start_matches('*').split('[').next().unwrap_or(&l.lender);
+                            if !col.is_empty() && col != l.lender || col.contains('.') {
+                                let entry = rf.lent.entry(col.to_owned()).or_default();
+                                if !entry.iter().any(|x| x.loan == loan_id && x.kind == kind) {
+                                    entry.push(Lent { loan: loan_id, kind: kind.clone(), holders: holders.clone() });
+                                }
+                                rf.state.entry(col.to_owned()).or_insert_with(|| "own".to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            rows.insert(r, rf);
+        }
+
+        // For a multi-line closure declaration (`let f = || { ... };`) spanning rows `r1..=r2-1`,
+        // the closing `};` row `r2 - 1` has no sites of its own in the outer body: carry `r1`'s post-row state there.
+        for &(fr, to, _) in &edges {
+            let r1 = site_row(fr);
+            let r2 = site_row(to);
+            if r1 > 0 && r2 > r1 + 1 && !all_rows.contains(&(r2 - 1)) {
+                let between_empty = ((r1 + 1)..r2).all(|mid| !all_rows.contains(&mid));
+                if between_empty {
+                    if let Some(prev) = rows.get(&r1).cloned() {
+                        if !prev.state.is_empty() {
+                            rows.entry(r2 - 1).or_insert(prev);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Populate `facts` (events) per row in point order.
+        let raw_drops = b["drops"].as_object();
+        let mut ends_by_pt: HashMap<usize, Vec<(usize, &Value)>> = HashMap::new();
+        for (ei, e) in raw_ends.iter().enumerate() {
+            if let Some(at) = e["at"].as_u64().map(|x| x as usize) {
+                ends_by_pt.entry(at).or_default().push((ei, e));
+            }
+        }
+
+        for pt in 0..n_pts {
+            let row = site_row(pt);
+            if row == 0 { continue; }
+            let arm = site_arms(pt).last().copied();
+            let arm_v = arm.map(|a| Value::from(a as u64)).unwrap_or(Value::Null);
+            let step = &steps[pt];
+            let form = step["form"].as_str().unwrap_or("");
+            let uses = step["uses"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+
+            // Determine destination name for Move/Copy operand `(pt, ui)` via `routes` or `steps`.
+            let dest_name = |ui: usize| -> String {
+                if let Some(d) = route_to.get(&(pt, ui)) {
+                    return d.clone();
+                }
+                if let Some(call) = step["call"].as_object() {
+                    if let Some(n) = call.get("name").and_then(Value::as_str) {
+                        return format!("{n}()");
+                    }
+                }
+                if let Some(st) = uses.iter().find(|u| u["op"] == "Store").and_then(|u| u["slot"].as_u64()).map(|x| x as usize) {
+                    if is_named_binder(st) {
+                        return slot_paths[st].clone();
+                    }
+                }
+                String::new()
+            };
+
+            // Emit Move / Copy / Init / ScopeEnd from `uses`.
+            for (ui, u) in uses.iter().enumerate() {
+                let op = u["op"].as_str().unwrap_or("");
+                let slot = u["slot"].as_u64().unwrap_or(0) as usize;
+                let path = slot_paths.get(slot).cloned().unwrap_or_default();
+                match op {
+                    "Move" => {
+                        let to = dest_name(ui);
+                        rows.entry(row).or_default().facts.push(serde_json::json!({
+                            "ev": "Move", "path": path, "to": to, "arm": arm_v
+                        }));
+                    }
+                    "Copy" => {
+                        let to = dest_name(ui);
+                        rows.entry(row).or_default().facts.push(serde_json::json!({
+                            "ev": "Copy", "path": path, "to": to, "arm": arm_v
+                        }));
+                    }
+                    "Store" if is_named_binder(slot) => {
+                        let reassign = form == "Replace" || in_edges[pt].iter().any(|&ei| {
+                            vals_by_edge.get(&ei).is_some_and(|vs| vs.iter().any(|(s, st)| *s == root_slot_of(slot) && st["value"]["ever"] == true))
+                        });
+                        rows.entry(row).or_default().facts.push(serde_json::json!({
+                            "ev": "Init", "path": path, "reassign": reassign, "arm": arm_v
+                        }));
+                    }
+                    "Close" if is_named_binder(slot) => {
+                        rows.entry(row).or_default().facts.push(serde_json::json!({
+                            "ev": "ScopeEnd", "path": path, "arm": arm_v
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+
+            // Emit Borrow if `step["loan"]` is set.
+            if let Some(li) = step["loan"].as_u64().map(|x| x as usize) {
+                if let Some(l) = loans.iter().find(|x| x.id == li) {
+                    if l.tracked {
+                        rows.entry(row).or_default().facts.push(serde_json::json!({
+                            "ev": "Borrow", "loan": l.id, "kind": l.kind,
+                            "lender": l.lender, "holder": l.holders.join("|"), "arm": arm_v
+                        }));
+                    }
+                }
+            }
+
+            // Emit BorrowEnd for releases at `pt`.
+            if let Some(es) = ends_by_pt.get(&pt) {
+                for &(ei, e) in es {
+                    if skipped_ends.contains(&ei) { continue; }
+                    let loan_id = e["loan"].as_u64().unwrap_or(usize::MAX as u64) as usize;
+                    let Some(l) = loans.iter().find(|x| x.id == loan_id) else { continue };
+                    let to_line = e["edge"].as_u64().map(|ed| site_row(edges[ed as usize].1)).unwrap_or(0);
+                    let mut holders: Vec<String> = raw_last.get(ei).and_then(|la| la["last"].as_array()).into_iter().flatten()
+                        .filter_map(|x| x.as_u64().map(|u| u as usize))
+                        .filter(|&u| is_named_binder(u))
+                        .map(|u| slot_paths[u].clone())
+                        .collect();
+                    if holders.is_empty() { holders = l.holders.clone(); }
+                    rows.entry(row).or_default().facts.push(serde_json::json!({
+                        "ev": "BorrowEnd", "loan": loan_id, "lender": l.lender,
+                        "holder": holders.join("|"), "to_line": to_line, "to_col": 0, "arm": arm_v
+                    }));
+                }
+            }
+
+            // Emit Drop / TempDrop from `drops[pt]`.
+            if let Some(d) = raw_drops.and_then(|m| m.get(&pt.to_string())) {
+                let place = d["place"].as_u64().unwrap_or(0) as usize;
+                let freq = d["frequency"].as_str().unwrap_or("Never");
+                let parts = d["parts"].as_object();
+                let destructors = d["destructors"].as_object();
+                let is_box = places.get(place).is_some_and(|p| p["ty"]["is_box"] == true);
+                let has_own_part = parts.is_some_and(|m| m.contains_key(&place.to_string()));
+                let has_sub_parts = parts.is_some_and(|m| m.keys().any(|k| k != &place.to_string()));
+                let how = match freq {
+                    "Always" => {
+                        if has_sub_parts && !has_own_part {
+                            "drops_rest"
+                        } else if is_box && !has_own_part && destructors.is_some_and(|m| !m.is_empty()) {
+                            "drops_rest"
+                        } else {
+                            "drops"
+                        }
+                    }
+                    "Sometimes" => "drops_if_init",
+                    _ => "nothing_to_drop",
+                };
+                let mut exits: Vec<u32> = jump_exits_to.get(&pt).map(|s| s.iter().copied().collect()).unwrap_or_default();
+                // Also include predecessor row if every incoming edge to a `ScopeEnd` drop comes from a different row,
+                // excluding a normal adjacent-row ScopeEnd fall-through (like `1794`'s loop body `L5 -> L6`).
+                if exits.is_empty() && sites[pt]["position"] == "ScopeEnd" && !in_edges[pt].is_empty() {
+                    let pred_rows: BTreeSet<u32> = in_edges[pt].iter().map(|&ei| site_row(edges[ei].0)).filter(|&pr| pr > 0 && pr != row).collect();
+                    let all_from_other_row = in_edges[pt].iter().all(|&ei| site_row(edges[ei].0) != row);
+                    let all_scope_end = in_edges[pt].iter().all(|&ei| sites[edges[ei].0]["position"] == "ScopeEnd");
+                    if pred_rows.len() == 1 && all_from_other_row {
+                        let pr = *pred_rows.iter().next().unwrap();
+                        if !(pr + 1 == row && all_scope_end) {
+                            exits.push(pr);
+                        }
+                    }
+                }
+                let emit_drop = |rows: &mut BTreeMap<u32, RowF>, target_row: u32, early: Option<u32>, drop_arm: Value, path: &str, h: &str| {
+                    if is_temp(place) && h != "nothing_to_drop" {
+                        let ty = places.get(place).and_then(|p| p["ty"]["spelling"].as_str()).unwrap_or(path);
+                        let what = match iter_temp_origin.get(&place) {
+                            Some(orig) => format!("{ty} ({orig})"),
+                            None => ty.to_owned(),
+                        };
+                        rows.entry(target_row).or_default().facts.push(serde_json::json!({
+                            "ev": "TempDrop", "what": what, "path": path, "how": h,
+                            "early_exit": early, "arm": drop_arm
+                        }));
+                    } else {
+                        rows.entry(target_row).or_default().facts.push(serde_json::json!({
+                            "ev": "Drop", "path": path, "how": h, "drop_route": "normal",
+                            "early_exit": early, "also_on_exits": exits, "arm": drop_arm
+                        }));
+                    }
+                };
+                let p_path = slot_paths.get(place).cloned().unwrap_or_default();
+                // Emit surviving part drops BEFORE the owner's drop (Rust drops fields/payload before freeing Box).
+                for (pk, pv) in parts.into_iter().flatten() {
+                    if let Ok(pslot) = pk.parse::<usize>() {
+                        if pslot != place && pslot < slot_paths.len() {
+                            let phow = match pv["frequency"].as_str().unwrap_or("Never") {
+                                "Always" => "drops",
+                                "Sometimes" => "drops_if_init",
+                                _ => "nothing_to_drop",
+                            };
+                            emit_drop(&mut rows, row, None, arm_v.clone(), &slot_paths[pslot], phow);
+                        }
+                    }
+                }
+                emit_drop(&mut rows, row, None, arm_v.clone(), &p_path, how);
+                // On each early exit row reaching this drop, compute the drop's certainty from `values` on that exit's jump edges.
+                // If the jump itself is a join of child arms (e.g. `break 'outer if d { a } else { b }`), emit per-arm certainty.
+                for &ex_row in &exits {
+                    if ex_row != row {
+                        let mut emitted_per_arm = false;
+                        if how == "drops_if_init" {
+                            if let Some(jpts) = jump_exit_from_pt.get(&pt) {
+                                for &jpt in jpts {
+                                    if site_row(jpt) != ex_row { continue; }
+                                    let in_arms: Vec<(usize, usize)> = in_edges[jpt].iter().filter_map(|&ei| {
+                                        let a = site_arms(edges[ei].0).last().copied()?;
+                                        if Some(a) != arm { Some((ei, a)) } else { None }
+                                    }).collect();
+                                    if in_arms.len() >= 2 {
+                                        for (ei, child_arm) in in_arms {
+                                            let st = vals_by_edge.get(&ei).into_iter().flatten()
+                                                .find(|(s, _)| *s == root_slot_of(place)).map(|(_, st)| *st);
+                                            let ch_how = match st {
+                                                Some(s) if s["value"]["present"] == true && s["value"]["absent"] == false => "drops",
+                                                Some(s) if s["value"]["present"] == false => "nothing_to_drop",
+                                                _ => how,
+                                            };
+                                            if ch_how != "nothing_to_drop" {
+                                                emit_drop(&mut rows, row, Some(ex_row), Value::from(child_arm as u64), &p_path, ch_how);
+                                            }
+                                        }
+                                        emitted_per_arm = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if emitted_per_arm { continue; }
+                        let exit_how = if how == "drops_if_init" {
+                            let jump_sts: Vec<&Value> = row_all_edges.get(&ex_row).into_iter().flatten()
+                                .filter(|&&ei| !sites[edges[ei].0]["jump"].is_null() || jump_exits_to.contains_key(&edges[ei].1))
+                                .filter_map(|&ei| vals_by_edge.get(&ei))
+                                .flatten()
+                                .filter(|(s, _)| *s == root_slot_of(place))
+                                .map(|(_, st)| *st)
+                                .collect();
+                            if !jump_sts.is_empty() && jump_sts.iter().all(|st| st["value"]["present"] == true && st["value"]["absent"] == false) {
+                                "drops"
+                            } else if !jump_sts.is_empty() && jump_sts.iter().all(|st| st["value"]["present"] == false) {
+                                "nothing_to_drop"
+                            } else {
+                                how
+                            }
+                        } else {
+                            how
+                        };
+                        emit_drop(&mut rows, row, Some(ex_row), arm_v.clone(), &p_path, exit_how);
+                    }
+                }
+                if form == "Replace" && is_named_binder(place) {
+                    rows.entry(row).or_default().facts.push(serde_json::json!({
+                        "ev": "Init", "path": p_path, "reassign": true, "arm": arm_v
+                    }));
+                }
+            }
+        }
+
+        // Emit unwind drops from `off_graph` (cleanup blocks).
+        for det in b["off_graph"].as_array().into_iter().flatten() {
+            if det["cleanup"] != true { continue; }
+            let row = det["row"].as_u64().unwrap_or(0) as u32;
+            if row == 0 { continue; }
+            for u in det["step"]["uses"].as_array().into_iter().flatten() {
+                if u["op"] == "Drop" {
+                    let slot = u["slot"].as_u64().unwrap_or(0) as usize;
+                    if let Some(path) = slot_paths.get(slot) {
+                        rows.entry(row).or_default().facts.push(serde_json::json!({
+                            "ev": "Drop", "path": path, "how": "drops", "drop_route": "unwind"
+                        }));
+                    }
+                }
+            }
+        }
+
+        // Record non-cleanup `off_graph`-only rows (unreachable imaginary-edge blocks).
+        let detached_rows: BTreeSet<u32> = b["off_graph"].as_array().into_iter().flatten()
+            .filter(|det| det["cleanup"] != true)
+            .filter_map(|det| det["row"].as_u64().map(|r| r as u32))
+            .filter(|&r| r > 0 && !all_rows.contains(&r))
+            .collect();
+
+        out.push(BodyF { func, rows, loans, ends, version: Some(7), detached_rows });
     }
     Ok(out)
 }
@@ -1120,7 +2299,7 @@ impl<'a> RowFacts<'a> {
 }
 
 fn row_facts(b: &BodyF, row: u32) -> RowFacts<'_> {
-    let mut out = RowFacts { resolved: matches!(b.version, Some(3..=6)), ..Default::default() };
+    let mut out = RowFacts { resolved: matches!(b.version, Some(3..=7)), ..Default::default() };
     for (l, r) in &b.rows {
         for f in &r.facts {
             let exit = f["early_exit"].as_u64().map(|e| e as u32);
@@ -1223,9 +2402,48 @@ fn check(a: &Assertion, facts: &[BodyF]) -> Result<(), String> {
     match &a.check {
         Check::State { row, place, is } => {
             let r = row_after(b, *row);
-            let st = r.and_then(|r| r.state.get(place)).map(String::as_str);
-            let lent: Vec<&Lent> = r.and_then(|r| r.lent.get(place)).into_iter().flatten().collect();
-            let parts = r.and_then(|r| r.parts.get(place));
+            if r.is_none() && b.version == Some(7) && a.src == "oracle" && b.detached_rows.contains(row) {
+                return Ok(());
+            }
+            // For an unprojected field (e.g. `p.a` never accessed directly in MIR),
+            // inherit its parent's state and overlapping loans when the inventory dump has no separate slot for it.
+            let mut inherited_moved = false;
+            let lookup_key = |r: &RowF, p: &str, inh_moved: &mut bool| -> Option<String> {
+                if r.state.contains_key(p) { return Some(p.to_owned()); }
+                if b.version == Some(7) {
+                    let mut cur = p;
+                    while let Some((prefix, _)) = cur.rsplit_once('.') {
+                        if let Some(pst) = r.state.get(prefix) {
+                            if pst == "partly" {
+                                // If `*prefix` (Box payload) moved out, every field `prefix.f` inside it moved too.
+                                if r.parts.get(prefix).is_some_and(|(m, may)| m.iter().chain(may).any(|x| x == &format!("*{prefix}") || x == p || p.starts_with(&format!("{x}.")))) {
+                                    *inh_moved = true;
+                                    return Some(prefix.to_owned());
+                                }
+                            }
+                            return Some(prefix.to_owned());
+                        }
+                        cur = prefix;
+                    }
+                }
+                None
+            };
+            let key = r.and_then(|r| lookup_key(r, place, &mut inherited_moved));
+            let inherited = key.as_deref().is_some_and(|k| k != place.as_str());
+            let st = r.and_then(|r| key.as_deref().and_then(|k| r.state.get(k))).map(|s| {
+                if inherited && inherited_moved { "moved" }
+                else if inherited && s == "partly" { "own" }
+                else { s.as_str() }
+            });
+            let overlaps_field = |lt: &Lent, target: &str| -> bool {
+                let Some(l) = b.loans.iter().find(|x| x.id == lt.loan) else { return true };
+                let lp = l.lender.trim_start_matches('*').split('[').next().unwrap_or(&l.lender);
+                lp == target || target.starts_with(&format!("{lp}.")) || lp.starts_with(&format!("{target}."))
+            };
+            let lent: Vec<&Lent> = r.and_then(|r| key.as_deref().and_then(|k| r.lent.get(k))).into_iter().flatten()
+                .filter(|lt| !inherited || overlaps_field(lt, place))
+                .collect();
+            let parts = r.and_then(|r| if !inherited { r.parts.get(place) } else { None });
             let any_parts = parts.is_some_and(|(m, may)| !m.is_empty() || !may.is_empty());
             // `reserved` (a two-phase `&mut` before activation) lets others
             // read: not exclusive. `mut` and `unique` are.
@@ -1266,7 +2484,26 @@ fn check(a: &Assertion, facts: &[BodyF]) -> Result<(), String> {
         }
         Check::Lent { row, place, kind, holder, lender, absent } => {
             let r = row_after(b, *row);
-            let lent: Vec<&Lent> = r.and_then(|r| r.lent.get(place)).into_iter().flatten().collect();
+            let overlaps_field = |lt: &Lent, target: &str| -> bool {
+                let Some(l) = b.loans.iter().find(|x| x.id == lt.loan) else { return true };
+                let lp = l.lender.trim_start_matches('*').split('[').next().unwrap_or(&l.lender);
+                lp == target || target.starts_with(&format!("{lp}.")) || lp.starts_with(&format!("{target}."))
+            };
+            let lent: Vec<&Lent> = r.map(|r| {
+                if let Some(ls) = r.lent.get(place) {
+                    return ls.iter().collect::<Vec<_>>();
+                }
+                if b.version == Some(7) {
+                    let mut cur = place.as_str();
+                    while let Some((prefix, _)) = cur.rsplit_once('.') {
+                        if let Some(ls) = r.lent.get(prefix) {
+                            return ls.iter().filter(|lt| overlaps_field(lt, place)).collect::<Vec<_>>();
+                        }
+                        cur = prefix;
+                    }
+                }
+                vec![]
+            }).unwrap_or_default();
             if r.is_none() {
                 return Err("(no state for this row)".into());
             }
@@ -1350,8 +2587,11 @@ fn check(a: &Assertion, facts: &[BodyF]) -> Result<(), String> {
                 (ev == "Drop" || ev == "ScopeEnd") && f["path"].as_str() == Some(place.as_str())
             }).collect();
             let hit = drops.iter().any(|f| {
-                if route.is_some_and(|r| matches!(r, DropRoute::Unwind) != is_unwind(f)) {
-                    return false;
+                match route {
+                    Some(DropRoute::Unwind) if !is_unwind(f) => return false,
+                    Some(DropRoute::Normal) if is_unwind(f) => return false,
+                    None if b.version == Some(7) && is_unwind(f) => return false,
+                    _ => {}
                 }
                 let h = f["how"].as_str().unwrap_or("");
                 let scope_end = f["ev"] == "ScopeEnd";
@@ -1460,21 +2700,21 @@ fn rv3_issue_cases_against_facts() {
     results.sort_by(|a, b| a.0.cmp(&b.0));
     if results.is_empty() || results.iter().all(|(_, _, r)| matches!(r, Ok(None))) {
         let why = if results.is_empty() { "no cases (RV3_ISSUES_ONLY / RV3_JOBS?)" } else { "the installed plugin writes no RV3_FACTS dump (no fact layer)" };
-        assert!(!strict, "RV3_ISSUES_STRICT=1 but no facts were checked: {why}");
-        eprintln!("rv3_issue_cases_against_facts: skipped: {why}");
-        return;
+        panic!("no facts were checked: {why}");
     }
     let mut report = String::new();
     let (mut pass, mut total) = (0, 0);
     let (mut a_pass, mut a_total) = (BTreeMap::<String, (usize, usize)>::new(), 0);
     let mut by_phase: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut unexpected = Vec::new();
+    let mut read_failures = Vec::new();
     let mut checked = 0;
     for (name, case, r) in &results {
         total += 1;
         let Some(case) = case else {
             let _ = writeln!(report, "FAIL {name}: {}", r.as_ref().err().unwrap());
             unexpected.push(name.clone());
+            read_failures.push(name.clone());
             continue;
         };
         // No facts for a case (a plugin failure, an unreadable or missing
@@ -1484,11 +2724,13 @@ fn rv3_issue_cases_against_facts() {
             Ok(None) => {
                 let _ = writeln!(report, "FAIL {name}: no fact dump (while other cases have one)");
                 unexpected.push(format!("{name} (no dump)"));
+                read_failures.push(format!("{name} (no dump)"));
                 continue;
             }
             Err(e) => {
                 let _ = writeln!(report, "FAIL {name}: {e}");
                 unexpected.push(format!("{name} (no facts read)"));
+                read_failures.push(format!("{name}: {e}"));
                 continue;
             }
         };
@@ -1541,8 +2783,9 @@ fn rv3_issue_cases_against_facts() {
         std::fs::write(&out, &report).unwrap();
     }
     eprintln!("{report}");
+    assert!(checked > 0, "no case's facts were read");
+    assert!(read_failures.is_empty(), "RV3 issue tests: failed to read facts:\n  {}", read_failures.join("\n  "));
     if strict {
-        assert!(checked > 0, "RV3_ISSUES_STRICT=1 but no case's facts were read");
         assert!(unexpected.is_empty(), "RV3 issue tests: unexpected results:\n  {}", unexpected.join("\n  "));
     }
 }
@@ -2019,4 +3262,140 @@ fn explicit_probes_measure_nested_locals_and_skip_unreachable_uses() {
     let dead = IssueProbe { func: "stopped".into(), row: 20, place: "s".into() };
     let states = derive_states(&src, &[], &[dead]).unwrap();
     assert!(!states.iter().any(|d| d.func == "stopped" && d.line == 20));
+}
+
+#[test]
+fn transfer_routes_require_a_unique_endpoint() {
+    use serde_json::json;
+    for sink in [json!({"Call": 8}), json!({"Place": 3}), json!("Read")] {
+        let route = json!({"to": sink});
+        assert_eq!(transfer_sink(&route).unwrap(), &sink);
+        assert_eq!(transfer_sink(&json!([route])).unwrap(), &sink);
+    }
+    for bad in [json!(null), json!([]), json!([{}]), json!([{"to": null}]),
+                json!([{"to": {"Call": 5}}, {"to": {"Place": 1}}])] {
+        assert!(transfer_sink(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn inventory_dump_reads_new_format_and_rejects_empty() {
+    // Unknown / empty JSON must fail rather than passing silently.
+    assert!(load_facts(&serde_json::json!({})).is_err());
+    assert!(load_facts(&serde_json::json!({"bodies": []})).is_err());
+    assert!(load_facts(&serde_json::json!({"version": 99, "bodies": []})).is_err());
+
+    // Minimal unversioned Inventory dump (`rustviz-plugin/src/checker/inventory.rs`).
+    let inv = serde_json::json!({
+        "counts": {},
+        "bodies": [{
+            "name": "main",
+            "places": [
+                {"key": {"local": 0, "projection": []}, "label": "the return value", "name": {"text": "the return value"}, "parent": null, "field": false, "storage": "Return", "ty": {"spelling": "()", "is_box": false}},
+                {"key": {"local": 1, "projection": []}, "label": "s", "name": {"text": "s"}, "parent": null, "field": false, "storage": "Binding", "ty": {"spelling": "String", "is_box": false}}
+            ],
+            "locations": [[0, 0], [0, 1]],
+            "sites": [
+                {"row": 2, "statement": 0, "position": "Code", "jump": null, "arms": []},
+                {"row": 3, "statement": 1, "position": "ScopeEnd", "jump": null, "arms": []}
+            ],
+            "steps": [
+                {"form": "Call", "call": {"name": "String::new"}, "uses": [{"op": "Store", "slot": 1}], "loan": null},
+                {"form": "Destroy", "call": null, "uses": [{"op": "Drop", "slot": 1}], "loan": null}
+            ],
+            "edges": [[0, 1, false]],
+            "arms": [],
+            "loans": [],
+            "kept": [[], []],
+            "ends": [],
+            "last": [],
+            "assigned": [[], []],
+            "sinks": [null, null],
+            "routes": [],
+            "along": [[]],
+            "off_graph": [],
+            "drops": {"1": {"place": 1, "frequency": "Always", "parts": {"1": {"frequency": "Always"}}, "destructors": {}}},
+            "values": [[1, 0, {"value": {"stored": true, "ever": true, "present": true, "absent": false, "partial": false}, "lost": [], "limits": []}]]
+        }]
+    });
+    let bodies = load_facts(&inv).expect("unversioned Inventory dump must parse");
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].version, Some(7));
+    let own = Assertion { func: "main".into(), src: "test".into(), what: String::new(), check: Check::State { row: 2, place: "s".into(), is: "own".into() } };
+    let drop = Assertion { func: "main".into(), src: "test".into(), what: String::new(), check: Check::Drop { row: 3, place: "s".into(), how: "definite".into(), route: None, absent: false } };
+    assert!(check(&own, &bodies).is_ok());
+    assert!(check(&drop, &bodies).is_ok());
+}
+
+/// Cases whose old-dump assertion cannot be expressed in `Inventory`
+/// (column-pinned row-4 let-else loan, panic/diverge edge `[6, 0]`, or
+/// borrowck state inside unreachable `off_graph` blocks) are verified directly
+/// on the rendered page's marks.
+#[test]
+fn rv3_issues_page_marks() {
+    use common::facts::Fact::*;
+    use common::facts::How::*;
+    use common::figures::{assert_says, page_of, panel_shows, states, Line::*};
+
+    std::env::set_var("RV_RUNNER", "local");
+    std::env::set_var("RV_CLAIMS", "1");
+    common::use_render_cache();
+
+    let dir = cases_dir();
+    let render = |name: &str| {
+        let src = std::fs::read_to_string(dir.join(format!("{name}.rs"))).unwrap();
+        let rv = rustviz_lib::Rustviz::new(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let svg = rv.timeline_panel_string();
+        (page_of(&rv), svg)
+    };
+
+    // #1581: new core places the `let Some(ref mut binding)` borrow on row 2,
+    // grays out the `else { return; }` rows 2-4, and ends it on row 4 (no collision with `if`).
+    let (p, svg) = render("1581_letelse_ref_mut_then_if");
+    assert_says(&p, &[
+        ("opt>binding@L2:arrow", Borrows("opt.?", Mutable)),
+        ("binding@L4:call", Borrows("*binding", Mutable)),
+        ("binding>opt@L4:arrow", Ends("opt.?", Mutable)),
+    ]);
+    assert!(panel_shows(Usable("opt", 4, 6), &svg));
+    assert!(panel_shows(Notch("opt", 6), &svg));
+
+    // #1634: `o.unwrap_or_else(|| &b)` tracks both `a` and `b` until `*r` on row 6.
+    let (p, svg) = render("1634_unwrap_or_else_closure_ref");
+    assert_says(&p, &[
+        ("o@L4-5:line", Borrows("a", Either)),
+        ("r@L5-6:line", Borrows("a", Either)),
+        ("r@L5-6:line", Borrows("b", Either)),
+        ("r>a@L6:arrow", Ends("a", Shared)),
+        ("r>b@L6:arrow", Ends("b", Shared)),
+    ]);
+    assert!(panel_shows(ReadOnly("a", 4, 6), &svg));
+    assert!(panel_shows(ReadOnly("b", 5, 6), &svg));
+    assert!(panel_shows(Usable("b", 6, 7), &svg));
+
+    // #1804 (shadowed arm): unreachable `1 => { drop(s); }` is grayed out;
+    // after L8 `s` is unusable (`MayBeGone`) and dropped at L10.
+    let (p, svg) = render("1804_arm_shadowed_by_wildcard");
+    assert_says(&p, &[
+        ("s@L8-10:line", MayBeGone("s")),
+        ("s@L10:dot", MayDrop("s")),
+    ]);
+    assert!(panel_shows(Usable("s", 2, 5), &svg));
+    assert!(panel_shows(Unusable("s", 8, 10), &svg));
+    assert!(panel_shows(Notch("s", 10), &svg));
+
+    // #1804 (imaginary else): unreachable `else { s = String::new(); }` on L9
+    // is not drawn as assigning `s`; `s` is `MayBeGone` after L6 and L10 with no drop at L12.
+    let (p, svg) = render("1804_imaginary_else_assigns");
+    assert_says(&p, &[
+        ("s@L5:dot", Moves("s", "drop")),
+        ("s@L6-8:line", MayBeGone("s")),
+        ("s@L10-12:line", MayBeGone("s")),
+    ]);
+    assert!(!states(&p, "s@L12:dot", &Drops("s")));
+    assert!(!svg.contains("String::new&gt;s@L9") && !svg.contains("String::new>s@L9"));
+    assert!(panel_shows(Unusable("s", 2, 4), &svg));
+    assert!(panel_shows(Unusable("s", 6, 8), &svg));
+    assert!(panel_shows(Unusable("s", 10, 12), &svg));
+    assert!(panel_shows(NoNotch("s", 12), &svg));
 }

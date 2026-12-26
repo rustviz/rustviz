@@ -16,11 +16,8 @@ const MACRO_NOTE: &str = "RustViz doesn't draw variables that a macro makes.";
 const ASYNC_NOTE: &str = "RustViz doesn't draw what happens inside async code.";
 
 /// The fixtures whose page says that something is left out.
-const NOTED: &[(&str, &str)] = &[
-    ("macro_made_closure", "RustViz doesn't draw what the closure or `async` block that `later!` makes on line 18 does with `s`."),
-    ("macro_made_closure", "RustViz doesn't draw what the closure or `async` block that `hand_over!` makes on line 20 does with `t`."),
-    ("macro_made_variable", MACRO_NOTE),
-];
+/// (design.md §0 & §3: macro/async "not shown" notes were removed; closures and async are drawn directly.)
+const NOTED: &[(&str, &str)] = &[];
 
 fn fixtures() -> BTreeMap<String, String> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rustviz-plugin/tests/no_crash");
@@ -70,12 +67,12 @@ fn every_program_renders_as_xml() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// The macro note is about the reader's own macros and the variables they
-/// make in a function the reader wrote.
+/// Macro-expanded code and async functions produce no "doesn't draw" notes (design.md §0),
+/// except a function written by a macro, which is named below the page (wordings-next.md, 25 Dec).
 #[test]
 fn macro_note_only_for_own_macros() {
     for (src, notes) in [
-        ("macro_rules! make { ($n:ident) => { let $n = 1; println!(\"{}\", $n); }; }\nfn main() { make!(x); }", &[MACRO_NOTE][..]),
+        ("macro_rules! make { ($n:ident) => { let $n = 1; println!(\"{}\", $n); }; }\nfn main() { make!(x); }", &[][..]),
         // the standard library's macros have variables of their own
         ("fn main() { let a = 1; assert_eq!(a, 1); dbg!(a); let v = vec![a]; println!(\"{v:?}\"); }", &[]),
         ("macro_rules! check { ($e:expr) => { assert_eq!($e, 1) }; }\nfn main() { let a = 1; check!(a); }", &[]),
@@ -83,14 +80,12 @@ fn macro_note_only_for_own_macros() {
         ("macro_rules! get { ($e:expr) => { $e? }; }\nfn f(a: Option<i32>) -> Option<i32> { let b = get!(a); Some(b) }\nfn main() { f(None); }", &[]),
         // no variable
         ("macro_rules! twice { ($e:expr) => { $e + $e }; }\nfn main() { let a = 1; let b = twice!(a); println!(\"{b}\"); }", &[]),
-        // the whole function is the macro's: that is another note
+        // a function written by a macro is named below the page (wordings-next.md, 25 Dec)
         ("macro_rules! f { () => { fn f(x: i32) -> i32 { let y = x; y } }; }\nf!();\nfn main() { let a = f(1); println!(\"{a}\"); }", &["`f` is written by a macro, so RustViz doesn't draw it."]),
-        // both notes, each once
-        ("macro_rules! make { () => { let _x = 1; }; }\nasync fn get(s: String) -> usize { s.len() }\nfn main() { make!(); make!(); drop(get(String::new())); }",
-         &[ASYNC_NOTE, MACRO_NOTE]),
+        ("macro_rules! make { () => { let _x = 1; }; }\nasync fn get(s: String) -> usize { s.len() }\nfn main() { make!(); make!(); drop(get(String::new())); }", &[]),
     ] {
         let rv = render(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
-        assert_eq!(rv.notes(), notes, "{src}");
+        assert_eq!(rv.notes(), notes, "{src}: {:?}", rv.notes());
     }
 }
 
@@ -128,7 +123,7 @@ fn too_large_function_is_left_out() {
 }
 fn small(n: u32) -> u32 { n }
 ";
-    let names = |v: &serde_json::Value| ["s moves to a. ", "n is copied to the caller."]
+    let names = |v: &serde_json::Value| ["s moves into a.", "n is copied to the caller."]
         .map(|said| v["timeline_panel"].as_str().unwrap().contains(said));
     let all = drive(SRC, &[]);
     assert_eq!((names(&all), &all["notes"]), ([true, true], &serde_json::Value::Null));
@@ -137,6 +132,6 @@ fn small(n: u32) -> u32 { n }
     for bound in [("RV3_MAX_WORK", "300"), ("RV3_MAX_CELLS", "8"), ("RV3_MAX_STEPS", "30000")] {
         let some = drive(SRC, &[bound]);
         assert_eq!(names(&some), [false, true], "{bound:?}");
-        assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw (the code its macros make counts too): `big`."]));
+        assert_eq!(some["notes"], serde_json::json!(["Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."]));
     }
 }

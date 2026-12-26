@@ -360,21 +360,20 @@ fn arrow_too_close_to_mark(p: &Program) -> Vec<Found> {
         for t in &page.ticks {
             let uses_dot = own.iter().any(|e| far(*e, t.from) < AT_DOT);
             let seg = (t.from, t.to);
-            let has_circle = t.triangle != super::read::Triangle::None;
-            let bad = if uses_dot {
-                let sd_tip = segs.iter().map(|&x| off(t.to, x)).fold(f64::MAX, f64::min);
-                let hd_tip = a.heads.iter().map(|&h| tri_pt_dist(h, t.to)).fold(f64::MAX, f64::min);
-                sd_tip < if has_circle { SHAFT_DOT_MIN } else { SHAFT_TICK_MIN }
-                    || hd_tip < if has_circle { HEAD_DOT_MIN } else { HEAD_TICK_MIN }
+            // Measure the painted circle. Its centre is beyond the
+            // end of the thin stroke, and its size can vary.
+            let circle = t.tip.is_some_and(|(pt, radius)| {
+                segs.iter().any(|&x| off(pt, x) < SHAFT_DOT_MIN + radius - 5.)
+                    || a.heads.iter().any(|&h| tri_pt_dist(h, pt) < HEAD_DOT_MIN + radius - 5.)
+            });
+            let shaft = if uses_dot {
+                segs.iter().any(|&x| off(t.to, x) < SHAFT_TICK_MIN)
+                    || a.heads.iter().any(|&h| tri_pt_dist(h, t.to) < HEAD_TICK_MIN)
             } else {
-                let sd = segs.iter().map(|&x| gap(seg, x)).fold(f64::MAX, f64::min);
-                let hd = a.heads.iter().map(|&h| tri_seg_dist(h, seg)).fold(f64::MAX, f64::min);
-                let sd_tip = segs.iter().map(|&x| off(t.to, x)).fold(f64::MAX, f64::min);
-                let hd_tip = a.heads.iter().map(|&h| tri_pt_dist(h, t.to)).fold(f64::MAX, f64::min);
-                sd < SHAFT_TICK_MIN || hd < HEAD_TICK_MIN
-                    || (has_circle && (sd_tip < SHAFT_DOT_MIN || hd_tip < HEAD_DOT_MIN))
+                segs.iter().any(|&x| gap(seg, x) < SHAFT_TICK_MIN)
+                    || a.heads.iter().any(|&h| tri_seg_dist(h, seg) < HEAD_TICK_MIN)
             };
-            if bad {
+            if circle || shaft {
                 out.push(found(&a.said.id, format!("too close to tick at {:?}", t.from)));
             }
         }

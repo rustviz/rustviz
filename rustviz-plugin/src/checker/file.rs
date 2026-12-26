@@ -10,9 +10,10 @@ use rustviz_page::{
     syntax::{Class, Syntax},
 };
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     ops::Range,
     path::PathBuf,
+    rc::Rc,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,11 +38,35 @@ fn marker(text: &str) -> Option<SkipKind> {
     }
 }
 
+struct Token {
+    bytes: Range<usize>,
+    identifier: bool,
+}
+
+/// Identifiers and literals, in source order. The panel and every
+/// body in a file share the same boundaries in normalized input.
+#[derive(Clone, Default)]
+pub(super) struct Lexemes(Rc<[Token]>);
+
+impl Lexemes {
+    fn ending_at(&self, hi: usize) -> Option<&Token> {
+        let i = self.0.binary_search_by_key(&hi, |t| t.bytes.end).ok()?;
+        Some(&self.0[i])
+    }
+
+    /// MIR sometimes marks the last character, even for a nonempty
+    /// span. Preserve the end, any longer selection and interior
+    /// captures (such as a name inside a format string).
+    pub(super) fn start(&self, lo: usize, hi: usize) -> usize {
+        self.ending_at(hi).map_or(lo, |t| lo.min(t.bytes.start))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Tokens {
     pub syntax: Syntax,
     markers: Markers,
-    names: HashSet<(usize, usize)>,
+    pub(super) lexemes: Lexemes,
     strings: Vec<Range<usize>>,
 }
 
@@ -52,13 +77,14 @@ impl Tokens {
         starts.push(0);
         starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
         let mut at = 0;
+        let mut words = Vec::new();
         for token in tokenize(text, FrontmatterAllowed::No) {
             let a = at;
             at += token.len as usize;
             let part = &text[a..at];
             match token.kind {
                 TokenKind::Ident | TokenKind::RawIdent => {
-                    tokens.names.insert((a, at));
+                    words.push(Token { bytes: a..at, identifier: true });
                 }
                 TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } => {
                     if let TokenKind::LineComment { doc_style: None } = token.kind {
@@ -71,6 +97,7 @@ impl Tokens {
                 }
                 TokenKind::Literal { kind, suffix_start } => {
                     use LiteralKind::*;
+                    words.push(Token { bytes: a..at, identifier: false });
                     let body = a..a + suffix_start as usize;
                     if matches!(
                         kind,
@@ -93,7 +120,24 @@ impl Tokens {
                 _ => {}
             }
         }
+        tokens.lexemes = Lexemes(words.into());
         tokens
+    }
+}
+
+impl super::Sources<'_> {
+    pub fn for_file(file: &Source) -> Self {
+        let mut sources = Self::default();
+        sources.names.skip_rows.extend(file.skip_rows());
+        sources.lexemes.get_mut().insert(file.start, file.tokens.lexemes.clone());
+        sources
+    }
+
+    // Table-only callers can read a body without selecting a panel.
+    pub(super) fn lexemes(&self, file: &rustc_span::SourceFile) -> Lexemes {
+        self.lexemes.borrow_mut().entry(file.start_pos).or_insert_with(|| {
+            file.src.as_ref().map(|text| Tokens::read(text).lexemes).unwrap_or_default()
+        }).clone()
     }
 }
 
@@ -164,6 +208,10 @@ impl Source {
     pub fn has(&self, span: Span) -> bool {
         (self.start..=self.end).contains(&span.lo())
     }
+    pub(super) fn skip_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.tokens.markers.iter().filter_map(|(&row, &(_, kind))|
+            (kind == SkipKind::Skip).then_some(row))
+    }
     pub fn marked(&self, row: usize) -> bool {
         self.tokens.markers.contains_key(&row)
     }
@@ -191,7 +239,7 @@ impl Source {
     pub fn identifier(&self, (row, from, to): (usize, usize, usize)) -> bool {
         let base = self.tokens.syntax.starts[row - 1];
         let (a, z) = (base + from, base + to);
-        if self.tokens.names.contains(&(a, z)) {
+        if self.tokens.lexemes.ending_at(z).is_some_and(|t| t.identifier && t.bytes.start == a) {
             return true;
         }
         let line = self.lines[&row].as_bytes();

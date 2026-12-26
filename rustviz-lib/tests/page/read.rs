@@ -95,7 +95,13 @@ impl Stroke {
 }
 
 #[derive(Clone, Debug)]
-pub struct Dot { pub said: Said, pub at: Xy, pub triangle: Triangle }
+pub struct Dot {
+    pub said: Said,
+    pub at: Xy,
+    pub triangle: Triangle,
+    // The binding circle in a mark with two positions.
+    second: bool,
+}
 
 /// The triangle in a dot: filled (dropped on every way that comes there),
 /// hollow (on some), or none.
@@ -104,7 +110,7 @@ pub enum Triangle { #[default] None, Hollow, Filled }
 
 /// The end of a way beside a line that goes on.
 #[derive(Clone, Debug)]
-pub struct Tick { pub hash: u64, pub from: Xy, pub to: Xy, pub triangle: Triangle }
+pub struct Tick { pub hash: u64, pub from: Xy, pub to: Xy, pub tip: Option<(Xy, f64)>, pub triangle: Triangle }
 
 #[derive(Clone, Debug)]
 pub struct Arrow {
@@ -228,6 +234,10 @@ fn stroke(n: Node, said: Said, unknown: &mut Vec<String>) -> Option<Stroke> {
     }
     // Each run is painted after its incoming legs. In a waiting arm
     // a new run can continue the line using a different pen.
+    // A common continuation can use the slot of any of its inputs.
+    // A vertical leg meeting a sloping stroke is as valid as a
+    // sloping leg meeting a vertical stroke. Each must approach
+    // from outside that stroke and end exactly on it.
     let (mut points, (pen, waits)) = rails.pop()?;
     let mut brushes = vec![pen];
     let mut inlets = Vec::new();
@@ -239,7 +249,7 @@ fn stroke(n: Node, said: Said, unknown: &mut Vec<String>) -> Option<Stroke> {
             points = p;
             brushes.push(brush);
         } else if p.len() == 2 && brush == *brushes.last()? && p[0].1 < p[1].1 &&
-            p[0].0 != p[1].0 && p[0].1 >= points[0].1 && off_line(p[1], &points) < 0.02 {
+            p[0].1 >= points[0].1 && off_line(p[0], &points) > 0.02 && off_line(p[1], &points) < 0.02 {
             inlets.push((p[0], p[1]));
         } else {
             return None
@@ -277,6 +287,16 @@ fn path(d: &str) -> Option<(Vec<(Xy, Xy)>, Vec<(Xy, Xy, f64, bool)>)> {
 const LETTER: f64 = 8.5;
 
 impl Page {
+    /// The geometry sees all the circles. A single explained action
+    /// can own two of them. Only the first can have a drop.
+    pub fn dot_marks(&self) -> impl Iterator<Item=&[Dot]> {
+        self.dots.chunk_by(|_,b| b.second)
+    }
+
+    pub fn actions(&self) -> impl Iterator<Item=&Dot> {
+        self.dot_marks().map(|group| &group[0])
+    }
+
     pub fn read(timeline: &str, code: &str) -> Result<Page, String> {
         let (doc, code) = (Document::parse(timeline).map_err(|e| e.to_string())?, Document::parse(code).map_err(|e| e.to_string())?);
         let root = doc.root_element();
@@ -359,8 +379,27 @@ impl Page {
             "line" | "branch_line" => self.strokes.push(stroke(n, said, &mut self.unknown)?),
             "dot" => {
                 let circles: Vec<Node> = if n.has_tag_name("circle") { vec![n] } else { children().filter(|c| c.has_tag_name("circle")).collect() };
-                let [c] = circles.as_slice() else { return None };
-                self.dots.push(Dot { said, at: (number(*c, "cx"), number(*c, "cy")), triangle: triangle(n) });
+                // A reference and its referent can each receive a
+                // transfer in one ordered explanation. The first
+                // circle alone can carry the replacement triangle.
+                let (c,binding) = match circles.as_slice() {
+                    [c] => (c,None),
+                    [c,other] if other.attribute("data-rv-binding")==Some("true") &&
+                        number(*other,"cy")==number(*c,"cy") &&
+                        number(*other,"cx")+10.0<number(*c,"cx") => (c,Some(*other)),
+                    _ => return None,
+                };
+                // A drop at the other end of this dot's tick shares
+                // its hover. It is still a separate painted triangle.
+                for tip in children().filter(|e| e.has_tag_name("g") && e.attribute("class")==Some("tick")) {
+                    // Keep reading the dot even if a fault moved
+                    // or duplicated its tip. Check them independently.
+                    if self.tick(tip).is_none() {self.unknown.push(shape(tip));}
+                }
+                let other=binding.map(|b| Dot { second:true, said: said.clone(),
+                    at: (number(b,"cx"),number(b,"cy")), triangle: Triangle::None });
+                self.dots.push(Dot { second:false, said, at: (number(*c, "cx"), number(*c, "cy")), triangle: triangle(n) });
+                self.dots.extend(other);
             }
             "arrow" => {
                 let mut a = Arrow { said, shaft: Vec::new(), arches: Vec::new(), tips: Vec::new(), heads: Vec::new() };
@@ -421,17 +460,28 @@ impl Page {
         if n.has_tag_name("path") {
             let (lines, _) = path(n.attribute("d")?)?;
             let &(from, to) = lines.first()?;
-            self.ticks.push(Tick { hash, from, to, triangle: Triangle::None });
+            self.ticks.push(Tick { hash, from, to, tip: None, triangle: Triangle::None });
         } else {
             // The triangle at the end of a tick, drawn after it.
             let c = n.children().find(|c| c.has_tag_name("circle"))?;
             let at = (number(c, "cx"), number(c, "cy"));
             let t = self.ticks.iter_mut().filter(|t| t.hash == hash && t.triangle == Triangle::None).min_by(|a, b| far(a.to, at).total_cmp(&far(b.to, at)))?;
-            t.triangle = triangle(n);
-            if far(t.to, at) > 8.0 || t.triangle == Triangle::None { return None }
+            let drop = triangle(n);
+            if far(t.to, at) > 8.0 || drop == Triangle::None { return None }
+            t.tip = Some((at, number(c, "r")));
+            t.triangle = drop;
         }
         Some(())
     }
+}
+
+/// A stroke can precede all the dots of its column. Locate its
+/// particular end by geometry when planting a fault.
+pub(super) fn tick_end(tick:&Tick, n:Node) -> bool {
+    if !n.has_tag_name("g") || n.attribute("class")!=Some("tick")
+        || n.attribute("data-hash").and_then(|v|v.parse().ok())!=Some(tick.hash) {return false;}
+    n.children().find(|c|c.has_tag_name("circle")).is_some_and(|c|
+        tick.tip.is_some_and(|(p, _)| far(p, (number(c, "cx"), number(c, "cy"))) < 0.01))
 }
 
 fn parse_bracket_path(n: Node) -> Option<(u64, Vec<Xy>, bool)> {
@@ -471,4 +521,26 @@ fn said(n: Node) -> Said {
 fn shape(n: Node) -> String {
     let more: Vec<String> = n.attributes().take(6).map(|a| format!("{}=\"{}\"", a.name(), a.value().chars().take(40).collect::<String>())).collect();
     format!("<{} {}>", n.tag_name().name(), more.join(" "))
+}
+
+#[test]
+fn two_circles_with_one_drop() {
+    let pair = r#"<g data-rv-id="slot" data-rv-kind="dot">
+        <circle cx="54" cy="20" r="5"/>
+        <polygon points="51,19 57,19 54,23"/>
+        <circle cx="30" cy="20" r="5" data-rv-binding="true"/>
+    </g>"#;
+    let read = |s: &str| Page::read(&format!("<svg>{s}</svg>"), "<svg/>").unwrap();
+    let page = read(pair);
+    assert!(page.unknown.is_empty());
+    assert_eq!(page.dots.len(), 2);
+    assert_eq!(page.actions().map(|d| d.triangle).collect::<Vec<_>>(), [Triangle::Filled]);
+    // A duplicated ID does not make separate marks into one.
+    assert_eq!(read(&pair.repeat(2)).actions().count(), 2);
+    for bad in [pair.replace("<polygon", "<path"), pair.replace("51,19 57,19 54,23","27,19 33,19 30,23")] {
+        assert_eq!(read(&bad).actions().next().unwrap().triangle, Triangle::None);
+    }
+    for bad in [pair.replace("true","false"), pair.replace(r#"cx="30""#,r#"cx="54""#)] {
+        assert_eq!(read(&bad).unknown.len(), 1);
+    }
 }

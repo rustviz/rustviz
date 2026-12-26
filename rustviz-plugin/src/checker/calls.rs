@@ -12,7 +12,8 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Calls {
     explicit: HashMap<Span, WrittenCall>,
-    adjustments: std::collections::HashSet<(Span, DefId)>,
+    /// Does the adjustment select a place in the written expression?
+    adjustments: HashMap<(Span, DefId),bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -27,6 +28,9 @@ pub(crate) struct WrittenCall {
     /// link in the code panel and its own spelling on the sign.
     #[serde(skip)]
     pub expression: Span,
+    /// Single input including a method receiver, in the written call.
+    #[serde(skip)]
+    pub sole: Option<Span>,
     #[serde(skip)]
     indirect: Option<(String,Span)>,
 }
@@ -117,7 +121,7 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
                     return Some(WrittenCall {
                         name,
                         token: Some(token),
-                        span: e.span,expression:e.span,indirect:None,
+                        span: e.span,expression:e.span,sole:None,indirect:None,
                     });
                 }
                 break;
@@ -151,7 +155,13 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
         (None,E::Call(callee,_))=>text(tcx,callee.span).map(|s|(s,callee.span)),
         _=>None,
     };
-    Some(WrittenCall { name, token, span,expression:e.span,indirect })
+    let sole=match e.kind {
+        // Calling a value also supplies the callable itself.
+        E::Call(_, [arg]) if indirect.is_none()=>Some(arg.span),
+        E::MethodCall(_,receiver,[],_)|E::Unary(_,receiver)=>Some(receiver.span),
+        _=>None,
+    };
+    Some(WrittenCall { name, token, span,expression:e.span,sole,indirect })
 }
 
 /// Only a direct argument is passed to the function. The body
@@ -208,8 +218,9 @@ impl Calls {
     ) {
         for a in tc.expr_adjustments(e) {
             if let Adjust::Deref(DerefAdjustKind::Overloaded(deref)) = a.kind {
-                self.adjustments
-                    .insert((deref.span, deref.method_call(tcx)));
+                let place=matches!(tcx.parent_hir_node(e.hir_id),rustc_hir::Node::Expr(parent)
+                    if matches!(parent.kind,E::Field(base,_)|E::Index(base,..) if base.hir_id==e.hir_id));
+                self.adjustments.insert((deref.span,deref.method_call(tcx)),place);
             }
         }
         if let Some(call) = syntax(tcx, tc, e) {
@@ -224,9 +235,31 @@ impl Calls {
         span: Span,
         operator: bool,
     ) -> Call {
-        let callee = f.const_fn_def().map(|v| v.0);
+        let definition=f.const_fn_def();
+        let callee=definition.map(|v|v.0);
+        let success=definition.and_then(|(d,args)| {
+            if !tcx.is_lang_item(d,rustc_hir::LangItem::TryTraitBranch) {return None}
+            let ty::Adt(adt,_)=args.types().next()?.kind() else {return None};
+            let items=tcx.lang_items();
+            [items.option_some_variant(),items.result_ok_variant(),items.cf_continue_variant()]
+                .into_iter().flatten().find(|&v|tcx.parent(v)==adt.did())
+                .map(|v|tcx.item_name(v).to_string())
+        });
         let signature = callee.map_or_else(Vec::new, |d| signature::read(tcx, d));
-        let written = if callee.is_some_and(|d| self.adjustments.contains(&(span, d))) {
+        let adjustment=callee.and_then(|d|self.adjustments.get(&(span,d)));
+        // A method receiver can also need a hidden Deref. Only an operator
+        // or a projected field denotes a written place behind that address.
+        let projection=if operator && adjustment.copied().unwrap_or(true) {
+            use rustc_hir::LangItem;
+            callee.and_then(|d|tcx.trait_of_assoc(d)).and_then(|id| {
+                if tcx.is_lang_item(id,LangItem::Deref) || tcx.is_lang_item(id,LangItem::DerefMut) {
+                    Some(ProjectionOp::Deref)
+                } else if tcx.is_lang_item(id,LangItem::Index) || tcx.is_lang_item(id,LangItem::IndexMut) {
+                    Some(ProjectionOp::Index)
+                } else {None}
+            })
+        } else {None};
+        let written = if adjustment.is_some() {
             None
         } else if let Some(call) = self.explicit.get(&span) {
             Some(call.clone())
@@ -237,14 +270,16 @@ impl Calls {
                 .flatten();
             let (name, token) =
                 visible.map_or((Callee::indirect(), None), |(name, at)| (name, Some(at)));
-            Some(WrittenCall { name, token, span,expression:span,indirect:None })
+            Some(WrittenCall { name, token, span,expression:span,sole:None,indirect:None })
         };
         Call {
+            success,
             signature,
             written,
             callee,
             generated: span.from_expansion(),
             operator,
+            projection,
             #[cfg(test)]
             name: callee
                 .and_then(|d| tcx.opt_item_name(d))

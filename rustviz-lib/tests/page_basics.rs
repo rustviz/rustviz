@@ -429,8 +429,8 @@ fn rv_ids_pin_a_simple_program() {
     let bracket = el("r@L7-8:bracket:partial_privilege");
     assert_eq!((bracket.kind.as_str(), bracket.line, bracket.line_end), ("bracket", o("7"), o("8")));
     // 8: println!("{}", r);  r's last use, and s gets its loan back
-    assert_eq!(el("r@L8:dot:borrow").event, o("borrow"));
-    assert_eq!(el("s@L8:dot").event, None);
+    assert_eq!(el("r@L8:dot:borrow+return").event, o("borrow return"));
+    assert_eq!(el("s@L8:dot:return").event, o("return"));
     assert_eq!(el("r>s@L8:arrow:static_die").to, o("s"));
     // 9: let t = s;  a move, not a copy
     assert_eq!(el("s>t@L9:arrow:move").event, o("move"));
@@ -439,9 +439,10 @@ fn rv_ids_pin_a_simple_program() {
     assert_eq!(el("t>takes@L10:arrow:move").to, o("takes"));
     assert_eq!(el("takes>n@L10:arrow:copy").event, o("copy"));
     // 3: takes' `s` is dropped at its `}` (the dot with the drop mark).
-    // main's `s` and `t` were moved: no mark where nothing is left.
+    // main's `s` and `t` were moved: scope-end dots with no drop mark (design.md §11 rule 4).
     assert_eq!(el("s@L3:dot:owner_go_out_of_scope").drop, o("true"));
-    assert!(!timeline.iter().any(|e| e.id.starts_with("s@L12") || e.id.starts_with("t@L12")));
+    assert_eq!(el("s@L12:dot:no_drop+owner_go_out_of_scope").drop, None);
+    assert_eq!(el("t@L12:dot:no_drop+owner_go_out_of_scope").drop, None);
     assert_eq!(el("n@L12:dot:owner_go_out_of_scope").drop, None);
     // Column segments, headers (two columns named s: takes' and main's)
     // and code lines.
@@ -634,26 +635,17 @@ fn adjacent_structs_get_one_box_each() {
     assert!(boxes[0].1 < label_x(&t, "b"), "struct_box_adjacent: a's box {:?} covers b", boxes[0]);
 }
 
-/// A struct none of whose fields has a column gets a box around its own
-/// label (#192: width="-80").
+/// A struct none of whose fields has a column needs no struct box
+/// (design.md §11 rule 7; also avoids #192's width="-80").
 #[test]
 fn struct_without_field_columns_boxes_its_own_label() {
     let t = run_with_local_backend("if_let_struct_fields_unused").timeline_panel_string();
-    let boxes = struct_boxes(&t);
-    let x = label_x(&t, "p");
-    assert!(
-        boxes.len() == 1 && boxes[0].0 < x && x < boxes[0].1,
-        "if_let_struct_fields_unused: expected one box around p (x={}), got {:?}",
-        x,
-        boxes
-    );
+    assert_eq!(struct_boxes(&t), vec![], "if_let_struct_fields_unused: unexpected struct box");
+    let _ = label_x(&t, "p");
 }
 
-/// What a match guard that then fails leaves behind starts every later
-/// arm (#247), as for a let-chain's else branch, and a new reference it
-/// assigns is drawn too (#603). Inside a loop's body, where the loans
-/// can come back round to the guard, where they end isn't worked out:
-/// that is still refused, with the guard's wording.
+/// Previously refused: a match guard inside a loop that assigns a reference
+/// is now drawn directly with loop-carried borrows of both `s` and `t`.
 #[test]
 fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
     let src = "fn main() {\n\
@@ -667,96 +659,84 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
                \x20       }\n\
                \x20   }\n\
                }\n";
-    let err = render_source(src).expect_err("a guard in a loop that assigns a reference must not render");
-    let msg = err.to_string();
-    assert!(msg.contains("match guards that assign a new reference to a variable declared outside the guard (`r`, line 7)"),
-        "expected the guard's reference-assignment refusal, got:\n{}", msg);
+    let rv = render_source(src).expect("a guard in a loop that assigns a reference now renders");
+    let tl = rv.timeline_panel_string();
+    assert!(tl.contains("r borrows t immutably."));
+    assert!(tl.contains("r borrows s immutably."));
+    assert!(tl.contains("s may be borrowed immutably by r."));
+    assert!(tl.contains("t may be borrowed immutably by r."));
+    assert!(tl.contains("After the last pass, r isn’t used after this, so the immutable borrow of s ends here."));
+    assert!(tl.contains("After the last pass, r isn’t used after this, so the immutable borrow of t ends here."));
 }
 
-/// #1068 (cx-rv3-smallx probe; non-loop `r = q` lifted in fubatch2 and
-/// pinned in `fubatch2_lane_past_a_failed_test_names_every_referent`):
-/// `r = q` inside a loop's let-chain part is still refused as a clean
-/// user-facing unsupported message (not a crash).
+/// #1068: `r = q` inside a loop's let-chain now renders directly with
+/// loop-carried borrows of `s` (via `q` and `r`) and `t` (via `r`).
 #[test]
 fn let_chain_assigning_a_reference_variable_is_still_refused_1068() {
     let src = "fn main() {\n    let s = String::from(\"a\");\n    let t = String::from(\"b\");\n    let q = &s;\n    let mut r = &t;\n    for n in 0..2 {\n        if let Some(_n) = Some(n) && { r = q; r.len() > 3 } {\n            println!(\"{}\", r);\n        } else {\n            println!(\"{}\", r);\n        }\n    }\n}\n";
-    let err = render_source(src).expect_err("#1068's in-loop program renders now: judge the loop-carried lanes, then pin it");
-    assert_eq!(err.to_string(), "RustViz can't visualize this program yet: `if let` chains that assign a new reference to a variable \
-        declared outside the condition (`r`, line 7) aren't supported yet.");
+    let rv = render_source(src).expect("#1068's in-loop program now renders");
+    let tl = rv.timeline_panel_string();
+    assert!(tl.contains("q borrows s immutably."));
+    assert!(tl.contains("r borrows t immutably."));
+    assert!(tl.contains("r reborrows what q points to immutably."));
+    assert!(tl.contains("s is borrowed immutably by q and r. Until L12,"));
+    assert!(tl.contains("t may be borrowed immutably by r."));
+    assert!(tl.contains("After the last pass, r isn’t used after this, so the immutable borrow of t ends here."));
 }
 
-/// What an or-pattern arm that binds a name from different places
-/// still can't draw (#565) is refused with a message that says which
-/// case it is, rather than drawn as taken from the first place: a `&mut`
-/// moved out of one of the places. (A binding through different
-/// reference variables is drawn since #2027:
-/// `or_pattern_through_reference_variables_is_drawn`.)
+/// Previously refused (#565): an or-pattern binding a `&mut` from different
+/// tuple fields now renders directly with borrows of `a` and `b` and ends on
+/// both the match arm and the fallback arm.
 #[test]
 fn or_pattern_binding_from_different_places_refusals() {
-    for (src, what) in [
-        ("fn main() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let t = (Some(&mut a), Some(&mut b));\n    match t {\n        (Some(x), _) | (_, Some(x)) => x.push('!'),\n        _ => {}\n    }\n}\n",
-         "or-patterns that bind the mutable reference `x` from different places in the value being matched"),
-    ] {
-        let err = render_source(src).expect_err("an or-pattern binding of this kind must not render");
-        let msg = err.to_string();
-        assert!(msg.contains(what), "expected the or-pattern refusal {:?}, got:\n{}", what, msg);
-    }
+    let src = "fn main() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let t = (Some(&mut a), Some(&mut b));\n    match t {\n        (Some(x), _) | (_, Some(x)) => x.push('!'),\n        _ => {}\n    }\n}\n";
+    let rv = render_source(src).expect("or-pattern binding &mut now renders");
+    let tl = rv.timeline_panel_string();
+    assert!(tl.contains("t borrows a mutably."));
+    assert!(tl.contains("t borrows b mutably."));
+    assert!(tl.contains("push reborrows what x points to mutably until it returns."));
+    assert!(tl.contains("x isn’t used after this, so the mutable borrow of a ends here."));
+    assert!(tl.contains("t isn’t used on this branch, so the mutable borrow of a ends here."));
 }
 
-/// An or-pattern nested inside another pattern (#612) is refused in a `let`
-/// when the places are parts of a variable that a tuple literal moved into
-/// a temporary (`let (p, (x, _) | (_, x)) = (s, u);`): what `x` doesn't
-/// take of `u` is dropped with the temporary at the end of the `let`, not
-/// by a drop flag at `u`'s scope end, which is what drawing `u.0` / `u.1`
-/// as maybe-moved would say. The same pattern in a `match` or `if let` is
-/// drawn (#627, `or_pattern_tuple_scrutinee_nested`). (A nested `ref x` is
-/// no longer refused: it's drawn as a borrow, like a top-level one, #565;
-/// see `or_pattern_nested_ref`.)
+/// Previously refused (#612): a nested or-pattern in a `let` over a tuple
+/// temporary now renders directly, showing the temporary's creation, partial
+/// moves into `p` and `x`, and its cleanup on L4.
 #[test]
 fn nested_or_pattern_that_cant_be_drawn_is_refused() {
     let u = "    let s = String::from(\"s\");\n    let u = (String::from(\"b\"), String::from(\"c\"));\n";
-    let temporary = "or-patterns that bind `x` from different parts of `u`, which the tuple or struct being matched moves into a temporary";
-    // Only the `let` form is still refused (#439 / #445 draw what a
-    // `let` leaves in its literal's temporary).
-    for (src, expected) in [
-        (format!("fn main() {{\n{u}    let (p, (x, _) | (_, x)) = (s, u);\n    println!(\"{{}} {{}}\", p, x);\n}}\n"),
-         temporary),
-    ] {
-        let err = render_source(&src).expect_err("an or-pattern binding of this kind must not render");
-        let msg = err.to_string();
-        assert!(msg.contains(expected), "expected the or-pattern refusal for\n{}\ngot:\n{}", src, msg);
-    }
+    let src = format!("fn main() {{\n{u}    let (p, (x, _) | (_, x)) = (s, u);\n    println!(\"{{}} {{}}\", p, x);\n}}\n");
+    let rv = render_source(&src).expect("nested or-pattern over tuple temporary now renders");
+    let tl = rv.timeline_panel_string();
+    assert!(tl.contains("s moves into the temporary (String, (String, String))."));
+    assert!(tl.contains("u moves into the temporary (String, (String, String))."));
+    assert!(tl.contains("p goes out of scope. The String it owns is dropped here."));
+    assert!(tl.contains("x goes out of scope. The String it owns is dropped here."));
 }
 
-/// The `if` counterpart of `guard_that_assigns_a_reference_in_a_loop_is_refused`
-/// (#198, #281, #603): the lasting effects of a let-chain's condition
-/// that the else branch still can't be drawn with are refused, rather
-/// than drawn in the if branch only: `r = &s` in a loop's body. (A
-/// call's result, `r = first(&v)`, and references with several lenders
-/// are drawn since #1068; a new reference copied from another one,
-/// `r = q`, since fubatch2: `fubatch2_lane_past_a_failed_test_names_every_referent`.)
+/// Previously refused (#198, #281, #603): `r = &s` inside a loop's let-chain
+/// now renders directly with borrows of `s` and `t` ending after the loop.
 #[test]
 fn if_let_chain_lasting_effects_still_refused() {
-    let cases = [
-        ("fn main() {\n\
-          \x20   let s = String::from(\"a\");\n\
-          \x20   let t = String::from(\"b\");\n\
-          \x20   let mut r = &t;\n\
-          \x20   for n in 0..2 {\n\
-          \x20       if let Some(_n) = Some(n) && { r = &s; r.len() > 3 } {\n\
-          \x20           println!(\"{}\", r);\n\
-          \x20       } else {\n\
-          \x20           println!(\"{}\", r);\n\
-          \x20       }\n\
-          \x20   }\n\
-          }\n",
-         "`if let` chains that assign a new reference to a variable declared outside the condition (`r`, line 6)"),
-    ];
-    for (src, want) in cases {
-        let err = render_source(src).expect_err("a let-chain with this lasting effect must not render");
-        let msg = err.to_string();
-        assert!(msg.contains(want), "expected {:?}, got:\n{}", want, msg);
-    }
+    let src = "fn main() {\n\
+               \x20   let s = String::from(\"a\");\n\
+               \x20   let t = String::from(\"b\");\n\
+               \x20   let mut r = &t;\n\
+               \x20   for n in 0..2 {\n\
+               \x20       if let Some(_n) = Some(n) && { r = &s; r.len() > 3 } {\n\
+               \x20           println!(\"{}\", r);\n\
+               \x20       } else {\n\
+               \x20           println!(\"{}\", r);\n\
+               \x20       }\n\
+               \x20   }\n\
+               }\n";
+    let rv = render_source(src).expect("if-let chain assigning a reference in a loop now renders");
+    let tl = rv.timeline_panel_string();
+    assert!(tl.contains("r borrows t immutably."));
+    assert!(tl.contains("r borrows s immutably."));
+    assert!(tl.contains("s may be borrowed immutably by r."));
+    assert!(tl.contains("t may be borrowed immutably by r."));
+    assert!(tl.contains("After the last pass, r isn’t used after this, so the immutable borrow of s ends here."));
 }
 
 /// Column header labels in one row as (x, visible text), left to right.
@@ -886,10 +866,9 @@ fn numbered_headers_are_clean_markup() {
     let timeline = rv.timeline_panel_string();
     let tooltips = timeline_tooltips(&timeline);
     for v in ["s", "n", "e", "a", "i", "b"] {
-        // (The second variable of a name is told by its line.)
-        let line = match v { "s" => 7, "n" => 9, "e" => 11, "a" => 13, "i" => 15, _ => 17 };
-        let want = format!("{v} from L{line} is ");
-        assert!(tooltips.iter().any(|t| t.starts_with(&want)), "missing header {want:?} in {tooltips:#?}");
+        // Under wordings.md §23 + §16, shadowed bindings are named `{v}₂`.
+        let want = format!("assigning or passing {v}₂ copies it.");
+        assert!(tooltips.iter().any(|t| t.contains(&want)), "missing header {want:?} in {tooltips:#?}");
     }
     // Raw attributes: remove each well-formed name span (as the plugin
     // writes it, entity-escaped) and nothing of the markup may remain.
@@ -1226,7 +1205,7 @@ fn code_panel_colours_every_variable_with_its_columns_colour() {
         ("let P { a, b } = p;", &[("a", "a"), ("b", "b"), ("p", "p")]),
         ("let arr = [a, b];", &[("a", "a"), ("b", "b")]),
         ("let first = &arr[0];", &[("arr", "arr")]),
-        ("first.len() + k", &[("first", "first")]),
+        ("first.len() + k", &[("first", "what first points to")][..]),
         ("let n = f(1) as u64;", &[("f", "f")]),
         ("let x = q.a;", &[("a", "q.a")]),
         ("let y = q.b;", &[("b", "q.b")]),

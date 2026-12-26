@@ -34,6 +34,11 @@ pub(crate) struct Graph {
     pub order: Vec<Point>,
 }
 
+/// Outcome of following an operand to another instruction before
+/// its value is lost. Both ways leave the same decision.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub(crate) enum Reach { Always, Sometimes([Way;2]), Never }
+
 /// Keep imaginary edges for rustc's initialization and move
 /// questions. No unwind handler or cancellation of a future
 /// supplies a second way of reaching a written operation.
@@ -147,6 +152,14 @@ impl Graph {
         Self { nodes, edges, starts, order }
     }
 
+    /// Predecessors at the start of a block, in the breadth-first
+    /// order in which the normal edges were recorded.
+    pub(super) fn previous_blocks(&self,bb:usize)->impl Iterator<Item=usize> + '_ {
+        self.starts[bb].into_iter()
+            .flat_map(|n|&self.nodes[n].before)
+            .map(|&e|self.at(self.edges[e].from).block.index())
+    }
+
     pub fn id(&self, at: Location) -> Option<Point> {
         let n = self.starts.get(at.block.index())?.as_ref()? + at.statement_index;
         (self.nodes.get(n)?.at == at).then_some(n)
@@ -188,6 +201,44 @@ impl Graph {
             }
         }
         out
+    }
+
+    /// Does the target post-dominate this point before the given
+    /// boundary? Keep a path to each first outcome. Their common
+    /// prefix ends at the decision that can bypass the target.
+    pub fn reaches(&self,from:Point,target:Point,stop:impl Fn(Point)->bool,allows:impl Fn(Way)->bool)->Reach {
+        if from==target {return Reach::Always}
+        let mut entered=BTreeMap::new();
+        let mut hit=false;
+        let mut missed=None;
+        self.through([from],Direction::Forward,|e| {
+            if !allows(e) {return false}
+            let n=self.edges[e].to;
+            if n!=from {entered.entry(n).or_insert(e);}
+            true
+        },|n| {
+            if hit && missed.is_some() {return false}
+            if n==target {hit=true;return false}
+            if self.nodes[n].after.is_empty() || n!=from && stop(n) {
+                missed.get_or_insert(n);
+                return false
+            }
+            true
+        });
+        if !hit {return Reach::Never}
+        let Some(other)=missed else {return Reach::Always};
+        let path=|mut n| {
+            let mut ways=Vec::new();
+            while n!=from {
+                let e=entered[&n];
+                ways.push(e);
+                n=self.edges[e].from;
+            }
+            ways.into_iter().rev()
+        };
+        // Neither of the two terminal paths can be a prefix of the other.
+        let fork=path(target).zip(path(other)).find(|(x,y)|x!=y).unwrap();
+        Reach::Sometimes([fork.0,fork.1])
     }
 
     /// Reach a frontier in either direction. The visitor returns true to

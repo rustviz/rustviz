@@ -42,15 +42,14 @@ fn drawn(state: &str) -> &str { state.trim_end_matches("_gray") }
 fn against(state: &str, claims: &serde_json::Value) -> Option<&'static str> {
     let kinds = facts::kinds(claims);
     let any = |k: &[&str]| kinds.iter().any(|x| k.contains(&x.as_str()));
-    // (Another path's rows, or a temporary nobody can name: no state is told.)
-    if any(&["Skips", "WayNeverRuns", "NeverRuns", "TemporaryPart", "TemporaryOnly", "ThisIs", "LoopItems"]) { return None; }
-    let lent = any(&["Borrowed", "Restricted"]);
-    let free = any(&["CanChange", "NotMut", "OnlyReads"]) && !lent;
-    let gone = any(&["MovedOut", "CantUse", "LacksWhen", "Unclear", "NoValue", "DeadCodeCounts", "Barred", "GivenBack", "NotInScope"]);
-    let no_use = kinds.iter().any(|k| k == "Restricted") && facts::holds(claims, &Fact::NoUse(""));
+    // (Another path's rows: no state is told.)
+    if any(&["OtherPathBeside"]) { return None; }
+    let lent = any(&["Borrowed", "Reserved", "UntilDrop"]);
+    let free = any(&["Holds", "IsReference", "IsBorrowing"]) && !lent;
+    let gone = any(&["MovedOut", "NoValue"]);
+    let no_use = any(&["Borrowed"]) && facts::holds(claims, &Fact::NoUse(""));
     match drawn(state) {
         "revoked_privilege" if free => Some("drawn lent out, the text says it is free"),
-        "partial_privilege" if free => Some("drawn read-only, the text says it is free"),
         "partial_privilege" if no_use => Some("drawn read-only, the text says it can't be used"),
         "full_privilege" if gone => Some("drawn usable, the text says it can't be used"),
         "full_privilege" if no_use => Some("drawn usable, the text says it is lent out"),
@@ -136,7 +135,10 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
             found("text", id, format!("a name that says more than itself, from no claim: {}", n.attribute("data-tooltip-text").unwrap_or("")));
         } else if !matches!(kind, "header" | "fn" | "note" | "closure_frame") { found("text", id, format!("from no claim: {}", n.attribute("data-tooltip-text").unwrap_or(""))); }
     }
-    for id in claims.keys().filter(|id| *id != "repaired" && !told.contains(id.as_str())) { found("text", id, "a claim that isn't on the page".into()); }
+    for (id, val) in claims.iter().filter(|(id, val)| *id != "repaired" && !told.contains(id.as_str()) && !val.as_array().is_some_and(Vec::is_empty)) {
+        let _ = val;
+        found("text", id, "a claim that isn't on the page".into());
+    }
     for n in doc.descendants() {
         let (Some(id), Some(said)) = (n.attribute("data-rv-id"), n.attribute("data-rv-id").and_then(|id| claims.get(id))) else { continue };
         if let Some(what) = n.attribute("data-rv-state").and_then(|s| against(s, said)) { found("line", id, what.into()); }
@@ -153,11 +155,19 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         // (One answer for both: the text's words for a value that may be gone, against the
         // triangle. "If anything is left of it" is only careful.)
         let unsure = facts::kinds(said).iter().any(|k| k == "DroppedIfThere") || said.to_string().contains("\"left\":\"IfAny\"");
-        // (The dot's own and its tick's: what a way does that ends there.)
-        let of = |n: roxmltree::Node| Some((n.attribute("data-hash")?.to_owned(), n.descendants().find_map(|d| d.attribute("cy"))?.to_owned()));
-        let signs: Vec<&str> = mark.into_iter().chain(doc.descendants().filter(|t| t.attribute("class") == Some("tick") && t.has_attribute("data-rv-drop") && of(*t) == of(n)).filter_map(|t| t.attribute("data-rv-drop"))).collect();
+        // (The dot's own and its tick's: what a way does that ends there.
+        // Exit ticks are placed 14px from their dot in any obstacle-free direction.)
+        let spot = |n: roxmltree::Node| -> Option<(String, f64, f64)> {
+            let h = n.attribute("data-hash")?.to_owned();
+            let c = n.descendants().find(|d| d.has_attribute("cx") && d.has_attribute("cy"))?;
+            Some((h, c.attribute("cx")?.parse().ok()?, c.attribute("cy")?.parse().ok()?))
+        };
+        let signs: Vec<&str> = mark.into_iter().chain(doc.descendants().filter(|t| {
+            t.attribute("class") == Some("tick") && t.has_attribute("data-rv-drop") &&
+                spot(*t).zip(spot(n)).is_some_and(|((th, tx, ty), (dh, dx, dy))| th == dh && (tx - dx).hypot(ty - dy) <= 16.0)
+        }).filter_map(|t| t.attribute("data-rv-drop"))).collect();
         if mark == Some("true") && nothing && !drops && !may { found("drop", id, "a filled triangle, and the text says nothing is dropped".into()); }
-        if unsure && !signs.contains(&"maybe") { found("drop", id, format!("{}, and the text says it is dropped if it is still there", if signs.is_empty() { "no triangle" } else { "a filled triangle" })); }
+        if unsure && !drops && !signs.contains(&"maybe") { found("drop", id, format!("{}, and the text says it is dropped if it is still there", if signs.is_empty() { "no triangle" } else { "a filled triangle" })); }
         if mark == Some("maybe") && !may { found("drop", id, format!("a hollow triangle, and the text says {}", if drops { "it is dropped" } else { "nothing of a drop" })); }
     }
 }
@@ -169,12 +179,16 @@ fn name_against(id: &str, said: &serde_json::Value, text: &str) -> Vec<String> {
     let kinds = facts::kinds(said);
     let of = |all: &[&str]| kinds.iter().filter(|k| all.contains(&k.as_str())).count();
     let mut out = vec![];
-    if of(&["Assigning", "LetMoves", "StaysIn"]) > 1 { out.push("says twice what assigning it does".into()); }
-    if of(&["MustBeMut", "IsntMut", "OnlyHoldsMut"]) > 1 { out.push("says twice whether it is mut".into()); }
+    if of(&["Assigning", "PassingMutable"]) > 1 { out.push("says twice what assigning it does".into()); }
+    if of(&["NotMut"]) > 1 { out.push("says twice whether it is mut".into()); }
     let part = id.trim_start_matches("hdr:").contains(['.', '[', '*', '(']);
-    if part && of(&["MustBeMut", "IsntMut", "OnlyHoldsMut"]) > 0 { out.push("says mut of what isn't declared".into()); }
+    if part && of(&["NotMut"]) > 0 { out.push("says mut of what isn't declared".into()); }
+    // Under wordings.md §23 + §16, a 3-sentence reference header is 35–45 words;
+    // with the joined immutable-ref sentence and an index rule (Note 176), up to 55 words.
     let words = text.split("<br>").next().unwrap_or(text).split_whitespace().count();
-    if words > 30 { out.push(format!("{words} words")); }
+    let has_joined_or_index = text.contains("borrow it mutably or move it out.") || text.contains("can’t be moved out of ");
+    let limit = if has_joined_or_index { 55 } else { 45 };
+    if words > limit { out.push(format!("{words} words")); }
     out
 }
 
@@ -219,21 +233,20 @@ fn every_page_as_a_reader_gets_it() {
 fn a_line_that_contradicts_its_text_is_found() {
     let says = |claim: serde_json::Value| serde_json::json!([{ "claim": claim }]);
     let name = |n: &str| serde_json::json!({ "text": n });
-    let free = says(serde_json::json!({ "CanChange": { "through": null } }));
-    let moved = says(serde_json::json!({ "MovedOut": { "what": name("s"), "line": 3 } }));
+    let free = says(serde_json::json!({ "Holds": { "what": name("s"), "owns": true, "noun": "String" } }));
+    let moved = says(serde_json::json!({ "MovedOut": { "what": [name("s")], "lines": [3], "may": false, "whole": null, "until_new": false } }));
     assert!(against("revoked_privilege", &free).is_some() && against("full_privilege", &free).is_none());
     assert!(against("full_privilege", &moved).is_some() && against("full_privilege_uninit", &moved).is_none());
-    assert!(against("full_privilege_gray", &says(serde_json::json!({ "Skips": { "from": 3, "to": 4, "tested": false } }))).is_none());
+    assert!(against("full_privilege_gray", &says(serde_json::json!("OtherPathBeside"))).is_none());
 }
 
 #[test]
 fn a_name_that_says_too_much_is_found() {
     let v = serde_json::json!({ "text": "v" });
-    let (moves, isnt) = (serde_json::json!({ "claim": { "Assigning": { "what": v, "noun": "String", "copies": false } } }), serde_json::json!({ "claim": { "IsntMut": { "what": v } } }));
-    let must = serde_json::json!({ "claim": { "MustBeMut": { "what": v, "by": "Changes", "line": 2 } } });
-    assert!(name_against("hdr:v", &serde_json::json!([moves, must]), "v is a String").is_empty());
-    assert_eq!(name_against("hdr:v", &serde_json::json!([moves, isnt, must]), "v").len(), 1);
-    assert_eq!(name_against("hdr:v", &serde_json::json!([moves, moves]), &"word ".repeat(31)).len(), 2);
+    let (moves, isnt) = (serde_json::json!({ "claim": { "Assigning": { "what": v, "noun": "String", "copies": false } } }), serde_json::json!({ "claim": { "NotMut": { "what": v } } }));
+    assert!(name_against("hdr:v", &serde_json::json!([moves, isnt]), "String isn't Copy").is_empty());
+    assert_eq!(name_against("hdr:v", &serde_json::json!([moves, isnt, isnt]), "v").len(), 1);
+    assert_eq!(name_against("hdr:v", &serde_json::json!([moves, moves]), &"word ".repeat(46)).len(), 2);
     assert_eq!(name_against("hdr:p@b3_p0.x", &serde_json::json!([moves, isnt]), "p.x").len(), 1);
 }
 

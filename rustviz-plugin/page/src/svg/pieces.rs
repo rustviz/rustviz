@@ -22,6 +22,8 @@ struct Item {
     heading: Option<&'static str>,
     text: String,
     pieces: Vec<usize>,
+    #[serde(skip)]
+    sentences: Vec<usize>,
 }
 
 #[derive(Serialize, Default)]
@@ -30,6 +32,13 @@ pub(super) struct Details {
     items: Vec<Item>,
 }
 impl Details {
+    /// Export the links for the items we actually wrote. A sign
+    /// labels a token and contains no assertions of its own.
+    pub fn sentences(self) -> Option<Vec<Vec<usize>>> {
+        self.items.first().filter(|item|!item.sentences.is_empty())?;
+        Some(self.items.into_iter().map(|item| item.sentences).collect())
+    }
+
     fn include(&mut self,lines:Vec<Segment>) -> Option<usize> {
         if lines.is_empty() { return None; }
         if let Some(i)=self.pieces.iter().position(|l|l==&lines) { return Some(i+1); }
@@ -93,7 +102,7 @@ impl Written<'_> {
                     if let Some(n)=index.filter(|n|!item.pieces.contains(n)) {item.pieces.push(n);}
                 } else {
                     names.push(text);
-                    details.items.push(Item {heading:None,text:text.into(),pieces:index.into_iter().collect()});
+                    details.items.push(Item {heading:None,text:text.into(),pieces:index.into_iter().collect(),sentences:vec![]});
                 }
             }
             return (names.join("\n"),details);
@@ -112,7 +121,7 @@ impl Written<'_> {
             let mut pieces: Vec<_> = bullet.inputs.iter().filter_map(|&i| numbers[i]).collect();
             pieces.sort_unstable();
             pieces.dedup();
-            details.items.push(Item {heading:bullet.heading,text:bullet.text,pieces});
+            details.items.push(Item {heading:bullet.heading,text:bullet.text,pieces,sentences:bullet.sentences});
         }
         (caption.words(),details)
     }

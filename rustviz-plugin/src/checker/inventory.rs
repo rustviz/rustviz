@@ -82,7 +82,7 @@ impl Inventory {
             let edges: Vec<_> = t.graph.edges.iter().map(|e| (e.from,e.to,e.again)).collect();
             let routes: Vec<_> = t.routes.paths.iter().collect();
             self.bodies.push(json!({
-                "routes":routes,"sinks":t.routes.result,
+                "routes":routes,"sinks":(0..t.steps.len()).map(|n|t.routes.result(n)).collect::<Vec<_>>(),
                 "name":t.name,"body":t.def.index.as_u32(),"places":t.vars,"locations":locations,"edges":edges,
                 "steps":t.steps,"off_graph":t.detached,"sites":t.source.sites,"arms":t.source.arms,"ways":t.source.edges,
                 "loans":t.borrows,"force":t.flow.borrows,"along":t.flow.along,"kept":t.relations.kept,
@@ -102,6 +102,50 @@ pub(crate) fn owners(tcx: TyCtxt<'_>) -> Vec<LocalDefId> {
     }
     defs.sort_by_key(|d| (tcx.def_span(*d).source_callsite().lo(), d.local_def_index.as_u32()));
     defs
+}
+
+/// Functions written inside a local `macro_rules!` expansion in the target file.
+/// Their code lives in the macro definition rather than on the page, so they
+/// are omitted from drawing and named in a note below the page instead.
+/// A function passed as an argument to a macro keeps its user-written span and
+/// is drawn normally.
+pub(crate) fn target_bodies(
+    tcx: TyCtxt<'_>,
+    in_target: &dyn Fn(Span) -> bool,
+) -> (Vec<LocalDefId>, Vec<(usize, String)>) {
+    use rustc_hir::def::DefKind;
+    use rustc_span::hygiene::{ExpnKind, MacroKind};
+    let own_macro = |s: Span| {
+        s.macro_backtrace().any(|m| {
+            matches!(m.kind, ExpnKind::Macro(MacroKind::Bang, _))
+                && m.macro_def_id.is_some_and(|d| d.is_local())
+        })
+    };
+    let mut made: Vec<_> = tcx
+        .hir_body_owners()
+        .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn))
+        .filter_map(|d| {
+            let span = tcx.def_span(d);
+            if !own_macro(span) { return None; }
+            let call = span.source_callsite();
+            in_target(call).then_some((d, call))
+        })
+        .collect();
+    made.sort_by_key(|(d, call)| (call.lo(), d.local_def_index.as_u32()));
+    let skipped: std::collections::HashSet<_> = made.iter().map(|(d, _)| *d).collect();
+    let owners = owners(tcx)
+        .into_iter()
+        .filter(|&d| {
+            if !in_target(tcx.def_span(d).source_callsite()) { return false; }
+            let root = tcx.typeck_root_def_id(d.to_def_id()).expect_local();
+            !skipped.contains(&d) && !skipped.contains(&root)
+        })
+        .collect();
+    let notes = made
+        .into_iter()
+        .map(|(d, call)| (tcx.row_of(call).0, tcx.def_path_str(d.to_def_id())))
+        .collect();
+    (owners, notes)
 }
 
 pub(crate) fn collect(tcx: TyCtxt<'_>, full: bool) -> Inventory {
@@ -191,8 +235,15 @@ pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
 /// compiler dump. A release key indexes the loan and its individual edge,
 /// including the case where another predecessor brings a loan into a join.
 pub(crate) fn witnesses(t:&Table) -> Json {
-    let locations=t.graph.nodes.iter().map(|p|
-        (p.at.block.as_u32(),p.at.statement_index)).collect::<Vec<_>>();
+    // A drawing position on an edge has the MIR coordinate of its
+    // departure. The cut identifies the exact outgoing edge. The
+    // instruction inventory above remains one entry per MIR point.
+    let positions=||t.source.sites.iter().enumerate().chain(
+        t.source.edge_jumps().map(|(e,_,s)|(t.graph.edges[e].from,s)));
+    let locations=positions().map(|(n,_)| {
+        let at=t.graph.at(n);
+        (at.block.as_u32(),at.statement_index)
+    }).collect::<Vec<_>>();
     let mut releases=Vec::new();
     let mut arriving=Vec::new();
     for (i,r) in t.relations.ends.iter().enumerate() {
@@ -241,9 +292,14 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let discriminants=t.cleanup.iter().enumerate().filter(|(_,c)|!c.tested.is_empty())
         .map(|(i,c)|(i,c.tested.iter().map(|(s,v,set)|(t.vars[*s].key.source(),v,set)).collect::<Vec<_>>()))
         .collect::<BTreeMap<_,_>>();
+    let fields=t.field_ends.iter().map(|f| {
+        let c=&t.cleanup[f.cleanup];
+        json!({"end":f,"place":t.vars[f.slot].key.source(),"needs_drop":t.vars[f.slot].ty.needs_drop,
+            "inputs":c.inputs.iter().map(|&at|t.flow.certainty(&t.graph,f.slot,at)).collect::<Vec<_>>()})
+    }).collect::<Vec<_>>();
     let cleanup=t.cleanup.iter().map(|c| {
         let d=&t.destruction[&c.at];
-        let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
+        let part=d.destructors.get(&c.instruction).or_else(||d.parts.get(&c.instruction));
         let before=c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,c.place,at))).collect::<Vec<_>>();
         let owner=c.owner.map_or(t.vars[d.place].root(),|x|x.0);
         let mut row=json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
@@ -255,6 +311,16 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)});
+        if let Some(cover)=c.cover {row["cover"]=json!(cover);}
+        if c.instruction!=c.place {
+            row["instruction"]=json!(t.vars[c.instruction].key.source());
+        }
+        if let Some(value)=c.contents_of(c.place) {
+            row["contents"]=json!({"place":t.vars[value.slot].key.source(),
+                "frequency":value.frequency,"outcome":c.outcome,
+                "inputs":c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,value.slot,at))).collect::<Vec<_>>(),
+                "moves":value.moved.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>()});
+        }
         if let Some(s)=c.intact {
             row["intact"]=json!({"place":t.vars[s].key.source(),
                 "inputs":c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,s,at))).collect::<Vec<_>>()});
@@ -268,7 +334,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         .map(|(i,c)|(i,c.analysis.iter().map(|l|[l.block.index(),l.statement_index]).collect::<Vec<_>>()))
         .collect::<BTreeMap<_,_>>();
     let cuts=t.source.ops.cuts.iter().map(|c|json!([c.first,c.last,c.points,c.ways,c.analysis.len()])).collect::<Vec<_>>();
-    let routes=t.routes.paths.values().filter(|r|r.via.len()>1)
+    let routes=t.routes.paths.values().flatten().filter(|r|r.via.len()>1)
         .map(|r|r.via.iter().map(|q|q.at).collect::<Vec<_>>()).collect::<Vec<_>>();
     let pending=t.routes.pending.iter().flat_map(|(&n,es)|es.iter().map(move |&e| {
         let slot=t.steps[n].dest().unwrap();
@@ -277,18 +343,24 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     })).collect::<Vec<_>>();
     let expression_ends=t.source.ops.written.iter().map(|s|s.end).collect::<Vec<_>>();
     let offsets=|s:Span|[s.lo().0,s.hi().0];
-    let places=t.source.sites.iter().enumerate().map(|(n,q)|
+    let places=positions().map(|(n,q)|
         (offsets(q.span),q.statement,q.position,q.jump,offsets(t.graph.nodes[n].span.source_callsite()))).collect::<Vec<_>>();
     let tests=t.source.arms.iter().map(|a|(offsets(a.decision),offsets(a.span),a.selection().map(|(span,guard)|(offsets(span),guard.map(offsets))))).collect::<Vec<_>>();
     let ranges=t.source.ops.written.iter().map(|op|offsets(op.span)).collect::<Vec<_>>();
-    let regions=(0..t.steps.len()).map(|n|t.source.region(n,None)).collect::<Vec<_>>();
+    let regions=(0..t.steps.len()).map(|n|t.source.region(n,None))
+        .chain(t.source.edge_jumps().map(|(_,j,_)|source::Region::Jump(j))).collect::<Vec<_>>();
     let operations=t.source.ops.written.iter().map(|s|json!([s.before,s.after,s.arms,s.points,s.exits])).collect::<Vec<_>>();
     let ties=t.relations.tied.iter().enumerate().flat_map(|(n,row)|row.iter().map(move |k|
         (n,k.loan,k.by,k.for_drop,&t.relations.chains[k.chain].via))).collect::<Vec<_>>();
     let active=t.flow.along.iter().map(|loans|loans.iter().map(|l|l.id).collect::<Vec<_>>()).collect::<Vec<_>>();
-    let decisions=t.source.sites.iter().map(|s|(s.row,&s.arms)).collect::<Vec<_>>();
-    json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
+    let decisions=positions().map(|(_,s)|(s.row,&s.arms)).collect::<Vec<_>>();
+    // Some references (e.g. through shared input references) have
+    // a place and endpoints but no rustc BorrowIndex. Expose their
+    // internal identities only in the evidence, just as in releases.
+    let issues=t.steps.iter().enumerate().filter_map(|(n,s)|s.loan.map(|id|(n,id))).collect::<Vec<_>>();
+    json!({"body":t.def.index.as_u32(),"issues":issues,"reborrowed":t.routes.reborrowed,
+        "decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
         "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"expression_ends":expression_ends,"regions":regions,"edge_arms":t.source.edges,"tests":tests,"places":places,"ranges":ranges,"routes":routes,"pending":pending,
-        "cleanup":cleanup,"discriminants":discriminants,"gaps":t.source.gaps,"insertions":t.source.insertions,
+        "field_ends":fields,"cleanup":cleanup,"discriminants":discriminants,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "forks":t.source.forks,"temporaries":temporaries,"lifetimes":lifetimes})
 }

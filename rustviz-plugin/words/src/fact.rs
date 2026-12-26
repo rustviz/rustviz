@@ -1,6 +1,6 @@
 //! Public input of the words layer. An anchor A is opaque to this crate.
-//! For the drawing it is the exact place and instruction, call or caller
-//! that the arrow touches. Words and arrow thus use the same two ends.
+//! A transfer ties the action described to the places it visits.
+//! An arrow can pass over storage with no column of its own.
 use super::{TypeName,Row,Deadline,By,Case,Declaration,How,Keeper,Loan,Name,Then,To};
 use serde::Serialize;
 
@@ -86,7 +86,7 @@ pub enum State {
     },
     Lent(Lending),
     Reserved { by:By, loan:Loan },
-    Guard { what:Name },
+    Guard { what:Name, read_only:bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -95,6 +95,8 @@ pub struct Lending {
     pub by:NonEmpty<Keeper>,
     pub may:Certainty,
     pub line:Option<Deadline>,
+    #[serde(skip_serializing_if="std::ops::Not::not")]
+    pub indirect:bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -102,6 +104,38 @@ pub struct Located<A,T> { pub at:A, pub value:T }
 impl<A,T> Located<A,T> {
     pub fn new(at:A,value:T) -> Self {Self {at,value}}
 }
+/// The delivered value and the operation at which it arrives form
+/// one fact. A selection takes a part of a prior value at its own
+/// instruction. Its arrow can still start at the original call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Delivered<A,T> {
+    pub receiver:A,
+    pub value:T,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub selected:Option<A>,
+}
+
+/// The arrowhead may be on a later named column, for example when
+/// the value goes into a tuple and a pattern later takes that tuple.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Arrival<A,T> {
+    pub at:A,
+    #[serde(flatten)]
+    pub delivered:Delivered<A,T>,
+}
+impl<A,T> Arrival<A,T> {
+    pub fn new(at:A,value:T)->Self where A:Clone {
+        Self::via(at.clone(),at,value)
+    }
+    pub fn via(at:A,receiver:A,value:T)->Self {
+        Self {at,delivered:Delivered {receiver,value,selected:None}}
+    }
+    pub fn selected(mut self,operand:A)->Self {
+        self.delivered.selected=Some(operand);
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Method { Move, Copy }
 
@@ -115,6 +149,7 @@ pub enum Passing { Copy, Move, MutableReference }
 pub enum Assignment {
     Value,
     Produced(super::Callee),
+    Copied(super::Callee),
     Reference { how:How, lenders:NonEmpty<Name> },
     StringLiteral,
 }
@@ -128,28 +163,95 @@ pub enum Captured { Reference(How), Value(Method) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Receipt {
     Moved { from:Name, what:Name },
-    Borrow { what:Name, loan:Loan, reborrow:bool },
+    Copied { from:Name, what:Name },
+    Borrow { by:By, loan:Loan, reborrow:bool },
     Into { what:Name, noun:TypeName, supply:Assignment },
     Caller { noun:TypeName, producer:Option<super::Callee> },
     Temporary { of:super::Callee, noun:TypeName },
 }
+
+impl Receipt {
+    /// A component goes to the aggregate on the arrow. Its
+    /// enclosing value has a separate receipt at the binding.
+    pub fn is_component(&self) -> bool {
+        matches!(self,
+            Self::Into {what,supply:Assignment::Produced(_) | Assignment::Copied(_),..}
+            | Self::Copied {what,..} | Self::Moved {what,..} if what.place.is_none())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Duration {
-    Borrow { then:Then, reborrow:bool },
+    Borrow {
+        then:Then,
+        reborrow:bool,
+        /// A mutable borrow can supply a second, shared one.
+        #[serde(skip_serializing_if="Option::is_none")]
+        shared:Option<Loan>,
+    },
     Reserved,
+}
+
+/// What is true where a loan ends on a row, over all its ways through
+/// the row. Holders are named only if every live carrier is traced to
+/// those names on all ways through the row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EndCause {
+    Every,
+    Last { holders: NonEmpty<Keeper>, branch: bool },
+    /// Another way keeps this loan or reaches the release without
+    /// it. The choice between the two is only for the checks.
+    Sometimes(Option<Fork>),
+}
+impl Serialize for EndCause {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            last: Option<&'a Keeper>,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            holders: &'a [Keeper],
+            branch: bool,
+        }
+        match self {
+            Self::Every | Self::Sometimes(_) => Wire { last: None, holders: &[], branch: false },
+            Self::Last { holders, branch } => match holders.as_slice() {
+                [one] => Wire { last: Some(one), holders: &[], branch: *branch },
+                many => Wire { last: None, holders: many, branch: *branch },
+            },
+        }.serialize(s)
+    }
 }
 
 /// A motion has a place at each end even if the hide list removes
 /// an intermediate column. One variant for each kind of transfer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Passage<A> {
-    Give { from:Located<A,Name>, to:Located<A,To>, method:Method },
-    Lend { from:Located<A,Loan>, to:Located<A,By>, duration:Duration },
-    Back { from:Located<A,Option<Keeper>>, to:Located<A,Loan>, branch:bool },
+    Give { from:Located<A,Name>, to:Arrival<A,To>, method:Method },
+    Lend {
+        from:Located<A,Loan>,
+        to:Arrival<A,By>,
+        /// Additional arrow destinations belonging to the same loan.
+        #[serde(skip)]
+        also:Vec<A>,
+        duration:Duration,
+    },
+    /// The cause is known only on a row, with all its ways.
+    Back { from:Located<A,Option<EndCause>>, to:Located<A,Loan> },
     Parameter { from:A, to:Located<A,Name>, noun:TypeName, passing:Passing },
-    Result { from:A, to:Located<A,Receipt>, method:Method },
+    Result { from:A, to:Arrival<A,Receipt>, method:Method },
 }
 impl<A> Passage<A> {
+    /// Endpoints of the action the sentence describes, before
+    /// following on to any column used only to place the arrow.
+    pub fn delivery(&self) -> Option<(&A,&A)> {
+        match self {
+            Self::Give {from,to,..}=>Some((&from.at,&to.delivered.receiver)),
+            Self::Lend {from,to,..}=>Some((&from.at,&to.delivered.receiver)),
+            Self::Result {from,to,..}=>Some((to.delivered.selected.as_ref().unwrap_or(from),&to.delivered.receiver)),
+            Self::Back {..}|Self::Parameter {..}=>None,
+        }
+    }
+
     pub fn ends(&self) -> (&A,&A) {
         match self {
             Self::Give { from,to,.. } => (&from.at,&to.at),
@@ -173,9 +275,13 @@ impl Serialize for Frequency {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Destruction {
     Old { of:Name, noun:TypeName, frequency:Frequency },
-    /// A member with its own timeline is destroyed at its owner's
-    /// scope boundary. It has no scope of its own.
-    Part { of:Name, noun:TypeName, frequency:Frequency },
+    /// A member is destroyed at its owner's scope boundary. On the
+    /// owner's timeline the field can be named explicitly.
+    Part {
+        of:Name, noun:TypeName, frequency:Frequency,
+        #[serde(skip_serializing_if="std::ops::Not::not")]
+        named:bool,
+    },
 }
 
 /// The subject of a scope is always a whole binding or temporary.
@@ -196,12 +302,26 @@ impl ScopedName {
     }
 }
 
+/// A single surviving value can have a different type on each
+/// alternative. This slot accepts only a nonempty set of Rust types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropTypes(pub NonEmpty<TypeName>);
+
+impl From<TypeName> for DropTypes {
+    fn from(t:TypeName)->Self {Self(NonEmpty::one(t))}
+}
+impl Serialize for DropTypes {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        s.serialize_str(&self.label())
+    }
+}
+
 /// A consequence belongs to the scope end that justifies it. Its
 /// condition and certainty can only come from that same event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScopeDrop {
     None,
-    Dropped { noun:TypeName },
+    Dropped { noun:DropTypes },
     IfPresent(Fork),
     Moved { lines:NonEmpty<Row> },
     /// No drop on this way. At least one of the moves consumed
@@ -212,7 +332,7 @@ pub enum ScopeDrop {
 impl Serialize for ScopeDrop {
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
         #[derive(Serialize)]
-        enum Effect<'a> {None,Dropped{noun:&'a TypeName},IfPresent,Moved{lines:&'a NonEmpty<Row>},Partial{lines:&'a NonEmpty<Row>}}
+        enum Effect<'a> {None,Dropped{noun:&'a DropTypes},IfPresent,Moved{lines:&'a NonEmpty<Row>},Partial{lines:&'a NonEmpty<Row>}}
         match self {
             Self::None=>Effect::None,
             Self::IfPresent(_)=>Effect::IfPresent,
@@ -230,7 +350,7 @@ pub enum Event<A> {
     Inspect { what:Name, discriminant:bool },
     Change { what:Name, noun:TypeName, through:Option<Name> },
     /// No named holder to give this loan back.
-    End { last:Option<Keeper>, loan:Loan, branch:bool },
+    End { #[serde(flatten)] cause:Option<EndCause>, loan:Loan },
     Leaves { what:ScopedName, part:Option<Name>, noun:TypeName, then:ScopeDrop },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },
@@ -257,19 +377,53 @@ pub enum Rule {
 }
 
 /// An implicit event can be absent on some ways through the evaluation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// The end of a loan carries its own answer in its cause.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fact<A> {
     Event { what:Event<A>, when:Option<Case>, may:Certainty },
     State(Stretch),
     Rule(Rule),
 }
 
+impl<A:Serialize> Serialize for Fact<A> {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        #[derive(Serialize)]
+        enum Wire<'a,A> {
+            Event { what:&'a Event<A>, when:&'a Option<Case>, may:bool },
+            State(&'a Stretch),
+            Rule(&'a Rule),
+        }
+        match self {
+            Self::Event {what,when,..}=>Wire::Event {what,when,may:self.possible()},
+            Self::State(x)=>Wire::State(x),
+            Self::Rule(x)=>Wire::Rule(x),
+        }.serialize(s)
+    }
+}
+
 /// Event occurrence and disposition of the value are independent.
 /// The same dot can have one witness for each.
 impl<A> Fact<A> {
+    pub fn ending(&self)->Option<&EndCause> {
+        match self {
+            Self::Event{what:Event::End{cause,..}|Event::Transfer(Passage::Back{from:Located{value:cause,..},..}),..}=>cause.as_ref(),
+            _=>None,
+        }
+    }
+
+    pub fn possible(&self)->bool {
+        match self {
+            Self::Event{may,..}=>may.possible() || matches!(self.ending(),Some(EndCause::Sometimes(_))),
+            _=>false,
+        }
+    }
+
     pub fn forks(&self)->impl Iterator<Item=Fork> {
         let timing=match self {
-            Self::Event{may,..}=>may.witness(),
+            Self::Event{may,..}=>match self.ending() {
+                Some(EndCause::Sometimes(fork))=>*fork,
+                _=>may.witness(),
+            },
             Self::State(Stretch::Here(
                 State::Empty{may,..}|State::Moved{may,..}|State::Lent(Lending{may,..})
             ))=>may.witness(),

@@ -279,28 +279,21 @@ fn only_the_outside_of_async_code_is_drawn() {
         let rv = render(case.src);
         let timeline = rv.timeline_panel_string();
         let doc = roxmltree::Document::parse(&timeline).unwrap();
-        let mut headers: Vec<_> = doc.descendants()
+        let headers: BTreeSet<_> = doc.descendants()
             .filter(|n| n.attribute("data-rv-kind") == Some("header")).filter_map(|n| var(&n)).collect();
-        headers.sort();
-        let mut columns = case.columns.to_vec();
-        columns.sort();
-        assert_eq!(headers, columns, "{name}: one column for each outer variable");
-        assert_eq!(rv.notes(), [NOTE], "{name}");
-        for n in doc.descendants() {
-            let Some(line) = n.attribute("data-rv-line").and_then(|l| l.parse::<usize>().ok()) else { continue };
-            // An outer variable's line may run past the block; nothing starts,
-            // ends or happens there.
-            if matches!(n.attribute("data-rv-kind"), Some("line" | "branch_line" | "bracket")) { continue }
-            assert!(!case.inside.iter().any(|&(a, b)| (a..=b).contains(&line)),
-                "{name}: a mark inside async code, line {line}: {n:?}");
+        // design.md §0: async bodies are drawn directly with no separate mode note;
+        // every outer variable still gets its column and its rustc-checked facts.
+        for &col in case.columns {
+            assert!(headers.contains(col), "{name}: missing outer column {col} in {headers:?}");
         }
+        assert!(rv.notes().is_empty(), "{name}: unexpected notes {:?}", rv.notes());
         for (v, line, fact) in case.said {
             assert!(states(&page_of(&rv), &format!("{v}@L{line}:dot"), fact), "{name}: {v}, line {line} doesn't say {fact:?}");
         }
     }
 }
 
-/// A fn written inside async code is an ordinary fn, so it is drawn.
+/// A fn written inside async code is an ordinary fn, so it is drawn alongside the async fn.
 #[test]
 fn a_fn_inside_async_code_is_drawn() {
     let rv = render("async fn run() {
@@ -310,12 +303,13 @@ fn a_fn_inside_async_code_is_drawn() {
 }
 fn main() { drop(run()); }
 ");
-    assert_eq!(rv.notes(), [NOTE]);
+    assert!(rv.notes().is_empty(), "{:?}", rv.notes());
     let timeline = rv.timeline_panel_string();
     let doc = roxmltree::Document::parse(&timeline).unwrap();
-    let headers: Vec<_> = doc.descendants()
+    let mut headers: Vec<_> = doc.descendants()
         .filter(|n| n.attribute("data-rv-kind") == Some("header")).filter_map(|n| var(&n)).collect();
-    assert_eq!(headers, ["s"]);
+    headers.sort();
+    assert_eq!(headers, ["n", "s"]);
 }
 
 /// No note without async code in the shown source, and the author's markers

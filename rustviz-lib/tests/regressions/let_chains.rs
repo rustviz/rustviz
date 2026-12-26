@@ -30,8 +30,8 @@ pub const PROGRAMS: &[Program] = &[
     // ends where it was bound; the chain's never exists when p is None.
     Program {
         id: "edition2024/if_let_chain_reused_name",
-        says: &[("a@L14:dot", Drops("a"))],
-        lines: &[Notch("a", 11), Notch("a", 14)],
+        says: &[("a₂@L14:dot", Drops("a₂"))],
+        lines: &[Notch("a", 11), Notch("a₂", 14)],
         ..PROGRAM
     },
     // #1291: the same with the condition over several lines (moved_binding):
@@ -61,9 +61,9 @@ pub const PROGRAMS: &[Program] = &[
         id: "match_guard_temporary_1167",
         note: "value's guard (L26) says \"On this path\" twice, without naming the path",
         says: &[
-            ("(temporary)@L8:dot", Drops("(temporary)")),
-            ("(temporary)@L16:dot", Drops("(temporary)")),
-            ("(temporary)@L26:dot", Drops("(temporary)")),
+            ("the temporary String@L8:dot", Drops("the temporary String")),
+            ("the temporary String@L16:dot", Drops("the temporary String")),
+            ("the temporary String@L26:dot", Drops("the temporary String")),
         ],
         ..PROGRAM
     },

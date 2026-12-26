@@ -346,6 +346,101 @@ fn one_insertion_can_be_inside_one_arm_on_a_row_with_two_arms() {
 }
 
 #[test]
+fn one_sign_per_call_keeps_both_guard_occurrences() {
+    use rustviz_page::plan::{End,Tip};
+    use rustviz_words::{Event,Fact};
+    fn verify(t:&Table,name:&str,directions:[usize;2]) {
+        let expected=t.steps.iter().enumerate().filter_map(|(n,s)|
+            s.invocation().filter(|c|c.name.label()==name).map(|_|n)).collect::<Vec<_>>();
+        assert_eq!(expected.len(),2);
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        for (i,signs) in directions.into_iter().enumerate() {
+            let arrows=pic.arrows.iter().filter(|a|matches!([a.to,a.from][i],
+                End::Call(n) if expected.contains(&n))).collect::<Vec<_>>();
+            assert_eq!(arrows.len(),signs);
+            let mut got=vec![];
+            for a in arrows {
+                assert_eq!(a.mark.causes.len(),2/signs);
+                for r in &a.mark.causes {
+                    let Fact::Event { what:Event::Transfer(p),.. }=&r.data else {panic!()};
+                    let (from,to)=p.ends();
+                    let Tip::Call(n)=[to,from][i] else {panic!()};
+                    got.push(*n);
+                }
+            }
+            got.sort();
+            if signs>0 {assert_eq!(got,expected);}
+        }
+    }
+    in_body("p4_arm_review","repeated",|t|verify(t,"maybe",[1,1]));
+    in_body("rv3_review_value_arguments","guarded",|t|verify(t,"take",[1,0]));
+    in_body("p4_arm_review","reassigned",|t|verify(t,"keep",[2,2]));
+}
+
+#[test]
+fn one_heading_per_guard_declaration_keeps_each_local() {
+    let single=|t:&Table,label:&str|{
+        let slots=t.vars.iter().enumerate().filter_map(|(s,v)|
+            (v.parent.is_none() && v.label==label).then_some(s)).collect::<Vec<_>>();
+        let [a,b]=slots[..] else {panic!("{label}: {slots:?}")};
+        let slots=[a,b];
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let columns=pic.columns.iter().filter(|c|slots.contains(&c.slot)).collect::<Vec<_>>();
+        assert_eq!(columns.len(),1,"{label}");
+        let first=columns[0].slot;
+        for s in slots {
+            assert_eq!(t.vars[s].name.text,label);
+            assert_eq!(t.vars[s].written.unwrap_or(s),first);
+            let other=if s==a {b} else {a};
+            let mut found=false;
+            for e in 0..t.graph.edges.len() {
+                if t.flow.certainty(&t.graph,s,At::Along(e)).stored {
+                    found=true;
+                    assert!(!t.flow.certainty(&t.graph,other,At::Along(e)).stored);
+                }
+            }
+            assert!(found);
+        }
+    };
+    in_body("aggregate_hold_end_1941","repeated_guard",move |t| {
+        single(t,"pair");
+        single(t,"copy");
+    });
+    in_body("p4_arm_review","repeated",move |t|single(t,"held"));
+    in_body("p4_declarations","expansions",|t| {
+        let [a,b]=siblings(t,"value");
+        assert_ne!(t.vars[a].name.text,t.vars[b].name.text);
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        assert_eq!(pic.columns.iter().filter(|c|[a,b].contains(&c.slot)).count(),2);
+    });
+}
+
+#[test]
+fn each_evaluation_returns_the_loan_at_its_last_read() {
+    use crate::drawing::{project,End,Key};
+    in_body("aggregate_hold_end_1941","repeated_guard",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let lender=var(t,"a");
+        let mut seen=BTreeSet::new();
+        for arrow in &pic.arrows {
+            for r in &arrow.mark.causes {
+                let Key::End(i)=r.fact else {continue};
+                let id=t.relations.ends[i].loan;
+                if t.borrows[id].place!=lender {continue}
+                let (End::Dot(x,u),End::Dot(y,v))=(arrow.from,arrow.to) else {panic!()};
+                let (holder,owner)=(&pic.columns[x],&pic.columns[y]);
+                assert_eq!(owner.slot,lender);
+                assert_eq!(t.vars[holder.slot].label,"copy");
+                assert_eq!(holder.drawn.dots[u].row,155);
+                assert_eq!(owner.drawn.dots[v].row,155);
+                assert!(seen.insert(id));
+            }
+        }
+        assert_eq!(seen.len(),2);
+    });
+}
+
+#[test]
 fn the_incoming_edge_keeps_both_ends_of_the_arrow_with_its_arm() {
     use crate::drawing::{project,End,Key};
     in_body("aggregate_hold_end_1941","alternatives",|t| {
@@ -369,8 +464,8 @@ fn the_incoming_edge_keeps_both_ends_of_the_arrow_with_its_arm() {
                 assert_eq!(t.source.row(at),76);
                 assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&way)));
                 let other=holder.dots[u].causes.iter().find(|q|q.site==r.site).unwrap();
-                let rustviz_words::Fact::Event{what,when:None,may:rustviz_words::Certainty::Possible(f)}=&other.data else {panic!("{other:?}")};
-                assert!(matches!(&r.data,rustviz_words::Fact::Event{what:w,may,..} if w==what && !may.possible()));
+                let (rustviz_words::Fact::Event{when:None,..},Some(f))=(&other.data,other.data.forks().next()) else {panic!("{other:?}")};
+                assert!(!r.data.possible());
                 assert_eq!(f.at,t.graph.at(at).block.as_u32() as usize);
                 assert_eq!(f.along[0],t.graph.at(t.graph.edges[way].to).block.as_u32() as usize);
                 assert!(t.graph.nodes[at].after.iter().any(|&sibling|sibling!=way &&
@@ -399,8 +494,8 @@ fn an_unwritten_arm_is_a_possible_end_on_the_test() {
             assert_eq!(picture.columns[c].drawn.dots[d].row,15);
             assert!(picture.columns[c].dots[d].causes.contains(&a.mark.causes[0]));
         }
-        assert!(matches!(&a.mark.causes[0].data,Fact::Event {
-            may:rustviz_words::Certainty::Possible(_),when:None,..}));
+        assert!(matches!(&a.mark.causes[0].data,Fact::Event {when:None,..}));
+        assert!(a.mark.causes[0].data.possible());
     });
 }
 
@@ -422,6 +517,58 @@ fn a_shared_return_is_conditioned_by_the_jump_of_each_occurrence() {
         // The occurrence at the explicit return is certain when
         // reached. The same MIR cleanup also has an ordinary exit.
         assert_eq!(exits,BTreeMap::from([(9,(None,false,Some(Jump::Return))),(15,(None,false,None))]));
+    });
+}
+
+#[test]
+fn dropping_at_the_jump_and_ending_storage_after_it_are_one_exit() {
+    use rustviz_words::{Event,Fact,ScopeDrop};
+    use rustviz_page::plan::Key;
+    in_body("let_else_exit_drops_906","looped",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==var(t,"w")).unwrap();
+        let mut rows=Vec::new();
+        for (dot,mark) in c.drawn.dots.iter().zip(&c.dots) {
+            let mut exit=Vec::new();
+            for cause in &mark.causes {
+                if let Fact::Event{what:Event::Leaves{then,..},may,..}=&cause.data {
+                    assert!(!may.possible() && matches!(then,ScopeDrop::Dropped{..}),"{cause:?}");
+                    exit.push(cause);
+                }
+            }
+            if exit.is_empty() {continue}
+            // Both compiler instructions must still be accounted for.
+            assert_eq!(exit.len(),2);
+            let drop=exit.iter().find(|r|matches!(r.fact,Key::Cleanup(_))).unwrap();
+            let close=exit.iter().find(|r|matches!(r.fact,Key::Access(_))).unwrap();
+            assert_eq!(drop.data,close.data);
+            assert_eq!(drop.jump,None);
+            let jump=t.source.sites[drop.at].jump;
+            assert_eq!(close.jump,jump.map(|_|drop.at));
+            rows.push((dot.row,jump));
+        }
+        rows.sort_by_key(|r|r.0);
+        assert_eq!(rows,[(52,Some(Jump::Continue)),(54,None)]);
+    });
+}
+
+#[test]
+fn a_storage_end_at_the_jump_finishes_an_exit_already_in_progress() {
+    use rustviz_words::{Event,Fact,ScopeDrop};
+    use rustviz_page::plan::Key;
+    with("learner/jumps_retry_loop",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==var(t,"text")).unwrap();
+        let exit=c.dots.iter().flat_map(|m|&m.causes).filter(|r|
+            matches!(r.data,Fact::Event{what:Event::Leaves{..},..})).collect::<Vec<_>>();
+        assert_eq!(exit.len(),2);
+        let drop=exit.iter().find(|r|matches!(r.fact,Key::Cleanup(_))).unwrap();
+        let close=exit.iter().find(|r|matches!(r.fact,Key::Access(_))).unwrap();
+        assert_eq!(t.source.sites[drop.at].jump,None);
+        assert_eq!(t.source.sites[close.at].jump,Some(Jump::Break));
+        assert_eq!(drop.data,close.data);
+        let Fact::Event{what:Event::Leaves{then:ScopeDrop::Moved{lines},..},..}=&drop.data else {panic!()};
+        assert_eq!(lines.as_slice().iter().map(|l|l.number().get()).collect::<Vec<_>>(),[9]);
     });
 }
 
@@ -537,6 +684,31 @@ fn the_raw_address_follows_the_actual_recipient() {
             }).collect::<Vec<_>>();
         assert_eq!(addresses,vec![(&"ptr".to_owned(),&"what source points to".to_owned())]);
     });
+}
+
+#[test]
+fn one_triangle_summarizes_distinct_exits_at_that_position() {
+    use crate::drawing::{project,graph_lines::lines::Falls::{self,*}};
+    let check=|file:&str,body:&str,row,expected:&[(&str,Falls,Falls)]| {
+        in_body(file,body,move |t| {
+            let pic=project(t).draw(t).unwrap();
+            for &(name,main,tick) in expected {
+                let col=pic.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+                let found=col.drawn.dots.iter().filter(|d|d.row==row)
+                    .map(|d|(d.falls,d.tick_falls)).collect::<Vec<_>>();
+                assert_eq!(found,[(main,tick)],"{body} {name}");
+            }
+        });
+    };
+    // Both exits drop something on p. On p.a, drop(p.a) acts on one
+    // arm while the other arm's return leaves by its own tick (3ffd6eeb1).
+    check("drop_exit_sites_1904","same_row",107,&[("p",Always,Never),("p.a",Never,Sometimes)]);
+    // Both question marks share a tick. The replacement goes into s
+    // between them. The previous contents of s drop on the main dot.
+    check("drop_exit_sites_1904","two_residuals",76,
+        &[("replacement",Never,Sometimes),("s",Sometimes,Sometimes)]);
+    // The storage end and the drop on this continue are one exit.
+    check("exit_if_let_local_break","g",25,&[("c",Always,Never)]);
 }
 
 #[test]
@@ -885,17 +1057,67 @@ fn an_argument_waits_for_a_nested_block_only_while_live() {
 }
 
 #[test]
-fn a_guard_reference_kept_across_a_statement_is_named_as_itself() {
-    use rustviz_words::{Rule,Declaration,Fact};
-    with("edition2024/box_write_in_condition_1391",|t|{
+fn the_guard_limits_the_name_after_its_last_read() {
+    let src="../../core.artifacts/round5/guard/later";
+    for (body,rows) in [("edit",&[5][..]), ("checked_late",&[16,17,19]), ("avoid",&[38,39,41])] {
+        in_body(src,body,move |t|{
+            let x=var(t,"x");
+            for row in rows {
+                let at=At::Before(t.source.insertions[row]);
+                let st=t.state(x,at);
+                let id=st.guard.unwrap();
+                assert_eq!(t.guard_binding(id),Some(x));
+                assert!(!t.flow.loans(at).iter().any(|l|l.id==id));
+                assert!(st.readable && !st.writable && !st.assignable && !st.movable);
+            }
+            if body=="edit" {
+                let state=t.state(x,At::Before(t.source.insertions[&7]));
+                assert!(state.guard.is_none() && state.movable);
+                let pic=crate::drawing::project(t).draw(t).unwrap();
+                let col=pic.columns.iter().find(|c|c.slot==x).unwrap();
+                for row in [4,5] {
+                    let at=At::Before(t.source.insertions[&row]);
+                    let line=col.lines.iter().flatten().find(|l|l.point()==at).unwrap();
+                    assert_eq!(line.mark().text().words(),
+                        "Until the guard is done, you can only read x or borrow it immutably.");
+                }
+            }
+        });
+    }
+    in_body("../../core.artifacts/round5/guard/mixed","mixed",|t|{
+        for row in [17,18,19,20,22] {
+            let at=At::Before(t.source.insertions[&row]);
+            for name in ["a","b"] {
+                let slot=var(t,name);
+                let id=t.active_guard(slot,at).unwrap();
+                assert_eq!(t.guard_binding(id),Some(slot));
+                assert_eq!(t.flow.loans(at).iter().any(|l|l.id==id),name=="a" || row==17);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_guard_reference_kept_across_a_statement_has_no_column_of_its_own() {
+    for fixture in [
+        "edition2024/box_write_in_condition_1391",
+        "inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own",
+    ] {
+        with(fixture,|t|{
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            assert!(p.columns.iter().all(|c|t.vars[c.slot].guard_of.is_none()),"{fixture}");
+            for l in p.columns.iter().flat_map(|c| c.lines.iter().flatten()) {
+                let text=l.mark().text().words();
+                assert!(!text.contains("the temporary &") && !text.contains("by drop"),"{fixture}: {text}");
+            }
+        });
+    }
+    in_body("inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left","f",|t| {
         let p=crate::drawing::project(t).draw(t).unwrap();
-        let c=p.columns.iter().find(|c|t.vars[c.slot].temporary() && t.vars[c.slot].label=="n").unwrap();
-        assert_eq!(c.header.causes.len(),1);
-        let Fact::Rule(Rule::Declaration {what,rule:Declaration::ImmutableReference {target}})=
-            &c.header.causes[0].data else {panic!()};
-        assert_eq!(what.text,"the temporary &i32");
-        assert_eq!(target.text,"what the temporary &i32 points to");
-        assert_eq!(what.place,Some(t.vars[c.slot].key.source()));
+        assert!(p.columns.iter().all(|c|t.vars[c.slot].guard_of.is_none()));
+        let col=p.columns.into_iter().find(|c|c.slot==var(t,"t")).unwrap();
+        assert!(col.lines.iter().flatten().any(|l| l.mark().text().words()=="Until the guard is done, t can’t be reassigned or borrowed mutably."));
+        assert!(col.lines.iter().flatten().all(|l| !l.mark().text().words().contains("by drop")));
     });
 }
 
@@ -953,6 +1175,56 @@ fn a_tail_store_does_not_open_a_binding_inside_its_initializer() {
         let p=crate::drawing::project(t).draw(t).unwrap();
         let c=p.columns.iter().find(|c|c.slot==s).unwrap();
         assert!(c.drawn.pieces.iter().all(|p|p.rows.iter().all(|&r|r>=9)));
+    });
+}
+
+#[test]
+fn shared_cleanup_keeps_each_incoming_jump_and_its_payload() {
+    use rustviz_words::{Event,Fact,ScopeDrop};
+    in_body("inline/drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm","collect_long",|t| {
+        let item=var(t,"item");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==item).unwrap();
+        let mut leaves=Vec::new();
+        for (dot,m) in col.drawn.dots.iter().zip(&col.dots) {
+            for r in &m.causes {
+                if let Fact::Event{what:Event::Leaves{then,..},may,when}=&r.data {
+                    assert!(!may.possible() && when.is_none(),"{r:?}");
+                    let drops=matches!(then,ScopeDrop::Dropped{..});
+                    leaves.push((dot.row,drops));
+                }
+            }
+        }
+        leaves.sort_unstable();
+        leaves.dedup();
+        // The first arm takes the payload. After the second guard
+        // fails the payload is still there. None has no payload.
+        assert_eq!(leaves,[(6,false),(8,true),(9,false),(12,true)]);
+        let jumps=t.cleanup.iter().filter(|c|t.vars[c.place].root()==item)
+            .filter_map(|c|c.jump.map(|j|(t.source.row(j),c.at))).collect::<BTreeMap<_,_>>();
+        assert_eq!(jumps.keys().copied().collect::<Vec<_>>(),[6,8,9]);
+        assert_eq!(jumps[&6],jumps[&8]);
+        assert_eq!(jumps[&6],jumps[&9]);
+        let proof=crate::checker::inventory::witnesses(t);
+        for (e,j,site) in t.source.edge_jumps() {
+            assert_eq!(proof["locations"][j],proof["locations"][t.graph.edges[e].from]);
+            assert_eq!(proof["decisions"][j][0],site.row);
+            assert_eq!(proof["regions"][j]["Jump"],j);
+        }
+    });
+    in_body("inline/geometry_routes_approach_shared_item_keeps_loan","collect_long",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==var(t,"item")).unwrap();
+        let at=c.drawn.dots.iter().position(|d|d.row==9).unwrap();
+        let m=&c.dots[at];
+        // The release on entry precedes the drop and belongs to
+        // the same keyword, even without an instruction of its own.
+        let bullets=m.text().bullets();
+        assert_eq!(bullets.len(),2);
+        assert_eq!(bullets[0].text,"The immutable borrow of item ends here.");
+        let first=&m.causes[bullets[0].inputs[0]];
+        assert!(first.piece.is_some());
+        assert!(m.causes.iter().all(|r|r.piece==first.piece));
     });
 }
 
@@ -1033,7 +1305,7 @@ fn drop_live_on_both_match_arms_including_one_without_the_binding() {
         expects_drop(t,"queue",&[
             ("the temporary Ref<'_, Vec<i32>>",8),
             ("the temporary RefMut<'_, Vec<i32>>",9),
-            ("the temporary RefMut<'_, Vec<i32>>",10),
+            ("the temporary RefMut<'_, Vec<i32>>₂",10),
         ]);
         assert!(!t.vars[var(t,"n")].ty.needs_drop);
     });
@@ -1092,10 +1364,11 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                         if lender=="v17" {
                             // The two arms do not meet here. The active
                             // lane keeps its own restriction on v17.
-                            assert!(matches!(reason.data,rustviz_words::Fact::Event{may:rustviz_words::Certainty::Possible(_),..}));
-                            assert!(m.following.get(&i).is_none());
-                            assert!(m.text().words().contains("The immutable borrow of v17 may end here."));
-                            let label=format!("{lender} is borrowed immutably by {keeper}. Until L{until}");
+                            assert!(reason.data.possible());
+                            // The dot tells it too, as the line does.
+                            let label=format!("{lender} is borrowed immutably by {keeper} and x17. Until L{until}");
+                            assert!(m.following.contains_key(&i));
+                            assert!(m.text().words().contains(&format!("The immutable borrow of v17 may end here. {label}")));
                             assert!(col.lines.iter().flatten().any(|l|l.mark().text().words().contains(&label)));
                             checked+=1;
                             continue;
@@ -1104,12 +1377,19 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                         assert_eq!(f.limit.loan.what().text,lender);
                         assert_eq!(f.limit.by.as_slice()[0].0.text,keeper);
                         assert_eq!(f.limit.line.map(|d|d.row().number().get()),Some(until));
-                        assert!(f.gaps==*t.source.following(r.edge.unwrap()));
+                        let matches_line=col.lines.iter().flatten().any(|l| {
+                            matches!(l.site.fact,Key::Line(_,at) if f.gaps==std::collections::BTreeSet::from([at])) &&
+                                l.stretch==rustviz_words::Stretch::Here(rustviz_words::State::Lent(f.limit.clone()))
+                        });
+                        assert!(matches_line || f.gaps==*t.source.following(r.edge.unwrap()));
                         let text=m.text().words();
                         let words=format!("{lender} is borrowed immutably by {keeper}. Until L{until}, you can only read {lender} or borrow it immutably.");
                         assert!(text.ends_with(&words),"{text}");
                         if lender=="s5" {
-                            assert_eq!(text,format!("The immutable borrow of s5 ends here. {words}"));
+                            // The alternative at L66 still needs r5. The other
+                            // borrow by x5 continues on both paths.
+                            assert!(reason.data.possible());
+                            assert_eq!(text,format!("The immutable borrow of s5 may end here. {words}"));
                             let line=col.lines.iter().flatten().find(|l|l.mark().text().words()==words);
                             assert!(line.is_some());
                         }
@@ -1122,6 +1402,50 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
             }
             assert!(checked>0 && plain>0,"{lender} {checked} {plain}");
             if lender=="s5" {assert_eq!(checked,2);}
+        });
+    }
+}
+
+#[test]
+fn the_arms_end_repeats_only_a_line_it_can_reach() {
+    use crate::drawing::{project,Key};
+    for (fixture,body,lender,row,line,repeat) in [
+        ("rv3_issues/1712_two_letelse_one_line","two","p",3,
+         "p is borrowed immutably by y. Until L4, you can only read p or borrow it immutably.",false),
+        ("assign_branch_keeps_ref_1430","main","a",13,
+         "a may be borrowed immutably by best. You can only read a or borrow it immutably here.",true),
+        ("oneline_if_repoint_1188","in_loop","k",53,
+         "k may be borrowed immutably by u. Until L54, you can only read k or borrow it immutably.",true),
+    ] {
+        in_body(fixture,body,move |t| {
+            let slot=var(t,lender);
+            let p=project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==slot).unwrap();
+            assert!(col.lines.iter().flatten().any(|l|l.mark().text().words()==line));
+            let mut count=0;
+            for m in p.columns.iter().flat_map(|c|&c.dots).chain(p.arrows.iter().map(|a|&a.mark)) {
+                for reason in &m.causes {
+                    let Key::End(i)=reason.fact else {continue};
+                    if reason.row!=row || t.borrows[t.relations.ends[i].loan].place!=slot {continue}
+                    let words=m.text().words();
+                    assert!(reason.data.possible());
+                    assert!(words.contains(&format!("The immutable borrow of {lender} may end here.")));
+                    assert_eq!(m.following.contains_key(&i),repeat);
+                    assert_eq!(words.contains(line),repeat);
+                    // The decision can select either way. After selecting
+                    // one we cannot use its sibling, even on a later pass.
+                    let g=&t.graph;
+                    let edge=t.relations.ends[i].edge.unwrap();
+                    let at=g.edges[edge].from;
+                    assert_eq!(g.nodes[at].after.len(),2);
+                    for &w in &g.nodes[at].after {
+                        assert!(t.source.ops.reaches(g,At::Before(at),At::Along(w)));
+                        assert_eq!(t.source.ops.reaches(g,At::Along(edge),At::Along(w)),w==edge);
+                    }
+                    count+=1;
+                }
+            }
+            assert_eq!(count,3); // Both dots and the arrow.
         });
     }
 }
@@ -1190,21 +1514,18 @@ fn the_gap_precedes_a_second_end_on_the_same_row() {
         let s=var(t,"s9");
         let p=crate::drawing::project(t).draw(t).unwrap();
         let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+        // Both borrows end on the same row and the stretch leaving that
+        // row is no longer borrowed, so no continuing limit is added.
         for (row,holder) in [(121,"x9"),(124,"r9")] {
             let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|r.row==row)).unwrap();
             let text=mark.text().words();
-            let start=text.find("ends here.").unwrap();
-            let next=text.find(&format!("s9 is borrowed immutably by {holder}. You can only read s9 or borrow it immutably here.")).unwrap();
-            assert!(!text.contains(&format!("Until L{row}")),"{text}");
-            let after=mark.following.values().next().unwrap();
-            let intervals=t.intervals(s);
-            for &at in &after.gaps {
-                let gap=t.interval(s,at,&intervals);
-                assert_eq!(last_row(t,&gap),Some(row));
-                assert_eq!(after.limit.line,None);
-            }
-            let end=text.rfind("ends here.").unwrap();
-            assert!(start<next && next<end,"{text}");
+            assert!(mark.following.is_empty(),"L{row} {text}");
+            assert!(text.contains(&format!("{holder} isn’t used after this, so the immutable borrow of s9 ends here.")),"{text}");
+            // On the first path r9 can still be needed by the
+            // other arm. On the second the unused holder is named.
+            let first=if row==121 {"The immutable borrow of s9 may end here."}
+                else {"x9 isn’t used on this branch, so the immutable borrow of s9 ends here."};
+            assert_eq!(text,format!("{first} {holder} isn’t used after this, so the immutable borrow of s9 ends here."));
         }
     });
 }
@@ -1316,6 +1637,7 @@ fn rebinding_a_name_does_not_relabel_the_value_from_the_previous_pass() {
     in_body("inline/ref_last_line","last_line",|t| {
         let last=var(t,"last");
         let line=var(t,"line");
+        let input=var(t,"text");
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let col=picture.columns.iter().find(|c|c.slot==last).unwrap();
         // The reborrow through line is made on L4, but reaches
@@ -1330,7 +1652,16 @@ fn rebinding_a_name_does_not_relabel_the_value_from_the_previous_pass() {
             assert_eq!(entries,BTreeSet::from([current]),"L{row}");
             let text=gap.mark().text().words();
             assert_eq!(text.contains("what line points to"),current,"L{row} {text}");
-            assert!(text.contains("what text points to"),"L{row} {text}");
+            // L2 stores None. Both the first pass and a pass
+            // following L8 can reach the head and the loop exit.
+            // The source loan reaches all those points, but only
+            // immediately after L8 is it in last on every path.
+            let source=history.contents(&t.vars[last].key)
+                .find(|r|t.borrows[r.loan].source==Source::Reference &&
+                    t.vars[t.borrows[r.loan].place].root()==input).unwrap();
+            assert_eq!(history.required(&t.vars[last].key,t.borrows[source.loan].place),row==9);
+            assert_eq!(text.contains("what text points to"),row==9,"L{row} {text}");
+            if row!=9 {assert_eq!(text,"last holds an Option.");}
         }
     });
 }
@@ -1406,11 +1737,11 @@ fn the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs() {
         }
         let sent=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
             if pic.columns[c].slot==xs[1].slot)).unwrap();
-        assert_eq!(sent.mark.text().words(),"The value inside Some moves into x₂.");
-        for (i,name) in [(2,"x₃"),(3,"x₄")] {
+        assert_eq!(sent.mark.text().words(),"The value inside Some in a moves into x₂.");
+        for (i,owner,name) in [(2,"b","x₃"),(3,"c","x₄")] {
             let a=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
                 if pic.columns[c].slot==xs[i].slot)).unwrap();
-            assert_eq!(a.mark.text().words(),format!("The value inside Some is copied into {name}."));
+            assert_eq!(a.mark.text().words(),format!("The value inside Some in {owner} is copied into {name}."));
         }
         let dropped=pic.arrows.iter().find(|a|matches!(a.from,End::Dot(c,_)
             if pic.columns[c].slot==xs[3].slot)).unwrap();
@@ -1485,8 +1816,8 @@ fn a_guard_passes_the_user_operand_to_len_once() {
     with("edition2024/box_write_in_condition_1391",|t| {
         let kept=t.borrows.iter().find(|b|t.vars[b.into].guard_of.is_some() &&
             t.source.ops.entrances(&t.graph).any(|at|t.flow.loans(at).iter().any(|f|f.id==b.id))).unwrap();
-        assert!(!t.internal_guard(kept.id));
-        assert!(crate::drawing::project(t).slots.contains(&kept.into));
+        assert!(t.internal_guard(kept.id));
+        assert!(!crate::drawing::project(t).slots.contains(&kept.into));
     });
 }
 
@@ -1726,7 +2057,7 @@ fn a_variant_without_the_payload_can_skip_each_of_two_moves() {
                 if let Stretch::Here(State::Moved{may,first:rustviz_words::MovedParts{lines,..},..})=&line.stretch {
                     assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[3]);
                     let state=t.state(col.slot,line.point());
-                    assert!(t.movement(col.slot,line.point(),&state.lost).unwrap().possible && may.possible());
+                    assert!(t.movement(col.slot,line.point(),&state.lost,|m|m.row).unwrap().possible && may.possible());
                     fields.insert(col.slot);
                 }
             }
@@ -1747,7 +2078,7 @@ fn moving_a_parent_on_one_way_and_the_field_on_the_other_always_moves_the_field(
             for line in col.lines.iter().flatten() {
                 if let Stretch::Here(State::Moved{may,first:rustviz_words::MovedParts{lines,..},..})=&line.stretch {
                     if lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>()!=[12,13] {continue}
-                    assert!(!t.movement(col.slot,line.point(),&t.state(col.slot,line.point()).lost).unwrap().possible && !may.possible());
+                    assert!(!t.movement(col.slot,line.point(),&t.state(col.slot,line.point()).lost,|m|m.row).unwrap().possible && !may.possible());
                     count+=1;
                 }
             }
@@ -1779,6 +2110,40 @@ fn borrowing_a_container_still_limits_it_when_its_elements_are_references() {
             assert!(!loan.may.possible());
         });
     }
+}
+
+#[test]
+fn keeping_a_loan_active_is_not_receiving_its_reference() {
+    use rustviz_words::{Stretch,State};
+    let src="../../core.artifacts/round5/constraints/constraints";
+    for (body,row,owner,holder,indirect) in [
+        ("next",5,"b","h",true), ("next",5,"a","h",false),
+        ("shared",11,"b","h",true), ("shared",11,"a","h",false),
+        ("left",15,"x","p",false), ("left",16,"x","p",true),
+        ("direct",21,"x","p",false),
+    ] {
+        in_body(src,body,move |t|{
+            let s=var(t,owner);
+            let at=At::Before(t.source.insertions[&row]);
+            let st=t.state(s,at);
+            assert!(!st.writable && !st.movable && !st.assignable);
+            let limit=st.limits.iter().find(|l|t.borrows[l.loan].place==s).unwrap();
+            assert_eq!(limit.by,[var(t,holder)]);
+            assert_eq!(limit.indirect,indirect,"{body} {owner} L{row}");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            let line=col.lines.iter().flatten().find(|l|l.point()==at).unwrap();
+            let Stretch::Here(State::Lent(borrow))=&line.stretch else {panic!("{body} {line:?}")};
+            assert_eq!(borrow.indirect,indirect);
+            if limit.mode==Mode::Exclusive {
+                assert_eq!(line.mark().text().words().contains("is kept alive by"),indirect);
+            }
+        });
+    }
+    in_body(src,"untied",|t|{
+        let at=At::Before(t.source.insertions[&34]);
+        assert!(t.state(var(t,"b"),at).writable);
+    });
 }
 
 #[test]
@@ -1885,6 +2250,7 @@ fn access_is_to_the_binding_and_not_to_its_contents() {
 #[test]
 fn access_through_a_closure_depends_on_both_the_capture_and_the_receiver() {
     use rustviz_words::Binding;
+    // (fixture, owner, key, capture, mutable, writable, mir_movable)
     let cases = [
         ("rare/closure_mutable_loan", "main", "s", Some(How::Mutable), true, true, false),
         ("rare/closure_mutable_loan", "main", "count", Some(How::Mutable), true, true, true),
@@ -1903,19 +2269,25 @@ fn access_through_a_closure_depends_on_both_the_capture_and_the_receiver() {
             assert_eq!((st.readable, st.writable, st.movable), (true, writable, movable), "{fixture} {st:?}");
             let header = header_for(t,s);
             assert_eq!(header.contains("isn’t mut"), !mutable, "{fixture} {header}");
-            let limit = format!("{key} can’t be moved out through the closure.");
-            assert_eq!(header.contains(&limit), !movable, "{fixture} {header}");
+            // Non-Copy captures through the closure's borrowed receiver make no
+            // move claim (neither "moves it" nor "can't be moved out through the closure").
+            if !v.ty.copy && !movable {
+                assert!(!header.contains("moves it"), "{fixture} {header}");
+                assert!(!header.contains("can’t be moved out"), "{fixture} {header}");
+            } else if !v.ty.copy {
+                assert!(header.contains("moves it"), "{fixture} {header}");
+            }
         });
     }
 }
 
 #[test]
 fn access_to_the_captured_place_uses_the_full_projection() {
-    for (fixture, label, name) in [
-        ("captured_referent", "r", "what r points to"),
-        ("captured_chain", "f", "what f transitively points to"),
-        ("capture_through_box", "b", "the value inside b"),
-        ("box_and_member_capture", "b.0", "b.0"),
+    for (fixture, label, name, behind_source_ref) in [
+        ("captured_referent", "r", "what r points to", true),
+        ("captured_chain", "f", "what f transitively points to", true),
+        ("capture_through_box", "b", "the value inside b", false),
+        ("box_and_member_capture", "b.0", "b.0", false),
     ] {
         in_body(&format!("rare/{fixture}"), "main::{closure#0}", |t| {
             let s = var(t,label);
@@ -1924,7 +2296,8 @@ fn access_to_the_captured_place_uses_the_full_projection() {
             assert_eq!(v.binding, None);
             assert_eq!(serde_json::to_value(&v.ty.spelling).unwrap(), "String");
             let header = header_for(t,s);
-            assert!(header.contains("can’t be moved out through the closure."), "{header}");
+            assert_eq!(header.contains("can’t be moved out through the closure."), behind_source_ref, "{fixture}: {header}");
+            assert!(!header.contains("moves it"), "{fixture}: {header}");
             assert!(!header.contains("isn’t mut"), "{header}");
         });
     }
@@ -1949,7 +2322,8 @@ fn repeated_pattern_moves_share_ink_and_keep_every_operand() {
                 let &arg=path.first().expect("move has an operand");
                 assert!(operands.insert(arg));
                 assert_eq!(arg.at,cause.at);
-                assert_eq!(*path,t.routes.paths[&arg].via);
+                let [route]=t.routes.paths[&arg].as_slice() else {panic!("each move has one result")};
+                assert_eq!(*path,route.via);
                 places.insert(t.operand(arg).slot);
             }
             assert_eq!(places.len(),1,"separate the two array elements");
@@ -2012,7 +2386,7 @@ fn one_lifetime_can_keep_more_than_the_stored_address_borrowed() {
                 let state=t.state(target,at);
                 assert_eq!(state.target,Referent::Several);
                 assert!(state.readable);
-                assert!(t.lenders(target,t.graph.point(at),&state).is_empty());
+                assert!(t.lenders(target,at,&state).is_empty());
             }
         });
     }
@@ -2178,6 +2552,73 @@ fn a_waiting_arm_can_be_the_only_line_left_for_a_joined_move() {
 }
 
 #[test]
+fn the_result_slot_can_initialize_an_item_without_a_caller() {
+    use crate::drawing::{project,End,What};
+    let f="../../core.artifacts/round5/statics/controls/items";
+    in_body(f,"NAME",|t| {
+        let plan=project(t);
+        let mut pic=plan.draw(t).unwrap();
+        let item=&t.vars[0];
+        assert!(item.static_item() && !item.static_address() && !item.incoming_static());
+        assert!(!item.writable && !item.can_move_out && !item.ty.copy);
+        assert_eq!(item.static_def,Some(t.def));
+        let col=&pic.columns[0];
+        assert_eq!(col.slot,0);
+        assert_eq!(col.dots.len(),1);
+        assert_eq!(col.dots[0].text().words(),"String::new moves a String into NAME.");
+        assert_eq!(col.header.text().words(),"NAME is a static, so you can’t move it, reassign it or borrow it mutably.");
+        let [a]=&pic.arrows[..] else {panic!()};
+        assert!(matches!((a.from,a.to,a.what),(End::Call(_),End::Dot(0,0),What::Move)));
+        assert_eq!(t.routes.result(a.at),Some(Sink::Place(0)));
+        let audit=plan.checked_structure(t,&pic);
+        assert!(!audit.keys().any(|k|k.starts_with("structure.")),"{audit:?}");
+        pic.arrows[0].to=End::Caller;
+        assert_eq!(plan.checked_structure(t,&pic)["structure.1.initializer-caller"],1);
+        pic.arrows[0].to=End::Dot(0,0);
+        pic.columns[0].dots[0].causes.clear();
+        assert_eq!(plan.checked_structure(t,&pic)["structure.1.static-receipt"],1);
+    });
+    for name in ["TEXT","S::OTHER"] {
+        in_body(f,name,|t| {
+            let pic=project(t).draw(t).unwrap();
+            assert!(pic.columns.is_empty() && pic.arrows.is_empty());
+            assert!(!t.vars[0].returns_to_caller());
+        });
+    }
+    in_body(f,"make",|t| {
+        assert!(t.vars[0].returns_to_caller());
+        assert!(project(t).draw(t).unwrap().arrows.iter().any(|a|a.to==End::Caller));
+    });
+    in_body(f,"VALUE",|t| {
+        let pic=project(t).draw(t).unwrap();
+        assert_eq!(pic.columns[0].header.text().words(),"usize is Copy, so assigning or passing VALUE copies it. VALUE is a static, so you can’t reassign it or borrow it mutably.");
+    });
+    in_body(f,"CHANGED",|t| {
+        assert!(t.vars[0].writable);
+        assert_eq!(project(t).draw(t).unwrap().columns[0].header.text().words(),
+            "usize is Copy, so assigning or passing CHANGED copies it.");
+    });
+}
+
+#[test]
+fn an_immutable_static_can_have_both_copy_and_move_only_fields() {
+    let fixture="../../core.artifacts/round5/static-fields/controls/access";
+    for (function,field,words) in [
+        ("see","TABLE.count","u32 is Copy, so assigning or passing TABLE.count copies it. TABLE is a static, so you can’t reassign TABLE.count or borrow it mutably."),
+        ("see","TABLE.label","TABLE is a static, so you can’t move TABLE.label, reassign it or borrow it mutably."),
+        ("edit","CELL.label","CELL.label can’t be moved out of a static."),
+        ("replace","LOG","LOG can’t be moved out of a static. LOG[i] can’t be moved out of LOG."),
+    ] {
+        in_body(fixture,function,|t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|t.vars[c.slot].label==field).unwrap();
+            assert!(t.vars[col.slot].in_static());
+            assert_eq!(col.header.text().words(),words);
+        });
+    }
+}
+
+#[test]
 fn static_storage_is_the_item_and_outlives_its_addresses() {
     for fixture in ["ref_static_lender_mut","static_column","static_basic","static_mut_write"] {
         with(fixture,|t| {
@@ -2285,7 +2726,55 @@ fn an_unmentioned_part_drops_on_its_parent() {
         assert!(cols.iter().all(|c|t.vars[c.slot].label!="t.1"));
         let col=cols.iter().find(|c|c.slot==owner).unwrap();
         let words=col.dots.iter().map(|d|d.text().words()).collect::<Vec<_>>();
-        assert!(words.iter().any(|w|w=="t goes out of scope. The Vec<i32> it owns is dropped here."),"{words:?}");
+        assert!(words.iter().any(|w|w=="t goes out of scope. The Vec<i32> that t.1 owned is dropped here."),"{words:?}");
+    });
+}
+
+#[test]
+fn a_different_survivor_on_each_way_can_still_be_one_definite_drop() {
+    use crate::drawing::{Key,graph_lines::lines::Falls};
+    for (fixture,body,owner,row,noun,parts,on_tick) in [
+        ("d2_projected_drop_outcomes","array_parts","values",46,"Watch",2,false),
+        ("inline/geometry_routes_array_fallback_has_one_dot_for_copy_and_move","inspect","rows",6,"String",2,false),
+        ("../../core.artifacts/round5/joint/lists","three","t",7,"String",3,false),
+        ("../../core.artifacts/round5/joint/swapped","sides","v",11,"String",2,false),
+        ("../../core.artifacts/round5/joint/swapped","rejoin","v",41,"String",2,true),
+        ("../../core.artifacts/round5/joint/swapped","rejoin","v",42,"String",2,false),
+    ] {
+        in_body(fixture,body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,owner)).unwrap();
+            let dots=col.drawn.dots.iter().zip(&col.dots).filter(|(d,_)|d.row==row).collect::<Vec<_>>();
+            assert_eq!(dots.len(),1,"{body}");
+            let (dot,m)=dots[0];
+            assert_eq!(if on_tick {dot.tick_falls} else {dot.falls},Falls::Always,"{body}");
+            assert_eq!(m.text().words(),format!("{owner} goes out of scope. The {noun} it owns is dropped here."));
+            let witnesses=m.causes.iter().filter_map(|r|match r.fact {
+                Key::Cleanup(id) if t.cleanup[id].member=>Some(id),
+                _=>None,
+            }).collect::<BTreeSet<_>>();
+            assert_eq!(witnesses.len(),parts,"{body}");
+            for i in witnesses {
+                assert_eq!(t.cleanup[i].frequency,Frequency::Sometimes);
+                assert!(!m.omitted.contains(&Key::Cleanup(i)));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_third_arm_can_leave_nothing_for_the_common_drop() {
+    use crate::drawing::graph_lines::lines::Falls;
+    in_body("../../core.artifacts/round5/joint/lists","maybe",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(t,"t")).unwrap();
+        let (dot,m)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==15).unwrap();
+        assert_ne!(dot.falls,Falls::Always);
+        assert!(!m.text().words().contains("The String it owns is dropped here."));
+        let parts=t.cleanup.iter().filter(|c|c.member).collect::<Vec<_>>();
+        assert_eq!(parts.len(),2);
+        let slots=parts.iter().map(|c|c.place).collect::<Vec<_>>();
+        assert_eq!(t.flow.part_counts(&t.graph,&t.source,&slots,&parts[0].inputs),Some(BTreeSet::from([0,1])));
     });
 }
 
@@ -2327,7 +2816,7 @@ fn a_scope_end_and_its_triangle_require_the_same_written_fork() {
     for (path,body,owner,kind) in [
         ("rare/guard_keeps_the_only_payload","size","o",ForkKind::Guard),
         ("rare/condition_checked_before_cleanup","main","v",ForkKind::If),
-        ("rv3_issues/1804_imaginary_path_only_unassigned","f","s",ForkKind::If),
+        ("rare/normal_cleanup","real","t",ForkKind::And),
     ] {
         in_body(path,body,move |t|{
             let picture=crate::drawing::project(t).draw(t).unwrap();
@@ -2350,6 +2839,100 @@ fn a_scope_end_and_its_triangle_require_the_same_written_fork() {
                 proofs.extend(proof);
             }
             assert_eq!(proofs.len(),1);
+        });
+    }
+}
+
+#[test]
+fn an_imaginary_pattern_failure_can_prevent_a_read_but_cannot_skip_cleanup() {
+    use crate::drawing::graph_lines::lines::Falls;
+    for (fixture,body,name) in [
+        ("rv3_issues/1804_imaginary_path_only_unassigned","f","s"),
+        ("rare/normal_cleanup","from_binding","t"),
+        ("rare/normal_cleanup","either","t"),
+        ("rare/normal_cleanup","always","t"),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,name);
+            let site=t.cleanup.iter().find(|c|c.place==s && !t.destruction[&c.at].replaced).unwrap();
+            let d=&t.destruction[&site.at];
+            assert_eq!(d.frequency,Frequency::Always);
+            assert_eq!(d.parts[&s].frequency,Frequency::Always);
+            assert_eq!(site.frequency,Frequency::Sometimes);
+            assert!(site.inputs.iter().any(|&at|{
+                let v=t.flow.certainty(&t.graph,s,at);
+                v.present && v.absent
+            }));
+            let f=t.value_choice(s,&site.inputs).expect("checked pattern failure");
+            assert_eq!(f.kind,match body {
+                "either"|"from_binding"=>rustviz_words::ForkKind::And,
+                _=>rustviz_words::ForkKind::If,
+            });
+            assert_ne!(f.along[0],f.along[1]);
+            for n in f.along {assert!(t.source.forks.incoming[n].contains(&f.at));}
+            assert_eq!(f.along.into_iter().filter(|&n|t.graph.edges.iter().any(|e|
+                t.graph.at(e.from).block.index()==f.at && t.graph.at(e.to).block.index()==n
+            )).count(),1);
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            assert!(col.lines.iter().flatten().any(|l|
+                l.mark().text().words()==format!("{name} may have no value yet.")));
+            let ends=col.dots.iter().filter(|m|m.text().words().contains("out of scope")).collect::<Vec<_>>();
+            assert_eq!(ends.len(),1);
+            assert_eq!(ends[0].text().words(),format!("{name} goes out of scope. If it still owns a String, that is dropped here."));
+            assert_eq!(ends[0].drops(false),(Falls::Sometimes,Falls::Never));
+            let proofs=ends[0].causes.iter().flat_map(|r|r.data.forks()).collect::<Vec<_>>();
+            assert!(!proofs.is_empty() && proofs.iter().all(|x|*x==f));
+        });
+    }
+}
+
+#[test]
+fn the_old_value_can_be_required_or_optional_before_a_common_write() {
+    for (body,rate) in [("replaced",Frequency::Always),("replaced_real",Frequency::Sometimes)] {
+        in_body("rare/normal_cleanup",body,move |t| {
+            let s=var(t,"t");
+            let replacements=t.cleanup.iter().filter(|c|c.place==s && t.destruction[&c.at].replaced).collect::<Vec<_>>();
+            let [init,c]=replacements[..] else {panic!("expected two stores")};
+            assert_eq!(init.frequency,Frequency::Never);
+            assert_eq!(t.destruction[&c.at].parts[&s].frequency,rate);
+            assert_eq!(c.frequency,Frequency::Sometimes);
+            assert!(c.inputs.iter().any(|&at|t.flow.certainty(&t.graph,s,at).absent));
+            assert!(t.value_choice(s,&c.inputs).is_some());
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            let m=col.dots.iter().find(|m|m.text().words().contains("b moves into t.")).unwrap();
+            assert_eq!(m.text().words(),"If t still owns a String, that is dropped here. b moves into t.");
+        });
+    }
+}
+
+#[test]
+fn checked_moves_of_an_unreachable_field_do_not_open_the_whole_drop() {
+    for (path,body,name,noun) in [
+        ("known_bugs/1595_struct_arm_parts_moved","dead_else","de","Pair"),
+        ("or_pattern_let_different_fields_reassign","main","p","P"),
+        ("or_pattern_let_reassign_holds","main","p","P"),
+    ] {
+        in_body(path,body,move |t| {
+            let root=var(t,name);
+            let c=t.cleanup.iter().find(|c|c.place==root && !t.destruction[&c.at].replaced).unwrap();
+            let [at]=c.inputs[..] else {panic!()};
+            assert!(t.flow.certainty(&t.graph,root,at).partial);
+            let moved=t.flow.moves(&t.graph,&t.vars,root,at).collect::<Vec<_>>();
+            assert!(!moved.is_empty());
+            assert!(moved.iter().all(|m|!t.consumes(root,m) && t.graph.id(m.at).is_none()));
+            assert_eq!(t.destruction[&c.at].parts[&root].frequency,Frequency::Always);
+            assert_eq!(c.frequency,Frequency::Sometimes);
+            assert_eq!(scope_words(t,root),[format!("{name} goes out of scope. If it still owns a {noun}, that is dropped here.")]);
+            let (field,ty)=match path {
+                "or_pattern_let_different_fields_reassign"=>("p.a","String"),
+                "or_pattern_let_reassign_holds"=>("p.a","Option"),
+                _=>("de.b","String"),
+            };
+            let slot=var(t,field);
+            assert!(t.flow.certainty(&t.graph,slot,at).whole());
+            assert_eq!(scope_words(t,slot),[format!("{name} goes out of scope. The {ty} it owns is dropped here.")]);
         });
     }
 }
@@ -2384,22 +2967,28 @@ fn ordinary_continuations_and_written_failure_operands_are_separate() {
         });
     }
     let source="rare/argument_of_failing_operation";
-    for (body,expected,kind,failed) in [
-        ("message","assert! may borrow s immutably until it returns.",ForkKind::Macro,true),
-        ("debug","s may move into drop.",ForkKind::Macro,false),
-    ] {
-        in_body(source,body,move |t| {
-            let page=crate::drawing::project(t).draw(t).unwrap();
-            let col=page.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
-            let dot=col.dots.iter().find(|d|d.text().words()==expected).expect(body);
-            let proof=dot.causes.iter().flat_map(|r|r.data.forks()).next().unwrap();
-            assert_eq!((proof.kind,proof.failure_only),(kind,failed));
-            assert_ne!(proof.along[0],proof.along[1]);
-            if failed {
-                assert!(col.dots.iter().any(|d|d.text().words()=="s moves into drop."));
-            }
-        });
-    }
+    in_body(source,"message",|t| {
+        let page=crate::drawing::project(t).draw(t).unwrap();
+        let col=page.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+        let dot=col.dots.iter().find(|d|d.text().words()=="assert! may borrow s immutably.").unwrap();
+        let proof=dot.causes.iter().flat_map(|r|r.data.forks()).next().unwrap();
+        assert_eq!((proof.kind,proof.failure_only),(ForkKind::Macro,true));
+        assert_ne!(proof.along[0],proof.along[1]);
+        assert!(t.limits.calls.values().any(|limit|matches!(limit,
+            CallLimit::Within {call,returns:false} if t.graph.nodes[*call].after.is_empty())));
+        assert!(col.dots.iter().any(|d|d.text().words()=="s moves into drop."));
+    });
+    // The implicit gate can bypass the entire block. At the
+    // written drop inside it the move is definite.
+    in_body(source,"debug",|t| {
+        let page=crate::drawing::project(t).draw(t).unwrap();
+        let col=page.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+        let dot=col.dots.iter().find(|d|d.text().words()=="s moves into drop.").unwrap();
+        let [r]=dot.causes.as_slice() else {panic!()};
+        assert!(r.data.forks().next().is_none());
+        assert!(t.source.explicit_input(r.at,r.piece.unwrap()));
+        assert!(page.arrows.iter().any(|a|a.mark.text().words()=="s moves into drop."));
+    });
     for body in ["explicit","separate"] {
         in_body(source,body,|t| {
             let page=crate::drawing::project(t).draw(t).unwrap();
@@ -2433,6 +3022,45 @@ fn a_pattern_argument_witnesses_the_condition_in_the_macro_definition() {
             assert_eq!(&text[f.source[0] as usize..f.source[1] as usize],"if let $p = $x { true } else { false }");
         }
     });
+}
+
+#[test]
+fn promising_a_return_requires_an_ordinary_successor_of_the_last_call_too() {
+    use rustviz_words::{Duration,Event,Fact,Passage,Then};
+    for (body,row,expected,targets) in [
+        ("direct",7,"stop borrows s immutably.",vec![(false,false)]),
+        ("returns",11,"unit borrows s immutably until it returns.",vec![(true,true)]),
+        ("reference",15,"The call borrows s immutably.",vec![(false,false)]),
+        ("message",19,"assert! may borrow s immutably.",vec![(true,false)]),
+        ("nested",23,"is_empty borrows s immutably until it returns. assert! may borrow s immutably.",vec![(true,true),(true,false)]),
+        ("nested",24,"println! borrows s immutably until it returns.",vec![(true,true)]),
+    ] {
+        in_body("rare/terminal_calls",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+            let (_,m)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==row).unwrap();
+            assert_eq!(m.text().words(),expected);
+            let mut found=vec![];
+            for r in &m.causes {
+                let Fact::Event{what:Event::Transfer(Passage::Lend{
+                    duration:Duration::Borrow{then,..},..
+                }),..}=&r.data else {continue};
+                let id=t.steps[r.at].loan.unwrap();
+                let CallLimit::Within{call,returns}=t.limits.calls[&id] else {panic!()};
+                let ends=t.relations.ends.iter().filter(|x|x.loan==id).collect::<Vec<_>>();
+                assert!(!ends.is_empty());
+                let returns_at=|n:Point| {
+                    assert!(t.steps[n].call.is_some());
+                    !t.graph.nodes[n].after.is_empty()
+                };
+                let pair=(returns_at(call),ends.iter().all(|end|returns_at(end.at)));
+                assert_eq!(returns,pair.0 && pair.1);
+                assert_eq!(*then,if returns {Then::OnlyHere} else {Then::NoReturn});
+                found.push(pair);
+            }
+            assert_eq!(found,targets);
+        });
+    }
 }
 
 #[test]
@@ -2692,11 +3320,10 @@ fn a_return_belongs_to_one_arm_even_where_the_condition_can_exit() {
                     if !matches!(r.fact,Key::End(_)) || r.way.is_none() {continue;}
                     assert!(matches!(r.data,rustviz_words::Fact::Event {when:None,..}));
                     let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
-                    assert!(matches!(&source.data,rustviz_words::Fact::Event {when:None,what,..}
-                        if matches!(&r.data,rustviz_words::Fact::Event{what:w,..} if w==what)));
+                    assert!(matches!(&source.data,rustviz_words::Fact::Event {when:None,..}));
                     assert!(d.dots[j].causes.contains(r));
                     if c.drawn.dots[i].row!=d.drawn.dots[j].row {
-                        assert!(matches!(source.data,rustviz_words::Fact::Event {may,..}if may.possible()));
+                        assert!(source.data.possible());
                         split+=1;
                     }
                 }
@@ -2748,14 +3375,14 @@ fn the_limit_after_one_loan_expires_belongs_to_the_arm() {
                     let Key::End(k)=r.fact else {continue};
                     if r.way.is_none() {continue;}
                     assert!(c.drawn.dots[i].row<d.drawn.dots[j].row);
-                    let limit=&a.mark.following[&k];
                     assert!(!c.dots[i].following.contains_key(&k));
                     let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
-                    assert!(matches!(source.data,rustviz_words::Fact::Event{may,..}if may.possible()));
-                    assert_eq!(d.dots[j].following.get(&k),Some(limit));
-                    // The other borrow ends at this use. Its deadline
-                    // cannot be a new, future row from the earlier dot.
-                    assert!(limit.limit.line.is_none());
+                    assert!(source.data.possible());
+                    // Both borrows end on the arm row, so the stretch
+                    // leaving it is unborrowed and neither mark carries
+                    // a continuing limit.
+                    assert_eq!(d.dots[j].following.get(&k),a.mark.following.get(&k));
+                    assert!(!a.mark.following.contains_key(&k));
                     checked=true;
                 }
             }
@@ -2786,8 +3413,100 @@ fn a_fresh_binding_on_another_pass_cannot_extend_this_reference() {
             }
         }
         assert_eq!(found,1);
-        assert!(c.dots[0].text().words().contains("may end here"));
+        // Whether the guard fails or the arm is done, the row ends it.
+        let text=c.dots[0].text().words();
+        assert_eq!(text.matches("The immutable borrow of shortest ends here.").count(),1,"{text}");
+        assert!(!text.contains("may end here"),"{text}");
     });
+}
+
+/// One answer for a borrow and a row, on both dots and their arrow.
+#[test]
+fn a_borrow_ends_on_a_row_only_if_no_way_leaves_with_it() {
+    for (file,body,row,lender,says) in [
+        // Each arm ends the borrow in its own manner.
+        ("arm_ref_handoff_1333","block_arm",8,"s","The mutable borrow of s ends here."),
+        // The way past the assignment keeps the old borrow.
+        ("oneline_if_repoint_1188","main",12,"a","The immutable borrow of a may end here."),
+        // The guard can fail, and the arm goes on to use the reference.
+        ("learner/match_ref_mut_guard","main",5,"","The mutable borrow of the value inside Some may end here."),
+        // Nothing is chosen behind the arm, even on its own row.
+        ("known_bugs/1662_arm_loan_kinds","arms",11,"","r isn’t used on this branch, so the mutable borrow of s ends here."),
+        ("learner/maps_get_or_default_ref","main",10,"","The immutable borrow of scores ends here."),
+        // Another way within the arm keeps it.
+        ("inline/temporary_intervals_another_test_in_the_selected_arm_can_skip_the_copy","write",3,"text","The immutable borrow of text may end here."),
+        // The test at the closing brace makes a borrow of its own.
+        ("learner/mutex_while_let_temporary","main",11,"queue","The immutable borrow of queue ends here."),
+    ] {
+        in_body(file,body,move|t| {
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let mut dots=0;
+            let mut joint=0;
+            for (dot,mark) in p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots)) {
+                let text=mark.text().words();
+                let ends=text.matches(" ends here.").count()+text.matches(" may end here.").count();
+                if dot.row!=row || ends==0 {continue}
+                assert_eq!(ends,1,"{file} {text}");
+                let combined=mark.causes.iter().filter_map(|r|r.individual.as_deref()).collect::<Vec<_>>();
+                if file=="arm_ref_handoff_1333" {
+                    assert!(!combined.is_empty() && combined.iter().all(|r|r.possible()));
+                    if combined.len()>=2 {joint+=1;}
+                }
+                assert!(text.contains(says),"{file} {text}");
+                dots+=1;
+            }
+            if file=="arm_ref_handoff_1333" {
+                assert_eq!(joint,1);
+                assert_eq!(dots,3);
+                let ends=p.arrows.iter().filter(|a|a.mark.text().words()==says).collect::<Vec<_>>();
+                assert_eq!(ends.len(),2);
+                assert!(ends.iter().all(|a|a.mark.causes.iter().any(|r|
+                    r.individual.as_deref().is_some_and(|e|e.possible()))));
+            }
+            assert!(dots>=if lender.is_empty() {1} else {2},"{file} {dots}");
+        });
+    }
+}
+
+#[test]
+fn an_end_stands_behind_every_step_at_which_its_loan_is_in_force() {
+    for (file,body,row,says) in [
+        // One way ends the loan before the written use of the other.
+        ("loop_break_borrow_scope_end","main",12,"ra may be copied into x. The immutable borrow of a ends here."),
+        ("rv3_release_occurrences","sibling",22,"r may move into q. The mutable borrow of text ends here."),
+        ("basic_ref5","main",5,"z borrows y mutably. z isn’t used after this, so the immutable borrow of x ends here."),
+        // The new borrow comes after the end of the old one. It is only
+        // reserved while its arguments are evaluated.
+        ("rv3_issues/1717_two_phase_alias_read","main",4,"r isn’t used after this, so the immutable borrow of v ends here. push borrows v mutably until it returns."),
+        ("known_bugs/1662_arm_loan_kinds","arms",10,"r isn’t used on this branch, so the mutable borrow of s ends here. v borrows s immutably."),
+    ] {
+        in_body(file,body,move|t| {
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let told=p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
+                .filter(|(d,_)|d.row==row).map(|(_,m)|m.text().words()).collect::<Vec<_>>();
+            assert!(told.iter().any(|s|s.contains(says)),"{file} {told:?}");
+        });
+    }
+}
+
+#[test]
+fn a_loan_of_a_loops_test_ends_on_the_row_of_the_test() {
+    for (file,body,test,close,says) in [
+        ("learner/y45","main",3,9,"last_mut borrows v mutably. The mutable borrow of v may end here."),
+        ("learner/iter_peek_break","main",4,9,"peek borrows chars mutably. The mutable borrow of chars may end here."),
+        // The iterator's loan comes from before the loop and leaves it.
+        ("loop_var_name_reuse","main",0,59,"The immutable borrow of q may end here."),
+    ] {
+        in_body(file,body,move|t| {
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let told=|row|p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
+                .filter(|(d,_)|d.row==row).map(|(_,m)|m.text().words()).collect::<Vec<_>>();
+            if test>0 {
+                assert!(told(test).iter().any(|s|s==says),"{file} {:?}",told(test));
+                assert!(!told(close).iter().any(|s|s.contains("borrow")),"{file} {:?}",told(close));
+            } else {assert!(told(close).iter().any(|s|s.contains(says)),"{file} {:?}",told(close));}
+        });
+    }
 }
 
 #[test]
@@ -3038,21 +3757,23 @@ fn guard_after_a_multiline_binding_has_a_choice_for_every_conditional_event() {
 }
 
 #[test]
-fn a_guard_inside_a_macro_still_has_a_written_fork() {
-    use rustviz_words::{Fact,ForkKind};
+fn a_written_guard_operand_inside_an_expansion_has_its_own_spot() {
+    use rustviz_words::{Event,Fact,Passage};
     in_body("rv3_call_holder_review","returned_variants",|t| {
         let picture=crate::drawing::project(t).draw(t).unwrap();
-        let mut forks=0;
-        for mark in picture.columns.iter().flat_map(|c|&c.dots) {
+        let col=picture.columns.iter().find(|c|c.slot==var(t,"b")).unwrap();
+        let mut checked=0;
+        for mark in &col.dots {
             for r in &mark.causes {
-                if !matches!(r.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),..}) {continue}
-                let proof=r.data.forks().next().unwrap();
-                assert_ne!(proof.along[0],proof.along[1]);
-                assert!(matches!(proof.kind,ForkKind::Macro|ForkKind::Guard|ForkKind::If|ForkKind::Match));
-                forks+=1;
+                let Fact::Event{what:Event::Transfer(Passage::Lend{..}),..}=&r.data else {continue};
+                if r.row!=54 {continue}
+                assert!(t.source.explicit_input(r.at,r.piece.unwrap()));
+                assert!(!r.data.possible());
+                assert!(mark.text().words().contains("b is borrowed immutably."));
+                checked+=1;
             }
         }
-        assert!(forks>0);
+        assert_eq!(checked,1);
     });
 }
 
@@ -3133,7 +3854,9 @@ fn a_return_keeps_its_own_outcome_when_it_shares_the_cleanup() {
             let mut dropped=BTreeSet::new();
             let mut moved=BTreeSet::new();
             for r in col.dots.iter().flat_map(|m|&m.causes) {
-                let Fact::Event{what:Event::Leaves{then,..},..}=&r.data else {continue};
+                // The actions of each return stay distinct even if
+                // one written dot has to describe both outcomes.
+                let Fact::Event{what:Event::Leaves{then,..},..}=r.individual.as_deref().unwrap_or(&r.data) else {continue};
                 match then {
                     ScopeDrop::Dropped{..}=>{dropped.insert(r.jump);}
                     ScopeDrop::Moved{..}=>{moved.insert(r.jump);}
@@ -3302,7 +4025,7 @@ fn replacing_a_reference_starts_a_new_stretch_after_the_last_use() {
 #[test]
 fn the_indexing_loan_and_the_replaced_reference_end_in_different_places() {
     use crate::drawing::{End,Key};
-    use rustviz_words::{Fact,Event,Passage,Certainty,ForkKind};
+    use rustviz_words::{Fact,Event,Passage,ForkKind};
     in_body("field_until_new_target","main",|t|{
         let pic=crate::drawing::project(t).draw(t).unwrap();
         let tracks=var(t,"tracks");
@@ -3317,7 +4040,10 @@ fn the_indexing_loan_and_the_replaced_reference_end_in_different_places() {
                 if t.source.row(end.at)!=23 {continue}
                 let active=t.graph.nodes[end.at].after.iter().filter(|&&e|
                     t.flow.loans(At::Along(e)).iter().any(|x|x.id==end.loan)).count();
-                let Fact::Event{what,may:Certainty::Certain,..}=&r.data else {panic!("{r:?}")};
+                let Fact::Event{what,..}=&r.data else {panic!("{r:?}")};
+                // Only the old loan through best survives the other
+                // edge. Its choice belongs to the arrow and both dots.
+                assert_eq!(r.data.possible(),active!=0);
                 if active==0 {
                     assert!(matches!(what,Event::End{..}));
                     assert_eq!(r.row,23);
@@ -3336,7 +4062,8 @@ fn the_indexing_loan_and_the_replaced_reference_end_in_different_places() {
                     assert_eq!(pic.columns[y].drawn.dots[v].row,24);
                     assert_eq!(holder.drawn.dots[u].row,23);
                     let other=holder.dots[u].causes.iter().find(|q|q.site==r.site).unwrap();
-                    let Fact::Event{may:Certainty::Possible(fork),..}=other.data else {panic!("{other:?}")};
+                    let Some(fork)=other.data.forks().next() else {panic!("{other:?}")};
+                    assert_eq!(r.data.forks().next(),Some(fork));
                     assert_eq!(fork.kind,ForkKind::If);
                     assert_eq!(fork.at,t.graph.at(end.at).block.as_u32() as usize);
                     assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&r.way.unwrap())));
@@ -3427,7 +4154,12 @@ fn each_call_still_supplies_its_own_result_after_a_shared_store() {
             if let (End::Call(n),End::Dot(c,_))=(a.from,a.to) {
                 if c!=dst {continue}
                 let f=&t.steps[n].call.as_ref().unwrap().name;
+                // Reaching either call supplies that result. Only
+                // the common receipt has a choice between suppliers.
                 let expected=format!("{f} moves a String into row.name.");
+                assert!(!a.mark.causes.is_empty());
+                assert!(a.mark.causes.iter().all(|r|!r.data.possible() &&
+                    matches!(r.spot,rustviz_page::plan::Spot::Departure {at,..} if at==n)));
                 assert_eq!(a.mark.text().words(),expected);
                 names.insert(f.as_str());
             }
@@ -3435,7 +4167,9 @@ fn each_call_still_supplies_its_own_result_after_a_shared_store() {
         assert_eq!(names,BTreeSet::from(["left","right"]));
         assert!(picture.columns[dst].dots.iter().any(|m| {
             let text=m.text().words();
-            text.contains("left moves a String into row.name.") && text.contains("right moves a String into row.name.")
+            // The separate arrows identify their calls. The common
+            // receipt sees just one output on each path.
+            text=="left may move a String into row.name. right may move a String into row.name."
         }));
         let tail=picture.columns.iter().find(|c|c.slot==var(t,"row.tail")).unwrap();
         assert!(tail.dots.iter().any(|d|d.text().words()=="row.tail is assigned an immutable reference to a string literal."));
@@ -3450,8 +4184,8 @@ fn a_literal_can_reach_the_same_field_as_a_call_result() {
         let tail=picture.columns.iter().find(|c|c.slot==s).unwrap();
         assert!(tail.dots.iter().any(|d|{
             let text=d.text().words();
-            text.contains("row.tail is assigned an immutable reference to a string literal.") &&
-                text.contains("row.tail is assigned an immutable reference that borrows x.")
+            text.contains("row.tail may be assigned an immutable reference to a string literal.") &&
+                text.contains("row.tail may be assigned an immutable reference that borrows x.")
         }));
         for l in tail.lines.iter().flatten().chain(tail.strand.iter().map(|s|&s.line)) {
             assert!(!l.mark().text().words().contains("that borrows x"));
@@ -3497,7 +4231,7 @@ fn two_writes_through_one_fixed_capture_have_their_own_places_and_pieces() {
 }
 
 #[test]
-fn the_guarded_receipt_is_read_in_source_order_without_moving_the_use() {
+fn the_guard_reads_its_provisional_binding_before_the_arm_takes_the_value() {
     let path="inline/scope_conditions_a_guard_can_leave_the_payload_in_place";
     in_body(path,"f",|t| {
         let picture=crate::drawing::project(t).draw(t).unwrap();
@@ -3505,11 +4239,14 @@ fn the_guarded_receipt_is_read_in_source_order_without_moving_the_use() {
         let dot=column.dots.iter().find(|m|m.text().words().contains("is_empty")).unwrap();
         let caption=dot.text();
         let bullets=caption.bullets();
-        assert_eq!(bullets.len(),4);
-        assert_eq!(bullets[0].text,"The value inside Some moves into s.");
+        assert_eq!(bullets.len(),5);
+        // rustc accepts a read of the whole o here and rejects moving
+        // the guarded s (E0507). The arm owns s only after this test.
+        assert_eq!(bullets[0].text,"Until the guard is done, you can only read s or borrow it immutably.");
         assert_eq!(bullets[1].text,"is_empty borrows s immutably until it returns.");
-        assert_eq!(bullets[2].text,"len borrows s immutably until it returns.");
-        assert_eq!(bullets[3].text,"s goes out of scope. The String it owns is dropped here.");
+        assert_eq!(bullets[2].text,"The value inside Some moves into s.");
+        assert_eq!(bullets[3].text,"len borrows s immutably until it returns.");
+        assert_eq!(bullets[4].text,"s goes out of scope. The String it owns is dropped here.");
         let program=include_str!("../../../tests/inline/scope_conditions_a_guard_can_leave_the_payload_in_place.rs");
         let mut written=dot.causes.iter().map(|r|{
             let p=r.site.piece.unwrap();
@@ -3520,32 +4257,43 @@ fn the_guarded_receipt_is_read_in_source_order_without_moving_the_use() {
         assert!(written.contains(&"Some(s)"));
         assert!(written.contains(&"s.is_empty()"));
         assert!(written.contains(&"s.len()"));
+        let issue=dot.causes.iter().position(|r| matches!(r.fact,crate::drawing::Key::Issue(_))).unwrap();
+        assert_eq!(written[issue],"s");
         written.dedup();
         assert_ne!(written[0],"Some(s)");
     });
 }
 
 #[test]
-fn separate_breaks_have_separate_scope_outcomes_on_the_same_dot() {
+fn both_breaks_end_the_scope_but_only_one_drops_the_value() {
     with("loop_break_several_locals",|t| {
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let program=include_str!("../../../tests/loop_break_several_locals.rs");
-        for (name,which) in [("k",0),("j",1)] {
+        for name in ["k","j"] {
             let column=picture.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
-            let dot=column.dots.iter().find(|m|m.text().words().contains("moves into r")).unwrap();
+            let movement=format!("{name} may move into r.");
+            let dot=column.dots.iter().find(|m|m.text().words().contains(&movement)).unwrap();
+            assert!(picture.arrows.iter().any(|a|a.mark.text().words()==movement));
             let bullets=dot.text().bullets();
-            assert_eq!(bullets.len(),3,"{name}: {bullets:?}");
-            let movement=format!("{name} moves into r.");
-            let empty=format!("{name} goes out of scope. Its String moved on L11, so it owns nothing to drop.");
-            let drop=format!("{name} goes out of scope. The String it owns is dropped here.");
-            let expected=if which==0 {[&movement,&empty,&drop]} else {[&drop,&movement,&empty]};
-            // The StorageDead access and elaborated cleanup both
-            // attest to each exit. Only the transfer has one witness.
-            let inputs=if which==0 {[&[0][..],&[1,2],&[3,4]]} else {[&[0,1][..],&[2],&[3,4]]};
-            for ((b,text),indices) in bullets.iter().zip(expected).zip(inputs) {
-                assert_eq!(&b.text,text);
-                assert_eq!(b.inputs,indices);
+            // Both breaks run StorageDead. Only the one which did
+            // not move this local into r still drops its value.
+            assert_eq!(bullets.len(),2,"{name}: {bullets:?}");
+            assert_eq!(bullets[0].text,movement);
+            assert_eq!(bullets[1].text,
+                format!("{name} goes out of scope. If it still owns a String, that is dropped here."));
+            assert_eq!(bullets[0].inputs,[0]);
+            let mut inputs=bullets[1].inputs.clone();
+            inputs.sort_unstable();
+            assert_eq!(inputs,[1,2,3,4]);
+            assert_eq!(dot.drops(false).0,crate::drawing::graph_lines::lines::Falls::Sometimes);
+            let mut decisions=BTreeSet::new();
+            for r in dot.causes.iter().filter(|r|r.jump.is_some()) {
+                let rustviz_words::Fact::Event {what:rustviz_words::Event::Leaves{
+                    then:rustviz_words::ScopeDrop::IfPresent(f),..},may,..}=&r.data else {panic!("{r:?}")};
+                assert!(!may.possible());
+                decisions.insert((f.at,f.along));
             }
+            assert_eq!(decisions.len(),1);
             let mut jumps=dot.causes.iter().filter_map(|r| {
                 let p=r.site.piece.unwrap();
                 let text=&program[p.0..p.1];
@@ -3737,4 +4485,2389 @@ fn moving_an_enum_does_not_establish_a_move_from_one_variant() {
             assert!(seen,"{body}");
         });
     }
+}
+
+#[test]
+fn the_old_element_and_its_replacement_share_the_indexed_column() {
+    use crate::drawing::{project, End, What};
+    use rustviz_page::graph_lines::lines::Falls;
+    use rustviz_words::{Destruction, Event, Fact, Frequency};
+    with("assign_unmodelled_place", |t| {
+        let (v, c) = (var(t, "v"), var(t, "c"));
+        let p = project(t).draw(t).unwrap();
+        let event = p.arrows.iter().find(|a| a.what == What::Move &&
+            matches!(a.from, End::Dot(i, _) if p.columns[i].slot == c)).unwrap();
+        let End::Dot(i, j) = event.to else { panic!("missing recipient") };
+        let col = &p.columns[i];
+        assert_eq!(col.slot, v);
+        let dot = &col.dots[j];
+        assert_eq!(dot.drops(false), (Falls::Always, Falls::Never));
+        let (at, old) = dot.causes.iter().find_map(|r| match &r.data {
+            Fact::Event { what: Event::Destruction(Destruction::Old {
+                of, frequency: Frequency::Always, ..
+            }), .. } => Some((r.at, of)),
+            _ => None,
+        }).unwrap();
+        let s = t.destruction[&at].place;
+        assert_eq!(old.place, Some(t.vars[s].key.source()));
+        assert_eq!(old.text, "v[0]");
+        assert_ne!(s, v);
+        assert_eq!(t.vars[s].written, Some(v));
+        let [edge] = t.graph.nodes[at].after[..] else { panic!("replacement exit") };
+        assert_eq!(t.steps[t.graph.edges[edge].to].dest(), Some(s));
+        assert!(!p.columns.iter().any(|x| x.slot == s || x.slot == t.vars[s].root()));
+        assert_eq!(event.mark.text().words(), "c moves into v[0].");
+        // rustc obtains the destination by IndexMut before dropping
+        // its old value, then moves the replacement into that place.
+        let borrow=dot.causes.iter().find(|r|matches!(r.data,Fact::Event {
+            what:Event::Transfer(rustviz_words::Passage::Lend {..}),..
+        })).unwrap();
+        assert!(t.flow.loans(At::Before(at)).iter().any(|l|t.steps[borrow.at].loan==Some(l.id)));
+        assert_eq!(dot.text().words(), "[] borrows v mutably. The String that v[0] owned is dropped here. c moves into v[0]. The mutable borrow of v ends here.");
+    });
+}
+
+#[test]
+fn two_subscripts_on_one_row_have_different_addresses_and_old_values() {
+    use rustviz_words::{Destruction, Event, Fact};
+    in_body("inline/indexed_places_replacement_distinguishes_the_two_inputs_on_a_row", "f", |t| {
+        let p = crate::drawing::project(t).draw(t).unwrap();
+        let col = p.columns.iter().find(|c| c.slot == var(t, "xs")).unwrap();
+        let mut writes = col.dots.iter().flat_map(|d| &d.causes).filter_map(|r| {
+            let Fact::Event { what: Event::Destruction(Destruction::Old { of, .. }), .. } = &r.data
+                else { return None; };
+            Some((r.piece.unwrap(), of))
+        }).collect::<Vec<_>>();
+        writes.sort_by_key(|&(piece, _)| piece);
+        let [(first, one), (second, two)] = writes[..] else { panic!("{writes:?}") };
+        assert!(first.1 < second.0);
+        assert_ne!(one.place, two.place);
+        assert_eq!((one.text.as_str(), two.text.as_str()), ("xs[0]", "xs[1]"));
+    });
+}
+
+#[test]
+fn a_call_that_can_choose_either_input_gets_its_own_destination() {
+    use crate::drawing::{project, End, What};
+    in_body("inline/drop_order_a_returned_reference_does_not_identify_either_argument", "f", |t| {
+        let p = project(t).draw(t).unwrap();
+        let next = var(t, "next");
+        let event = p.arrows.iter().find(|a| a.what == What::Move &&
+            matches!(a.from, End::Dot(i, _) if p.columns[i].slot == next)).unwrap();
+        let End::Dot(i, j) = event.to else { panic!("missing recipient") };
+        let col = &p.columns[i];
+        let v = &t.vars[col.slot];
+        assert_eq!(v.storage, Storage::Indirect);
+        assert!(v.written.is_none());
+        assert_eq!(col.header.text().words(), "choose(c, d, yes).1 can’t be moved out through choose(c, d, yes).");
+        assert!(col.lines.iter().all(Vec::is_empty));
+        assert_eq!(col.dots[j].text().words(), "The String that choose(c, d, yes).1 owned is dropped here. next moves into choose(c, d, yes).1.");
+    });
+}
+
+#[test]
+fn forwarding_an_aggregate_does_not_make_a_field_supplier_its_producer() {
+    use crate::drawing::{project, End};
+    in_body("inline/arm_occurrences_temporary_end_follows_success", "check_both", |t| {
+        let p = project(t).draw(t).unwrap();
+        let made = t.steps.iter().position(|s| s.call.as_ref().is_some_and(|f| f.name.ends_with("from"))).unwrap();
+        let Some(Sink::Component { at, of }) = t.routes.result(made) else { panic!("lost aggregate") };
+        assert_eq!(t.steps[at].dest(), Some(of));
+        let arrow = p.arrows.iter().find(|a| a.from == End::Call(made)).unwrap();
+        let End::Dot(i, j) = arrow.to else { panic!("lost assignment") };
+        assert_eq!(p.columns[i].slot, of);
+        assert_eq!(arrow.mark.text().words(), "String::from moves a String into the new Option.");
+        assert_eq!(p.columns[i].dots[j].text().words(), "The Option that what a.borrow_mut() points to owned is dropped here. What a.borrow_mut() points to is assigned an Option.");
+    });
+}
+
+#[test]
+fn a_fresh_address_of_one_static_keeps_the_name_of_the_item() {
+    with("static_column",|t| {
+        for label in ["COUNT","ORIGIN"] {
+            let items=t.vars.iter().filter(|v|v.static_item() && v.label==label).collect::<Vec<_>>();
+            assert_eq!(items.len(),2);
+            assert_eq!(items[0].static_def,items[1].static_def);
+            assert_ne!(items[0].key,items[1].key);
+            assert!(items.iter().all(|v|v.name.text==label));
+        }
+        let y=t.vars.iter().find(|v|v.label=="ORIGIN.y").unwrap();
+        assert_eq!(y.name.text,"ORIGIN.y");
+    });
+    with("identity_static_columns",|t| {
+        let items=t.vars.iter().filter(|v|v.static_item()).collect::<Vec<_>>();
+        assert_eq!(items.len(),2);
+        assert_ne!(items[0].static_def,items[1].static_def);
+        assert_eq!(items.iter().map(|v|v.name.text.as_str()).collect::<BTreeSet<_>>(),BTreeSet::from(["VALUE","VALUE₂"]));
+    });
+}
+
+fn lending_at(t:&Table,label:&str,row:usize)->Option<rustviz_words::Lending> {
+    use rustviz_words::{State,Stretch};
+    let pic=crate::drawing::project(t).draw(t).unwrap();
+    let col=pic.columns.iter().find(|c|t.vars[c.slot].name.text==label).expect(label);
+    let gap=col.lines.iter().flatten().find(|l|l.site.row==row && matches!(l.stretch,Stretch::Here(_)))
+        .unwrap_or_else(||panic!("{label} before L{row}"));
+    match &gap.stretch {
+        Stretch::Here(State::Lent(detail))=>{
+            let st=t.state(col.slot,gap.point());
+            assert!(st.shared.is_some() && st.limits.is_empty());
+            assert!(st.readable && !st.writable && !st.assignable);
+            assert_eq!(detail.loan,rustviz_words::Loan::record(t.vars[col.slot].name.clone(),How::Shared,None));
+            assert!(detail.line.is_none());
+            Some(detail.clone())
+        }
+        Stretch::Here(State::Held{..})=>None,
+        _=>panic!("{gap:?}"),
+    }
+}
+
+#[test]
+fn the_live_holder_of_a_static_named_on_both_columns() {
+    with("identity_static_columns",|t| {
+        for (s,h,row) in [("VALUE","reference",5),("VALUE₂","reference₂",10)] {
+            let loan=lending_at(t,s,row).unwrap();
+            assert!(!loan.may.possible());
+            assert_eq!(loan.by.as_slice()[0].0.text,h);
+            assert!(lending_at(t,s,row+1).is_none());
+        }
+    });
+    with("rare/static_addresses",|t| {
+        let loan=lending_at(t,"COUNT",8).unwrap();
+        assert_eq!(loan.by.as_slice()[0].0.text,"b");
+        assert!(lending_at(t,"COUNT",7).is_none());
+    });
+    with("ref_static_lender_mut",|t| {
+        assert!(lending_at(t,"COUNTER",9).is_none());
+    });
+}
+
+#[test]
+fn the_opaque_cast_on_a_copied_field_is_the_compiler_operand_type() {
+    use rustc_middle::mir::{Operand,ProjectionElem,Rvalue,StatementKind};
+    let path=concat!(env!("CARGO_MANIFEST_DIR"),"/tests/no_crash/opaque_match.rs");
+    crate::body_failure_tests::with_tcx_as(path,"lib",|tcx| {
+        let def=inventory::owners(tcx).into_iter().find(|&d|tcx.def_path_str(d)=="open").unwrap();
+        let body=&crate::checker::session::facts(tcx,def).body;
+        let t=read(tcx,def);
+        let pic=crate::drawing::project(&t).draw(&t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(&t,"n")).unwrap();
+        let input=col.dots.iter().flat_map(|d|&d.causes).find_map(|r|r.copied).unwrap();
+        let at=t.graph.at(input.at);
+        let stmt=&body[at.block].statements[at.statement_index];
+        let StatementKind::Assign(pair)=&stmt.kind else {panic!("{stmt:?}")};
+        let Rvalue::Use(Operand::Copy(place))=&pair.1 else {panic!("{stmt:?}")};
+        let ProjectionElem::OpaqueCast(ty)=place.projection[0] else {panic!("{place:?}")};
+        let key=&t.vars[t.operand(input).slot].key;
+        assert_eq!(key.local,place.local);
+        assert_eq!(ty.to_string(),"std::option::Option<(std::string::String, i32)>");
+        let id=format!("{:x}",tcx.type_id_hash(tcx.erase_and_anonymize_regions(ty)));
+        assert_eq!(key.projection,[Part::OpaqueCast(id),Part::Downcast(1),Part::Field(0),Part::Field(1)]);
+    });
+}
+
+#[test]
+fn the_input_can_depend_on_the_arm_even_when_the_assignment_cannot() {
+    in_body("arm_binding_value_1327","pick",|t| {
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let r=p.columns.iter().find(|c|c.slot==var(t,"r8")).unwrap();
+        let m=r.dots.iter().find(|m|m.causes.iter().any(|r|r.copied.is_some())).unwrap();
+        let copy=m.causes.iter().find_map(|x|x.copied).unwrap();
+        assert_eq!(t.operand(copy).slot,var(t,"x8"));
+        assert_eq!(m.text().words(),"x8 may be copied into r8. r8 may reborrow what d8 points to immutably.");
+    });
+    in_body("../../core.artifacts/round5/copies/variants","direct",|t| {
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        for (name,words) in [
+            ("a","a is assigned a u32."),
+            ("b","b is assigned a u32."),
+            ("d","x may be copied into d. y may be copied into d."),
+            ("e","x may be copied into e. e may be assigned a u32."),
+        ] {
+            let col=p.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            let m=col.dots.iter().find(|m|m.causes.iter().any(|r|r.copied.is_some())).unwrap();
+            assert_eq!(m.text().words(),words);
+            if name=="d" || name=="e" {
+                assert_eq!(m.causes.len(),2);
+                assert!(m.causes.iter().all(|r|r.data.forks().next().is_some()));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_copy_back_to_a_reference_can_cross_another_assignment() {
+    use crate::drawing::Key;
+    let src="../../core.artifacts/round5/copies/retained";
+    for (body,retained) in [("one",1),("pick",1),("part",1),("changed",0),("changed_address",0)] {
+        in_body(src,body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            assert_eq!(t.routes.retained.len(),retained,"{body}");
+            for &input in &t.routes.retained {
+                assert!(!pic.arrows.iter().flat_map(|a|&a.mark.causes).any(|r|r.fact==Key::Access(input)));
+                assert!(pic.columns.iter().flat_map(|c|&c.dots).flat_map(|d|&d.causes).any(|r|r.copied==Some(input)));
+            }
+            if body=="changed" {
+                assert!(pic.arrows.iter().any(|a|a.mark.text().words()=="The old value of r is copied into r."));
+            }
+        });
+    }
+}
+
+#[test]
+fn both_ends_of_one_delivery_share_one_choice_on_the_same_dot() {
+    use rustviz_words::{Event,Fact,Passage,Receipt};
+    in_body("reassign_branch_value_1010","keeps",|t|{
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(t,"y")).unwrap();
+        let dot=col.dots.iter().find(|m|m.text().words().contains("m may move into y.")).unwrap();
+        let reasons=dot.causes.iter().filter_map(|r|match &r.data {
+            Fact::Event {what:Event::Transfer(Passage::Give {from,..}),may,..} if from.value.text=="y" =>
+                Some((r.at,may.witness().unwrap())),
+            Fact::Event {what:Event::Store(Receipt::Moved {from,..}),may,..} if from.text=="y" =>
+                Some((r.supplier.unwrap(),may.witness().unwrap())),
+            _=>None,
+        }).collect::<Vec<_>>();
+        assert_eq!(reasons.len(),2);
+        assert_eq!(reasons[0],reasons[1]);
+        let caption=dot.text();
+        assert_eq!(caption.len(),3);
+        let parts=caption.bullets().into_iter().find(|s|s.text=="y may move into y.").unwrap();
+        assert_eq!(parts.inputs.len(),2);
+        assert!(!caption.words().contains("y moves into y."));
+        let departure=dot.causes.iter().find(|r|r.at==reasons[0].0).unwrap();
+        let matches=pic.arrows.iter().filter(|a|
+            a.mark.causes.iter().any(|r|r.fact==departure.fact)).collect::<Vec<_>>();
+        let [arrow]=matches[..] else {panic!("missing or duplicated delivery")};
+        assert_eq!(arrow.from,arrow.to);
+        assert_eq!(arrow.mark.text().words(),"y may move into y.");
+        let [why]=arrow.mark.causes.as_slice() else {panic!()};
+        assert_eq!(why.data.forks().collect::<Vec<_>>(),[reasons[0].1]);
+        assert_eq!(why.piece,departure.piece);
+    });
+    for (body,always,maybe) in [("twice",2,0), ("both",1,0), ("together",0,2), ("twice_one",1,1)] {
+        in_body("../../core.artifacts/round5/deliveries/own",body,move |t|{
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,"y")).unwrap();
+            let mut count=(0,0);
+            for dot in &col.dots {
+                for b in dot.text().bullets() {
+                    match b.text.as_str() {
+                        "y moves into y."=>count.0+=1,
+                        "y may move into y."=>count.1+=1,
+                        _=>continue,
+                    }
+                    assert_eq!(b.inputs.len(),if body=="both" {4} else {2},"{body} {b:?}");
+                }
+            }
+            assert_eq!(count,(always,maybe),"{body}");
+        });
+    }
+}
+
+#[test]
+fn a_common_write_can_have_distinct_field_or_copy_inputs() {
+    use rustviz_words::{Event,Fact,Passage,Receipt};
+    let src="../../core.artifacts/round5/deliveries/structures";
+    for body in ["one","split","exact"] {
+        in_body(src,body,move |t|{
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let field=pic.columns.iter().find(|c|c.slot==var(t,"p.b")).unwrap();
+            let mut moves=vec![];
+            let mut arrivals=vec![];
+            for r in field.dots.iter().flat_map(|d|&d.causes) {
+                match &r.data {
+                    Fact::Event {what:Event::Transfer(Passage::Give {from,..}),may,..} if from.value.text=="p.b"=>{
+                        assert_eq!(may.possible(),body!="exact");
+                        let base=t.source.struct_base_field(r.at,1).unwrap();
+                        assert_eq!(r.piece,t.source.piece(base,false));
+                        moves.push((r.at,r.piece,*may));
+                    }
+                    Fact::Event {what:Event::Store(Receipt::Moved {from,..}),may,..} if from.text=="p.b"=>
+                        arrivals.push((r.supplier.unwrap(),r.piece,*may)),
+                    _=>{}
+                }
+            }
+            assert_eq!(moves.len(),1);
+            if body=="one" {assert!(arrivals.is_empty())}
+            else {assert_eq!(arrivals,moves)}
+        });
+    }
+    in_body("../../core.artifacts/round5/deliveries/more","copy",|t|{
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(t,"y")).unwrap();
+        let labels=col.dots.iter().map(|m|m.text().words()).collect::<Vec<_>>();
+        assert!(labels.iter().any(|s|s=="y may be copied into y. m may be copied into y."),"{labels:?}");
+    });
+}
+
+#[test]
+fn alternative_suppliers_need_a_choice_with_two_normal_successors() {
+    use rustviz_words::{Event,Fact,ForkKind};
+    for (body,variable) in [("if_let_ref_default","r2"),("pick","r8")] {
+        in_body("arm_binding_value_1327",body,move |t| {
+            let slot=var(t,variable);
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let column=pic.columns.iter().find(|c|c.slot==slot).unwrap();
+            let mut found=Vec::new();
+            for r in column.dots.iter().flat_map(|m|&m.causes) {
+                let Fact::Event{what:Event::Store(_),may,..}=&r.data else {continue};
+                let fork=may.witness().expect("one of two inputs");
+                assert_eq!(fork.kind,ForkKind::If);
+                assert_ne!(fork.along[0],fork.along[1]);
+                for to in fork.along {
+                    assert!(t.graph.edges.iter().any(|e|
+                        t.graph.at(e.from).block.index()==fork.at && t.graph.at(e.to).block.index()==to
+                    ),"{body} {fork:?}");
+                }
+                found.push(fork);
+            }
+            assert_eq!(found.len(),2);
+            assert_eq!(found[0].at,found[1].at);
+            assert_eq!(found[0].along,[found[1].along[1],found[1].along[0]]);
+        });
+    }
+}
+
+#[test]
+fn a_call_carries_the_static_only_on_ways_that_reached_the_borrow() {
+    let base="inline/geometry_routes_invalidated_conditional_or_independent_holder";
+    for (suffix,possible) in [("",false),("_2",true),("_3",false)] {
+        in_body(&format!("{base}{suffix}"),"run",move |t| {
+            let loan=lending_at(t,"DATA",4).unwrap();
+            assert_eq!(loan.by.as_slice()[0].0.text,"choice");
+            assert_eq!(loan.may.possible(),possible);
+            if let Some(choice)=loan.may.witness() {
+                assert_eq!(choice.kind,rustviz_words::ForkKind::If);
+                assert_ne!(choice.along[0],choice.along[1]);
+            }
+            assert!(lending_at(t,"DATA",7).is_none());
+        });
+    }
+}
+
+#[test]
+fn reborrowing_a_shared_field_follows_the_current_holder_across_a_join() {
+    in_body("p4_direct_holders","caller_reaches_join",|t| {
+        for (row,possible) in [(122,true),(124,false)] {
+            let loan=lending_at(t,"pair.0",row).unwrap();
+            assert_eq!(loan.by.as_slice()[0].0.text,"r");
+            assert_eq!(loan.may.possible(),possible);
+            if row==122 {
+                assert!(lending_at(t,"pair.0",row+1).is_none());
+            } else {
+                // Both `pair` (L123) and `r` (L124) have had their last use,
+                // so `pair.0` stops at L124 instead of continuing to L125.
+                let pic=crate::drawing::project(t).draw(t).unwrap();
+                let col=pic.columns.iter().find(|c|t.vars[c.slot].name.text=="pair.0").unwrap();
+                assert!(col.lines.iter().flatten().all(|l|l.site.row!=125));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_mention_can_keep_the_reference_live_without_a_read() {
+    in_body("inline/tooltip_static_pointer_and_reborrow_identify_the_static","f",|t| {
+        let holder=var(t,"r");
+        let at=t.steps.iter().position(|a|a.uses.iter().any(|u|
+            u.op==Operation::Mention && t.vars[u.slot].root()==holder)).unwrap();
+        assert!(t.live(holder,at));
+        let loan=lending_at(t,"GLOBAL",5).unwrap();
+        assert!(!loan.may.possible());
+        assert_eq!(loan.by.as_slice()[0].0.text,"r");
+    });
+}
+
+#[test]
+fn the_closures_shared_capture_and_its_inner_reborrow_coexist() {
+    for (name,outer,inner,row) in [
+        ("learner/closures_make_closures","currency","currency₂",5),
+        ("learner/threads_scope_move_in_loop","greeting","greeting₂",9),
+    ] {
+        in_body(name,"main::{closure#0}",move |t| {
+            let before=lending_at(t,outer,row-1).unwrap();
+            assert_eq!(before.by.as_slice().len(),1);
+            let both=lending_at(t,outer,row).unwrap();
+            assert!(!both.may.possible());
+            assert_eq!(both.by.as_slice().len(),2);
+            assert_eq!(both.by.as_slice()[0],before.by.as_slice()[0]);
+            assert_eq!(both.by.as_slice()[1].0.text,inner);
+        });
+    }
+}
+
+#[test]
+fn projected_iterator_item_and_optional_holder_have_different_certainty() {
+    in_body("shapes/v13_s39_big150","Store::cheapest",|t| {
+        let current=lending_at(t,"self.items",44).unwrap();
+        assert_eq!(current.by.as_slice()[0].0.text,"item");
+        assert!(!current.may.possible());
+        let last=lending_at(t,"self.items",49).unwrap();
+        assert_eq!(last.by.as_slice()[0].0.text,"best");
+        let choice=last.may.witness().unwrap();
+        assert_eq!(choice.kind,rustviz_words::ForkKind::For);
+        assert_ne!(choice.along[0],choice.along[1]);
+    });
+}
+
+#[test]
+fn only_the_projected_field_contributes_its_lenders() {
+    for (body,row,by,places,possible) in [
+        ("optional_first",10,"choice",&["DATA"][..],true),
+        ("different_siblings",18,"choice",&["DATA","OTHER"][..],true),
+        ("nested",25,"r",&["DATA"][..],true),
+        ("always_second",32,"r",&["DATA"][..],false),
+    ] {
+        in_body("../../core.artifacts/round4/shared/projections/products",body,move |t| {
+            for &place in places {
+                let loan=lending_at(t,place,row).unwrap();
+                assert_eq!(loan.by.as_slice()[0].0.text,by);
+                assert_eq!(loan.may.possible(),possible);
+                if let Some(f)=loan.may.witness() {
+                    assert_eq!(f.kind,rustviz_words::ForkKind::If);
+                    assert_ne!(f.along[0],f.along[1]);
+                }
+            }
+        });
+    }
+}
+
+fn scope_words(t:&Table,slot:Slot)->Vec<String> {
+    let picture=crate::drawing::project(t).draw(t).unwrap();
+    let col=picture.columns.iter().find(|c|c.slot==slot).unwrap();
+    col.dots.iter().map(|m|m.text().words()).filter(|s|s.contains("out of scope")).collect()
+}
+
+#[test]
+fn freeing_an_emptied_box_has_no_second_drop_of_the_string() {
+    in_body("box_contents_move_string","main",|t| {
+        let b=var(t,"b");
+        let c=t.cleanup.iter().find(|c|c.place==b).unwrap();
+        assert_eq!(c.frequency,Frequency::Always);
+        let v=c.contents_of(b).unwrap();
+        assert_eq!(v.frequency,Frequency::Never);
+        assert_eq!(v.moved.len(),1);
+        assert_eq!(v.moved[0].operand,v.slot);
+        assert!(matches!(c.outcome,Ok(Outcome::Whole(None))));
+        assert_eq!(scope_words(t,b),["b goes out of scope. The value inside b moved on L3, so it owns nothing to drop."]);
+    });
+}
+
+#[test]
+fn distinct_exits_can_free_the_same_allocation_with_or_without_a_value() {
+    let controls="../../core.artifacts/round4/box-payload/controls/whole";
+    in_body(controls,"early",|t| {
+        let mut words=scope_words(t,var(t,"b"));
+        words.sort();
+        assert_eq!(words,["b goes out of scope. The Box it owns is dropped here.",
+            "b goes out of scope. The value inside b moved on L40, so it owns nothing to drop."]);
+    });
+    in_body(controls,"selected",|t| {
+        let b=var(t,"b");
+        let c=t.cleanup.iter().find(|c|c.place==b).unwrap();
+        assert_eq!(c.frequency,Frequency::Always);
+        assert_eq!(c.contents_of(b).unwrap().frequency,Frequency::Sometimes);
+        assert!(matches!(c.outcome,Ok(Outcome::Whole(Some(rustviz_words::Frequency::Conditional(_))))));
+        assert_eq!(scope_words(t,b),["b goes out of scope. If it still owns a String, that is dropped here."]);
+    });
+    in_body(controls,"both",|t| {
+        assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope. The value inside b moved on L30 or L32, so it owns nothing to drop."]);
+    });
+    in_body(controls,"refilled",|t| {
+        assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope. The Box it owns is dropped here."]);
+    });
+}
+
+#[test]
+fn freeing_a_box_in_a_record_keeps_the_sibling() {
+    in_body("../../core.artifacts/round4/box-payload/controls/fields","through_member",|t| {
+        assert_eq!(scope_words(t,var(t,"w.inner")),["w goes out of scope. The value inside w.inner moved on L34, so it owns nothing to drop."]);
+        assert_eq!(scope_words(t,var(t,"w.other")),["w goes out of scope. The String it owns is dropped here."]);
+    });
+}
+
+#[test]
+fn a_boxed_fields_drop_has_its_own_incoming_state() {
+    in_body("drop_exit_sites_1904","boxed",|t| {
+        let root=var(t,"p");
+        let field=var(t,"p.1");
+        let c=t.cleanup.iter().find(|c|c.subject().0==root && c.place==field && c.jump.is_none()).unwrap();
+        let d=&t.destruction[&c.at];
+        assert_eq!(d.destructors[&root].frequency,Frequency::Always);
+        assert_eq!(d.parts[&field].frequency,Frequency::Sometimes);
+        assert_eq!(c.frequency,Frequency::Sometimes);
+        assert!(c.member && c.in_parts);
+        assert!(c.inputs.iter().any(|&at|{
+            let v=t.flow.certainty(&t.graph,field,at);
+            v.present && v.absent
+        }));
+        let words=scope_words(t,field);
+        assert_eq!(words.len(),2);
+        assert!(words.contains(&"p goes out of scope. The String it owns is dropped here.".into()));
+        assert!(words.contains(&"p goes out of scope. If it still owns a String, that is dropped here.".into()));
+        assert!(scope_words(t,var(t,"p.0")).contains(&"p goes out of scope.".into()));
+    });
+}
+
+#[test]
+fn only_the_remainder_is_certain_after_an_alternative_field_move() {
+    in_body("or_pattern_tuple_scrutinee","one_arm",|t| {
+        let c=t.cleanup.iter().find(|c|c.in_parts && c.member).unwrap();
+        let (s,rate)=c.member_value();
+        assert_eq!(t.destruction[&c.at].parts[&s].frequency,Frequency::Always);
+        assert_eq!(rate,Frequency::Sometimes);
+        assert!(t.value_choice(s,&c.inputs).is_some());
+        assert_eq!(scope_words(t,c.subject().0),["The temporary (String, String) goes out of scope. The String it owns is dropped here."]);
+    });
+}
+
+#[test]
+fn the_two_fields_of_a_boxed_record_have_their_own_drop_flags() {
+    let controls="../../core.artifacts/round4/box-payload/controls/fields";
+    in_body(controls,"conditional_member",|t| {
+        let b=var(t,"b");
+        let name=var(t,"b.name");
+        let tag=var(t,"b.tag");
+        assert!(t.cleanup.iter().any(|c|c.place==b && c.frequency==Frequency::Always
+            && matches!(c.outcome,Ok(Outcome::InParts(None)))));
+        assert!(t.cleanup.iter().any(|c|c.place==name &&
+            matches!(c.outcome,Ok(Outcome::InParts(Some(rustviz_words::Frequency::Conditional(_)))))));
+        assert_eq!(scope_words(t,b),["b goes out of scope."]);
+        assert_eq!(scope_words(t,name),["b goes out of scope. If it still owns a String, that is dropped here."]);
+        assert_eq!(scope_words(t,tag),["b goes out of scope. The String it owns is dropped here."]);
+    });
+    in_body(controls,"sibling",|t| {
+        assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope."]);
+        assert_eq!(scope_words(t,var(t,"b.name")),["b goes out of scope. b.name moved on L9, so it owns nothing to drop."]);
+        assert_eq!(scope_words(t,var(t,"b.tag")),["b goes out of scope. The String it owns is dropped here."]);
+    });
+    for body in ["sole_field","all_fields"] {
+        in_body(controls,body,|t| {
+            assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope."]);
+        });
+    }
+}
+
+#[test]
+fn deallocation_after_the_last_array_element_or_variant_field_has_no_payload_drop() {
+    for (file,body) in [
+        ("inline/drop_order_both_array_elements_moved_out","take"),
+        ("inline/drop_order_moving_the_entire_array_leaves_no_index_to_drop","f"),
+        ("no_crash/opaque_box","open"),
+    ] {
+        in_body(file,body,|t| {
+            let b=var(t,"b");
+            let c=t.cleanup.iter().find(|c|c.place==b).unwrap();
+            let d=&t.destruction[&c.at];
+            assert!(d.destructors.contains_key(&b) && d.parts.is_empty());
+            assert!(matches!(c.outcome,Ok(Outcome::InParts(None))),"{file}: {:?}",c.outcome);
+            assert_eq!(scope_words(t,b),["b goes out of scope."]);
+        });
+    }
+}
+
+#[test]
+fn a_nested_move_leaves_the_box_shell_and_the_siblings_own_drop_flag() {
+    use crate::drawing::{project,graph_lines::lines::Falls};
+    in_body("drop_exit_sites_1904","boxed",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let at_exit=|name| {
+            let col=picture.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            col.drawn.dots.iter().find(|d|d.row==99).unwrap().falls
+        };
+        assert_eq!(at_exit("p"),Falls::Never);
+        assert_eq!(at_exit("p.0"),Falls::Never);
+        assert_eq!(at_exit("p.1"),Falls::Sometimes);
+        let sibling=var(t,"p.1");
+        assert!(t.cleanup.iter().any(|c|c.place==sibling &&
+            matches!(c.outcome,Ok(Outcome::InParts(Some(rustviz_words::Frequency::Conditional(_)))))));
+    });
+    in_body("no_crash/cycle_two_types","main",|t| {
+        for name in ["red","red.next"] {
+            assert_eq!(scope_words(t,var(t,name)),["red goes out of scope."]);
+        }
+    });
+}
+
+#[test]
+fn a_box_cleanup_on_an_early_return_keeps_its_lane_without_a_triangle() {
+    use crate::drawing::{project,graph_lines::lines::Falls};
+    in_body("inline/drop_order_early_and_tail_returns_keep_their_own_sibling","split",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==var(t,"boxed")).unwrap();
+        let exit=|row|col.drawn.dots.iter().find(|d|d.row==row).unwrap();
+        assert_ne!(exit(3).lane,exit(6).lane);
+        for row in [3,6] {
+            assert_eq!((exit(row).falls,exit(row).tick_falls),(Falls::Never,Falls::Never));
+        }
+        let ends=|field| {
+            let c=picture.columns.iter().find(|c|c.slot==var(t,field)).unwrap();
+            [3,6].map(|row|c.drawn.dots.iter().find(|d|d.row==row).unwrap().falls)
+        };
+        assert_eq!(ends("boxed.0"),[Falls::Never,Falls::Always]);
+        assert_eq!(ends("boxed.1"),[Falls::Always,Falls::Never]);
+    });
+}
+
+#[test]
+fn drops_on_the_owner_identify_both_unmentioned_fields() {
+    in_body("inline/drop_order_three_boxes_with_two_surviving_fields","take_middle",|t| {
+        let chest=var(t,"chest");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        assert!(!pic.columns.iter().any(|c|matches!(t.vars[c.slot].label.as_str(),"chest.0"|"chest.2")));
+        assert_eq!(scope_words(t,chest),["chest goes out of scope. The String that chest.0 owned is dropped here. The String that chest.2 owned is dropped here."]);
+    });
+    with("or_pattern_three_places",|t| {
+        // All three patterns are checked. Only the first one can
+        // succeed, and both surviving fields have unguarded drops.
+        let root=var(t,"t");
+        let mut fields=vec![];
+        for c in t.cleanup.iter().filter(|c|c.member && c.subject().0==root) {
+            fields.push(t.vars[c.place].key.projection.clone());
+            assert_eq!(t.destruction[&c.at].parts[&c.place].frequency,Frequency::Always);
+            assert_eq!(c.frequency,Frequency::Sometimes);
+            assert!(c.inputs.iter().any(|&at|t.flow.certainty(&t.graph,c.place,at).absent));
+            assert!(t.value_choice(c.place,&c.inputs).is_some());
+        }
+        fields.sort();
+        assert_eq!(fields,[vec![Part::Field(1)],vec![Part::Field(2)]]);
+        assert_eq!(scope_words(t,root),["t goes out of scope. If t.1 still owns a String, that is dropped here. If t.2 still owns a String, that is dropped here."]);
+    });
+}
+
+#[test]
+fn replacing_an_emptied_box_only_drops_a_surviving_payload() {
+    use rustviz_words::Frequency as Rate;
+    for (body,contents,expected) in [
+        ("emptied",Frequency::Never,"Box::new moves a Box into b."),
+        ("boxes",Frequency::Sometimes,"If b still owns a String, that is dropped here. Box::new moves a Box into b."),
+    ] {
+        in_body("p4_box_join",body,|t| {
+            let b=var(t,"b");
+            let c=t.cleanup.iter().find(|c|c.place==b && t.destruction[&c.at].replaced).unwrap();
+            assert_eq!(c.frequency,Frequency::Always);
+            assert_eq!(c.contents_of(b).unwrap().frequency,contents);
+            match c.outcome {
+                Ok(Outcome::Whole(None))=>assert_eq!(contents,Frequency::Never),
+                Ok(Outcome::Whole(Some(Rate::Conditional(proof))))=>{
+                    assert_eq!(contents,Frequency::Sometimes);
+                    assert_ne!(proof.along[0],proof.along[1]);
+                }
+                _=>panic!("unexpected replacement outcome"),
+            }
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==b).unwrap();
+            let [e]=t.graph.nodes[c.at].after[..] else {panic!("replacement exit")};
+            let store=t.graph.edges[e].to;
+            let dot=col.dots.iter().find(|m|m.causes.iter().any(|r|r.at==store)).unwrap();
+            assert_eq!(dot.text().words(),expected);
+        });
+    }
+}
+
+#[test]
+fn a_named_sibling_keeps_a_conditional_variant_from_standing_for_the_record() {
+    in_body("rare/nested_drop_choices","field",|t| {
+        assert_eq!(scope_words(t,var(t,"f")),["f goes out of scope. The String that f.other owned is dropped here."]);
+    });
+}
+
+#[test]
+fn moving_a_replacement_also_takes_its_payload_to_the_caller() {
+    for (fixture,body) in [
+        ("rv3_issues/1787_box_emptied_return_if","returns_other"),
+        ("rv3_issues/1743_return_if_rebox","f"),
+    ] {
+        in_body(fixture,body,|t| {
+            let b=var(t,"b");
+            let c=t.cleanup.iter().find(|c|c.place==b && c.frequency==Frequency::Sometimes &&
+                !t.destruction[&c.at].replaced).unwrap();
+            let v=c.contents_of(b).unwrap();
+            assert_eq!(v.frequency,Frequency::Never);
+            assert!(v.moved.iter().any(|m|m.operand==b));
+            assert!(v.moved.iter().any(|m|m.operand==v.slot));
+            let words=scope_words(t,b);
+            assert!(words.iter().any(|x|x.contains("The value inside b moved on L3 or L5, so it owns nothing to drop.")),"{words:?}");
+        });
+    }
+}
+
+#[test]
+fn array_rest_pattern_names_part_of_the_array_not_a_slice() {
+    in_body("inline/tooltip_array_range_preserves_a_hole","hole",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let rest=pic.arrows.iter().find(|a| a.mark.text().words().contains("into rest")).unwrap();
+        assert_eq!(rest.mark.text().words(),"Part of a moves into rest.");
+    });
+    in_body("crfix2_slice_from_end","ends",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        assert!(pic.arrows.iter().any(|a| a.mark.text().words().contains("a slice of what v points to")));
+    });
+}
+
+#[test]
+fn operator_operands_are_read_and_indexed_writes_name_their_target() {
+    with("book/m_11_unreachable_arm",|t| {
+        let n=var(t,"n");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==n).unwrap();
+        let dot=col.dots.iter().find(|m|m.causes.iter().any(|c|c.row==3)).unwrap();
+        assert_eq!(dot.text().words(),"n is read.");
+    });
+    with("edition2024/if_let_chain_elem_write",|t| {
+        let a=var(t,"a");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==a).unwrap();
+        let dot=col.dots.iter().find(|m|m.causes.iter().any(|c|c.row==7)).unwrap();
+        let words=dot.text().words();
+        assert!(words.contains("a is copied into v[0]."),"{words}");
+        assert!(!words.contains("the new i32"),"{words}");
+    });
+}
+
+#[test]
+fn a_field_call_in_a_forwarded_aggregate_does_not_produce_the_whole_struct() {
+    for name in ["st","st2"] {
+        in_body("chain_wording_other_fn_1002",name,|t| {
+            let p=var(t,"p");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==p).unwrap();
+            for m in &col.dots {
+                assert!(!m.text().words().contains("String::from moves a P"),"{}",m.text().words());
+            }
+            assert!(col.dots.iter().any(|m|m.text().words().contains("p is assigned a P")));
+        });
+    }
+    in_body("vfix2_list_append_cursor","append",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        for col in &pic.columns {
+            for m in &col.dots {
+                let w=m.text().words();
+                assert!(!w.contains("Box::new moves an Option"),"{w}");
+                assert!(w.matches("is assigned an Option.").count() <= 1,"{w}");
+            }
+        }
+    });
+}
+
+#[test]
+fn borrowing_a_captured_owner_says_borrows_not_reborrows() {
+    in_body("book/c13_12_closure_borrow_then_use","main::{closure#0}",|t| {
+        let list=var(t,"list");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==list).unwrap();
+        let text:String=col.dots.iter().map(|m|m.text().words()).collect();
+        assert!(text.contains("borrows list immutably"),"{text}");
+        assert!(!text.contains("reborrows"),"{text}");
+    });
+    in_body("alias_d_capture","main::{closure#0}",|t| {
+        let slot=var(t,"t");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==slot).unwrap();
+        let text:String=col.dots.iter().map(|m|m.text().words()).collect();
+        assert!(text.contains("x borrows t immutably."),"{text}");
+        assert!(!text.contains("reborrows"),"{text}");
+    });
+    in_body("rare/captured_referent","main::{closure#0}",|t| {
+        let r=var(t,"r");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==r).unwrap();
+        let text:String=col.dots.iter().map(|m|m.text().words()).collect();
+        assert!(text.contains("reborrows what r points to mutably"),"{text}");
+    });
+}
+
+#[test]
+fn every_shared_reference_header_forbids_reassignment_and_mutable_borrows() {
+    for (fixture,body,name) in [
+        ("inline/brief_conditions_a_deep_pointer_does_not_certify_read_only","f","r"),
+        ("inline/brief_conditions_atomic_store_is_legal_through_a_shared_pointer","f","r"),
+        ("interior_mut_opaque","main","r"),
+        ("book/c10_03_trait_impl","<Tweet as Summary>::summarize","self"),
+    ] {
+        in_body(fixture,body,|t| {
+            let s=var(t,name);
+            let h=header_for(t,s);
+            let rule=format!("{name} is an immutable reference, so you can’t reassign what {name} points to, borrow it mutably or move it out.");
+            assert_eq!(h.matches(&rule).count(),1,"{fixture}: {h}");
+            assert_eq!(h.matches("is an immutable reference").count(),1,"{fixture}: {h}");
+            assert!(!h.contains("only read"),"{fixture}: {h}");
+            // In all four bodies let taken = *r (or *self) is E0507.
+            // Interior mutability still permits the methods above.
+            assert!(!h.contains("can’t be moved out through"),"{fixture}: {h}");
+        });
+    }
+}
+
+#[test]
+fn moving_a_target_and_copying_an_element_have_separate_rules() {
+    for (fixture,body,name,target,index) in [
+        ("slice_ref_value","total","xs",true,false),    // &[i32]
+        ("slice_ref_value","count","names",true,true),  // &[String]
+        ("slice_ref_value","len_of","st",true,false),   // &String
+        ("slice_ref_value","total","first",false,false),// &i32
+        ("slice_ref_value","main","v",false,true),      // Vec<String>
+        ("index_copy_read","main","v",false,false),     // Vec<i32>
+    ] {
+        in_body(fixture,body,|t| {
+            let h=header_for(t,var(t,name));
+            let through=format!("{name} is an immutable reference, so you can’t reassign what {name} points to, borrow it mutably or move it out.");
+            let shared_copy=format!("{name} is an immutable reference, so you can’t reassign what {name} points to or borrow it mutably.");
+            assert_eq!(h.matches(&shared_copy).count(),usize::from(name=="first"),"{fixture}: {h}");
+            assert!(!h.contains("can’t be moved out through"),"{fixture}: {h}");
+            let indexed=format!("{name}[i] can’t be moved out of {name}.");
+            assert_eq!(h.matches(&through).count(),usize::from(target),"{fixture}: {h}");
+            assert_eq!(h.matches(&indexed).count(),usize::from(index),"{fixture}: {h}");
+        });
+    }
+}
+
+#[test]
+fn indexing_restricts_the_selected_container_including_an_overloaded_receiver() {
+    for (fixture,body,name) in [
+        ("inline/index_result_only_the_element_store_gets_an_index_mut_result","custom","w"),
+        ("inline/indexed_places_a_lookalike_index_mut_call_cannot_name_the_returned_fie","unrelated","q"),
+        ("learner/maps_contains_then_insert","lookup","cache"),
+        ("learner/maps_insert_returns_old","main","phone"),
+        ("learner/methods_deref_to_vec","main","names"),
+        ("rv3_1969_review","indexed_deque","q"),
+    ] {
+        in_body(fixture,body,|t| {
+            let h=header_for(t,var(t,name));
+            let rule=format!("{name}[i] can’t be moved out of {name}.");
+            assert_eq!(h.matches(&rule).count(),1,"{fixture}: {h}");
+        });
+    }
+    // The index operand belongs to a field. A common root alone is
+    // insufficient evidence for an Index operation on the parent.
+    in_body("learner/y35","Bag::pick",|t| {
+        let bag=header_for(t,var(t,"self"));
+        assert!(!bag.contains("self[i]"),"{bag}");
+        let items=header_for(t,var(t,"self.items"));
+        assert!(items.contains("self.items[i] can’t be moved out of self.items."),"{items}");
+    });
+}
+
+fn deref_header(t:&Table,s:Slot,depths:&[usize]) {
+    use rustviz_words::{Declaration,Fact,Rule};
+    let picture=crate::drawing::project(t).draw(t).unwrap();
+    let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
+    let name=&t.vars[s].name.text;
+    let h=col.header.text().words();
+    assert!(!h.contains(&format!("*{name}")),"{h}");
+    let mut found=vec![];
+    for cause in &col.header.causes {
+        if let Fact::Rule(Rule::Declaration{what,rule:Declaration::ThroughDeref{depth,further}})=&cause.data {
+            assert_eq!(what,&t.vars[s].name);
+            found.push(*depth);
+            found.extend(further);
+            let reach=if *depth==1 {""} else {"transitively "};
+            let expected=format!("What {name} {reach}points to can’t be moved out through {name}.");
+            assert_eq!(h.matches(&expected).count(),1,"{h}");
+        }
+    }
+    assert_eq!(found,depths);
+    assert_eq!(t.routes.borrowed_derefs[&s].iter().copied().collect::<Vec<_>>(),depths);
+}
+
+#[test]
+fn the_deref_operator_uses_its_receiver_even_when_the_reference_is_anonymous() {
+    // A named field can select a method result via multiple built-in
+    // and overloaded dereferences. Both hidden addresses bar moving.
+    in_body("inline/corpus_txfix24_intermediate_deref_receiver","lengths",|t| {
+        deref_header(t,var(t,"pair"),&[2,3]);
+    });
+    in_body("inline/corpus_txfix26_contained_target_projected_receiver","length",|t| {
+        deref_header(t,var(t,"pair"),&[2]);
+    });
+    with("learner/refcell_swap_through_guards",|t| {
+        for name in ["a","b"] {
+            deref_header(t,var(t,name),&[1]);
+        }
+    });
+    with("rare/written_signs",|t| {
+        for same_type in ["a","b"] {
+            assert!(!header_for(t,var(t,same_type)).contains("moved out through"));
+        }
+    });
+    with("learner/box_own_deref",|t| {
+        assert!(!header_for(t,var(t,"number")).contains("moved out through"));
+    });
+}
+
+#[test]
+fn the_guard_reference_does_not_add_a_star_to_an_overloaded_dereference() {
+    with("no_crash/caption_dropped_string",|t| {
+        let mut checked=0;
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        for column in picture.columns.iter().filter(|c|t.vars[c.slot].label=="name") {
+            deref_header(t,column.slot,&[2]);
+            checked+=1;
+        }
+        assert_eq!(checked,2);
+    });
+}
+
+#[test]
+fn non_movable_places_explain_why_they_cannot_move_instead_of_claiming_a_move() {
+    in_body("book/c10_03_trait_impl","<Tweet as Summary>::summarize",|t| {
+        let u=var(t,"self.username");
+        assert_eq!(header_for(t,u),"self.username can’t be moved out through self.");
+    });
+    // Non-Copy captures through a closure's borrowed receiver make no move claim
+    // (neither "moves it" nor "can't be moved out through the closure").
+    in_body("alias_d_capture","main::{closure#0}",|t| {
+        let slot=var(t,"t");
+        let h=header_for(t,slot);
+        assert_eq!(h,"t isn’t mut, so you can’t reassign it or borrow it mutably.");
+    });
+    in_body("boxed_closure_borrow_1104","local::{closure#0}",|t| {
+        let slot=var(t,"s");
+        let h=header_for(t,slot);
+        assert_eq!(h,"s isn’t mut, so you can’t reassign it or borrow it mutably.");
+    });
+    in_body("field_mut_borrow_through_ref","edit",|t| {
+        let v=var(t,"p.inner.v");
+        assert_eq!(header_for(t,v),"p.inner.v can’t be moved out through p.");
+    });
+    with("rc_inside",|t| {
+        let n0=var(t,"n.0");
+        assert_eq!(header_for(t,n0),"Noisy has its own Drop, so its parts can’t be moved out.");
+    });
+}
+
+#[test]
+fn renamed_guard_binding_explains_scrutinee_restriction_with_guard_wording() {
+    for (fixture, name) in [
+        ("inline/review_guards_a_renamed_binding_keeps_the_stored_value", "a"),
+        ("inline/review_guards_a_renamed_binding_keeps_the_stored_value_2", "r"),
+    ] {
+        in_body(fixture, "f", |t| {
+            let s = var(t, name);
+            let pic = crate::drawing::project(t).draw(t).unwrap();
+            let col = pic.columns.iter().find(|c| c.slot == s).unwrap();
+            let lines: Vec<String> = col.lines.iter().flatten()
+                .map(|l| rustviz_words::caption(&[rustviz_words::Fact::<()>::State(l.stretch.clone())]).words())
+                .collect();
+            assert!(
+                lines.iter().any(|w| w == &format!("Until the guard is done, {name} can’t be reassigned or borrowed mutably.")),
+                "{fixture}: {lines:?}"
+            );
+            assert!(
+                !lines.iter().any(|w| w.contains("borrowed immutably by x")),
+                "{fixture}: {lines:?}"
+            );
+        });
+    }
+}
+
+#[test]
+fn call_supplying_part_of_a_new_value_names_itself_on_the_arrow_while_destination_dot_keeps_its_type() {
+    use crate::drawing::{project, End};
+    with("array_of_strings_drop", |t| {
+        let names = var(t, "names");
+        let pic = project(t).draw(t).unwrap();
+        let col = pic.columns.iter().find(|c| c.slot == names).unwrap();
+        assert!(col.dots.iter().any(|d| d.text().words() == "names is assigned an array."));
+        assert!(col.dots.iter().all(|d| !d.text().words().contains("into the new array")));
+        let arrows: Vec<_> = pic.arrows.iter()
+            .filter(|a| matches!(a.from, End::Call(_)) && matches!(a.to, End::Dot(i, _) if pic.columns[i].slot == names))
+            .map(|a| a.mark.text().words())
+            .collect();
+        assert!(!arrows.is_empty());
+        assert!(arrows.iter().all(|w| w == "String::from moves a String into the new array."), "{arrows:?}");
+    });
+    in_body("chain_wording_other_fn_1002", "st", |t| {
+        let p = var(t, "p");
+        let pic = project(t).draw(t).unwrap();
+        let col = pic.columns.iter().find(|c| c.slot == p).unwrap();
+        assert!(col.dots.iter().any(|d| d.text().words().contains("p is assigned a P.")));
+        assert!(col.dots.iter().all(|d| !d.text().words().contains("into the new P")));
+        assert!(pic.arrows.iter().any(|a|
+            matches!(a.from, End::Call(_)) && a.mark.text().words() == "String::from moves a String into the new P."
+        ));
+    });
+}
+
+#[test]
+fn a_dot_and_its_outgoing_stretch_share_one_continuing_holder() {
+    for (fixture,body,lender,row,expected,wrong) in [
+        ("inline/inv_find_cheapest","main","products",23,"cheapest","product"),
+        ("inline/kept_borrows_top","by_while","words",30,"last","word"),
+        ("learner/y30","main","names",6,"short","n"),
+        ("shapes/v13_s30_best_ref_loop","main","v",8,"best","x"),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,lender);
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+            let (_,mark)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==row).unwrap();
+            let text=mark.text().words();
+            assert!(text.contains(expected),"{fixture} L{row}: expected {expected} in {text}");
+            assert!(!text.contains(&format!("by {wrong}")),"{fixture} L{row}: stale holder {wrong} in {text}");
+            let limit=mark.following.values().next().unwrap();
+            let line=col.lines.iter().flatten().find(|l|
+                matches!(l.site.fact,crate::drawing::Key::Line(_,at) if limit.gaps.contains(&at)));
+            let line=line.expect("outgoing stretch for following gap");
+            assert!(line.mark().text().words().contains(expected),"{fixture} L{row} line: {}",line.mark().text().words());
+            assert!(limit.limit.by.as_slice().iter().any(|k|k.0.text==expected));
+        });
+    }
+}
+
+#[test]
+fn a_projected_field_stops_when_its_enclosing_reference_or_holder_ends() {
+    in_body("field_mut_borrow_through_ref","main",|t| {
+        let r=var(t,"r");
+        let ra=t.vars.iter().position(|v|v.name.text=="r.a").unwrap();
+        let on_r=t.intervals(r);
+        let on_ra=t.intervals(ra);
+        assert!(on_r.iter().any(|i|i.tenure==Tenure::AfterUse));
+        for (ir,ira) in on_r.iter().zip(&on_ra) {
+            if ir.tenure!=Tenure::Within && ira.state.limits.is_empty() {
+                assert_ne!(ira.tenure,Tenure::Within);
+            }
+        }
+    });
+    in_body("learner/lifetimes_editor_holds_mut","main",|t| {
+        let ed=var(t,"editor");
+        let edits=t.vars.iter().position(|v|v.name.text=="editor.edits").unwrap();
+        let on_ed=t.intervals(ed);
+        let on_edits=t.intervals(edits);
+        assert!(on_ed.iter().any(|i|i.tenure==Tenure::Spent));
+        for (ie,ifield) in on_ed.iter().zip(&on_edits) {
+            if ie.tenure==Tenure::Spent {
+                assert_eq!(ifield.tenure,Tenure::Spent);
+            }
+        }
+    });
+}
+
+#[test]
+fn region_invalidation_ends_borrow_holding_containers_until_reassigned() {
+    // Container receiving borrows through &mut self (`push`) becomes spent
+    // when the lender moves, and usable again once wholly overwritten.
+    in_body("inline/held_loans_a_new_value_makes_the_holder_usable_again","main",|t| {
+        let done=var(t,"done");
+        let on=t.intervals(done);
+        let before_reset=t.source.insertions[&9];
+        assert!(t.state(done,At::Before(before_reset)).spent());
+        assert_eq!(t.interval(done,At::Before(before_reset),&on).tenure,Tenure::Spent);
+        let after_reset=t.source.insertions[&11];
+        assert!(!t.state(done,At::Before(after_reset)).spent());
+        assert_eq!(t.interval(done,At::Before(after_reset),&on).tenure,Tenure::Within);
+    });
+    // Arm-local lender pushed into outer Vec invalidates the Vec at the join.
+    for (body,bad_row) in [
+        ("match_binding",13),
+        ("match_binding_block",25),
+        ("tuple_binding",37),
+        ("let_in_if_arm",47),
+        ("let_in_first_of_three_arms",72),
+        ("if_let_else",81),
+    ] {
+        in_body("arm_local_lender_outer_holder_1498",body,|t| {
+            let vr=var(t,"vr");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==vr).unwrap();
+            assert!(col.lines.iter().flatten().all(|l|l.site.row!=bad_row),
+                "{body}: vr still drew a line at spent row {bad_row}");
+        });
+    }
+    // Partial field overwrite leaves the struct's region tied to the old loan.
+    in_body("borrow_struct_overwrite_call","field_struct",|t| {
+        let o=var(t,"o");
+        let on=t.intervals(o);
+        let at_end=t.source.insertions[&85];
+        assert!(t.state(o,At::Before(at_end)).spent());
+        assert_eq!(t.interval(o,At::Before(at_end),&on).tenure,Tenure::Spent);
+    });
+    // NLL region tie survives reassignment while another holder bridges the loan.
+    in_body("borrow_end_nll","moved_struct",|t| {
+        let other=var(t,"other");
+        let on=t.intervals(other);
+        let at_end=t.source.insertions[&23];
+        assert!(t.state(other,At::Before(at_end)).spent());
+        assert_eq!(t.interval(other,At::Before(at_end),&on).tenure,Tenure::Spent);
+    });
+}
+
+#[test]
+fn interior_stretches_use_the_called_instructions_state() {
+    use rustviz_page::graph_lines::lines::{Ink,State as Stroke};
+    for (fixture,body,receiver,row_above,expected) in [
+        ("learner/vecs_retain_small","main","prices",4,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure","main","stock",5,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2","Shelf::tidy","self",8,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_3","main","nums",3,"own+mut"),
+        // Ordinary arguments (including MIR-less literals after a read of the
+        // receiver) run before the call activates its two-phase reservation.
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_4","main","prices",3,"own+shared"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_4","main","prices",4,"own+shared"),
+        ("crfix2_twophase_multirow","main","v",6,"own+shared"),
+        // Shadowed unreachable arm must not pollute an interior stretch across a block boundary.
+        ("rv3_issues/1804_arm_shadowed_by_wildcard","f","s",4,"own"),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,receiver);
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+            let mut found=false;
+            for (lines,inks) in col.lines.iter().zip(&col.drawn.ink) {
+                for (line,&ink) in lines.iter().zip(inks) {
+                    if matches!(line.stretch,rustviz_words::Stretch::Inside{above,..} if above==row_above) {
+                        assert_eq!(ink,Ink::Here(Stroke::of(expected)),"{fixture} {receiver} L{row_above}");
+                        found=true;
+                    }
+                }
+            }
+            assert!(found,"{fixture} {receiver} had no Stretch::Inside starting at L{row_above}");
+        });
+    }
+}
+
+#[test]
+fn a_mixed_branch_assignment_uses_a_general_sentence_when_not_every_way_is_named() {
+    in_body("learner/mem_replace_state", "publish", |t| {
+        let state = var(t, "state");
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let col = pic.columns.iter().find(|c| c.slot == state).unwrap();
+        let dot = col.dots.iter().find(|m| m.text().words().contains("owned is dropped here.")).unwrap();
+        let bullets = dot.text().bullets();
+        let texts: Vec<_> = bullets.iter().map(|b| b.text.as_str()).collect();
+        assert!(texts.contains(&"What state points to is assigned a State."), "{texts:?}");
+        assert!(!texts.contains(&"other moves into what state points to."), "{texts:?}");
+        // `other` still tells its own move on its own arm's piece (L13).
+        let other = var(t, "other");
+        let other_col = pic.columns.iter().find(|c| c.slot == other).unwrap();
+        assert!(other_col.dots.iter().any(|m| m.text().words().contains("other moves into what state points to.")));
+    });
+}
+
+#[test]
+fn struct_update_moves_use_the_base_row_and_piece() {
+    for (fixture, body, col_name, expected_row, expected_piece, src) in [
+        ("book/c5_04_struct_update", "main", "user1.username", 15, "user1",
+         include_str!("../../../tests/book/c5_04_struct_update.rs")),
+        ("struct_update_syntax", "main", "user1.username", 18, "user1",
+         include_str!("../../../tests/struct_update_syntax.rs")),
+        ("p4_owner_segments_review", "arm_update", "base.b", 46, "base",
+         include_str!("../../../tests/p4_owner_segments_review.rs")),
+        ("rtfix1_rt12_struct_update_from_box", "main", "boxed.name", 15, "*boxed",
+         include_str!("../../../tests/rtfix1_rt12_struct_update_from_box.rs")),
+    ] {
+        in_body(fixture, body, move |t| {
+            let pic = crate::drawing::project(t).draw(t).unwrap();
+            let col = pic.columns.iter().find(|c| t.vars[c.slot].name.text == col_name).unwrap();
+            let (move_dot, drawn) = col.dots.iter().zip(&col.drawn.dots)
+                .find(|(m, _)| m.text().words().contains("moves into")).unwrap();
+            assert_eq!(drawn.row, expected_row, "{fixture} move dot row");
+            let pieces: Vec<_> = move_dot.causes.iter()
+                .filter_map(|c| c.site.piece.map(|p| &src[p.0..p.1])).collect();
+            assert!(pieces.contains(&expected_piece), "{fixture} pieces: {pieces:?}");
+            let needle = format!("moved on L{expected_row}");
+            assert!(col.lines.iter().flatten().any(|l| l.mark().text().words().contains(&needle)),
+                "{fixture} missing {needle:?} on uninit line");
+        });
+    }
+}
+
+#[test]
+fn settled_rows_keep_move_text_dots_and_step_order_in_sync() {
+    use rustviz_words::{Event, Fact, ScopeDrop, State as WordState, Stretch};
+    // Every multi-line move settles no higher than its operands, and any
+    // "moved on L.." text reads that exact settled row.
+    for (fixture, body, expected_row) in [
+        ("aggregate_reborrow_1657", "multiline", 61),
+        ("staged_residual_drop_1911", "replaced", 48),
+        ("staged_residual_drop_1911", "maybe_replaced", 57),
+        ("staged_residual_drop_1911", "residual_operand", 66),
+        ("inline/temporary_receipts_staging_preserves_each_row_of_a_multiline_tuple", "run", 5),
+        ("destructure_assign_literal_temp_1387", "d5", 47),
+        ("let_tuple_wild_branch_1011", "wild_match", 15),
+        ("loop_break_destructure_init_1396", "f5", 59),
+    ] {
+        in_body(fixture, body, move |t| {
+            let pic = crate::drawing::project(t).draw(t).unwrap();
+            let move_rows: Vec<_> = pic.columns.iter()
+                .filter(|c| t.vars[c.slot].temporary())
+                .flat_map(|c| c.dots.iter().zip(&c.drawn.dots))
+                .filter(|(m, _)| m.text().words().contains("moves into"))
+                .map(|(_, d)| d.row)
+                .collect();
+            assert!(move_rows.contains(&expected_row),
+                "{fixture}::{body} temp move rows {move_rows:?}, expected L{expected_row}");
+            // Every "moved on L.." on a temporary column agrees with its move dot row.
+            for col in pic.columns.iter().filter(|c| t.vars[c.slot].temporary()) {
+                for mark in &col.dots {
+                    for cause in &mark.causes {
+                        if let Fact::Event { what: Event::Leaves { then: ScopeDrop::Moved { lines }, .. }, .. } = &cause.data {
+                            for line in lines.as_slice() {
+                                assert!(move_rows.contains(&line.number().get()),
+                                    "{fixture}::{body} ScopeDrop::Moved cites L{}, move dots at {move_rows:?}", line.number());
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+    // Guarded arm moves settle on the guard row (L5), and "moved on L.." text
+    // on both lines and scope-end dots agrees with that drawn move dot row.
+    in_body("inline/review_guards_a_renamed_binding_keeps_the_stored_value", "f", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let a = var(t, "a");
+        let col = pic.columns.iter().find(|c| c.slot == a).unwrap();
+        let move_rows: Vec<_> = col.dots.iter().zip(&col.drawn.dots)
+            .filter(|(m, _)| m.text().words().contains("moves into"))
+            .map(|(_, d)| d.row)
+            .collect();
+        assert_eq!(move_rows, vec![5, 9]);
+        for line in col.lines.iter().flatten() {
+            if let Stretch::Here(WordState::Moved { first, .. }) = &line.stretch {
+                assert!(first.lines.as_slice().iter().all(|r| r.number().get() == 5 || r.number().get() == 9),
+                    "expected moved lines in {{5, 9}}, got {:?}", first.lines);
+            }
+        }
+    });
+    // Pre-RHS evaluation of `val` in `val += match item { ... }` stays on L4,
+    // not pushed down to the closing `};` on L7.
+    in_body("inline/slot_loans_a_comparison_call_in_a_loop_guard_keeps_both_exits", "run", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let val = var(t, "val");
+        let col = pic.columns.iter().find(|c| c.slot == val).unwrap();
+        let borrow_rows: Vec<_> = col.dots.iter().zip(&col.drawn.dots)
+            .filter(|(m, _)| m.text().words().contains("borrows val mutably"))
+            .map(|(_, d)| d.row)
+            .collect();
+        assert_eq!(borrow_rows, vec![4]);
+    });
+}
+
+#[test]
+fn conditional_call_argument_moves_keep_their_operand_piece() {
+    let src = include_str!("../../../tests/call_arg_branch_value_1174.rs");
+    in_body("call_arg_branch_value_1174", "main", move |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        for (name, expected_piece) in [
+            ("a", "a"),
+            ("b", "b"),
+            ("y", "y"),
+            ("d", "d"),
+            ("e", "e"),
+            ("f", "f"),
+            ("g", "g"),
+            ("h", "h"),
+        ] {
+            let s = var(t, name);
+            let col = pic.columns.iter().find(|c| c.slot == s).unwrap();
+            let pieces: Vec<_> = col.dots.iter()
+                .flat_map(|m| &m.causes)
+                .filter(|c| matches!(&c.data,
+                    rustviz_words::Fact::Event { what: rustviz_words::Event::Transfer(
+                        rustviz_words::Passage::Give { to, .. }
+                    ), .. } if matches!(to.at, rustviz_page::plan::Tip::Call(_))))
+                .filter_map(|c| c.site.piece.map(|p| &src[p.0..p.1]))
+                .collect();
+            assert_eq!(pieces, vec![expected_piece],
+                "conditional call arg {name} got pieces {pieces:?}");
+        }
+    });
+}
+
+#[test]
+fn name_a_carriers_lenders_only_if_they_reach_it_together() {
+    use rustviz_words::{State,Stretch};
+    let base="inline/geometry_routes_invalidated_conditional_or_independent_holder";
+    for (suffix,expected) in [("",&["fallback","DATA"][..]),("_2",&[][..]),("_3",&["DATA"][..])] {
+        in_body(&format!("{base}{suffix}"),"run",move |t| {
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let col=picture.columns.iter().find(|c|c.slot==var(t,"choice")).unwrap();
+            let line=col.lines.iter().flatten().find(|l|l.site.row==4 && matches!(l.stretch,Stretch::Here(_))).unwrap();
+            let by=match &line.stretch {
+                Stretch::Here(State::Held{..})=>Vec::new(),
+                Stretch::Here(State::Carrier{borrows,..})=>borrows.as_slice().iter().map(|b|b.what().text.as_str()).collect(),
+                _=>panic!("{line:?}"),
+            };
+            assert_eq!(by,expected);
+        });
+    }
+}
+
+#[test]
+fn required_lenders_survive_transfers_but_not_a_choice_of_different_inputs() {
+    use rustviz_words::{State,Stretch};
+    let examples="../../core.artifacts/round5/carriers/controls/flows";
+    for (path,body,name,row,expected) in [
+        (examples,"swap","pair",5,&["a","b"][..]),
+        (examples,"swap","moved",7,&["a","b"]),
+        (examples,"call","moved",16,&["a"]),
+        (examples,"maybe","moved",22,&[]),
+        (examples,"changing","pair",27,&[]),
+        (examples,"projected","copy",34,&["text","what earlier.label points to"]),
+        (examples,"written","value",41,&["text","tag"]),
+        ("crfix2_repeat_array_slot","main","arr",8,&["s","t"]),
+        ("field_reborrow_param_1538","from_call","h3",33,&["what m3 points to","what r3 points to"]),
+        // The same loan is still live on both ways through r. Its liveness
+        // cannot establish that the result of pass holds it on both ways.
+        ("../../core.artifacts/round5/carriers/independent","independent","moved",7,&[]),
+    ] {
+        in_body(path,body,move |t| {
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let col=picture.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            let mut stretches=0;
+            for line in col.lines.iter().flatten().filter(|l|l.site.row==row) {
+                let names=match &line.stretch {
+                    Stretch::Here(State::Held{..})=>Vec::new(),
+                    Stretch::Here(State::Carrier{borrows,..})=>
+                        borrows.as_slice().iter().map(|l|l.what().text.as_str()).collect(),
+                    _=>continue,
+                };
+                stretches+=1;
+                assert_eq!(names,expected,"{body} {name} L{row}");
+            }
+            assert!(stretches>0,"{body} {name} L{row}");
+        });
+    }
+}
+
+#[test]
+fn loans_live_in_other_values_cannot_supply_a_reference_result() {
+    let controls="../../core.artifacts/round5/carriers/independent";
+    for body in ["input","optional","immediate"] {
+        in_body(controls,body,move |t| {
+            let s=var(t,"moved");
+            let call=stores(t,s).find(|&n|t.steps[n].call.is_some()).unwrap();
+            let candidates=&t.relations.assigned[call];
+            for name in ["a","b"] {
+                let id=*candidates.iter().find(|&&l|t.borrows[l].place==var(t,name)).unwrap();
+                if body!="immediate" {assert!(t.limits.certain[call].contains(id));}
+                assert!(!t.relations.coupled.contains(&(call,id)),"{body} {name}");
+            }
+            assert!(t.supplied_loans(call).is_empty(),"{body}");
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
+            let texts=col.dots.iter().map(|m|m.text().words()).collect::<Vec<_>>();
+            assert!(texts.iter().any(|s|s=="moved is assigned an immutable reference."),"{texts:?}");
+            let at=col.lines.iter().flatten().map(|line|line.mark().text().words()).collect::<Vec<_>>();
+            assert!(at.iter().any(|s|s=="moved holds an immutable reference."),"{at:?}");
+            assert!(!at.iter().any(|s|s.contains("that borrows")),"{at:?}");
+        });
+    }
+    // An indirect store need not leave a known address. It can still
+    // constrain the type of the result through an argument on every path.
+    for (path,body,name,expected) in [
+        ("identity_cell_set","main","r",&["a","b"][..]),
+        ("identity_cell_ptr","main","r",&["a","b"]),
+        ("iter_mut_holder_1399","adapters","e2",&["a1","t1","refs"]),
+    ] {
+        in_body(path,body,move |t| {
+            let s=var(t,name);
+            let call=stores(t,s).find(|&n|t.steps[n].call.is_some()).unwrap();
+            let loans=t.supplied_loans(call);
+            assert_eq!(loans.iter().map(|l|l.what().text.as_str()).collect::<Vec<_>>(),expected,"{path}");
+        });
+    }
+}
+
+#[test]
+fn one_storage_dead_can_be_inside_only_one_of_the_bindings() {
+    in_body("learner/question_map_err","age",|t| {
+        let n=var(t,"n");
+        let close=t.steps.iter().enumerate().find_map(|(i,step)|
+            (step.uses.iter().any(|u|u.slot==n && u.op==Operation::Close)
+                && t.source.cleanup.get(&i).is_some_and(|v|v.len()>1)).then_some(i)).unwrap();
+        assert!(t.in_scope(n,At::Before(close)));
+        let seen=t.scope_visits(n,close).unwrap().map(|p|t.source.row(p.unwrap())).collect::<Vec<_>>();
+        assert_eq!(seen,[9]);
+        assert_eq!(dot_rows(t,"n","scope"),[9,12]);
+    });
+    for (body,rows) in [("take",&[3,5][..]),("empty",&[13,15,17][..])] {
+        in_body("../../core.artifacts/round5/exits/controls/early",body,move |t|
+            assert_eq!(dot_rows(t,"n","scope"),rows));
+    }
+}
+
+#[test]
+fn one_drop_instruction_can_destroy_several_surviving_fields() {
+    const FILE:&str="rare/partial_product_glue";
+    in_body(FILE,"named",|t| {
+        let s=var(t,"p.2");
+        let end=t.cleanup.iter().find(|c|c.member && c.place==s).unwrap();
+        assert_eq!(end.instruction,var(t,"p"));
+        assert_eq!(end.frequency,Frequency::Always);
+        assert_eq!(scope_words(t,s),["p goes out of scope. The String it owns is dropped here."]);
+    });
+    in_body(FILE,"unseen",|t| {
+        let p=var(t,"p");
+        let fields=t.cleanup.iter().filter(|c|c.instruction==p).map(|c| {
+            assert!(c.member && c.frequency==Frequency::Always);
+            t.vars[c.place].label.as_str()
+        }).collect::<BTreeSet<_>>();
+        assert_eq!(fields,BTreeSet::from(["p.1.1","p.2"]));
+        let words=scope_words(t,p).join(" ");
+        assert!(words.contains("that p.1.1 owned is dropped here."),"{words}");
+        assert!(words.contains("that p.2 owned is dropped here."),"{words}");
+    });
+    in_body(FILE,"replace",|t| {
+        let end=t.cleanup.iter().find(|c|t.destruction[&c.at].replaced).unwrap();
+        assert_eq!((end.instruction,end.place),(var(t,"p"),var(t,"p.1")));
+        assert!(matches!(end.outcome,Ok(Outcome::Whole(Some(rustviz_words::Frequency::Always)))));
+    });
+    in_body(FILE,"maybe",|t| {
+        let end=t.cleanup.iter().find(|c|c.member && c.place==var(t,"p.1")).unwrap();
+        assert!(matches!(end.outcome,Ok(Outcome::InParts(Some(rustviz_words::Frequency::Conditional(_))))));
+    });
+}
+
+#[test]
+fn a_duration_names_the_surviving_field_that_carries_this_loan() {
+    for (body,holders) in [("keep",["pair.1","pair.2"]),("overwrite",["pair.1","pair"])] {
+        in_body("rare/partial_product_glue",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            for (name,holder) in ["s","t"].into_iter().zip(holders) {
+                let lender=var(t,name);
+                let col=pic.columns.iter().find(|c|c.slot==lender).unwrap();
+                let text=col.dots.iter().map(|d|d.text().words()).collect::<Vec<_>>().join(" ");
+                assert!(text.contains(&format!("stays borrowed until {holder} is dropped on L")),"{text}");
+            }
+        });
+    }
+}
+
+#[test]
+fn moving_either_key_leaves_one_string_on_the_same_exit() {
+    use crate::drawing::{project,graph_lines::lines::Falls};
+    for (name,count) in [("pick",2),("known",3),("types",2),("partial",1),("same_row",1)] {
+        in_body("rare/enum_sibling_drops",name,move |t| {
+            let v=var(t,"v");
+            let whole=!matches!(name,"partial"|"same_row");
+            let coverage=if whole {TagCoverage::AllTags} else {TagCoverage::SomeTags};
+            let parts=t.cleanup.iter().filter(|c|c.member).collect::<Vec<_>>();
+            assert_eq!(parts.len(),count);
+            let at=parts[0].at;
+            for c in parts {
+                assert_eq!(c.at,at);
+                assert_eq!(c.cover,Some(coverage));
+                let Ok(Outcome::InParts(Some(rustviz_words::Frequency::Conditional(proof))))=c.outcome
+                    else {panic!("{c:?}")};
+                assert_ne!(proof.along[0],proof.along[1]);
+            }
+            let drawing=project(t).draw(t).unwrap();
+            let column=drawing.columns.iter().find(|c|c.slot==v).unwrap();
+            let last=column.dots.iter().find(|m|m.causes.iter().any(|r|r.at==at)).unwrap();
+            let words=last.text().words();
+            match name {
+                "pick"|"known"=>assert_eq!(words,"v goes out of scope. The String it owns is dropped here."),
+                "types"=>assert_eq!(words,"v goes out of scope. The String or Vec<u8> it owns is dropped here."),
+                "same_row"=>{
+                    // Failure returns with Either. Success can leave
+                    // just the String, or no value that needs a drop.
+                    assert!(words.contains("If it still owns an Either, that is dropped here."),"{words}");
+                    assert_eq!(words.matches("goes out of scope.").count(),1);
+                    assert!(words.contains("If it still owns a String, that is dropped here."),"{words}");
+                }
+                _=>assert_eq!(words,"v goes out of scope. If it still owns a String, that is dropped here."),
+            }
+            let dot=column.drawn.dots.iter().find(|m|m.row==t.source.last).unwrap();
+            assert_eq!(dot.falls,if whole {Falls::Always} else {Falls::Sometimes});
+        });
+    }
+}
+
+#[test]
+fn lenders_can_end_together_only_when_both_reached_the_use() {
+    use crate::drawing::{Key,project};
+    use rustviz_words::EndCause;
+    for (name,owner,issues,optional) in [
+        ("switched","t",4,true),("choice","t",2,true),
+        ("together","d",4,false),("same","t",2,false)
+    ] {
+        in_body("rare/paired_origins",name,move |t| {
+            let pic=project(t).draw(t).unwrap();
+            let holder=var(t,owner);
+            let mark=pic.columns.iter().find(|c|c.slot==holder).unwrap().dots.iter().find(|dot|
+                dot.causes.iter().any(|r|matches!(r.fact,Key::End(_)))).unwrap();
+            let words=mark.text().words();
+            assert_eq!(words.contains("may end here"),optional,"{name} {words}");
+            assert_eq!(words.contains(" and "),name=="together","{name} {words}");
+            let mut all=std::collections::BTreeMap::new();
+            for r in &mark.causes {
+                let Key::End(i)=r.fact else {continue};
+                let cause=r.data.ending().unwrap();
+                assert_eq!(matches!(cause,EndCause::Sometimes(Some(_))),optional,"{name} {cause:?}");
+                all.insert(i,cause);
+            }
+            assert_eq!(all.len(),issues);
+            let mut links=0;
+            for arrow in &pic.arrows {
+                for r in &arrow.mark.causes {
+                    let Key::End(i)=r.fact else {continue};
+                    if let Some(cause)=all.get(&i) {
+                        assert_eq!(r.data.ending(),Some(*cause));
+                        links+=1;
+                    }
+                }
+            }
+            assert_eq!(links,issues);
+        });
+    }
+}
+
+#[test]
+fn checked_only_borrows_end_on_the_lender_without_a_fictitious_transfer() {
+    use crate::drawing::{Key,project};
+    use rustviz_words::{Event,Fact,EndCause};
+    in_body("rare/paired_origins","guard",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let mut hidden=0;
+        for (i,cause) in t.limits.ends.iter().enumerate() {
+            if !cause.checked_only {continue;}
+            let end=&t.relations.ends[i];
+            let slot=t.borrows[end.loan].place;
+            let lender=pic.columns.iter().find(|c|c.slot==slot).unwrap();
+            let step=lender.dots.iter().flat_map(|m|&m.causes).find(|r|r.fact==Key::End(i)).unwrap();
+            assert!(matches!(&step.data,Fact::Event {what:Event::End {cause:Some(EndCause::Sometimes(Some(_))),..},..}),
+                "{:?}",step.data);
+            assert!(pic.arrows.iter().all(|a|a.mark.causes.iter().all(|r|r.fact!=Key::End(i))));
+            hidden+=1;
+        }
+        assert_eq!(hidden,2);
+    });
+}
+
+#[test]
+fn another_loan_of_the_lender_does_not_erase_the_earlier_alternatives() {
+    use crate::drawing::{Key,project};
+    in_body("field_until_new_target","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let best=var(t,"best");
+        let holder=pic.columns.iter().find(|c|c.slot==best).unwrap();
+        let used=holder.dots.iter().find(|m|m.causes.iter().filter(|r|matches!(r.fact,Key::End(_))).count()==2).unwrap();
+        let words=used.text().words();
+        assert!(words.contains("the immutable borrow of tracks ends here."),"{words}");
+        assert!(!words.contains("may end"),"{words}");
+    });
+}
+
+#[test]
+fn call_results_reach_receivers_through_unnamed_temporaries() {
+    use rustviz_page::plan::{End,What};
+    // Call -> Try::branch -> binding: arrow keeps the `?` expression piece.
+    let qsrc = include_str!("../../../tests/book/x10_existing_question_mark.rs");
+    in_body("book/x10_existing_question_mark", "parse", move |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let n = var(t, "n");
+        let arr = pic.arrows.iter().find(|a| {
+            matches!(a.from, End::Call(c) if t.steps[c].invocation().is_some_and(|i| i.spelling().0 == "parse"))
+                && matches!(a.to, End::Dot(col, _) if pic.columns[col].slot == n)
+        }).expect("parse -> n arrow");
+        assert_eq!(arr.what, What::Copy);
+        assert_eq!(arr.mark.text().words(), "When ? succeeds, n is assigned an i32.");
+        let piece = arr.mark.causes[0].site.piece.unwrap();
+        assert_eq!(&qsrc[piece.0..piece.1], "\"5\".parse()?");
+    });
+    // Call -> slice pattern bindings: both `first` and `last` receive certain arrows.
+    in_body("learner/slices_pattern_ends_or_else", "main", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        for name in ["first", "last"] {
+            let slot = var(t, name);
+            let arr = pic.arrows.iter().find(|a| {
+                matches!(a.from, End::Call(c) if t.steps[c].invocation().is_some_and(|i| i.spelling().0 == "as_mut_slice"))
+                    && matches!(a.to, End::Dot(col, _) if pic.columns[col].slot == slot)
+            }).unwrap_or_else(|| panic!("as_mut_slice -> {name} arrow"));
+            assert_eq!(arr.mark.text().words(), format!("{name} is assigned a mutable reference that borrows queue."));
+        }
+    });
+    // Call -> deref-copy of Copy element into variable / tuple field / caller.
+    in_body("element_copied_on", "main", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        for target in ["x", "pair.0"] {
+            let arr = pic.arrows.iter().find(|a| {
+                matches!(a.from, End::Call(c) if t.steps[c].invocation().is_some_and(|i| i.spelling().0 == "[]"))
+                    && matches!(a.to, End::Dot(col, _) if t.vars[pic.columns[col].slot].name.text == target)
+            }).unwrap_or_else(|| panic!("[] -> {target} copy arrow"));
+            assert_eq!(arr.what, What::Copy);
+        }
+    });
+    // Shared multi-supplier store keeps each call's own expression piece.
+    let bsrc = include_str!("../../../tests/destructuring_assign_branches_1253.rs");
+    in_body("destructuring_assign_branches_1253", "assign_else_if", move |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let x = var(t, "x");
+        let col = pic.columns.iter().find(|c| c.slot == x).unwrap();
+        let cause = col.dots.iter().flat_map(|m| &m.causes)
+            .find(|c| c.site.supplier.is_some_and(|n| t.steps[n].invocation().is_some_and(|i| i.spelling().0 == "String::new")))
+            .expect("String::new supplier on x");
+        let piece = cause.site.piece.unwrap();
+        assert_eq!(&bsrc[piece.0..piece.1], "String::new()");
+    });
+}
+
+#[test]
+fn unnamed_carrier_does_not_inherit_dead_or_earlier_binding() {
+    use crate::drawing::{Key,project};
+    in_body("adapter_loops_on_mut_1066","Two::add",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let x=var(t,"x");
+        let y=var(t,"y");
+        // The loop's unnamed iterator holds self.a and self.b until exhaustion;
+        // x and y are dead at the exit and must not be credited as last holders.
+        for (i,cause) in t.limits.ends.iter().enumerate() {
+            if !cause.visible { continue; }
+            assert!(!cause.last.contains(&x), "end {i} falsely credited x");
+            assert!(!cause.last.contains(&y), "end {i} falsely credited y");
+        }
+        let ends: Vec<String>=pic.columns.iter().flat_map(|c|&c.dots)
+            .map(|d|d.text().words())
+            .filter(|w|w.contains("After the last pass") && w.contains("ends here"))
+            .collect();
+        assert!(!ends.is_empty());
+        for w in &ends {
+            assert!(!w.contains("isn’t used after this"), "{w}");
+            assert!(!w.contains("isn't used after this"), "{w}");
+        }
+        assert!(pic.arrows.iter().all(|a| !a.mark.text().words().contains("After the last pass")));
+    });
+    in_body("break_loop_keeps_loan","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let value=var(t,"value");
+        let name=var(t,"name");
+        for (i,cause) in t.limits.ends.iter().enumerate() {
+            if !cause.visible { continue; }
+            assert!(!cause.last.contains(&value), "end {i} falsely credited value");
+        }
+        // On the early-break call `short.push_str(name); break;`, the iterator is
+        // already dead and `name` genuinely ends the borrow of `names`.
+        let name_col=pic.columns.iter().find(|c|c.slot==name).unwrap();
+        assert!(name_col.dots.iter().any(|d|
+            d.causes.iter().any(|r|matches!(r.fact,Key::End(_))) &&
+            d.text().words().contains("name isn’t used after this, so the immutable borrow of names ends here.")));
+    });
+    in_body("book/c4_07_first_word_loop","first_word",|t| {
+        let bytes=var(t,"bytes");
+        for (i,cause) in t.limits.ends.iter().enumerate() {
+            if !cause.visible { continue; }
+            assert!(!cause.last.contains(&bytes), "end {i} falsely credited bytes across loop iterator");
+        }
+    });
+    // Nested blocks/branches inside the SAME enclosing statement must keep
+    // temporary handoff provenance (e.g. `read(&*first, { let n = 1; n + 1 })`).
+    in_body("reference_loan_holders_1862","unnamed",|t| {
+        let first=var(t,"first");
+        assert!(t.limits.ends.iter().any(|c| c.visible && c.last == vec![first]),
+            "expected first as last holder across sibling block argument");
+    });
+    in_body("p4_indexed_review","overwrite",|t| {
+        let chosen=var(t,"chosen");
+        assert!(t.limits.ends.iter().any(|c| c.visible && c.last == vec![chosen]),
+            "expected chosen as last holder across if-expression argument in assert_eq!");
+    });
+}
+
+#[test]
+fn leaving_at_a_test_depends_on_its_other_way() {
+    use rustviz_words::{Event,Fact};
+    with("edition2024/while_let_chain_two_sources",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let endings=|name:&str| {
+            let c=pic.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            let mut ends=Vec::new();
+            for (dot,m) in c.drawn.dots.iter().zip(&c.dots) {
+                for r in &m.causes {
+                    let Fact::Event{what:Event::Leaves{..},may,..}=&r.data else {continue};
+                    ends.push((dot.row,may.possible()));
+                    if let rustviz_words::Certainty::Possible(f)=may {
+                        assert_ne!(f.along[0],f.along[1]);
+                        assert!(!f.failure_only && !f.entering);
+                        assert_eq!(f.along[0],t.graph.at(r.at).block.as_u32() as usize);
+                        for to in f.along {assert!(t.source.forks.incoming[to].contains(&f.at));}
+                    }
+                }
+            }
+            ends.sort();
+            ends
+        };
+        // The first binding already exists when the second pattern is
+        // tried. Failure ends it here. Success leads on to take(b).
+        assert_eq!(endings("b"),[(11,true),(14,false)]);
+        assert_eq!(endings("c"),[(14,false)]);
+    });
+}
+
+#[test]
+fn field_drops_need_more_than_sibling_glue_or_a_box_release() {
+    in_body("let_else_nested_part_899","main",|t| {
+        let endings=|label| {
+            let slot=var(t,label);
+            t.field_ends.iter().filter(|end|end.slot==slot).map(|end|&end.fate).collect::<Vec<_>>()
+        };
+        // The last tuple is dropped intact on failure. On success
+        // its String moved, even though the first element was copied.
+        let text=endings("u.1");
+        assert_eq!(text.len(),2);
+        assert!(text.iter().any(|f|matches!(f,FieldFate::Drop(rustviz_words::Frequency::Always))));
+        assert!(text.iter().any(|f|matches!(f,FieldFate::Moved(_))));
+        // Each Some payload moves on success. Failure leaves no
+        // payload to drop, even when another instruction survives on
+        // that exit (releasing b's allocation or dropping p.b).
+        for (field,count) in [("t.0",5),("b.0",4),("p.a",3)] {
+            let ends=endings(field);
+            assert_eq!(ends.len(),count,"{field}");
+            assert!(ends.iter().all(|f|matches!(f,FieldFate::Scope)),"{field}: {ends:?}");
+        }
+    });
+}
+
+#[test]
+fn headings_belong_only_to_their_own_graph_edge() {
+    use crate::drawing::project;
+    // #55: an inner `for`'s LastPass must never leak onto an outer loop's brace.
+    in_body("fx6_pass_scope","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let col=|name| pic.columns.iter().find(|c|t.vars[c.slot].label==name).unwrap();
+        // Plain inner `for` without jumps keeps "On each pass" on its own brace (L8).
+        let s_end=col("s").dots.iter().find(|d|d.causes.iter().any(|r|r.row==8)).unwrap().text().words();
+        assert!(s_end.contains("On each pass"), "{s_end}");
+        // Outer `while` brace (L19) must NOT inherit inner `for _j`'s "After the last pass".
+        for name in ["t","q"] {
+            let close=col(name).dots.iter().find(|d|d.causes.iter().any(|r|r.row==19)).unwrap().text().words();
+            assert!(!close.contains("After the last pass"), "{name}@L19: {close}");
+        }
+    });
+    in_body("break_loop_keeps_loan","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let row=pic.columns.iter().find(|c|t.vars[c.slot].label=="row").unwrap();
+        let row_close=row.dots.iter().find(|d|d.causes.iter().any(|r|r.row==12)).unwrap().text().words();
+        assert!(!row_close.contains("After the last pass"), "{row_close}");
+        assert!(!row_close.contains("On each pass"), "{row_close}");
+        let grid=pic.columns.iter().find(|c|t.vars[c.slot].label=="grid").unwrap();
+        let (_, grid_dot)=grid.drawn.dots.iter().zip(&grid.dots).find(|(dd,_)|dd.row==12).unwrap();
+        let grid_end=grid_dot.text().words();
+        assert!(grid_end.contains("After the last pass"), "{grid_end}");
+    });
+    // #96: a closing brace skipped by continue / break / return is not "On each pass".
+    in_body("inline/tooltip_jump_end_nested_fallthrough","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let s=pic.columns.iter().find(|c|t.vars[c.slot].label=="s").unwrap();
+        let close=s.dots.iter().find(|d|d.causes.iter().any(|r|r.row==12)).unwrap().text().words();
+        assert!(!close.contains("On each pass"), "{close}");
+    });
+    in_body("continue_outer","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let n=pic.columns.iter().find(|c|t.vars[c.slot].label=="n").unwrap();
+        let close=n.dots.iter().find(|d|d.causes.iter().any(|r|r.row==9)).unwrap().text().words();
+        assert!(!close.contains("On each pass"), "{close}");
+    });
+    // #32: an earlier `?`'s "When ? succeeds" must not label another `?`'s operand.
+    in_body("try_two_operands_on_a_line","add",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let b=var(t,"b");
+        let b_move=pic.arrows.iter().find(|a|
+            matches!(a.from, crate::drawing::End::Dot(c, _) if pic.columns[c].slot==b)
+        ).unwrap().mark.text().words();
+        assert!(!b_move.contains("When ? succeeds"), "{b_move}");
+        assert_eq!(b_move, "b moves into ?.");
+        // The assignment after both `?`s still belongs to the succeeding `?`.
+        let n=pic.columns.iter().find(|c|t.vars[c.slot].label=="n").unwrap();
+        let n_init=n.dots.iter().find(|d|d.causes.iter().any(|r|r.row==6)).unwrap().text().words();
+        assert!(n_init.contains("When ? succeeds"), "{n_init}");
+    });
+    // A finished `?`'s "When ? succeeds" must not leak onto a later scope's closing brace.
+    in_body("call_arg_before_try_1195","demo",|t| {
+        let pic=project(t).draw(t).unwrap();
+        for col in &pic.columns {
+            for (dd, dot) in col.drawn.dots.iter().zip(&col.dots) {
+                if dd.row==20 {
+                    let words=dot.text().words();
+                    assert!(!words.contains("When ? succeeds"), "{words}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn several_holders_name_all_in_written_order_only_when_no_unnamed_carrier_remains() {
+    use crate::drawing::{Key,project};
+    // 1. Two holders ending in the same statement: names both in written order, no arrow.
+    in_body("borrow_struct_moved_holder","copied",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let g=pic.columns.iter().find(|c|t.vars[c.slot].label=="g").unwrap();
+        let (_, dot)=g.drawn.dots.iter().zip(&g.dots).find(|(dd,_)|dd.row==69).unwrap();
+        assert_eq!(dot.text().words(), "c1 and c2 aren’t used after this, so the immutable borrow of g ends here.");
+        assert!(pic.arrows.iter().all(|a| !a.mark.causes.iter().any(|r| matches!(r.fact, Key::End(_)))));
+    });
+    in_body("inline/lent_lane_lent_lane_not_after_the_borrow_is_over","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        for lender in ["a","b"] {
+            let col=pic.columns.iter().find(|c|t.vars[c.slot].label==lender).unwrap();
+            let (_, dot)=col.drawn.dots.iter().zip(&col.dots).find(|(dd,_)|dd.row==13).unwrap();
+            assert_eq!(dot.text().words(), format!("left and right aren’t used after this, so the immutable borrow of {lender} ends here."));
+        }
+        assert!(pic.arrows.iter().all(|a| !a.mark.causes.iter().any(|r| matches!(r.fact, Key::End(_)) && r.row==13)));
+    });
+    // 2. Three holders ending in the same statement: "a, b and c aren’t used after this, ...".
+    in_body("basic_alias","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let x_slot=var(t,"x");
+        let x=pic.columns.iter().find(|c|c.slot==x_slot).unwrap();
+        let (_, dot)=x.drawn.dots.iter().zip(&x.dots).find(|(dd,_)|dd.row==6).unwrap();
+        assert_eq!(dot.text().words(), "a, b and c aren’t used after this, so the immutable borrow of x ends here.");
+        assert!(pic.arrows.iter().all(|a|
+            !matches!(a.to, crate::drawing::End::Dot(c, _) if pic.columns[c].slot==x_slot)
+                || !a.mark.causes.iter().any(|r| matches!(r.fact, Key::End(_)))
+        ));
+    });
+    // 3. Only one of two names still holds the loan at the end: must stay singular.
+    in_body("borrow_struct_field_overwrite_var","from_field",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let b=pic.columns.iter().find(|c|t.vars[c.slot].label=="b").unwrap();
+        let (_, dot)=b.drawn.dots.iter().zip(&b.dots).find(|(dd,_)|dd.row==47).unwrap();
+        assert_eq!(dot.text().words(), "o isn’t used after this, so the immutable borrow of b ends here.");
+    });
+    in_body("basic_deref3","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let x=pic.columns.iter().find(|c|t.vars[c.slot].label=="x").unwrap();
+        let (_, dot)=x.drawn.dots.iter().zip(&x.dots).find(|(dd,_)|dd.row==6).unwrap();
+        assert_eq!(dot.text().words(), "y isn’t used after this, so the immutable borrow of x ends here.");
+    });
+    // 4. Unnamed carrier (loop iterator) beside a live named holder `d` at `0 => break`:
+    // must stay bare, never crediting `d` alone.
+    in_body("for_break_borrow_end","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let d=var(t,"d");
+        let saw_mixed=t.limits.ends.iter().any(|c| c.visible && c.last==vec![d] && !c.all_named);
+        assert!(saw_mixed, "expected d beside unnamed iterator in for_break_borrow_end");
+        let v=pic.columns.iter().find(|c|t.vars[c.slot].label=="v").unwrap();
+        let (_, dot)=v.drawn.dots.iter().zip(&v.dots).find(|(dd,_)|dd.row==21).unwrap();
+        assert_eq!(dot.text().words(), "The immutable borrow of v ends here.");
+    });
+}
+
+#[test]
+fn a_pattern_names_the_owner_at_both_ends_of_each_transfer() {
+    use crate::drawing::{End,project};
+    for (body,to,owners) in [
+        ("pick","body",["row.a","row.b"]),
+        ("options","x",["pair.0","pair.1"]),
+        ("nested","x",["pair.0","pair.1"]),
+        ("fixed","s",["arr[0]","arr[1]"]),
+    ] {
+        in_body("rare/payload_owners",body,move |t|{
+            let pic=project(t).draw(t).unwrap();
+            let mut seen=BTreeSet::new();
+            for a in &pic.arrows {
+                let (End::Dot(from,i),End::Dot(target,j))=(a.from,a.to) else {continue};
+                if t.vars[pic.columns[target].slot].label!=to {continue}
+                let source=&pic.columns[from];
+                let words=a.mark.text().words();
+                let matches:Vec<_>=owners.into_iter().filter(|o|words.contains(*o)).collect();
+                let [owner]=matches[..] else {panic!("{words}")};
+                assert!(seen.insert(owner));
+                if body!="fixed" {assert_eq!(t.vars[source.slot].label,owner)}
+                for dot in [&source.dots[i],&pic.columns[target].dots[j]] {
+                    assert!(dot.text().words().contains(owner),"{body}: {:?}",dot.text().words());
+                }
+            }
+            assert_eq!(seen,BTreeSet::from(owners));
+        });
+    }
+}
+
+#[test]
+fn a_known_offset_is_distinct_from_an_index_computed_at_run_time() {
+    for (body,expected) in [
+        ("ends",vec!["first reborrows xs[0]","element 2 from the end of xs","the last element of xs"]),
+        ("dynamic",vec!["x borrows an element of arr immutably."]),
+        ("single",vec!["The value inside Some moves into x."]),
+    ] {
+        in_body("rare/payload_owners",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            for name in expected {
+                assert_eq!(pic.arrows.iter().filter(|a|a.mark.text().words().contains(name)).count(),1,"{name}");
+            }
+        });
+    }
+}
+
+#[test]
+fn omitted_fields_still_distinguish_siblings_in_the_same_variant() {
+    for (body,part) in [
+        ("only_a","the field body of the value inside Text in the field a of the value inside Pair"),
+        ("only_b","the field body of the value inside Text in the field b of the value inside Pair"),
+        ("whole","the field 0 of the value inside Pair"),
+        ("first_only","the field 0 of the value inside Pair"),
+    ] {
+        in_body("rare/payload_owners",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let arrows:Vec<_>=pic.arrows.iter().map(|a|a.mark.text().words().to_lowercase()).collect();
+            assert!(arrows.iter().any(|s|s.contains(&part.to_lowercase())),"{body} {arrows:?}");
+        });
+    }
+}
+
+#[test]
+fn a_distinct_payload_needs_no_owner_even_behind_a_reference_or_in_a_tuple() {
+    for (fixture,body,expected) in [
+        ("book/c6_11_enum_method","Message::call","s reborrows the value inside Write immutably."),
+        ("edition2024/progen_1906_review_payload_entry","run","The value inside Some moves into s."),
+        ("vfix2_tree_insert_cursor","insert","The mutable borrow of the value inside Some ends here."),
+    ] {
+        in_body(fixture,body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let matches=|s:&str| s.contains(expected);
+            let tips:Vec<_>=pic.columns.iter().flat_map(|c|&c.dots).map(|d|d.text().words()).collect();
+            assert!(tips.iter().filter(|s|matches(s)).count()>=2,"{fixture} {tips:?}");
+            assert!(pic.arrows.iter().any(|a|matches(&a.mark.text().words())),"{fixture} {expected}");
+        });
+    }
+}
+
+#[test]
+fn short_circuit_failures_agree_about_a_loan_at_the_same_else_entrance() {
+    in_body("edition2024/rv3_1954_short_circuit","chain",|t| {
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let c=p.columns.iter().find(|c|c.slot==var(t,"calls")).unwrap();
+        let dot=c.dots.iter().find(|m|m.causes.iter().any(|r|r.row==7)).unwrap();
+        let mut edges=BTreeSet::new();
+        let mut loans=BTreeSet::new();
+        for r in &dot.causes {
+            let crate::drawing::Key::End(i)=r.fact else {panic!("{r:?}")};
+            loans.insert(t.relations.ends[i].loan);
+            assert!(r.data.possible());
+            let way=r.way.unwrap();
+            let proof=r.data.forks().next().unwrap();
+            let block=|n|t.graph.at(n).block.as_u32() as usize;
+            assert_eq!(proof.at,block(t.graph.edges[way].from));
+            assert_eq!(proof.along[0],block(t.graph.edges[way].to));
+            assert!(edges.insert(way));
+        }
+        assert_eq!((edges.len(),loans.len()),(2,1));
+        assert_eq!(dot.text().words(),"The immutable borrow of calls may end here.");
+    });
+}
+
+#[test]
+fn the_discriminant_is_certain_even_when_both_payload_checks_are_conditional() {
+    in_body("rare/shared_actions","test_payload",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(t,"r")).unwrap();
+        let dot=col.dots.iter().find(|d|d.text().words().contains("r is read.")).unwrap();
+        let text=dot.text().words();
+        assert!(text.contains("The value inside Ok may be read."),"{text}");
+        assert!(text.contains("The value inside Err may be read."),"{text}");
+        assert_eq!(text.matches("may be read.").count(),2,"{text}");
+        let proofs=dot.causes.iter().flat_map(|r|r.data.forks()).collect::<Vec<_>>();
+        assert!(proofs.len()>=2);
+        assert!(proofs.iter().any(|a|proofs.iter().any(|b|a.at==b.at &&
+            a.along[0]==b.along[1] && a.along[1]==b.along[0])));
+    });
+}
+
+#[test]
+fn incompatible_actions_need_one_choice_on_a_common_dot() {
+    for (body,expected) in [
+        ("choose",["s may move into drop.","len may borrow s immutably until it returns."]),
+        ("separate",["s moves into drop.","len borrows s immutably until it returns."]),
+    ] {
+        in_body("rare/shared_actions",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+            let dots=col.dots.iter().map(|d|d.text().words()).collect::<Vec<_>>();
+            let relevant=dots.iter().filter(|s|expected.iter().any(|action|s.contains(action))).count();
+            assert_eq!(relevant,if body=="choose" {1} else {2},"{body} {dots:?}");
+            for action in expected {
+                assert!(dots.iter().any(|s|s.contains(action)),"{body} {dots:?}");
+                assert!(pic.arrows.iter().any(|a|a.mark.text().words()==action),"{body} {action}");
+            }
+        });
+    }
+}
+
+#[test]
+fn index_accesses_and_their_ends_can_be_sequential_or_exclusive() {
+    in_body("rare/shared_actions","indexing",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let v=pic.columns.iter().find(|c|c.slot==var(t,"v")).unwrap();
+        let mut accesses=v.dots.iter().filter(|d|d.text().words().contains("[]"));
+        for (start,end) in [
+            ("[] borrows v immutably.","The immutable borrow of v ends here."),
+            ("[] may borrow v immutably.","The immutable borrow of v may end here."),
+        ] {
+            let mark=accesses.next().unwrap();
+            let text=mark.text().words();
+            assert_eq!(text.matches(start).count(),2,"{text}");
+            assert_eq!(text.matches(end).count(),2,"{text}");
+            let parts:Vec<_>=mark.causes.iter().filter(|r|r.data.possible()).collect();
+            assert_eq!(parts.len(),if start.contains("may") {4} else {0});
+            for r in parts {assert!(r.data.forks().next().is_some());}
+        }
+        assert!(accesses.next().is_none());
+    });
+}
+
+#[test]
+fn two_conditional_replacements_drop_exactly_one_old_value() {
+    in_body("inline/index_result_index_mut_receipts_follow_their_arm_in_both_styles","f",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let v=pic.columns.iter().find(|c|c.slot==var(t,"v")).unwrap();
+        let mark=v.dots.iter().find(|d|d.text().words().contains("s may move into")).unwrap();
+        let text=mark.text().words();
+        for at in ["v[0]","v[1]"] {
+            let pair=format!("s may move into {at}. If it does, the String that {at} owned is dropped.");
+            assert!(text.contains(&pair),"{text}");
+        }
+        assert_eq!(text.matches("may end here.").count(),2,"{text}");
+        assert_eq!(mark.drops(false).0,crate::drawing::graph_lines::lines::Falls::Always,"{text}");
+    });
+}
+
+#[test]
+fn either_call_can_make_the_same_use_of_the_receiver() {
+    for (file,body,name,row,expected) in [
+        ("aggregate_hold_end_1941","stops_on_the_same_row","r",186,"read reborrows what r points to immutably until it returns."),
+        ("borrow_target_types_q_occ","unique","f",26,"The call borrows f mutably until it returns."),
+        ("learner/y54","main","v",4,"split_at_mut borrows v mutably."),
+    ] {
+        in_body(file,body,move|t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            let (_,mark)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==row).unwrap();
+            assert_eq!(mark.text().words(),expected);
+            let inputs=mark.text().bullets();
+            assert_eq!(inputs.len(),1);
+            assert_eq!(inputs[0].inputs.len(),2);
+            assert!(mark.causes.iter().all(|r|!r.data.possible()));
+        });
+    }
+}
+
+#[test]
+fn one_scope_end_can_have_three_jumps_and_a_shared_cleanup() {
+    in_body("rare/guard_exit_selection","single",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let mark=pic.columns.iter().flat_map(|c|&c.dots)
+            .find(|m|m.text().words().contains("pop moves an Option")).unwrap();
+        let text=mark.text().words();
+        assert_eq!(text.matches("out of scope").count(),1,"{text}");
+        // The binding is committed only after the guard succeeds.
+        // On that path it always takes this one payload.
+        assert!(text.contains("The value inside Some moves into w."),"{text}");
+        assert!(text.contains("goes out of scope. If it still owns an Option<String>, that is dropped here."),"{text}");
+        let ends=mark.causes.iter().filter(|r|matches!(r.data,
+            rustviz_words::Fact::Event {what:rustviz_words::Event::Leaves{..},..})).collect::<Vec<_>>();
+        assert_eq!(ends.iter().filter_map(|r|r.jump).collect::<BTreeSet<_>>().len(),3);
+        assert_eq!(ends.iter().filter_map(|r|r.piece).collect::<BTreeSet<_>>().len(),3);
+        assert!(ends.iter().all(|r|r.individual.is_some() && !r.data.possible()),"{ends:?}");
+        assert_eq!(mark.drops(false).0,crate::drawing::graph_lines::lines::Falls::Sometimes);
+    });
+}
+
+#[test]
+fn an_exit_and_its_effect_can_be_qualified_by_different_choices() {
+    for (body,ending) in [("third_way","s may go out of scope here."),("all_leave","s goes out of scope.")] {
+        in_body("rare/shared_actions",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+            let dot=col.dots.iter().find(|m|m.text().words().contains("If it still owns")).unwrap();
+            let text=dot.text().words();
+            assert_eq!(text.matches("out of scope").count(),1,"{text}");
+            assert!(text.contains("s may move into drop."),"{text}");
+            assert!(text.contains(ending),"{text}");
+            assert_eq!(dot.drops(false).0,crate::drawing::graph_lines::lines::Falls::Sometimes);
+        });
+    }
+}
+
+#[test]
+fn a_loan_end_at_an_entrance_has_evidence_on_each_incoming_edge() {
+    use crate::drawing::{Key,project};
+    for (fixture,body,owner,row,incoming,losing) in [
+        ("fx3_followups","or_chain","s",6,2,1),
+        ("inline/leaving_arms_two_tests_on_one_row_enter_their_arm_once","main","s",5,2,1),
+        ("edition2024/chain_multiline_split_1291","three_lines","d",42,2,1),
+        ("inline/corpus_txfix21_shared_stroke_crosses_block_join","demo","a",7,2,2),
+        ("learner/y18","main","s",8,1,1),
+    ] {
+        in_body(fixture,body,move |t| {
+            let pic=project(t).draw(t).unwrap();
+            let column=pic.columns.iter().find(|c|c.slot==var(t,owner)).unwrap();
+            let mut found=0;
+            for (dot,mark) in column.drawn.dots.iter().zip(&column.dots).filter(|(d,_)|d.row==row) {
+                for r in &mark.causes {
+                    let (Key::End(i),Some(e))=(r.fact,r.way) else {continue};
+                    let loan=t.relations.ends[i].loan;
+                    let a=t.source.entered_arm(&t.graph,e).unwrap();
+                    let arrivals=(0..t.graph.edges.len()).filter(|&w|
+                        t.source.edges[w].contains(&a) && !t.source.sites[t.graph.edges[w].from].arms.contains(&a)
+                    ).collect::<Vec<_>>();
+                    let lost=|w:Way|t.relations.ends.iter().any(|end|end.edge==Some(w) && end.loan==loan);
+                    assert_eq!(arrivals.len(),incoming,"{fixture}");
+                    assert_eq!(arrivals.iter().filter(|&&w|lost(w)).count(),losing,"{fixture}");
+                    assert_eq!(r.entering,incoming==losing,"{fixture}");
+                    assert_eq!(r.row,dot.row);
+                    if incoming!=losing {
+                        let w=t.limits.ends[i].missing_on.unwrap();
+                        assert!(arrivals.contains(&w) && !lost(w));
+                        assert_eq!(r.at,t.graph.edges[e].from);
+                    }
+                    found+=1;
+                }
+            }
+            assert_eq!(found,losing,"{fixture}");
+        });
+    }
+}
+
+#[test]
+fn a_successful_pattern_has_one_input_even_with_an_exit_or_a_guard() {
+    in_body("learner/y05","main",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let sentence="The value inside Some moves into s.";
+        let dots:Vec<_>=pic.columns.iter().flat_map(|c|&c.dots)
+            .map(|m|m.text().words()).filter(|s|s.contains(sentence)).collect();
+        assert_eq!(dots.len(),2,"{dots:?}");
+        assert!(dots.iter().any(|s|s=="found is read. The value inside Some moves into s. The mutable borrow of m may end here."));
+        assert_eq!(pic.arrows.iter().filter(|a|a.mark.text().words()==sentence).count(),1);
+    });
+    in_body("book/c6_10_match_guard","main",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let sentence="n is copied into x.";
+        assert_eq!(pic.arrows.iter().filter(|a|a.mark.text().words()==sentence).count(),1);
+        let x=pic.columns.iter().find(|c|c.slot==var(t,"x")).unwrap();
+        let tip=x.dots.iter().find(|m|m.text().words().contains("x is read.")).unwrap();
+        assert!(tip.text().words().contains("x is read. x is assigned an i32."));
+    });
+}
+
+#[test]
+fn each_supply_is_quantified_at_its_own_written_spot() {
+    use rustviz_page::plan::Spot;
+    // Separate field dots, one shared receiving dot.
+    in_body("or_pattern_different_values","main",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        for field in [0,1] {
+            let origin=format!("The value inside Some in field {field} of the temporary (Option<String>, Option<String>)");
+            let sent=format!("{origin} moves into x.");
+            let received=format!("{origin} may move into x.");
+            let dots=||pic.columns.iter().flat_map(|c|&c.dots);
+            assert_eq!(dots().filter(|d|d.text().words().contains(&sent)).count(),1);
+            let on_x=dots().filter(|d|d.text().words().contains(&received)).collect::<Vec<_>>();
+            let [dot]=on_x[..] else {panic!("missing input {field}")};
+            assert_eq!(dot.causes.iter().filter(|r|matches!(r.spot,Spot::Receipt{..}) &&
+                r.data.possible()).count(),2);
+            assert_eq!(pic.arrows.iter().filter(|a|a.mark.text().words()==sent).count(),1);
+        }
+    });
+    // Separate dots on both ends. Each successful copy assigns x's type.
+    in_body("rv3_value_origins","alternatives",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let dots=||pic.columns.iter().flat_map(|c|&c.dots);
+        for variant in ["Left","Right"] {
+            let sent=format!("The value inside {variant} is copied into value.");
+            assert_eq!(dots().filter(|m|m.text().words()==sent).count(),1);
+            assert_eq!(pic.arrows.iter().filter(|a|a.mark.text().words()==sent).count(),1);
+        }
+        assert_eq!(dots().filter(|m|m.text().words()=="value is assigned an i32.").count(),2);
+    });
+    // In pick the selected pattern itself borrows. In main both
+    // references already exist when the choice of r is made.
+    for (fixture,body,left,right) in [
+        ("rare/payload_owners","pick",
+            "body borrows the field body of the value inside Text in row.a immutably.",
+            "body borrows the field body of the value inside Text in row.b immutably."),
+        ("refused/or_pattern_mut_ref","main",
+            "r may borrow a mutably.","r may borrow b mutably."),
+    ] {
+        in_body(fixture,body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let dots:Vec<_>=pic.columns.iter().flat_map(|c|&c.dots).map(|m|m.text().words()).collect();
+            for expected in [left,right] {
+                assert_eq!(dots.iter().filter(|s|s.contains(expected)).count(),2,"{fixture} {dots:?}");
+                assert_eq!(pic.arrows.iter().filter(|a|a.mark.text().words()==expected).count(),1,"{fixture} {expected}");
+            }
+        });
+    }
+}
+
+#[test]
+fn fake_shallow_guard_temporaries_inherit_scrutinee_provenance() {
+    use crate::drawing::project;
+    // 1. rv3_call_holder_review L54: Fake(Shallow) temporary of `definitely` must not
+    // turn `definitely` into an unnamed carrier or produce duplicate bare ends on `b`.
+    in_body("rv3_call_holder_review","returned_variants",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let a=pic.columns.iter().find(|c|t.vars[c.slot].label=="a").unwrap();
+        let (_, dot_a)=a.drawn.dots.iter().zip(&a.dots).find(|(dd,_)|dd.row==54).unwrap();
+        assert_eq!(dot_a.text().words(), "definitely isn’t used after this, so the immutable borrow of a ends here.");
+        let b=pic.columns.iter().find(|c|t.vars[c.slot].label=="b").unwrap();
+        let (_, dot_b)=b.drawn.dots.iter().zip(&b.dots).find(|(dd,_)|dd.row==54).unwrap();
+        let b_words=dot_b.text().words();
+        assert!(b_words.contains("definitely isn’t used after this, so the immutable borrow of b ends here."), "{b_words}");
+        assert_eq!(b_words.matches("The immutable borrow of b ends here.").count(), 1, "{b_words}");
+    });
+    // 2. p4_arm_review L16: `match r { "a" if c => {}, _ => {} }` keeps `s` borrowed only
+    // via Fake(Shallow) guard temporaries of `r`, so `r` must still be named as holder.
+    in_body("p4_arm_review","compared",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let s=pic.columns.iter().find(|c|t.vars[c.slot].label=="s").unwrap();
+        let (_, dot_s)=s.drawn.dots.iter().zip(&s.dots).find(|(dd,_)|dd.row==16).unwrap();
+        assert_eq!(dot_s.text().words(), "r isn’t used after this, so the immutable borrow of s ends here.");
+    });
+    // 3. Unnamed guard scrutinee (`match &mut self.water { Some(level) if ... }`):
+    // Fake(Shallow) temporary inherits Unnamed, so `Some(_)` must stay bare (never naming `level`).
+    in_body("learner/match_mut_self_field_guard_refill","Kettle::pour",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let w=pic.columns.iter().find(|c|t.vars[c.slot].label.ends_with("water")).unwrap();
+        let (_, dot_w)=w.drawn.dots.iter().zip(&w.dots).find(|(dd,_)|dd.row==12).unwrap();
+        let words=dot_w.text().words();
+        assert!(!words.contains("level"), "{words}");
+        assert_eq!(words, "The mutable borrow of self.water may end here.");
+    });
+}
+
+#[test]
+fn two_phase_repoint_preserves_same_statement_carrier_provenance() {
+    use crate::drawing::project;
+    in_body("nrfix2_twophase_repoint","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        for (lender, row, holder) in [("b", 19, "q"), ("d", 24, "p"), ("f", 29, "h"), ("k", 39, "m")] {
+            let col=pic.columns.iter().find(|c|t.vars[c.slot].label==lender).unwrap();
+            let (_, dot)=col.drawn.dots.iter().zip(&col.dots).find(|(dd,_)|dd.row==row).unwrap();
+            let words=dot.text().words();
+            assert!(words.contains(&format!("{holder} isn’t used after this, so the mutable borrow of {lender} ends here.")), "{lender}@L{row}: {words}");
+        }
+    });
+    in_body("known_bugs/1621_two_phase_reborrow","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let b=pic.columns.iter().find(|c|t.vars[c.slot].label=="b").unwrap();
+        let (_, dot)=b.drawn.dots.iter().zip(&b.dots).find(|(dd,_)|dd.row==22).unwrap();
+        assert!(dot.text().words().contains("q isn’t used after this, so the mutable borrow of b ends here."), "{}", dot.text().words());
+    });
+    in_body("inline/tooltip_source_arguments_saved_before_reassignment","main",|t| {
+        let pic=project(t).draw(t).unwrap();
+        let right=pic.columns.iter().find(|c|t.vars[c.slot].label=="right").unwrap();
+        let (_, dot)=right.drawn.dots.iter().zip(&right.dots).find(|(dd,_)|dd.row==11).unwrap();
+        assert!(dot.text().words().contains("p isn’t used after this, so the mutable borrow of right ends here."), "{}", dot.text().words());
+    });
+}
+
+#[test]
+fn a_pattern_takes_a_part_at_its_own_instruction() {
+    use rustviz_page::plan::{End,Spot,Tip,What};
+    use rustviz_words::{Event,Fact,Passage};
+    let source=include_str!("../../../tests/rare/call_parts.rs");
+    for (body,binding,producer,kind,selected,words) in [
+        ("whole","text","String::new",What::Move,false,"String::new moves a String into text."),
+        ("variant","text","words",What::Move,true,"The value inside Some moves into text."),
+        ("repeat","next","pop",What::Move,true,"The value inside Some moves into next."),
+        ("number","n","count",What::Copy,true,"The value inside Some is copied into n."),
+        ("two","left","pair",What::Move,true,"field 0 of the temporary (String, String) moves into left."),
+        ("two","right","pair",What::Move,true,"field 1 of the temporary (String, String) moves into right."),
+        ("nested_fields","word","nested",What::Move,true,"The field 0 of the value inside Some moves into word."),
+        ("nested_fields","index","nested",What::Copy,true,"The field 1 of the value inside Some is copied into index."),
+        ("link","r","find",What::Move,true,"r is assigned a mutable reference that borrows what slot points to."),
+    ] {
+        in_body("rare/call_parts",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let id=var(t,binding);
+            let a=pic.arrows.iter().find(|a|
+                matches!(a.from,End::Call(f) if t.steps[f].invocation().is_some_and(|c|c.spelling().0==producer))
+                && matches!(a.to,End::Dot(i,_) if pic.columns[i].slot==id)).unwrap();
+            assert_eq!(a.what,kind);
+            assert_eq!(a.mark.text().words(),words);
+            let End::Dot(c,d)=a.to else {unreachable!()};
+            let dot=pic.columns[c].dots[d].text().words();
+            assert!(dot.contains(words),"{dot} misses {words}");
+            let r=&a.mark.causes[0];
+            let Fact::Event{what:Event::Transfer(Passage::Result {to,from,..}),..}=&r.data else {panic!()};
+            let Tip::Column(s,at)=to.delivered.receiver else {panic!()};
+            assert_eq!(s,id);
+            let piece=r.piece.unwrap();
+            let fragment=&source[piece.0..piece.1];
+            if selected {
+                let Some(Tip::Column(slot,n))=to.delivered.selected else {panic!("{body}")};
+                assert_ne!(*from,Tip::Call(n));
+                assert_eq!(at,n);
+                assert!(t.steps[n].uses.iter().any(|u|u.slot==slot));
+                assert!(!t.vars[slot].key.projection.is_empty());
+                assert_eq!(r.spot,Spot::Departure {at});
+                assert!(fragment.contains(binding),"{fragment} misses {binding}");
+            } else {
+                assert_eq!(to.delivered.selected,None);
+                assert!(fragment.contains(producer));
+            }
+        });
+    }
+}
+
+#[test]
+fn an_arrow_can_pass_the_action_its_sentence_describes() {
+    use rustviz_page::plan::{End,Tip};
+    use rustviz_words::{Event,Fact};
+    in_body("rare/call_parts","choice",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let z=var(t,"other");
+        for (label,words) in [("a","a is borrowed mutably."),("b","b moves into the new tuple.")] {
+            let s=var(t,label);
+            let a=pic.arrows.iter().find(|a|
+                matches!(a.from,End::Dot(i,_) if pic.columns[i].slot==s)
+                && matches!(a.to,End::Dot(i,_) if pic.columns[i].slot==z)).unwrap();
+            assert_eq!(a.mark.text().words(),words);
+            let End::Dot(i,j)=a.from else {panic!()};
+            assert!(pic.columns[i].dots[j].text().words().contains(words));
+            let r=&a.mark.causes[0];
+            let Fact::Event{what:Event::Transfer(p),..}=&r.data else {panic!()};
+            let (_,Tip::Column(_,at))=p.delivery().unwrap() else {panic!()};
+            assert!(matches!(*p.ends().1,Tip::Column(slot,n) if slot==z && n!=*at));
+            assert!(r.data.forks().next().is_none());
+        }
+    });
+}
+
+#[test]
+fn a_whole_return_a_selected_operand_and_a_conversion_have_distinct_spots() {
+    use rustviz_page::plan::{End,What};
+    let source=include_str!("../../../tests/rare/call_parts.rs");
+    for (body,producer,binding,kind,piece,words) in [
+        ("complete","words","other",What::Move,"words()","words may move an Option into other."),
+        ("overwrite","make","right",What::Move,"right","field right of the temporary Words moves into right."),
+        ("extract","words","word",What::Move,"words()?","When ? succeeds, word is assigned a String."),
+        ("built","words","pair",What::Move,"words()?","When ? succeeds, the value inside Some moves into the new tuple."),
+        ("copied","fallible","pair",What::Copy,"fallible()?","When ? succeeds, the value inside Ok is copied into the new tuple."),
+    ] {
+        in_body("rare/call_parts",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let id=var(t,binding);
+            let a=pic.arrows.iter().find(|a|
+                matches!(a.from,End::Call(f) if t.steps[f].invocation().is_some_and(|c|c.spelling().0==producer))
+                && matches!(a.to,End::Dot(i,_) if pic.columns[i].slot==id)).unwrap_or_else(||panic!("{body}"));
+            assert_eq!(a.what,kind);
+            assert_eq!(a.mark.text().words(),words);
+            let rustviz_page::plan::Piece(lo,hi)=a.mark.causes[0].piece.unwrap();
+            assert_eq!(&source[lo..hi],piece);
+            if body=="complete" {
+                let End::Dot(c,d)=a.to else {unreachable!()};
+                let dot=&pic.columns[c].dots[d];
+                assert!(dot.text().words().contains("words moves an Option into other."));
+                for r in &dot.causes {
+                    if r.data.forks().next().is_some() {continue}
+                    if matches!(r.spot,rustviz_page::plan::Spot::Receipt {..}) {
+                        let rustviz_page::plan::Piece(lo,hi)=r.piece.unwrap();
+                        assert_eq!(&source[lo..hi],"other");
+                    }
+                }
+            }
+        });
+    }
+    let source=include_str!("../../../tests/rv3_call_result_projections.rs");
+    in_body("rv3_call_result_projections","return_field",move |t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let mark=&pic.arrows.iter().find(|a| matches!(a.from,End::Call(_)) && a.to==End::Caller).unwrap().mark;
+        assert_eq!(mark.text().words(),"A String is returned to the caller.");
+        let rustviz_page::plan::Piece(lo,hi)=mark.causes[0].piece.unwrap();
+        assert_eq!(&source[lo..hi],"pair().name");
+    });
 }

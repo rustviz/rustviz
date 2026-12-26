@@ -171,7 +171,7 @@ pub fn memory() {
 
 /// What the plugin says of a program it won't draw, and the ones it says it of.
 const REFUSAL: &str = "can't visualize this program yet";
-const REFUSED: &[&str] = &["inline/corpus_let_chain_assigning_a_reference_variable_is_still_refused_1068", "inline/corpus_or_pattern_binding_from_different_places_refusals"];
+const REFUSED: &[&str] = &[];
 
 /// Checks `rules` on every program against the list of known flaws.
 pub fn hold(rules: &[Rule]) {

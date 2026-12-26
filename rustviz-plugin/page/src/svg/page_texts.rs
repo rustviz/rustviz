@@ -1,6 +1,5 @@
 //! Resolve the drawing's element ids against their typed captions.
 use super::rv_attrs::Marks;
-#[cfg(test)]
 use super::rv_attrs::MarkKind;
 use rustviz_words::Caption;
 use std::collections::{BTreeMap, HashMap};
@@ -9,6 +8,26 @@ pub(crate) struct Texts { of:Vec<Caption> }
 impl Texts {
     pub fn from_marks(marks:&Marks)->Self {
         Self { of:marks.list.iter().map(|m| m.reason.text()).collect() }
+    }
+
+    /// For independent checks only. Link each sentence of a mark back
+    /// to its contributing (body part, cause) indices. Use the caption
+    /// sent to the browser, including omissions and coalesced sentences.
+    pub fn steps(&self,marks:&Marks)->BTreeMap<usize,Vec<Vec<(usize,usize)>>> {
+        let mut steps=BTreeMap::new();
+        for (i,mark) in marks.list.iter().enumerate() {
+            if self.of[i].is_empty() && mark.kind!=MarkKind::Dot {continue}
+            let mut causes=Vec::new();
+            for (p,(_,part)) in mark.reason.parts.iter().enumerate() {
+                for reason in part.explained() {
+                    let r=part.causes.iter().position(|c|std::ptr::eq(c,reason)).unwrap();
+                    causes.push((p,r));
+                }
+            }
+            let index=self.of[i].inputs().map(|s|s.iter().map(|&j|causes[j]).collect()).collect();
+            steps.insert(i,index);
+        }
+        steps
     }
 
     pub fn claims(&self,marks:&Marks) -> serde_json::Value {
@@ -28,10 +47,15 @@ const SLOT: &str = "data-rv-hover=\"";
 
 #[cfg(test)]
 fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
-    put_at(svg, marks, texts, None)
+    put_at(svg, marks, texts, None, None)
 }
 
-pub(crate) fn put_at(svg: &str, marks: &Marks, texts: &Texts, source: Option<&super::pieces::Written<'_>>) -> String {
+pub(crate) type Bullets = BTreeMap<usize,Vec<Vec<usize>>>;
+
+pub(crate) fn put_at(
+    svg: &str, marks: &Marks, texts: &Texts, source: Option<&super::pieces::Written<'_>>,
+    mut bullets: Option<&mut Bullets>,
+) -> String {
     let of: HashMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     let mut out = String::with_capacity(svg.len() * 2);
     let mut rest = svg;
@@ -57,6 +81,9 @@ pub(crate) fn put_at(svg: &str, marks: &Marks, texts: &Texts, source: Option<&su
             if let Some(written) = source {
                 let (text,details) = written.explain(&marks.list[i],caption);
                 details.attribute(&mut out);
+                if let Some(links)=bullets.as_deref_mut() {
+                    if let Some(items)=details.sentences() {links.insert(i,items);}
+                }
                 hover(&mut out,&text);
             } else {
                 hover(&mut out,&caption.words());
@@ -125,6 +152,38 @@ mod tests {
     use crate::svg::rv_attrs::Mark;
 
     #[test]
+    fn one_published_item_links_back_to_both_parts_of_a_line() {
+        use crate::plan::{self, At, Evidence, Key, Piece, Reason};
+        use rustviz_words::{Fact, Panel, Stretch};
+        let reason = |i| Reason {
+            site: Evidence { spot:crate::plan::Spot::Step,individual:None,supplier:None,copied:None,
+                piece:Some(Piece(i,i+1)), entering:false, interval:None, sign:None,
+                fact:Key::Line(0,At::Before(i)), at:i, way:None, arms:vec![], row:1, jump:None,
+            },
+            data:Fact::State(Stretch::Elsewhere),
+        };
+        let mut mark=Mark::bare(MarkKind::Line {beside:true});
+        mark.reason.parts=vec![
+            (1,plan::Mark {causes:vec![reason(1),reason(0)],
+                omitted:[Key::Line(0,At::Before(1))].into(),..Default::default()}),
+            (2,plan::Mark {causes:vec![reason(2)],..Default::default()}),
+        ];
+        let marks=Marks {list:vec![mark],elements:vec![("path".into(),0)]};
+        let texts=Texts::from_marks(&marks);
+        let written=super::super::pieces::Written {
+            starts:&[0], panel:&Panel::hiding([]),
+            code:&crate::code::CodeLines::new(&[(1,"x y".to_string())].into()),
+        };
+        let mut links=Bullets::new();
+        let svg=r#"<path data-rv-hover="" data-rv-id="path"/>"#;
+        let out=put_at(svg,&marks,&texts,Some(&written),Some(&mut links));
+        assert_eq!(out,put_at(svg,&marks,&texts,Some(&written),None));
+        assert!(out.contains("[[[1,0,1]],[[1,2,3]]]"));
+        assert_eq!(links[&0], [vec![0]]);
+        assert_eq!(texts.steps(&marks)[&0], [vec![(0,1),(1,0)]]);
+    }
+
+    #[test]
     fn a_sign_lies_on_the_dot_under_it() {
         let mark = Mark::bare;
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Call), mark(MarkKind::Dot), mark(MarkKind::Call)],
@@ -147,7 +206,7 @@ mod tests {
             what:"v".into(),owns:true,noun:rustviz_words::TypeName::of(rustviz_words::TypeForm::Rust("Vec<u8>".parse().unwrap()))
         }))]);
         let moves=caption([&Fact::Event {what:Event::Transfer(Passage::Give {
-            from:Located::new((),"a".into()),to:Located::new((),To::Place("b".into())),method:Method::Move,
+            from:Located::new((),"a".into()),to:rustviz_words::Arrival::new((),To::Place("b".into())),method:Method::Move,
         }),when:None,may:rustviz_words::Certainty::Certain}]);
         let none=caption::<()>([]);
         let out = put(svg, &marks, &Texts { of: vec![holds.clone(), none.clone(), none.clone()] });

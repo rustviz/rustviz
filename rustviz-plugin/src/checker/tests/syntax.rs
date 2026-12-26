@@ -290,3 +290,19 @@ fn identifier_starting_with_r_is_not_a_prefix() {
     assert!(!h.contains("class=\"string\""));
     assert!(h.contains("range"));
 }
+
+#[test]
+fn closing_pieces_keep_the_last_token_and_exact_interior_spans() {
+    let text = r###"if xβ > 10_i32 { r#type => "x {val}", 2.0, r##"text"##, continue }"###;
+    let tokens = Tokens::read(text);
+    let words = &tokens.lexemes;
+    for part in ["xβ", "10_i32", "r#type", "\"x {val}\"", "2.0", "r##\"text\"##", "continue", "}"] {
+        let lo = text.rfind(part).unwrap();
+        let hi = lo + part.len();
+        let last = hi - part.chars().next_back().unwrap().len_utf8();
+        assert_eq!(&text[words.start(last, hi)..hi], part);
+        assert_eq!(words.start(0, hi), 0);
+    }
+    let at = text.find("val").unwrap();
+    assert_eq!(words.start(at, at + 3), at);
+}

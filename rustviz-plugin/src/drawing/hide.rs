@@ -11,7 +11,11 @@ pub(super) fn conditional_part(t:&Table,key:Key,column:Slot,possible:bool)->Opti
     let Key::Member(i)=key else {return None};
     let c=&t.cleanup[i];
     let (member,rate)=c.member_value();
-    (member!=column && (possible || rate==Frequency::Sometimes)).then_some(Reason::ConditionalPart)
+    // A field with its own name can state its own condition here.
+    // A discriminant can also prove the owner has at most one
+    // remaining field of this type. The name of the type suffices.
+    (member!=column && !t.vars[member].named_field() && c.cover.is_none() &&
+        (possible || rate==Frequency::Sometimes)).then_some(Reason::ConditionalPart)
 }
 
 pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
@@ -21,6 +25,7 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     }
     let step = &t.steps[e.at];
     if let Key::Access(i) = e.fact {
+        if t.routes.retained.contains(&i) {return Some(SameReference);}
         if t.vars[e.slot].static_address() {return Some(Temporary);}
         if step.check() || matches!(t.operand(i).op,Operation::Mention|Operation::Check) {
             return Some(Check);
@@ -64,6 +69,10 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
 
 fn storage(t:&Table,place:Slot,n:Point) -> Option<Reason> {
     use Reason::*;
+    if !t.source.skipped.is_empty() &&
+        t.source.skipped.contains(&super::family(t,super::owner(t,place))) {
+        return Some(Skipped);
+    }
     let v=&t.vars[place];
     if v.temporary() {
         if t.source.implicit(n,&t.vars[v.root()]) {
@@ -72,6 +81,17 @@ fn storage(t:&Table,place:Slot,n:Point) -> Option<Reason> {
         if t.temporaries.hidden(v) { return Some(Temporary); }
     }
     None
+}
+
+/// A release has a witness on each side of a return arrow. An author
+/// can omit the lender while keeping the holder's last use.
+pub(super) fn holder_only(t:&Table,e:&Entry,reason:Reason)->bool {
+    if reason!=Reason::Skipped {return false;}
+    e.facts.iter().any(|r| {
+        let Appearance::Transfer(_,_,p @ rustviz_words::Passage::Back {..})=appearance(r)
+            else {return false};
+        matches!(*p.ends().0,Tip::Column(s,n) if storage(t,s,n).is_none())
+    })
 }
 
 /// A passage has its own two marks. The omission belongs to the

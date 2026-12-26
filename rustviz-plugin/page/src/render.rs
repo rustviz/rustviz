@@ -40,10 +40,14 @@ pub struct Panels {
 }
 
 impl Figure {
-    pub fn render(self, export: Export) -> Panels {
+    pub fn render(mut self, export: Export) -> Panels {
+        for body in &mut self.bodies {
+            single::positions(&mut body.graph.columns);
+        }
         let (source, markup) = self.code.panels(&self.syntax);
         let mut ctx = RenderCtx {
             code: self.code,
+            starts: self.syntax.starts,
             columns: self.columns.places,
             column_ids: self.columns.aliases,
             bodies: Rc::new(self.bodies),
@@ -54,16 +58,24 @@ impl Figure {
             svg_generation::render_svg(&markup, &source, &mut data, &self.panel, &mut ctx);
         let texts = page_texts::Texts::from_marks(&ctx.marks);
         let written = crate::svg::pieces::Written {
-            starts: &self.syntax.starts,
+            starts: &ctx.starts,
             code: &ctx.code,
             panel: &self.panel,
         };
+        let mut bullets = export.checks.then(page_texts::Bullets::new);
+        let timeline = page_texts::put_at(&timeline, &ctx.marks, &texts, Some(&written), bullets.as_mut());
         let claims = export.claims.then(|| texts.claims(&ctx.marks));
         let checks = export.checks.then(|| {
             json!({
                 "rows":ctx.rows.as_ref().map(|r|r.printed()),
                 "picture":single::inventory(&ctx.bodies),
                 "strands":single::strands(&ctx.bodies),
+                "passes":ctx.bodies.iter().filter_map(|b| {
+                    let col=b.graph.columns.iter().find(|c|!c.lines.is_empty() || !c.strand.is_empty())?;
+                    Some((b.function.body.0,&*col.drawn.paths))
+                }).collect::<Vec<_>>(),
+                "steps":texts.steps(&ctx.marks),
+                "bullets":bullets,
                 "marks":ctx.marks,
             })
         });
@@ -71,7 +83,7 @@ impl Figure {
         // Apply XML conversion after writing their attributes as well.
         Panels {
             code_panel: xml_chars(code),
-            timeline_panel: xml_chars(page_texts::put_at(&timeline, &ctx.marks, &texts, Some(&written))),
+            timeline_panel: xml_chars(timeline),
             height,
             claims,
             checks,

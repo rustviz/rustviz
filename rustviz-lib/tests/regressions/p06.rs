@@ -237,7 +237,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "edition2024/chain_assigns_call_ref_1068",
         lines: &[
-            Usable("v", 6, 17), Usable("t", 7, 17), ReadOnly("r", 9, 11), ReadOnly("r", 12, 13), ReadOnly("w", 36, 37),
+            Usable("v", 6, 17), Usable("t", 7, 17), Usable("r", 9, 11), Usable("r", 12, 13), ReadOnly("w", 36, 37),
             ReadOnly("u", 36, 37), Usable("w", 37, 38),
         ],
         ..PROGRAM
@@ -246,14 +246,14 @@ pub const PROGRAMS: &[Program] = &[
     // println!, and are free after it.
     Program {
         id: "edition2024/chain_assigns_ref_603",
-        lines: &[ReadOnly("s", 8, 9), ReadOnly("t", 8, 9), Usable("s", 2, 11), Usable("t", 3, 11), ReadOnly("r", 8, 9)],
+        lines: &[ReadOnly("s", 8, 9), ReadOnly("t", 8, 9), Usable("s", 2, 11), Usable("t", 3, 11), Usable("r", 8, 9)],
         ..PROGRAM
     },
     // r is read after the if and refers to s or to t: both are borrowed from the
     // join up to that println!.
     Program {
         id: "edition2024/chain_assigns_ref_after_603",
-        lines: &[ReadOnly("s", 10, 11), ReadOnly("t", 10, 11), Usable("s", 11, 12), Usable("t", 11, 12), ReadOnly("r", 10, 11)],
+        lines: &[ReadOnly("s", 10, 11), ReadOnly("t", 10, 11), Usable("s", 11, 12), Usable("t", 11, 12), Usable("r", 10, 11)],
         ..PROGRAM
     },
     // longest's result may be either argument: q refers to c, d or t after the if,
@@ -262,7 +262,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "edition2024/chain_assigns_ref_lenders_1068",
         lines: &[
             ReadOnly("c", 28, 29), ReadOnly("d", 28, 29), ReadOnly("t", 28, 29), Usable("c", 29, 30), Usable("t", 29, 30),
-            Usable("a", 15, 17), Usable("b", 15, 17), ReadOnly("r", 13, 14),
+            Usable("a", 15, 17), Usable("b", 15, 17), Usable("r", 13, 14),
         ],
         ..PROGRAM
     },
@@ -526,7 +526,7 @@ pub const PROGRAMS: &[Program] = &[
     // borrows only q.nick, so q.name can move out.
     Program {
         id: "closure_disjoint_field_capture",
-        says: &[("p@L9:dot", NoUse("p"))],
+        says: &[("p@L9-16:line", NoUse("p"))],
         absent_marks: &["p.nick@L9:dot", "q.name@L12:dot", "p.name@L16:dot"],
         lines: &[
             Unusable("p.name", 9, 16), Usable("p.nick", 8, 16), ReadOnly("q.nick", 12, 13), Usable("q.nick", 13, 16),
@@ -551,10 +551,9 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "closure_field_call_once",
         says: &[("e@L15:dot", Drops("e"))],
-        denies: &[("h@L15:dot", Drops("h"))],
-        absent_marks: &["h.f@L15:dot"],
+        denies: &[("h@L15:dot", Drops("h")), ("h.f@L15:dot", Drops("h.f"))],
         lines: &[
-            Usable("h.f", 12, 13), Unusable("h.f", 13, 15), Unusable("u", 12, 15), NoNotch("h", 15), NoNotch("u", 15),
+            Usable("h.f", 12, 13), Unusable("h.f", 13, 15), Unusable("u", 12, 15), NoNotch("h", 15), NoNotch("h.f", 15), NoNotch("u", 15),
             Notch("e", 15),
         ],
         ..PROGRAM
@@ -718,7 +717,7 @@ pub const PROGRAMS: &[Program] = &[
     // u.1, and u.0 moves to r after g's last call.
     Program {
         id: "closure_tuple_element_capture",
-        says: &[("t@L7:dot", NoUse("t")), ("t.1@L14:dot", Drops("t.1"))],
+        says: &[("t@L7-14:line", NoUse("t")), ("t.1@L14:dot", Drops("t.1"))],
         absent_marks: &["t.1@L7:dot", "u.0@L10:dot"],
         lines: &[
             Usable("t.1", 6, 14), Usable("t.0", 6, 7), Unusable("t.0", 7, 14), ReadOnly("u.1", 10, 11),
@@ -800,7 +799,7 @@ pub const PROGRAMS: &[Program] = &[
     // first borrows arr[0] until f's last call. v moves into try_from.
     Program {
         id: "code_panel_colours_1189_1190",
-        says: &[("x@L9:dot", NoUse("x")), ("v@L32:dot", NoUse("v")), ("q@L21:dot", NoUse("q"))],
+        says: &[("x@L9:dot", NoUse("x")), ("v@L32:dot", NoUse("v")), ("q@L21-23:line", NoUse("q"))],
         denies: &[("p@L17:dot", Drops("p")), ("o@L34:dot", Moves("o", ""))],
         lines: &[
             Unusable("x", 9, 17), Unusable("p", 11, 17), ReadOnly("arr", 13, 15), Usable("arr", 15, 17),

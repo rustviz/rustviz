@@ -61,6 +61,12 @@ pub(crate) struct Relations {
     /// What a fresh store receives, also when no further use keeps it
     /// live. The destination can have a different type from the source.
     pub assigned: Vec<Vec<usize>>,
+    /// The call signature ties this loan to the result through
+    /// an argument on every way to the call.
+    pub coupled: BTreeSet<(Point,usize)>,
+    /// Locals whose type contains an origin reachable from this tracked
+    /// loan's origin in rustc's outlives constraints.
+    pub loan_holders: Vec<Vec<Local>>,
 }
 
 impl Relations {
@@ -141,7 +147,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
                       steps: &[Step], loans: &[Borrow], flow: &Flow) -> Relations {
     let size = g.nodes.len();
     let mut rel = Relations { kills: vec![vec![]; size], invalidates: vec![vec![]; size], kept: vec![vec![]; size], tied: vec![vec![]; size],
-        assigned: vec![vec![]; size], ..Default::default() };
+        assigned: vec![vec![]; size], loan_holders: vec![vec![]; loans.len()], ..Default::default() };
     let (Some(input), Some(table)) = (raw.input_facts.as_deref(), raw.location_table.as_ref()) else { return rel };
     if loans.is_empty() { return rel; }
     // Add labels only for reference values outside rustc's conflict set.
@@ -184,6 +190,17 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
     // hand, are required to have the same lifetime.
     let sccs=raw.region_inference_context.constraint_sccs();
     let class=|r|sccs.scc(Origin::from_usize(r).into());
+    for loan in loans {
+        if !loan.tracked || loan.how.is_none() { continue; }
+        let reaches = constraints.from(loan.region);
+        let mut holders = BTreeSet::new();
+        for &(local, origin) in &input.use_of_var_derefs_origin {
+            if reaches.contains_key(&origin.index()) {
+                holders.insert(local);
+            }
+        }
+        rel.loan_holders[loan.id] = holders.into_iter().collect();
+    }
     // Rustc's local liveness includes Drop of a struct with a String
     // field. Polonius distinguishes a later read of that struct from
     // the specific lifetimes needed to destroy it.
@@ -191,6 +208,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
         (v.field && v.ty.reference.is_some() && places.vars[v.root()].ty.needs_drop)
             .then_some((slot,v.key.local))
     }).collect::<Vec<_>>();
+    let dom=raw.body.basic_blocks.dominators();
     let mut ids = BTreeMap::new();
     for (n, step) in steps.iter().enumerate() {
         let point = table.start_index(g.at(n));
@@ -267,8 +285,22 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
             let mut incoming = BTreeSet::new();
             for k in &rel.kept[n] {
                 if step.inputs().any(|u| places.vars[u.slot].root() == k.by) {
-                    let reaches = constraints.from(loans[k.loan].region);
-                    if var.ty.regions.iter().any(|r| reaches.contains_key(r)) { incoming.insert(k.loan); }
+                    let loan=&loans[k.loan];
+                    let reaches=constraints.from(loan.region);
+                    if !var.ty.regions.iter().any(|r| reaches.contains_key(r)) {continue;}
+                    incoming.insert(k.loan);
+                    // A signature can require an earlier lender through
+                    // an indirect write even if the address is unknown.
+                    // Each local link must already hold on every path.
+                    if step.call.is_some() && loan.tracked {
+                        let input=rel.chains[k.chain].region;
+                        let here=|p|g.at(p).dominates(g.at(n),dom);
+                        if loan.made.dominates(g.at(n),dom) &&
+                            constraints.connects(loan.region,input,here) &&
+                            var.ty.regions.iter().any(|&r|constraints.connects(input,r,here)) {
+                            rel.coupled.insert((n,k.loan));
+                        }
+                    }
                 }
             }
             incoming.extend(step.constant);

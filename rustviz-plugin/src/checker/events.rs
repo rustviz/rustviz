@@ -80,7 +80,15 @@ pub(crate) struct Call {
     #[serde(skip)] pub callee: Option<DefId>,
     pub generated: bool,
     pub operator: bool,
+    pub projection: Option<ProjectionOp>,
+    /// For a built-in Try implementation, the input variant whose
+    /// field is delivered on success.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub success:Option<String>,
 }
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum ProjectionOp { Deref, Index }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Source { Reference, Parameter, Constant }
@@ -135,18 +143,20 @@ impl Borrow {
 }
 
 impl Table {
-    /// A guard reads through a pointer to the tentative binding.
-    /// Its creation is compiler bookkeeping. A real use through it
-    /// has its own operand and remains on the binding's column.
-    pub fn internal_guard(&self,loan:usize)->bool {
+    /// Rustc makes a pointer for the guard before transferring the
+    /// matched value. RefForGuard names the binding on the arm.
+    pub fn guard_binding(&self,loan:usize)->Option<Slot> {
         let receiver=&self.vars[self.borrows[loan].into];
-        receiver.guard_of.is_some() && self.temporaries.hidden(receiver)
+        debug_assert!(receiver.guard_of.is_none() || self.temporaries.hidden(receiver));
+        receiver.guard_of.map(|l|l.index())
     }
+
+    pub fn internal_guard(&self,loan:usize)->bool { self.guard_binding(loan).is_some() }
 
     /// The evidence retains the full borrowed MIR place. For an
     /// address passed through an unnamed reference, the name describes
     /// the equivalent projection of the written variable.
-    fn loan_from(&self,b:&Borrow,source:Option<&Variable>,column:Option<Slot>)->Option<rustviz_words::Loan> {
+    fn loan_from(&self,b:&Borrow,source:Option<(&Variable,usize)>,column:Option<Slot>)->Option<rustviz_words::Loan> {
         let mut what=self.vars[b.place].name.clone();
         if let Some((&s,more))=b.through.split_first() {
             let subject=|s:Slot| {
@@ -168,8 +178,9 @@ impl Table {
             return Some(rustviz_words::Loan::record(subject(s),b.how?,b.tracked.then_some(b.id))
                 .with_others(more.iter().map(|&s|subject(s))));
         }
-        if let Some(v)=source {
-            what.text=v.dereferenced(&self.vars);
+        if let Some((v,depth))=source {
+            what.text=if depth==1 {v.dereferenced(&self.vars,false)}
+                else {v.name.transitively_pointed_to().text};
             what.var.clone_from(&v.name.var);
         }
         Some(rustviz_words::Loan::record(what,b.how?,b.tracked.then_some(b.id)))
@@ -177,6 +188,38 @@ impl Table {
 
     pub fn loan(&self,id:usize)->Option<rustviz_words::Loan> {
         self.loan_from(&self.borrows[id],None,None)
+    }
+
+    /// At an assignment to the reference itself, a release still
+    /// concerns the previous target. A write through it, or a write
+    /// to a sibling field, leaves the target's name unchanged.
+    pub fn ending_loan(&self,r:&Release)->Option<rustviz_words::Loan> {
+        let b=&self.borrows[r.loan];
+        let v=&self.vars[b.place];
+        if b.through.is_empty() && v.key.projection.last()==Some(&Part::Deref) {
+            if let (Some(holder),Some(to))=(v.parent,self.steps[r.at].dest()) {
+                let base=&self.vars[holder];
+                if base.ty.reference.is_some() && self.vars[to].key.contains(&base.key) {
+                    let mut target=v.name.clone();
+                    target.text=base.dereferenced(&self.vars,true);
+                    return self.reloan(r.loan,target);
+                }
+            }
+        }
+        self.loan(r.loan)
+    }
+
+    /// A reborrow retains the original source name while its
+    /// evidence is the loan on the hidden dereference.
+    pub fn reloan(&self,id:usize,mut target:rustviz_words::Name)->Option<rustviz_words::Loan> {
+        let b=&self.borrows[id];
+        target.place=Some(self.vars[b.place].key.source());
+        Some(rustviz_words::Loan::record(target,b.how?,b.tracked.then_some(id)))
+    }
+
+    pub fn shared_again(&self,id:usize)->Option<rustviz_words::Loan> {
+        let &last=self.routes.shared_again.get(&id)?;
+        self.reloan(last,self.loan(id)?.what().clone())
     }
 
     pub fn restriction_on(&self,id:usize,slot:Slot)->Option<rustviz_words::Loan> {
@@ -193,8 +236,8 @@ impl Table {
     pub fn delivered(&self,id:usize)->(&Borrow,rustviz_words::Loan) {
         let initial=&self.borrows[id];
         let handoff=self.routes.reborrowed.get(&id);
-        let actual=handoff.map_or(initial,|&i|&self.borrows[i]);
-        let name=handoff.map(|_|&self.vars[initial.place]);
+        let actual=handoff.map_or(initial,|r|&self.borrows[r.loan]);
+        let name=handoff.map(|r|(&self.vars[initial.place],r.depth));
         (actual,self.loan_from(actual,name,None).expect("MIR Ref operand"))
     }
 }
@@ -391,7 +434,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                     Rvalue::Discriminant(_) => step.form = Form::Test,
                     Rvalue::RawPtr(mir::RawPtrKind::FakeForPtrMetadata, _) => step.form = Form::Check,
                     Rvalue::RawPtr(mir::RawPtrKind::Mut | mir::RawPtrKind::Const, _) => step.form = Form::Raw,
-                    Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) | Rvalue::Repeat(..) | Rvalue::ThreadLocalRef(..) => {}
+                    Rvalue::Repeat(_, count) => {
+                        if count.try_to_target_usize(tcx) != Some(0) { step.form = Form::Aggregate; }
+                    }
+                    Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) | Rvalue::ThreadLocalRef(..) => {}
                 },
                 Statement::FakeRead(_) | Statement::PlaceMention(_) | Statement::AscribeUserType(..) |
                     Statement::Retag(..) | Statement::BackwardIncompatibleDropHint { .. } => step.form = Form::Check,

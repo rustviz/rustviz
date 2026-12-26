@@ -118,6 +118,31 @@ fn tick_loose(p: &Program) -> Vec<Found> {
         .map(|t| found(column(p, t.hash), format!("a tick at {:?}", t.from))).collect()
 }
 
+/// A last use through a reference can bring the holder's line to
+/// the dot on the upright itself. Test all of the exposed segment,
+/// including right up to that circle. An unrelated crossing or a
+/// shared vertical behind the dot still counts.
+fn covers(u: (Xy, Xy), (a, b): (Xy, Xy), joint: impl Fn(Xy) -> bool) -> bool {
+    if gap(u, (a, b)) >= 2.0 { return false; }
+    let trim = |p| if off(p, u) <= NEAR && joint(p) { DOT } else { 0.0 };
+    let (first, last, length) = (trim(a), trim(b), far(a,b));
+    if first + last >= length { return false; }
+    let at = |d: f64| (a.0 + (b.0-a.0)*d/length, a.1 + (b.1-a.1)*d/length);
+    gap(u, (at(first), at(length-last))) < 2.0
+}
+
+#[test]
+fn a_reference_line_can_end_at_a_dot_on_the_strand_but_cannot_run_along_it() {
+    let rail = ((25.,0.), (25.,60.));
+    let end = (25.,30.);
+    let last = ((0.,20.),end);
+    assert!(!covers(rail,last,|p| p==end));
+    assert!(covers(rail,last,|_|false));
+    assert!(covers(rail,((24.,5.),end),|p| p==end));
+    assert!(covers(rail,((10.,20.),(30.,20.)),|_|false));
+    assert!(covers(rail,((10.,30.),(30.,30.)),|p| p==end));
+}
+
 fn bracket_loose(p: &Program) -> Vec<Found> {
     let page = &p.page;
     let mut out = Vec::new();
@@ -128,7 +153,8 @@ fn bracket_loose(p: &Program) -> Vec<Found> {
         // Its upright part, beside all of its column's lanes.
         let upright = pieces(&b.points).filter(|(p, q)| (p.0 - q.0).abs() < NEAR && (p.1 - q.1).abs() > DOT);
         for u in upright {
-            if let Some(s) = page.strokes.iter().find(|s| s.segments().any(|q| gap(u, q) < 2.0)) {
+            if let Some(s) = page.strokes.iter().find(|s| s.segments().any(|q| covers(u, q,
+                |p| s.said.hash == b.said.hash && dot_at(page,b.said.hash,p).is_some()))) {
                 out.push(found(&b.said.id, format!("runs over {}", s.said.id)));
             }
         }

@@ -23,7 +23,12 @@ impl PlaceId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum Storage { Binding, Argument, Temporary, Generated, Static, Return, Capture }
+pub(crate) enum Storage {
+    Binding, Argument, Temporary, Generated, Static, Return, Capture,
+    /// A written destination reached through an unnamed address.
+    /// It has an assignment, but no binding or lifetime of its own.
+    Indirect,
+}
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Type {
     pub noun: Option<TypeName>,
@@ -32,7 +37,7 @@ pub(crate) struct Type {
     pub assignment_type: Option<TypeName>,
     pub reference: Option<How>,
     pub pointee_copy: bool,
-    pub pointee_freeze: bool,
+    pub pointee_sized: bool,
     pub indexed_noncopy: bool,
     pub outer: Option<usize>,
     pub mutable_inside: bool,
@@ -52,7 +57,9 @@ pub(crate) struct Variable {
     /// The same written binding can have two places: the arm local
     /// and the pointee of rustc's reference while checking the guard.
     /// Keep the MIR place for dataflow and the common source identity
-    /// for the column. The pointer itself is compiler storage.
+    /// for the column. The pointer itself is compiler storage. A
+    /// projected assignment also shares its written base's column,
+    /// without making the base the target of the store.
     pub written:Option<Slot>,
     /// On the pointer itself, the local for which rustc made it.
     #[serde(skip)] pub guard_of:Option<Local>,
@@ -68,6 +75,9 @@ pub(crate) struct Variable {
     pub binding: Option<Binding>,
     pub can_move_out: bool,
     pub behind_ref: Option<How>,
+    /// True only when this place lies behind a reference written in the
+    /// source, excluding the compiler's closure-environment reference.
+    pub behind_source_ref: bool,
     pub field: bool,
     /// Closures carry the debug binding on a projection of the environment.
     pub captured: Option<Slot>,
@@ -79,7 +89,7 @@ pub(crate) struct Variable {
 }
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
 impl Variable {
-    pub(super) fn dereferenced(&self,vars:&[Variable])->String {
+    pub(super) fn dereferenced(&self,vars:&[Variable],previous:bool)->String {
         if self.ty.is_box {return self.name.inside().text}
         let mut start=self;
         while start.capture.is_none() && start.written.is_none() &&
@@ -88,21 +98,45 @@ impl Variable {
             if base.ty.reference.is_none() || base.static_address() {break;}
             start=base;
         }
-        if start.key==self.key {self.name.pointed_to().text}
-        else {start.name.transitively_pointed_to().text}
+        start.name.target(start.key!=self.key,previous).text
     }
-    /// rustc represents each use of a static by a scratch address.
-    /// Only its first dereference denotes the item in the source.
+    /// Slot zero is an output even when there is no caller.
+    pub fn returns_to_caller(&self)->bool {
+        self.storage==Storage::Return && self.parent.is_none()
+    }
+
+    pub fn incoming_static(&self)->bool {
+        self.static_def.is_some() && self.root()!=0
+    }
+
+    /// The initializer writes the item itself. Uses in other
+    /// bodies go through a scratch address and one dereference.
     pub fn static_address(&self)->bool {
-        self.static_def.is_some() && self.parent.is_none()
+        self.incoming_static() && self.parent.is_none()
+    }
+
+    /// A static use goes through the MIR pointer. Its first
+    /// dereference is absent in the source, including on fields.
+    pub fn static_path(&self)->Option<(DefId,&[Part])> {
+        let def=self.static_def?;
+        let path=self.key.projection.as_slice();
+        Some((def,if self.incoming_static() {path.strip_prefix(&[Part::Deref])?} else {path}))
     }
 
     pub fn static_item(&self)->bool {
-        self.static_def.is_some() && self.key.projection==[Part::Deref]
+        matches!(self.static_path(),Some((_,[])))
     }
 
-    pub fn borrowed_capture(&self, slot: Slot) -> bool {
-        self.captured == Some(slot) && self.behind_ref.is_some() && !self.can_move_out && !self.ty.copy
+    /// Once another indirection is crossed, the storage belongs
+    /// to the referent and the static's own rules stop applying.
+    pub fn in_static(&self)->bool {
+        self.static_path().is_some_and(|(_,path)|path.iter().all(|p| matches!(p,Part::Field(_))))
+    }
+
+    /// A struct or tuple field that can be named at the end of its
+    /// binding, even when no expression in the body mentions it.
+    pub fn named_field(&self)->bool {
+        self.field && !self.temporary() && self.captured.is_none() && self.name.var.is_some()
     }
 
     pub fn root(&self) -> Slot { self.key.local.index() }
@@ -185,10 +219,13 @@ fn describe_capture<'tcx>(tcx:TyCtxt<'tcx>,names_in_body:&names::BindingNameCach
 pub(super) struct Places<'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'tcx Body<'tcx>,
+    pub stored: dataflow::Stored<'tcx>,
     pub raw: Vec<Place<'tcx>>,
     pub vars: Vec<Variable>,
     pub slots: std::collections::HashMap<Place<'tcx>, Slot>,
     paths: BTreeMap<PlaceId, Slot>,
+    /// Field count from the declaration, including fields never used.
+    variants: BTreeMap<Slot,usize>,
     statics: std::collections::HashMap<(DefId,Vec<Part>), Slot>,
     types: std::collections::HashMap<Ty<'tcx>, Rc<Type>>,
 }
@@ -344,14 +381,19 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     // query the Freeze trait there, including on a reference's target.
     let frozen = |x:Ty<'tcx>| traits && tcx.lang_items().freeze_trait().is_some()
         && (x.is_trivially_freeze() || tcx.is_freeze_raw(env.as_query_input(x)));
-    let (pointee_copy,pointee_freeze) = match *t.kind() {
-        ty::Ref(_,x,_) => (copies(x), frozen(x)),
-        _ => (false,false),
+    let pointee_copy = matches!(*t.kind(), ty::Ref(_, x, _) if copies(x));
+    // Indexing through a reference selects the same element as indexing
+    // its target. Copy of that element is independent of Copy of *r.
+    let indexed_noncopy = match *t.peel_refs().kind() {
+        ty::Array(x, _) | ty::Slice(x) => !copies(x),
+        ty::Adt(def, args) if tcx.is_diagnostic_item(rustc_span::sym::Vec, def.did()) =>
+            !copies(args.type_at(0)),
+        _ => false,
     };
-    let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
     let spelling = Spelling(tcx).spell(t);
     Type {
-        pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
+        pointee_sized: matches!(*t.kind(), ty::Ref(_,x,_) if traits && x.is_sized(tcx,env)),
+        pointee_copy, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
         copy: copies(t),
         assignment_type: if traits && reference!=Some(How::Mutable) && !matches!(
             t.kind(),ty::Str|ty::Slice(_)|ty::Dynamic(..)|ty::Foreign(_)|ty::Error(_)|ty::Never
@@ -377,7 +419,7 @@ impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>,
                sources:&Sources<'tcx>) -> Self {
         let names_in_body=&sources.names;
-        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), statics: Default::default(), types: Default::default() };
+        let mut p = Self { tcx, body, stored:dataflow::storage(tcx,body), raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), variants: Default::default(), statics: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         let mut captures = Vec::new();
         for info in &body.var_debug_info {
@@ -386,15 +428,26 @@ impl<'tcx> Places<'tcx> {
                 else { captures.push((q,info.name.to_string())); }
             }
         }
+        let def=body.source.def_id();
+        let kind=tcx.def_kind(def);
         for (local, decl) in body.local_decls.iter_enumerated() {
-            let span = decl.source_info.span;
+            let initializes=local==mir::RETURN_PLACE &&
+                matches!(kind,rustc_hir::def::DefKind::Static{nested:false,..});
+            let span=if initializes {tcx.def_ident_span(def).unwrap_or(decl.source_info.span)}
+                else {decl.source_info.span};
             let key = PlaceId::root(local);
             let ty = p.ty(decl.ty);
             let arg = local.index() > 0 && local.index() <= body.arg_count;
             let named=names.get(&local).filter(|_|decl.is_user_variable() || arg);
             let origin=syntax.declaration(local,decl,named,names_in_body);
-            let (storage, label) = if local == mir::RETURN_PLACE {
+            let (storage, label) = if initializes {
+                (Storage::Static,tcx.item_name(def).to_string())
+            } else if local==mir::RETURN_PLACE && kind.is_fn_like() {
                 (Storage::Return, "the return value".to_string())
+            } else if local==mir::RETURN_PLACE {
+                // Const evaluation yields a value without storage on the
+                // page. The written locals in the body still have uses.
+                (Storage::Temporary, "the constant".into())
             } else if let LocalInfo::StaticRef { def_id, .. } = *decl.local_info() {
                 (Storage::Static, tcx.item_name(def_id).to_string())
             } else if let Some(id) = named {
@@ -414,15 +467,18 @@ impl<'tcx> Places<'tcx> {
             };
             let id = p.add(Place::from(local), Variable {
                 key, storage, written:None, guard_of:origin.guard_of, name, label, ty, field: false, captured:None, capture:None,
-                static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},
+                static_def:match *decl.local_info() {
+                    LocalInfo::StaticRef{def_id,..}=>Some(def_id),
+                    _=>initializes.then_some(def),
+                },
                 row:origin.row,generated:origin.generated, parent: None, span,
-                writable: decl.mutability.is_mut(),
+                writable: if initializes {tcx.is_mutable_static(def)} else {decl.mutability.is_mut()},
                 binding: matches!(storage, Storage::Binding | Storage::Argument).then(|| {
                     if decl.mutability.is_mut() {
                         Binding::Mutable { used: crate::checker::session::uses_mut(body, local) }
                     } else { Binding::Fixed }
                 }),
-                can_move_out: true, behind_ref: None,
+                can_move_out: !initializes, behind_ref: None, behind_source_ref: false,
             });
             debug_assert_eq!(id, local.index());
         }
@@ -456,6 +512,10 @@ impl<'tcx> Places<'tcx> {
                     rustviz_words::Captured::Reference(how)=>Some(how),
                     rustviz_words::Captured::Value(_)=>None,
                 };
+                v.behind_source_ref = upvar.place.projections.iter().enumerate().any(|(i, p)| {
+                    p.kind == rustc_middle::hir::place::ProjectionKind::Deref
+                        && !upvar.place.ty_before_projection(i).is_box()
+                });
                 let root=upvar.get_root_variable();
                 if names_in_body.binding_names(&tcx,root.owner).forwarded.get(&root)
                     .is_some_and(|&target|syntax.forward(id,target)) {continue}
@@ -478,7 +538,7 @@ impl<'tcx> Places<'tcx> {
                 c.subjects.push((p.vars[slot].name.clone(),u.span));
             }
         }
-        syntax.headings(&mut p.vars,names_in_body);
+        syntax.headings(&mut p.vars,names_in_body,|group|dataflow::apart(body,&mut p.stored,group));
         p
     }
     fn ty(&mut self, t: Ty<'tcx>) -> Rc<Type> {
@@ -506,6 +566,166 @@ impl<'tcx> Places<'tcx> {
         self.vars.push(var);
         id
     }
+    /// A projected name depends on its parent, including the ordinal
+    /// of an unnamed owner. The variant itself has its own spelling.
+    fn projected_name(&self, v:&Variable, place:Place<'tcx>) -> String {
+        let id=v.parent.unwrap();
+        let parent=&self.vars[id];
+        match v.key.projection.last().unwrap() {
+            Part::Field(_) => {
+                let label=v.label.rsplit('.').next().unwrap();
+                if v.field {
+                    if v.temporary() {return format!("field {label} of {}",parent.name.text);}
+                    let home=&self.vars[v.captured.unwrap_or_else(||v.root())];
+                    let suffix=v.label.strip_prefix(&home.label).expect("member path");
+                    format!("{}{suffix}",home.name.text)
+                } else if label=="0" && self.variants.get(&id)==Some(&1) {
+                    parent.name.text.clone()
+                } else {
+                    format!("the field {label} of {}",parent.name.text)
+                }
+            }
+            Part::Deref if !parent.static_address()=>parent.dereferenced(&self.vars,false),
+            Part::Index(_)=>format!("an element of {}",parent.name.text),
+            // Pattern positions carry a fixed offset. A suffix is
+            // one-based from the end even for a dynamically sized slice.
+            Part::ConstantIndex {offset,from_end,..}=>{
+                // With a reference to a slice Rust spells the index
+                // on the reference, omitting the dereference.
+                let root=match (parent.key.projection.last(),parent.parent) {
+                    (Some(Part::Deref),Some(b)) if self.vars[b].ty.reference.is_some()=>b,
+                    _=>id,
+                };
+                let base=&self.vars[root];
+                let direct=base.name.var.is_some() && (base.parent.is_none() || base.field || base.captured==Some(root));
+                let owner=if direct {base} else {parent};
+                owner.name.fixed_element(*offset,*from_end,direct).text
+            }
+            Part::Subslice{..}=>{
+                if matches!(place.ty(self.body,self.tcx).ty.kind(),ty::Array(..)) { parent.name.part_of().text }
+                else { parent.name.slice_of().text }
+            }
+            Part::Downcast(_)=>v.name.text.clone(),
+            _=>parent.name.text.clone(),
+        }
+    }
+
+    /// An unused sibling need not have a MIR operand. Could the same
+    /// variant name refer to a different position of this product?
+    fn sibling_variant(&self,owner:Slot,selection:Slot)->bool {
+        let v=&self.vars[owner];
+        let Some(parent)=v.parent else {return false};
+        let tcx=self.tcx;
+        let base=self.raw[parent].ty(self.body,tcx);
+        let Some(Part::Field(index))=v.key.projection.last() else {
+            return matches!(v.key.projection.last(),Some(Part::ConstantIndex {..})) &&
+                !matches!(base.ty.kind(),ty::Array(_,len) if len.try_to_target_usize(tcx)==Some(1))
+        };
+        let picked=self.raw[selection].ty(self.body,tcx);
+        let (ty::Adt(adt,_),Some(i))=(picked.ty.kind(),picked.variant_index) else {return false};
+        let name=adt.variant(i).name;
+        let matches=|other:Ty<'tcx>|matches!(other.kind(),ty::Adt(def,_) if def.is_enum() &&
+            def.variants().iter().any(|variant|variant.name==name));
+        match *base.ty.kind() {
+            ty::Tuple(fields)=>fields.iter().enumerate().any(|(i,t)|i!=*index && matches(t)),
+            ty::Adt(def,args)=>{
+                let product=match base.variant_index {
+                    Some(tag)=>def.variant(tag),
+                    None if !def.is_enum()=>def.non_enum_variant(),
+                    _=>return false,
+                };
+                product.fields.iter().enumerate().any(|(i,f)|i!=*index && matches(f.ty(tcx,args)))
+            }
+            _=>false,
+        }
+    }
+
+    /// Names are body-local, in source order as for shadowing. A scratch
+    /// operand without a lifetime of its own does not take a number.
+    pub fn finish_names(&mut self, temporaries:&Temporaries) {
+        let mut order:Vec<_>=temporaries.life.keys().filter_map(|&s|{
+            let v=&self.vars[s];
+            (v.parent.is_none() && v.temporary()).then_some((v.row,v.span.lo(),s))
+        }).collect();
+        order.sort_unstable();
+        let mut counts=BTreeMap::new();
+        let mut changed=BTreeSet::new();
+        for (_,_,s) in order {
+            let name=&mut self.vars[s].name.text;
+            let n=counts.entry(name.clone()).or_insert(0);
+            *n+=1;
+            if *n>1 {
+                *name=names::numbered_name(name,*n);
+                changed.insert(s);
+            }
+        }
+
+        // A variant identifies its payload only within one owner.
+        // Each distinct downcast is interned once. An alias made for
+        // a guard or a static names the same place as its written form.
+        let mut variants=BTreeMap::new();
+        for &s in self.variants.keys() {
+            let v=&self.vars[s];
+            if v.written.is_none() {
+                *variants.entry(v.name.text.clone()).or_insert(0)+=1;
+            }
+        }
+        if changed.is_empty() && variants.is_empty() {return}
+        // Interning always puts a parent and a written place before
+        // their dependents. Propagate through fields and indirections.
+        for s in self.body.local_decls.len()..self.vars.len() {
+            let v=&self.vars[s];
+            let parent=v.parent.unwrap();
+            let name=if let Some(alias)=v.written {
+                if !changed.contains(&alias) {continue}
+                self.vars[alias].name.text.clone()
+            } else if self.variants.contains_key(&s) {
+                if variants[&v.name.text]==1 && !self.sibling_variant(parent,s) {continue}
+                v.name.within(&self.vars[parent].name).text
+            } else if changed.contains(&parent) {
+                self.projected_name(v,self.raw[s])
+            } else {continue};
+            self.vars[s].name.text=name;
+            changed.insert(s);
+        }
+    }
+
+    /// A move can split a product without splitting its drop glue.
+    /// Collect only products above such a move. A sibling needing
+    /// destruction need not occur in any operand or move path.
+    pub fn drop_fields(&mut self,moved:impl Iterator<Item=Slot>)->BTreeMap<Slot,Vec<Slot>> {
+        let mut parents=BTreeSet::new();
+        for mut child in moved {
+            if self.vars[child].ty.needs_drop {continue}
+            while let Some(s)=self.vars[child].parent {
+                if !matches!(self.vars[child].key.projection.last(),Some(Part::Field(_))) ||
+                    !parents.insert(s) {break}
+                child=s;
+            }
+        }
+        let mut parts=BTreeMap::new();
+        let tcx=self.tcx;
+        for s in parents {
+            let v=&self.vars[s];
+            if !v.ty.needs_drop || v.ty.has_destructor {continue}
+            let base=self.raw[s];
+            let fields=match *base.ty(self.body,tcx).ty.kind() {
+                ty::Tuple(ts)=>ts.iter().collect::<Vec<_>>(),
+                ty::Adt(def,args) if def.is_struct()=>def.non_enum_variant().fields.iter()
+                    .map(|f|f.ty(tcx,args)).collect(),
+                _=>continue,
+            };
+            let mut live=vec![];
+            for (i,ty) in fields.into_iter().enumerate() {
+                if !self.ty(ty).needs_drop {continue}
+                let field=Projection::Field(rustc_abi::FieldIdx::from_usize(i),ty);
+                live.push(self.intern(base.project_deeper(&[field],tcx)));
+            }
+            if !live.is_empty() {parts.insert(s,live);}
+        }
+        parts
+    }
+
     /// Insert each prefix once. Keep rustc's actual place throughout, even
     /// when a pattern has opened an opaque type.
     pub fn intern(&mut self, place: Place<'tcx>) -> Slot {
@@ -517,11 +737,13 @@ impl<'tcx> Places<'tcx> {
             let current = base.project_deeper(&[e], tcx);
             if let Some(&id) = self.slots.get(&current) { slot = id; continue; }
             let base_ty = base.ty(self.body, tcx);
-            let ty = self.ty(current.ty(self.body, tcx).ty);
+            let current_ty = current.ty(self.body, tcx).ty;
+            let ty = self.ty(current_ty);
             let mut v = self.vars[slot].clone();
             v.parent = Some(slot);
             v.binding = None;
             v.field = false;
+            let mut arity=None;
             let part = match e {
                 Projection::Field(field, _) => {
                     v.can_move_out &= !v.ty.has_destructor;
@@ -535,19 +757,9 @@ impl<'tcx> Places<'tcx> {
                     }
                     v.field = !v.key.projection.iter().any(|p| matches!(p, Part::Downcast(_) | Part::Index(_) | Part::ConstantIndex { .. } | Part::Subslice { .. }));
                     v.label = format!("{}.{label}", v.label);
-                    if v.field {
-                        v.name.text = if v.temporary() { format!("field {label} of {}",v.name.text) }
-                        else {
-                            let home=&self.vars[v.captured.unwrap_or_else(||v.root())];
-                            let suffix=v.label.strip_prefix(&home.label).expect("member path");
-                            format!("{}{suffix}",home.name.text)
-                        };
-                    } else if !matches!(v.key.projection.last(),Some(Part::Downcast(_))) || label!="0" {
-                        v.name.text = format!("the field {label} of {}",v.name.text);
-                    }
                     Part::Field(field.index())
                 }
-                Projection::Deref if v.static_def.is_some() && v.key.projection.is_empty() => {
+                Projection::Deref if self.vars[slot].static_address() => {
                     v.can_move_out = false;
                     v.writable = tcx.is_mutable_static(v.static_def.unwrap());
                     Part::Deref
@@ -556,37 +768,39 @@ impl<'tcx> Places<'tcx> {
                     if let Some(how) = v.ty.reference {
                         v.writable = how == How::Mutable && v.behind_ref != Some(How::Shared);
                         v.behind_ref = Some(if v.writable { How::Mutable } else { How::Shared });
+                        if !(v.storage == Storage::Capture && v.captured.is_none()) {
+                            v.behind_source_ref = true;
+                        }
                     }
                     v.can_move_out &= v.ty.is_box;
-                    v.name.text=self.vars[slot].dereferenced(&self.vars);
                     Part::Deref
                 }
                 Projection::Downcast(_, i) => {
                     if let ty::Adt(def, _) = *base_ty.ty.kind() {
                         if let Some(variant) = def.variants().get(i) {
-                            v.name.text = format!("the value inside {}", names::definition(tcx,variant.def_id,variant.name));
+                            arity=Some(variant.fields.len());
+                            v.name.text = Name::from(names::definition(tcx,variant.def_id,variant.name)).inside().text;
                         }
                     }
                     Part::Downcast(i.index())
                 }
                 Projection::Index(index) => {
                     v.can_move_out = false;
-                    v.name.text = format!("an element of {}", v.name.text);
                     Part::Index(index.index())
                 }
                 Projection::ConstantIndex { offset, min_length, from_end } => {
                     if !matches!(base_ty.ty.kind(), ty::Array(..)) { v.can_move_out = false; }
-                    v.name.text = format!("an element of {}", v.name.text);
                     Part::ConstantIndex { offset, min_length, from_end }
                 }
                 Projection::Subslice { from, to, from_end } => {
-                    v.name.text = format!("a slice of {}", v.name.text);
+                    if !matches!(current_ty.kind(), ty::Array(..)) { v.can_move_out = false; }
                     Part::Subslice { from, to, from_end }
                 }
                 Projection::OpaqueCast(t) => Part::OpaqueCast(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
                 Projection::UnwrapUnsafeBinder(t) => Part::UnwrapUnsafeBinder(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
             };
             v.key.projection.push(part);
+            v.name.text=self.projected_name(&v,current);
             if let Some(id)=v.static_def {
                 // Reusing the same item in another statement creates
                 // another MIR local. Keep every operand's original key.
@@ -607,11 +821,13 @@ impl<'tcx> Places<'tcx> {
                     v.storage=target.storage;
                     v.field=false;
                     v.behind_ref=target.behind_ref;
+                    v.behind_source_ref=target.behind_source_ref;
                 }
             }
             v.name.place = Some(v.key.source());
             v.ty = ty;
             slot = self.add(current, v);
+            if let Some(n)=arity {self.variants.insert(slot,n);}
         }
         slot
     }

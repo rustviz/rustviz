@@ -159,6 +159,93 @@ function showClaims(tooltip, details) {
     }
 }
 
+// A row can show an entire expression as well as its operands. Assign
+// overlapping ranges to separate strokes. Give the smallest ranges
+// first choice of where their numbers stand.
+function arrangeKeys(text, parts) {
+    const ends = [];
+    for (const p of parts.slice().sort((a,b) => a.left-b.left || b.right-a.right)) {
+        const free = ends.findIndex(x => x <= p.left);
+        p.level = free < 0 ? ends.length : free;
+        ends[p.level] = p.right;
+    }
+    const step = Math.min(2, 3 / Math.max(1, ends.length-1));
+    const size = p => p.right - p.left;
+    const labels = parts.filter(p => p.badge).sort((a,b) => size(a)-size(b) || a.left-b.left);
+    for (const p of parts) {
+        const y = p.y + 4 + step*p.level;
+        p.line.setAttribute('y1', y);
+        p.line.setAttribute('y2', y);
+        p.line.setAttribute('stroke-width', ends.length === 1 ? 2 : Math.min(1.25, step*0.7));
+        if (p.badge && ends.length > 1) p.badge.style.fontSize = '9px';
+    }
+    if (!labels.length) return;
+    // Measure the badges together, before showing the annotation.
+    // Font metrics can round differently when the page is scaled.
+    // Leave even the descender box above the next row of source.
+    const row = text.getBBox();
+    const top = row.y+row.height+0.1;
+    const next = text.nextElementSibling;
+    const bottom = next?.matches('text[data-rv-line]') ? next.getBBox().y-0.1 : Infinity;
+    for (const p of labels) {
+        let box = p.badge.getBBox();
+        if (box.height > bottom-top) {
+            p.badge.style.fontSize = (bottom-top)*parseFloat(p.badge.style.fontSize)/box.height+'px';
+            box = p.badge.getBBox();
+        }
+        p.width = box.width;
+        p.advance = p.badge.getComputedTextLength();
+        p.baseline = Math.max(top-box.y, Math.min(p.y+14, bottom-box.y-box.height));
+    }
+    function positions(scale) {
+        const used = [];
+        for (const p of labels) {
+            const width = p.width*scale;
+            // Prefer ink that belongs only to this piece, e.g. put the
+            // key for a whole call beside those for its arguments.
+            function room(avoid) {
+                let x = p.left, best = null, space = -1;
+                for (const r of avoid.sort((a,b) => a.left-b.left).concat({left:p.right})) {
+                    const gap = Math.min(r.left,p.right)-x;
+                    if (gap >= width && gap > space) {
+                        best = x + (gap === size(p) ? 0 : (gap-width)/2);
+                        space = gap;
+                    }
+                    if (r.left >= p.right) break;
+                    x = Math.max(x,r.right);
+                }
+                return best;
+            }
+            const smaller = parts.filter(q => size(q) < size(p));
+            p.x = room(used.concat(smaller)) ?? room(used.slice());
+            if (p.x === null) return false;
+            used.push({left:p.x-1.5*scale, right:p.x+width+1.5*scale});
+        }
+        return true;
+    }
+    // A multi-digit key can itself be wider than the glyph it
+    // identifies. Fit the numbers without moving either source edge.
+    let scale = 1;
+    if (!positions(scale)) {
+        let low = 0, high = 1;
+        for (let i = 0; i < 12; ++i) {
+            const mid = (low+high)/2;
+            if (positions(mid)) low = mid;
+            else high = mid;
+        }
+        scale = low;
+        positions(scale);
+    }
+    for (const p of labels) {
+        p.badge.setAttribute('x', p.x);
+        p.badge.setAttribute('y', p.baseline);
+        if (scale < 1) {
+            p.badge.setAttribute('textLength', p.advance*scale);
+            p.badge.setAttribute('lengthAdjust','spacingAndGlyphs');
+        }
+    }
+}
+
 // Code offsets are UTF-16 positions in the displayed Rust text. SVG measures
 // the actual glyphs, including tabs, non-ASCII names and bold keywords.
 // The gutter and the initial space live outside the indexed text.
@@ -168,7 +255,6 @@ function underlinePieces(code, pieces) {
     const annotations = svg('g');
     annotations.classList.add('rv-pieces');
     annotations.style.pointerEvents = 'none';
-    const labels = [];
     for (const [i, ranges] of pieces.entries()) {
         for (const [j, [n, from, to]] of ranges.entries()) {
             if (!row.has(n)) {
@@ -176,9 +262,9 @@ function underlinePieces(code, pieces) {
                 if (!text) continue;
                 const gutter = text.querySelector('.line-number');
                 const skip = gutter ? text.firstChild.textContent.length + gutter.textContent.length : 0;
-                row.set(n, { text, skip });
+                row.set(n, { text, skip, parts: [] });
             }
-            const {text, skip} = row.get(n);
+            const {text, skip, parts} = row.get(n);
             if (from >= to || skip + to > text.getNumberOfChars()) continue;
             const a = text.getStartPositionOfChar(skip + from);
             const b = text.getEndPositionOfChar(skip + to - 1);
@@ -187,28 +273,22 @@ function underlinePieces(code, pieces) {
             line.setAttribute('data-rv-piece', i + 1);
             line.setAttribute('x1', a.x);
             line.setAttribute('x2', b.x);
-            line.setAttribute('y1', a.y + 4);
-            line.setAttribute('y2', a.y + 4);
-            line.setAttribute('stroke-width', 2);
             annotations.append(line);
-            if (pieces.length > 1 && j === 0) labels.push({number: i + 1, x: a.x, y: a.y});
+            let badge;
+            if (pieces.length > 1 && j === 0) {
+                badge = svg('text');
+                badge.style.cssText = 'fill: var(--rv-underline, currentColor); font: bold 10px sans-serif;';
+                badge.textContent = i + 1;
+                annotations.append(badge);
+            }
+            parts.push({line, badge, left: Math.min(a.x,b.x), right: Math.max(a.x,b.x), y: a.y});
         }
     }
-    // If two spans start at the same character, keep both numbers readable.
-    labels.sort((a, b) => a.y - b.y || a.x - b.x);
-    let previousY, next;
-    for (const {number, x, y} of labels) {
-        const badge = svg('text');
-        const start = previousY === y ? Math.max(x, next) : x;
-        badge.setAttribute('x', start);
-        badge.setAttribute('y', y + 14);
-        badge.style.cssText = 'fill: var(--rv-underline, currentColor); font: bold 10px sans-serif;';
-        badge.textContent = number;
-        annotations.append(badge);
-        previousY = y;
-        next = start + String(number).length * 7 + 2;
-    }
+    annotations.style.visibility = 'hidden';
     code.append(annotations);
+    for (const {text,parts} of row.values()) arrangeKeys(text, parts);
+    annotations.style.removeProperty('visibility');
+    return [...row.values()];
 }
 
 function displayTooltip(tooltip, classname) {
@@ -221,6 +301,7 @@ function displayTooltip(tooltip, classname) {
 
     let time_start = null;
     let active;
+    let highlighted = [];
     const byMark = new WeakMap();
     function details(mark) {
         if (!byMark.has(mark)) {
@@ -259,7 +340,7 @@ function displayTooltip(tooltip, classname) {
             tooltip.style.display = "block";
         }
 
-        let pos = placeTooltip(tooltip, mousePos(e, tl_obj));
+        const pos = placeTooltip(tooltip, mousePos(e, tl_obj), highlighted);
         tooltip.style.transform = "translate(" + pos.x + "px, " + pos.y + "px)";
         // Wrapping is handled by CSS (max-width + overflow-wrap on
         // the tooltip element itself); no JS string surgery here.
@@ -269,6 +350,7 @@ function displayTooltip(tooltip, classname) {
         tooltip.style.display = 'none';
         tooltip.replaceChildren();
         active = null;
+        highlighted = [];
 
         // Telemetry hook, a no-op by default. RustViz 1 sent every hover
         // to Google Analytics here; that is gone. Only a page that loads
@@ -295,7 +377,10 @@ function displayTooltip(tooltip, classname) {
         if (!code_g) return;
         removeUnderline(e, classname);
         const claims = details(e.currentTarget);
-        if (claims) return underlinePieces(code_g, claims.pieces);
+        if (claims) {
+            highlighted = underlinePieces(code_g, claims.pieces);
+            return;
+        }
         // Compatibility with saved SVGs from before piece-level underlines.
         for (const text of [...code_g.children]) {
             // (A row's dots stand 5 above the foot of its text.)
@@ -426,22 +511,92 @@ function mousePos(evt, obj) {
 // second `const` would be an error.)
 var TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
 
-function placeTooltip(tooltip, mouse) {
+// Use the row's actual height and the measured ends of each underline.
+// In an object both are local to the SVG viewport, like a mouse event.
+function protectedPieces(rows) {
+    const ink = [], context = [];
+    for (const {text,parts} of rows) {
+        const panel = text.ownerDocument !== document && text.ownerDocument.defaultView.frameElement;
+        const origin = panel ? panel.getBoundingClientRect() : {left:0,top:0};
+        const row = text.getBoundingClientRect();
+        const full = {
+            left: origin.left + row.left - 3,
+            right: origin.left + row.right + 3,
+            top: origin.top + row.top - 3,
+            bottom: origin.top + row.bottom + 3
+        };
+        for (const {line,badge} of parts) {
+            const span = line.getBoundingClientRect();
+            const label = badge ? badge.getBoundingClientRect() : span;
+            const bottom = origin.top + Math.max(row.bottom,span.bottom,label.bottom) + 3;
+            full.bottom = Math.max(full.bottom,bottom);
+            ink.push({
+                left: origin.left + Math.min(span.left,label.left) - 3,
+                right: origin.left + Math.max(span.right,label.right) + 3,
+                top: full.top, bottom
+            });
+        }
+        context.push(full);
+    }
+    return {context, ink};
+}
+
+// Candidate positions for the box begin or end against a protected edge.
+// At each x, the remaining forbidden intervals for y form a sorted union.
+// Try the usual pointer offset first and only search if it would hide code.
+function besidePieces(preferred, limits, size, pieces, mouse) {
+    const {x,y} = preferred, {width,height} = size;
+    const keep = pieces.concat({
+        left:mouse.x-6, right:mouse.x+6, top:mouse.y-6, bottom:mouse.y+6
+    });
+    if (!keep.some(r => x < r.right && x+width > r.left && y < r.bottom && y+height > r.top))
+        return preferred;
+    keep.sort((a,b)=>a.top-b.top);
+    const candidates = new Set([x,limits.left,limits.right]);
+    for (const r of keep) {
+        candidates.add(Math.floor(r.left-width));
+        candidates.add(Math.ceil(r.right));
+    }
+    let best, distance = Infinity;
+    for (const u of candidates) {
+        if (u < limits.left || u > limits.right) continue;
+        let start = limits.top;
+        function consider(end) {
+            if (end < start) return;
+            const v = Math.min(end,Math.max(start,y));
+            const d = (x-u)**2 + (y-v)**2;
+            if (d < distance) { best = {x:u,y:v}; distance = d; }
+        }
+        for (const r of keep) {
+            if (u >= r.right || u+width <= r.left) continue;
+            consider(Math.min(limits.bottom,Math.floor(r.top-height)));
+            start = Math.max(start,Math.ceil(r.bottom));
+        }
+        consider(limits.bottom);
+    }
+    return best;
+}
+
+function placeTooltip(tooltip, mouse, highlighted=[]) {
     const margin = 8;
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = window.innerHeight || document.documentElement.clientHeight;
-    const w = tooltip.offsetWidth;
-    const h = tooltip.offsetHeight;
+    const width = tooltip.offsetWidth;
+    const height = tooltip.offsetHeight;
     let x = mouse.x + TOOLTIP_DX;
-    if (x + w > vw - margin) x = mouse.x - TOOLTIP_DX - w;
-    x = Math.max(margin, Math.min(x, vw - margin - w));
+    if (x + width > vw - margin) x = mouse.x - TOOLTIP_DX - width;
     let y = mouse.y + TOOLTIP_DY;
-    if (y + h > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - h;
-    y = Math.max(margin, Math.min(y, vh - margin - h));
-    return {
-        x: Math.round(x + window.scrollX),
-        y: Math.round(y + window.scrollY)
-    };
+    if (y + height > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - height;
+    const right = vw - margin - width, bottom = vh - margin - height;
+    x = Math.round(Math.max(margin, Math.min(x,right)));
+    y = Math.round(Math.max(margin, Math.min(y,bottom)));
+    const {context,ink} = protectedPieces(highlighted);
+    const place = keep => besidePieces({x,y}, {left:margin,top:margin,right,bottom},
+        {width,height}, keep, mouse);
+    // Prefer to keep the surrounding expression in view too. Fall
+    // back to just the marked ranges on a crowded or narrow page.
+    const pos = place(context) || place(ink) || {x,y};
+    return {x:pos.x+window.scrollX, y:pos.y+window.scrollY};
 }
 
 function removeUnderline(e, classname) {

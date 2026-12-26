@@ -7,16 +7,31 @@ mod callee;
 pub use callee::Callee;
 pub use wording::Wording;
 mod claim;
-pub use claim::{Environment,Name,How,To,By,Then,Declaration};
+pub use claim::{Environment,Name,How,To,By,Then,Declaration,macro_written_functions};
 mod type_name;
 pub use type_name::{RustType,TypeName,TypeForm,Parameter,ConstExpr,Bounds,Refinement,Binder};
 mod fact;
 pub use fact::*;
 mod say;
-pub use say::{caption,with_limits,Bullet,Caption};
+pub use say::{caption,with_limits,with_steps,Bullet,Caption};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use std::num::NonZeroUsize;
+
+/// `x`, `x₂`, `x₃`, …: the display name of the `n`th (1-based) variable
+/// called `ident` in a fn body.
+pub fn numbered_name(ident: &str, n: usize) -> String {
+    if n <= 1 {
+        return ident.to_owned();
+    }
+    const SUB: [char; 10] = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
+    let digits: String = n
+        .to_string()
+        .chars()
+        .map(|d| SUB[d.to_digit(10).unwrap() as usize])
+        .collect();
+    format!("{}{}", ident, digits)
+}
 
 /// The same selection numbers the code and every reference to it.
 /// File rows hidden by the author have no number on this panel.
@@ -147,6 +162,7 @@ impl Loan {
     }
     pub fn what(&self) -> &Name { &self.what }
     pub fn how(&self) -> How { self.how }
+    pub fn number(&self) -> Option<usize> { self.number }
     #[cfg(test)]
     fn of_a_test(what: &str, how: How) -> Self { Self::record(what.into(), how, Some(0)) }
 

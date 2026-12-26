@@ -1,8 +1,15 @@
+use super::themes::BASE_COLOURS;
+use crate::{
+    code::{display_text, CodeLines},
+    data::VisualizationData,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
 // The caption's y (35) is the baseline of the timeline panel's column-header
 // row for a fn starting on line 1: FIRST_ROW_Y - 5 - LINE_SPACE (see
 // `get_y_axis_pos`); the test below keeps them equal.
 pub static CODE_PANEL_TEMPLATE : &'static str = 
-"<svg width=\"{{tl_width}}px\" height=\"{{height}}px\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">
+"<svg width=\"{{tl_width}}px\" height=\"{{height}}px\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"{{#if colours}} data-rv-colours=\"{{colours}}\"{{/if}}>
 
     <desc>{{ visualization_name }}</desc>
 
@@ -25,7 +32,7 @@ pub static CODE_PANEL_TEMPLATE : &'static str =
 pub static TIMELINE_PANEL_TEMPLATE: &'static str = 
 "<svg width=\"{{tl_width}}px\" height=\"{{height}}px\" 
         xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" 
-        id=\"{{tl_id}}\">
+        id=\"{{tl_id}}\"{{#if colours}} data-rv-colours=\"{{colours}}\"{{/if}}>
 
     <desc>{{ visualization_name }}</desc>
 
@@ -239,34 +246,109 @@ pub static CSS_TEMPLATE: &'static str =
     .branch-group:hover .tooltip-trigger {
         filter: url(#glow);
     }
+
+    /* Hash zero is an unhighlighted function name. */
+    [data-hash=\"0\"] { fill: var(--rv-code); }
 ";
 
+// Keep every original column colour until a spelling needs it twice.
+fn usual(hash: u64) -> u64 {
+    (hash - 1) % BASE_COLOURS + 1
+}
 
+/// Spelling and colour together identify a column. Only store deviations
+/// from the usual cycle. The two SVGs get the same choices. The hash stays
+/// the link between the panels, independent of this choice.
+pub(super) struct Colours(BTreeMap<u64, u64>);
 
-/// Number of column colours (`--rv-c1`..`--rv-c12`, see `themes.rs`).
-const COLUMN_COLOURS: u64 = super::themes::LIGHT.columns.len() as u64;
-
-/// The `[data-hash="N"]` colour rules for hashes `0..=max_hash` (at
-/// least the whole palette). Hash 0 is the code panel's colour for
-/// function names (fill only, the code colour); every resource access
-/// point and called function gets the next hash from 1 up, coloured
-/// `--rv-c1`.. in order. Hashes past the palette reuse its colours
-/// in order, so every column's state lines get a stroke however
-/// many variables the program has. Without a rule a column's lines had
-/// no stroke at all (#279). Only the colour cycles: `data-hash` itself
-/// stays unique, since it's also what links code-panel names to their
-/// columns on hover.
-pub fn hash_css(max_hash: u64) -> String {
-    let last = max_hash.max(COLUMN_COLOURS);
-    let mut css = String::from("\n    /* hash based styling */\n");
-    css.push_str("    [data-hash=\"0\"] { fill: var(--rv-code); }\n");
-    for h in 1..=last {
-        let c = (h - 1) % COLUMN_COLOURS + 1;
-        css.push_str(&format!(
-            "    [data-hash=\"{h}\"] {{ fill: var(--rv-c{c}); stroke: var(--rv-c{c}); }}\n"
-        ));
+impl Colours {
+    pub fn new(code: &CodeLines, data: &VisualizationData) -> Self {
+        let mut names = BTreeMap::<u64, BTreeSet<String>>::new();
+        for (&hash, t) in &data.timelines {
+            names
+                .entry(hash)
+                .or_default()
+                .insert(display_text(t.resource_access_point.name()));
+        }
+        for line in code.0.values() {
+            for word in &line.words {
+                if word.function || word.from == word.to {
+                    continue;
+                }
+                if let Some(group) = names.get_mut(&word.hash) {
+                    group.insert(display_text(&line.text[word.from..word.to]));
+                }
+            }
+        }
+        Self::choose(names)
     }
-    css
+
+    fn choose(names: BTreeMap<u64, BTreeSet<String>>) -> Self {
+        let mut assigned = BTreeMap::new();
+        let mut used = BTreeMap::<String, BTreeSet<u64>>::new();
+        let mut recent = BTreeMap::new();
+        for (hash, words) in names {
+            let free = |c: &u64| {
+                words
+                    .iter()
+                    .all(|word| !used.get(word).is_some_and(|colours| colours.contains(c)))
+            };
+            // Prefer the original. If it is taken, avoid giving adjacent
+            // columns the same colour. Extend the palette for a name with
+            // more distinct bindings than there are base colours.
+            let colour = if free(&usual(hash)) {
+                usual(hash)
+            } else {
+                (1..=BASE_COLOURS)
+                    .filter(free)
+                    .min_by_key(|&c| (c == usual(hash + 1), recent.get(&c).copied(), c))
+                    .unwrap_or_else(|| (BASE_COLOURS + 1..).find(free).unwrap())
+            };
+            for word in words {
+                used.entry(word).or_default().insert(colour);
+            }
+            recent.insert(colour, hash);
+            if colour != usual(hash) {
+                assigned.insert(hash, colour);
+            }
+        }
+        Self(assigned)
+    }
+
+    pub fn count(&self) -> u64 {
+        self.0.values().copied().max().unwrap_or(BASE_COLOURS).max(BASE_COLOURS)
+    }
+
+    // Inline figures share a stylesheet. Qualify each non-default rule
+    // with the corresponding assignment on this figure's two roots.
+    pub fn attribute(&self) -> String {
+        self.0
+            .iter()
+            .map(|(h, c)| format!("{h}:{c}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    pub fn css(&self, max_hash: u64) -> String {
+        use std::fmt::Write;
+        let mut css = String::new();
+        for h in 1..=max_hash.max(BASE_COLOURS) {
+            let c = self.0.get(&h).copied().unwrap_or_else(|| usual(h));
+            let scope = if c == usual(h) {
+                String::new()
+            } else {
+                format!("[data-rv-colours~=\"{h}:{c}\"] ")
+            };
+            writeln!(css, "    {scope}[data-hash=\"{h}\"] {{ fill: var(--rv-c{c}); stroke: var(--rv-c{c}); }}").unwrap();
+        }
+        css
+    }
+}
+
+/// Give a second view of the same item its own hit target and the
+/// same paint. Each figure uses the same palette in the enclosing HTML.
+pub fn matching_hash(next: u64, first: u64) -> u64 {
+    next + (first % BASE_COLOURS + BASE_COLOURS - next % BASE_COLOURS) % BASE_COLOURS
 }
 
 /// Largest hash an SVG fragment refers to, as `data-hash="N"` or as a
@@ -296,5 +378,31 @@ mod tests {
     fn caption_is_on_the_column_header_row() {
         let header_y = FIRST_ROW_Y - 5 - LINE_SPACE;
         assert!(CODE_PANEL_TEMPLATE.contains(&format!("y=\"{}\">Hover over the visualization", header_y)));
+    }
+
+    #[test]
+    fn an_equal_spelling_reserves_an_ink_even_on_later_cycles() {
+        let names = (1..=2 * BASE_COLOURS + 1)
+            .map(|h| (h, BTreeSet::from(["x".to_owned()])))
+            .collect();
+        let colours = Colours::choose(names);
+        let inks: BTreeSet<_> = (1..=2 * BASE_COLOURS + 1)
+            .map(|h| colours.0.get(&h).copied().unwrap_or_else(|| usual(h)))
+            .collect();
+        assert_eq!(inks.len() as u64, 2 * BASE_COLOURS + 1);
+        assert!(colours.attribute().contains(&format!("{}:", BASE_COLOURS + 1)));
+        assert!(colours.css(2 * BASE_COLOURS + 1).contains("[data-rv-colours~="));
+    }
+
+    #[test]
+    fn a_field_can_be_named_differently_in_the_header_and_source() {
+        let names = [
+            (1, ["p.a", "a"]),
+            (BASE_COLOURS + 1, ["q.a", "a"]),
+            (2 * BASE_COLOURS + 1, ["r.b", "b"]),
+        ]
+        .map(|(h, group)| (h, BTreeSet::from(group.map(str::to_owned))));
+        let c = Colours::choose(BTreeMap::from(names));
+        assert_eq!(c.0.keys().copied().collect::<Vec<_>>(), vec![BASE_COLOURS + 1]);
     }
 }

@@ -102,6 +102,7 @@ impl Identity {
             for (body,reason) in id.parts {
                 if let Some((_,m))=out.parts.iter_mut().find(|p|p.0==body) {
                     m.following.extend(reason.following);
+                    m.order.extend(reason.order);
                     // Preserve a reason hidden on all of its contributing
                     // marks. A visible occurrence on either is sufficient.
                     for r in reason.causes {

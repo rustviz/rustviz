@@ -678,6 +678,59 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn a_skipped_lender_leaves_the_other_end_of_the_move_and_borrow_visible() {
+    let fixture="inline/tooltip_explicit_skip_cannot_hide_either_visible_endpoint";
+    let page:serde_json::Value=serde_json::from_slice(&render_with_edition(fixture,"--edition=2024")).unwrap();
+    let doc=roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let ids=doc.descendants().filter_map(|e|e.attribute("data-rv-id")).collect::<Vec<_>>();
+    for name in ["opt","secret","concealed"] {
+      assert!(!ids.iter().any(|id|id.contains(name)),"{ids:?}");
+    }
+    for (id,text) in [
+      ("source@L3:dot","source moves into concealed."),
+      ("dest@L4:dot","concealed moves into dest."),
+      ("r@L6:dot","r borrows opt immutably."),
+      ("r@L7:dot","r isn’t used after this, so the immutable borrow of opt ends here."),
+      ("holder@L10:dot","holder isn’t used after this, so the immutable borrow of secret ends here."),
+    ] {
+      let mark=doc.descendants().find(|e|e.attribute("data-rv-id").is_some_and(|i|i.starts_with(id))).unwrap();
+      let words:serde_json::Value=serde_json::from_str(mark.attribute("data-rv-details").unwrap()).unwrap();
+      assert_eq!(words["items"].as_array().unwrap().iter().filter(|w|w["text"]==text).count(),1,"{words}");
+    }
+  }
+
+  #[test]
+  fn a_skip_directive_belongs_to_one_let_and_all_its_bindings_and_captures() {
+    for (fixture,absent,present) in [
+      ("skipped_var_uncoloured_1313",&["q","n","cond","u","v"][..],&["c","s","p","r1"][..]),
+      ("../../core.artifacts/round5/skipped/adjacent",&["second","one₂","v"],&["same","visible","one","one₃","label","other","after","x","z","f"][..]),
+      ("../../core.artifacts/round5/skipped/projected",&["data","data.left","data.right","n","out","a","r"][..],&["name","s","view","b","t","one","two"][..]),
+    ] {
+      let page:serde_json::Value=serde_json::from_slice(&render_with_edition(fixture,"--edition=2024")).unwrap();
+      let doc=roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+      let headers=doc.descendants().filter_map(|e|e.attribute("data-rv-id")?.strip_prefix("hdr:")?.split('@').next())
+        .collect::<Vec<_>>();
+      for name in absent {assert!(!headers.contains(name),"{fixture} {name} {headers:?}");}
+      for name in present {assert!(headers.contains(name),"{fixture} {name} {headers:?}");}
+    }
+  }
+
+  #[test]
+  fn a_combining_accent_keeps_the_binding_and_the_original_source_range() {
+    let fixture="rare/normalized_identifiers";
+    let page:serde_json::Value=serde_json::from_slice(&render_with_edition(fixture,"--edition=2024")).unwrap();
+    let code=roxmltree::Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let hashes=code.descendants().filter(|n|n.is_element() && matches!(n.text(),Some("a\u{301}"|"á")))
+      .map(|n|n.attribute("data-hash").unwrap()).collect::<Vec<_>>();
+    assert_eq!(hashes.len(),3);
+    assert!(hashes.iter().all(|&h|h==hashes[0] && h!="0"));
+    let header=explanation(fixture,"hdr:á");
+    assert_eq!(header["pieces"],serde_json::json!([[[2,8,10]]]));
+    let transfer=explanation(fixture,"á@L5:dot");
+    assert!(transfer["items"].as_array().unwrap().iter().any(|item|item["text"]=="á moves into drop."));
+  }
+
+  #[test]
   fn a_loan_can_end_on_the_binding_that_took_it() {
     let hover = explanation("advanced_deref2", "x@L3:dot:");
     // First the borrow, then the completion of `mut y = & mut x`.
@@ -695,6 +748,22 @@ mod render_ctx_tests {
     assert_eq!(hover["items"][0]["text"], "y is borrowed immutably.");
     assert_eq!(hover["items"][1]["text"], "The immutable borrow of y ends here.");
     assert_eq!(hover["pieces"], serde_json::json!([[[11,19,21]], [[11,8,30]]]));
+  }
+
+  #[test]
+  fn a_skipped_call_and_a_common_end_keep_their_own_pieces() {
+    let end = "The immutable borrow of s ends here.";
+    let holder = explanation("fx3_followups", "r@L6:dot");
+    assert_eq!(holder["pieces"], serde_json::json!([[[6,29,30]],[[6,7,8]],[[6,14,31]]]));
+    assert_eq!(holder["items"], serde_json::json!([
+      {"text":"println! may borrow r immutably until it returns.","pieces":[1]},
+      {"text":end,"pieces":[2,3]}
+    ]));
+    for id in ["s@L6:dot", "r>s@L6:arrow"] {
+      let hover = explanation("fx3_followups", id);
+      assert_eq!(hover["pieces"], serde_json::json!([[[6,7,8]],[[6,14,31]]]));
+      assert_eq!(hover["items"], serde_json::json!([{"text":end,"pieces":[1,2]}]));
+    }
   }
 
   #[test]
@@ -724,15 +793,68 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn the_guard_begins_at_the_name_and_the_move_keeps_the_pattern() {
+    let tip=explanation("inline/scope_conditions_a_guard_can_leave_the_payload_in_place","s@L3:dot:");
+    assert_eq!(tip["pieces"],serde_json::json!([
+        [[3,13,14]], [[3,19,31]], [[3,8,15]], [[3,35,42]], [[3,41,42]]
+    ]));
+    for pos in 0..5 {
+      assert_eq!(tip["items"][pos]["pieces"],serde_json::json!([pos+1]));
+    }
+    let alternative=explanation("../../core.artifacts/round5/guards/controls/introduction","t@L44:dot:");
+    assert_eq!(alternative["pieces"][0],serde_json::json!([[44,11,12]]));
+    assert_eq!(alternative["pieces"][1],serde_json::json!([[44,20,21]]));
+    assert_eq!(alternative["items"][0],serde_json::json!({
+        "text":"Until the guard is done, you can only read t or borrow it immutably.",
+        "pieces":[1,2]
+    }));
+  }
+
+  #[test]
+  fn the_guard_gives_the_name_a_line_before_the_arm_has_storage() {
+    let fixture="../../core.artifacts/round5/guards/controls/guard_block";
+    for (id,rule) in [
+      ("w@b3_p0@L3-6:line:partial_privilege","Until the guard is done, you can only read w or borrow it immutably."),
+      ("x@L14-17:line:partial_privilege","Until the guard is done, x can’t be reassigned or borrowed mutably."),
+    ] {
+      assert_eq!(explanation(fixture,id)["items"],serde_json::json!([{"text":rule,"pieces":[1]}]));
+    }
+  }
+
+  #[test]
+  fn two_drop_obligations_on_one_place_keep_both_owners() {
+    let two = "../../core.artifacts/round5/holders/controls/two";
+    let text = |mark| explanation(two,mark)["items"][0]["text"].as_str().unwrap().to_owned();
+    let outer="s is borrowed immutably by the temporary H<'_>. You can only read s or borrow it immutably here.";
+    assert_eq!(text("s@L4-6:line:"),outer);
+    assert_eq!(text("s@L6-8:line:"),
+        "s is borrowed immutably by the temporary H<'_> and the temporary H<'_>₂. You can only read s or borrow it immutably here.");
+    assert_eq!(text("s@L8-10:line:"),outer);
+    assert_eq!(text("s@L8:dot:"),format!("The immutable borrow of s ends here. {outer}"));
+    assert_eq!(explanation(two,"s@L6:dot:")["items"][1]["text"],
+        "s stays borrowed until the temporary H<'_>₂ is dropped on L8.");
+  }
+
+  #[test]
+  fn both_iterators_are_kept_in_a_nested_loop() {
+    let tip=explanation("../../core.artifacts/round5/holders/controls/groups","v@L65-66:line:");
+    assert_eq!(tip["items"][0]["text"],
+        "v is borrowed immutably by x, y, the loop on L64 and the loop on L65. Until L68, you can only read v or borrow it immutably.");
+  }
+
+  #[test]
   fn a_borrow_in_an_argument_can_end_before_the_call() {
     let hover = explanation("inline/temporary_intervals_later_argument_can_skip_the_call",
-                            "the_temporary_String@b4_p1@L4:dot:");
+                            "the_temporary_String₂@L4:dot:");
+    let first = explanation("inline/temporary_intervals_later_argument_can_skip_the_call",
+                            "the_temporary_String@L3:dot:");
+    assert_eq!(first["items"][1]["text"], "send borrows the temporary String immutably until it returns.");
     let items = hover["items"].as_array().unwrap();
-    assert_eq!(items[1]["text"], "send borrows the temporary String immutably.");
+    assert_eq!(items[1]["text"], "send borrows the temporary String₂ immutably.");
     assert_eq!(items[1]["pieces"], serde_json::json!([2]));
     // `&String::new()` is evaluated before the other argument can return.
     assert_eq!(hover["pieces"][1], serde_json::json!([[4,9,23]]));
-    assert_eq!(items[2]["text"], "The immutable borrow of the temporary String ends here.");
+    assert_eq!(items[2]["text"], "The immutable borrow of the temporary String₂ ends here.");
     assert_eq!(hover["pieces"][2], serde_json::json!([[4,35,41]]));
   }
 
@@ -751,15 +873,325 @@ mod render_ctx_tests {
   }
 
   #[test]
-  fn read_the_operand_before_the_outer_call_but_signs_in_token_order() {
-    // The nested first_len(&t) supplies an argument to println!.
+  fn format_arguments_borrow_in_evaluation_order_and_signs_stay_in_token_order() {
+    // The format argument t is already borrowed during first_len(&t).
+    // Inserting t.clear() in the latter argument gives E0502.
     let tip = explanation("if_exit_borrow_end", "t@L37:dot:");
-    assert_eq!(tip["items"][0]["text"], "first_len borrows t immutably until it returns.");
-    assert_eq!(tip["items"][1]["text"], "println! borrows t immutably until it returns.");
+    assert_eq!(tip["items"][0]["text"], "println! borrows t immutably until it returns.");
+    assert_eq!(tip["items"][1]["text"], "first_len borrows t immutably until it returns.");
+    // rustc borrows the first t at bytes 920..921, distinct from the
+    // later &t in first_len. The macro span 890..937 contains both.
+    assert_eq!(tip["pieces"], serde_json::json!([[[37,34,35]], [[37,37,50]]]));
     let sign = explanation("if_exit_borrow_end", "t@L37:call:");
     assert_eq!(sign["items"][0]["text"], "println!");
     assert_eq!(sign["items"][1]["text"], "first_len");
     assert_eq!(sign["pieces"], serde_json::json!([[[37,4,12]], [[37,37,46]]]));
+  }
+
+  const ORDER_CASES: &str = "../../core.artifacts/round5/order/controls/order";
+  const CALL_CASES: &str = "../../core.artifacts/round5/order/more/calls";
+
+  fn actions(file: &str, start: &str) -> Vec<String> {
+    explanation(file, start)["items"].as_array().unwrap().iter()
+      .map(|s|s["text"].as_str().unwrap().to_owned()).collect()
+  }
+
+  #[test]
+  fn test_then_take_and_compute_then_replace() {
+    let steps = actions(ORDER_CASES, "o@b3_p0@L2:dot:");
+    // Only the failing branch leaves here. A successful binding
+    // always moves the payload. Both paths read the discriminant.
+    assert_eq!(steps, ["o is read.", "The value inside Some moves into s.", "o may go out of scope here."]);
+    let steps = actions(ORDER_CASES, "s@b4_p1@L6:dot:");
+    assert_eq!(steps, [
+      "clone borrows s immutably until it returns.",
+      "The String that s owned is dropped here.",
+      "clone moves a String into s."
+    ]);
+    let steps = actions(CALL_CASES, "v@L10:dot:");
+    assert_eq!(steps[0], "String::new moves a String into v.");
+    assert_eq!(steps[1], "v moves into drop.");
+    assert!(steps[2].starts_with("v goes out of scope."));
+    let steps = actions(CALL_CASES, "the_temporary_[String;_2]@L17:dot:");
+    assert_eq!(steps.len(), 2);
+    assert!(steps[0].contains("is assigned"));
+    assert!(steps[1].starts_with("k borrows "));
+  }
+
+  #[test]
+  fn two_successive_values_keep_both_moves_and_both_drops() {
+    let t = explanation(ORDER_CASES, "t@L11:dot:");
+    assert_eq!(t["pieces"], serde_json::json!([[[11,4,11]],[[11,17,30]],[[11,32,39]]]));
+    assert_eq!(t["items"], serde_json::json!([
+      {"text":"t moves into drop.","pieces":[1]},
+      {"text":"String::new moves a String into t.","pieces":[2]},
+      {"text":"t moves into drop.","pieces":[3]}
+    ]));
+    let t = explanation(ORDER_CASES,"s@b7_p3@L15:dot:");
+    assert_eq!(t["pieces"],serde_json::json!([[[15,11,12]],[[15,20,39]],[[15,41,42]]]));
+    for (i, item) in t["items"].as_array().unwrap().iter().enumerate() {
+      assert_eq!(item["pieces"],serde_json::json!([i+1]));
+    }
+    let steps = actions(ORDER_CASES,"s@b7_p3@L15:dot:");
+    assert_eq!(steps, [
+      "s moves into accept.", "String::from moves a String into s.", "s moves into accept."
+    ]);
+    let steps = actions("edition2024/assignment_replacements_p4", "pair.right@L66:dot:");
+    assert_eq!(steps, [
+      "The Trace that pair.right owned is dropped here.", "one moves into pair.right.",
+      "The Trace that pair.right owned is dropped here.", "three moves into pair.right."
+    ]);
+    // Branches can share a sentence because neither can follow the other.
+    let t = explanation(ORDER_CASES, "s@b9_p5@L24:dot:");
+    assert_eq!(t["items"],serde_json::json!([{"text":"s moves into drop.","pieces":[1,2]}]));
+  }
+
+  #[test]
+  fn a_receipt_has_all_the_alternatives_but_only_the_common_result_is_certain() {
+    let f="../../core.artifacts/round5/handoff/controls/choose";
+    assert_eq!(actions(f,"r@b3_p0@L2:dot:"),["r may borrow a immutably.", "r may borrow b immutably."]);
+    let via=explanation(f,"z@L6:dot:");
+    assert_eq!(via["pieces"],serde_json::json!([[[6,32,33]],[[6,49,50]]]));
+    assert_eq!(via["items"],serde_json::json!([
+      {"text":"z may reborrow what x points to mutably.","pieces":[1]},
+      {"text":"z may reborrow what y points to mutably.","pieces":[2]}
+    ]));
+    assert_eq!(actions(f,"s@L10:dot:"),["d may move into s.","e may move into s."]);
+    assert_eq!(actions(f,"t@L14:dot:"),["t borrows f immutably."]);
+    assert_eq!(actions(f,"w@L27:dot:"),["a may move into w.","b may move into w.","c may move into w."]);
+    assert_eq!(actions(f,"m@L23:dot:"),[
+      "The String that m owned is dropped here.", "n moves into m.",
+      "The String that m owned is dropped here.", "p moves into m."
+    ]);
+    // Both graph endpoints land on the same dot. Follow the
+    // written order of the two introductions, with each own piece.
+    let t=explanation("rv3_issues/1768_or_pattern_ref_nested_return","a8@L3:dot:");
+    assert_eq!(t["pieces"],serde_json::json!([[[3,9,15]],[[3,32,38]]]));
+    assert_eq!(t["items"],serde_json::json!([
+      {"text":"a8 may borrow t8.0 immutably.", "pieces":[1]},
+      {"text":"a8 may borrow t8.1 immutably.", "pieces":[2]}
+    ]));
+  }
+
+  #[test]
+  fn column_pieces_follow_the_field_selection_at_the_anchor() {
+    let f="../../core.artifacts/round5/static-fields/controls/access";
+    for id in ["hdr:TABLE@b7_p1.count","TABLE@b7_p1.count@L3-7:line:"] {
+      assert_eq!(explanation(f,id)["pieces"],serde_json::json!([[[4,10,21]]]),"{id}");
+    }
+
+    let f="../../core.artifacts/round5/fields/controls/columns";
+    for (id,row,start,end) in [
+      ("hdr:ROOT@b11_p1",6,4,8),
+      ("hdr:ROOT@b11_p1.left.a",6,4,15),
+      ("hdr:ROOT@b11_p1.right.b",6,22,34),
+      ("hdr:ROOT@b12_p2.left",9,11,20),
+      ("hdr:ROOT@b12_p2.left.b",10,14,25),
+      ("ROOT@b12_p2.left.b@L8-10:line:",10,14,25),
+      ("hdr:p.left",12,5,6),
+      ("hdr:p.left.b",12,5,6),
+      ("hdr:T@b15_p1.0",14,20,23),
+      ("hdr:T@b15_p1.1",14,30,33),
+    ] {
+      assert_eq!(explanation(f,id)["pieces"],serde_json::json!([[[row,start,end]]]),"{id}");
+    }
+  }
+
+  #[test]
+  fn a_copy_call_result_and_its_container_have_separate_receipts() {
+    let f="../../core.artifacts/round5/components/controls/component";
+    let tuple="len copies a usize into the new tuple.";
+    for (id,row,start,end,words) in [
+      ("len>p@L2:arrow:copy",2,13,20,tuple),
+      ("p@L2:dot:",2,12,24,"p is assigned a tuple."),
+      ("len>caller@L6:arrow:copy",6,5,12,tuple),
+      ("len>caller@L9:arrow:copy",9,9,16,"len copies a usize into the new Option."),
+      ("return>caller@L9:arrow:return",9,4,17,"An Option is returned to the caller."),
+      ("len>n@L22:arrow:copy",22,10,17,"n is assigned a usize."),
+      ("len>caller@L25:arrow:copy",25,37,44,tuple),
+      ("len>caller@L25:arrow:copy#2",25,46,53,tuple),
+      ("to_owned>caller@L35:arrow:move",35,5,17,"to_owned moves a String into the new tuple."),
+      ("trim>caller@L35:arrow:copy",35,18,26,"trim copies a &str into the new tuple."),
+    ] {
+      let tip=explanation(f,id);
+      assert_eq!(tip["pieces"],serde_json::json!([[[row,start,end]]]),"{id}");
+      assert_eq!(tip["items"],serde_json::json!([{"text":words,"pieces":[1]}]),"{id}");
+    }
+  }
+
+  #[test]
+  fn an_end_at_a_replacement_still_names_the_previous_target() {
+    let f="rv3_issues/1625_repoint_with_live_reborrow";
+    let ended="The mutable borrow of what r pointed to ends here.";
+    let dot=explanation(f,"r@L6:dot:");
+    assert_eq!(dot["pieces"],serde_json::json!([[[6,8,14]],[[6,4,14]]]));
+    assert_eq!(dot["items"],serde_json::json!([
+      {"text":"r borrows y mutably.","pieces":[1]},
+      {"text":ended,"pieces":[2]}
+    ]));
+    assert_eq!(actions(f,"a@L6:dot:"),[ended]);
+    assert_eq!(actions(f,"a>r@L6:arrow:"),[ended]);
+    let f="../../core.artifacts/round5/referent/controls/targets";
+    assert_eq!(actions(f,"p@b5_p2>r@b5_p2@L18:arrow:"),["The immutable borrow of what r pointed to ends here."]);
+    // The old loan already ended at p.clear() before the assignment,
+    // even though the two statements occupy the same line.
+    let current="p isn’t used after this, so the mutable borrow of what r points to ends here.";
+    assert_eq!(actions(f,"p@b8_p5>r@b8_p5@L37:arrow:"),[current]);
+    assert_eq!(actions(f,"p@b6_p3>r@b6_p3@L25:arrow:"),[current]);
+    let f="../../core.artifacts/round5/referent/controls/written";
+    assert_eq!(actions(f,"p@b6_p0>h.target@L5:arrow:"),["The mutable borrow of what h.target pointed to ends here."]);
+    assert_eq!(actions(f,"p@b7_p1>pair@b7_p0.0@L11:arrow:"),["The mutable borrow of what pair.0 pointed to ends here."]);
+  }
+
+  #[test]
+  fn a_reference_slot_and_its_referent_are_distinct_at_both_ends_of_an_arrow() {
+    let f="../../core.artifacts/round5/addresses/controls/direct";
+    for (from,to,line,words) in [
+      ("y@b3_p0","h@b3_p0",2,"h borrows y immutably."),
+      ("y@b5_p1","h@b5_p1",8,"h reborrows what y points to immutably."),
+      ("y@b7_p2","h@b7_p2",13,"h reborrows what y points to immutably."),
+      ("y@b9_p3.0","h@b9_p3",18,"h reborrows what y.0 points to immutably."),
+      ("y@b11_p4","h@b11_p4",23,"h reborrows what an element of y points to immutably."),
+      ("x@b14_p0","h@b14_p5",28,"h reborrows what x points to mutably."),
+    ] {
+      let arrow=explanation(f,&format!("{from}>{to}@L{line}:arrow:"));
+      let dot=explanation(f,&format!("{to}@L{line}:dot:"));
+      assert_eq!(arrow["pieces"],dot["pieces"]);
+      assert_eq!(arrow["items"],serde_json::json!([{"text":words,"pieces":[1]}]));
+      assert_eq!(arrow["items"],dot["items"]);
+    }
+    assert_eq!(actions(f,"h@b15_p6@L33:dot:"),[
+       "h may reborrow what x points to immutably.", "h may reborrow what y points to immutably."
+    ]);
+    assert_eq!(actions(f,"z@b19_p5>caller@L40:arrow:"),["The caller reborrows what z points to immutably."]);
+    assert_eq!(actions("rare/written_adjustments","text@L8:dot:"),[
+       "text borrows the temporary String immutably."
+    ]);
+  }
+
+  #[test]
+  fn a_shared_reborrow_carries_the_restriction_without_giving_its_holder_write_access() {
+    let file="../../core.artifacts/round5/handoff/controls/adjust";
+    let both="s is borrowed mutably. r reborrows s immutably.";
+    let arrow=explanation(file,"s>r@L2:arrow:");
+    assert_eq!(arrow["pieces"],serde_json::json!([[[2,21,27]]]));
+    assert_eq!(arrow["items"],serde_json::json!([{"text":both,"pieces":[1]}]));
+    assert_eq!(actions(file,"s@L2:dot:"),[both]);
+    assert_eq!(actions(file,"r@L2:dot:"),["r reborrows s immutably."]);
+    assert_eq!(actions(file,"s@L2-3:line:"),[
+      "The mutable borrow of s is kept alive by r. Until L3, you can’t use s."
+    ]);
+    assert_eq!(actions(file,"e@L15:dot:"),[
+      "e is borrowed mutably. read reborrows e immutably until it returns."
+    ]);
+  }
+
+  #[test]
+  fn both_ends_of_an_exchange_keep_their_own_operation_on_a_reference() {
+    let f="../../core.artifacts/round5/handoff/controls/reference";
+    let t=explanation(f,"x@L2:dot:");
+    assert_eq!(t["pieces"],serde_json::json!([[[2,17,18]],[[2,14,15]]]));
+    assert_eq!(t["items"],serde_json::json!([
+      {"pieces":[1],"text":"The old value of x moves into y."},
+      {"pieces":[2],"text":"x reborrows what the old value of y points to mutably."}
+    ]));
+    assert_eq!(actions(f,"u@L6:dot:"),[
+      "The old value of u is copied into v.",
+      "u reborrows what the old value of v points to immutably."
+    ]);
+  }
+
+  #[test]
+  fn a_refill_names_the_value_that_left_and_keeps_the_two_transfer_instants() {
+    let f="tuple_destructure_assign";
+    let x=explanation(f,"x@L14:dot:");
+    assert_eq!(x["pieces"],serde_json::json!([[[14,17,18]],[[14,14,15]]]));
+    assert_eq!(x["items"],serde_json::json!([
+      {"pieces":[1],"text":"The old value of x is copied into y."},
+      {"pieces":[2],"text":"The old value of y is copied into x."}
+    ]));
+    let b=explanation(f,"b@L17:dot:");
+    assert_eq!(b["pieces"],serde_json::json!([[[17,14,15]],[[17,17,18]]]));
+    assert_eq!(b["items"],serde_json::json!([
+      {"pieces":[1],"text":"The old value of b moves into a."},
+      {"pieces":[2],"text":"The old value of a moves into b."}
+    ]));
+    assert_eq!(actions(f,"a>b@L17:arrow:"),["The old value of a moves into b."]);
+  }
+
+  #[test]
+  fn a_receiver_precedes_its_argument_and_the_assignment_input_precedes_its_index() {
+    let t = explanation(ORDER_CASES, "v@L42:dot:");
+    assert_eq!(t["items"][0]["text"], "push borrows v mutably.");
+    assert_eq!(t["items"][1]["heading"], "When ? returns early");
+    assert_eq!(t["items"][2]["heading"], "When ? succeeds");
+    let file = "../../core.artifacts/round5/order/controls/assign";
+    let t = explanation(file, "s@b3_p0@L2:dot:");
+    assert_eq!(t["pieces"],serde_json::json!([[[2,38,39]],[[2,16,29]]]));
+    assert_eq!(t["items"][0]["text"],"The old value of s moves into names[{ s = String::new(); 0 }].");
+    assert_eq!(t["items"][1]["text"],"String::new moves a String into s.");
+    let names = actions(file, "names@b3_p0@L2:dot:");
+    assert_eq!(names[2], t["items"][0]["text"].as_str().unwrap());
+    assert!(names[1].contains("dropped here"));
+    assert!(names[3].contains("ends here"));
+  }
+
+  #[test]
+  fn formatting_an_argument_borrows_it_when_written() {
+    let earlier = actions(CALL_CASES, "s@b3_p0@L2:dot:");
+    let later = actions(CALL_CASES, "s@b4_p1@L6:dot:");
+    assert_eq!(earlier, [
+      "println! borrows s immutably until it returns.", "len borrows s immutably until it returns."
+    ]);
+    assert_eq!(later,earlier.into_iter().rev().collect::<Vec<_>>());
+  }
+
+  #[test]
+  fn an_argument_points_to_the_use_even_inside_a_larger_expression() {
+    let file = "../../core.artifacts/round5/arguments/operands";
+    for (mark, expected) in [
+      ("s@b7_p1@L10:dot:", serde_json::json!([[[10,22,23]],[[10,25,32]]])),
+      ("s@b7_p1@L11:dot:", serde_json::json!([[[11,22,29]],[[11,31,32]]])),
+      ("s@b7_p1@L12:dot:", serde_json::json!([[[12,22,23]],[[12,25,26]]])),
+      ("v@b8_p0@L15:dot:", serde_json::json!([[[15,19,32]],[[15,34,35]],[[15,36,37]]])),
+      ("v@b9_p1@L18:dot:", serde_json::json!([[[18,4,5]],[[18,11,18]],[[18,6,19]]])),
+      ("s@b15_p3@L31:dot:", serde_json::json!([[[31,9,10]]])),
+    ] {
+      assert_eq!(explanation(file, mark)["pieces"], expected, "{mark}");
+    }
+  }
+
+  #[test]
+  fn repeated_uses_retain_the_pieces_on_every_way() {
+    let tuple = explanation("../../core.artifacts/round5/order/controls/assign", "x@L9:dot:");
+    assert_eq!(tuple["items"], serde_json::json!([
+      {"text":"x is copied into the new tuple.","pieces":[1,2,3,4]}
+    ]));
+    let call = "../../core.artifacts/round5/arguments/operands";
+    for (mark, text) in [
+      ("index@L7:dot:", "index is copied into show."),
+      ("s@b14_p2@L28:dot:", "two borrows s immutably until it returns."),
+    ] {
+      let tip=explanation(call,mark);
+      assert_eq!(tip["items"],serde_json::json!([{"text":text,"pieces":[1,2]}]));
+    }
+  }
+
+  #[test]
+  fn the_continuing_restriction_follows_all_its_releases() {
+    let tip = explanation("repoint_review", "s@b23_p2@L109:dot:");
+    let items = tip["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[1]["text"], "The immutable borrow of s ends here.");
+    assert_eq!(items[1]["pieces"], serde_json::json!([2]));
+    assert_eq!(items[2]["text"], "r borrows s immutably.");
+    assert_eq!(items[3]["pieces"], serde_json::json!([4]));
+    assert!(items[3]["text"].as_str().unwrap().starts_with(
+        "r isn’t used after this, so the immutable borrow of s ends here. s is borrowed immutably by held."));
+    let both = actions("ctor_literals_768", "s@L41:dot:");
+    assert_eq!(both.len(), 2);
+    assert!(!both[0].contains("by d and p"));
+    assert!(both[1].contains("by d and p"));
   }
 
   #[test]
