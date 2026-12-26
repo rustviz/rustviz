@@ -885,6 +885,47 @@ fn an_argument_waits_for_a_nested_block_only_while_live() {
 }
 
 #[test]
+fn the_guard_limits_the_name_after_its_last_read() {
+    let src="../../core.artifacts/round5/guard/later";
+    for (body,rows) in [("edit",&[5][..]), ("checked_late",&[16,17,19]), ("avoid",&[38,39,41])] {
+        in_body(src,body,move |t|{
+            let x=var(t,"x");
+            for row in rows {
+                let at=At::Before(t.source.insertions[row]);
+                let st=t.state(x,at);
+                let id=st.guard.unwrap();
+                assert_eq!(t.guard_binding(id),Some(x));
+                assert!(!t.flow.loans(at).iter().any(|l|l.id==id));
+                assert!(st.readable && !st.writable && !st.assignable && !st.movable);
+            }
+            if body=="edit" {
+                let state=t.state(x,At::Before(t.source.insertions[&7]));
+                assert!(state.guard.is_none() && state.movable);
+                let pic=crate::drawing::project(t).draw(t).unwrap();
+                let col=pic.columns.iter().find(|c|c.slot==x).unwrap();
+                for row in [4,5] {
+                    let at=At::Before(t.source.insertions[&row]);
+                    let line=col.lines.iter().flatten().find(|l|l.point()==at).unwrap();
+                    assert_eq!(line.mark().text().words(),
+                        "Until the guard is done, you can only read x or borrow it immutably.");
+                }
+            }
+        });
+    }
+    in_body("../../core.artifacts/round5/guard/mixed","mixed",|t|{
+        for row in [17,18,19,20,22] {
+            let at=At::Before(t.source.insertions[&row]);
+            for name in ["a","b"] {
+                let slot=var(t,name);
+                let id=t.active_guard(slot,at).unwrap();
+                assert_eq!(t.guard_binding(id),Some(slot));
+                assert_eq!(t.flow.loans(at).iter().any(|l|l.id==id),name=="a" || row==17);
+            }
+        }
+    });
+}
+
+#[test]
 fn a_guard_reference_kept_across_a_statement_has_no_column_of_its_own() {
     for fixture in [
         "edition2024/box_write_in_condition_1391",

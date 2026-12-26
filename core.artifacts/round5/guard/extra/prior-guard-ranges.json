@@ -1,0 +1,564 @@
+{
+ "stats": {
+  "guard variables": 19,
+  "move": 18,
+  "stores": 37,
+  "guard dot": 22,
+  "refused change": 132,
+  "copy": 1
+ },
+ "cases": {
+  "body_selection": [
+   {
+    "body": 12,
+    "alias": 18,
+    "loans": [
+     2,
+     4
+    ],
+    "binding": [
+     17
+    ],
+    "source": [
+     195,
+     199
+    ],
+    "guards": [
+     [
+      2,
+      [
+       227,
+       250
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "text@L10:dot:acquire+borrow+use",
+     "text@L10:dot:acquire+borrow+use#2"
+    ]
+   },
+   {
+    "body": 15,
+    "alias": 19,
+    "loans": [
+     2
+    ],
+    "binding": [
+     18
+    ],
+    "source": [
+     873,
+     874
+    ],
+    "guards": [
+     [
+      3,
+      [
+       879,
+       883
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "t\u2082@L40:dot:acquire+use"
+    ]
+   }
+  ],
+  "guard_after_binding": [
+   {
+    "body": 3,
+    "alias": 19,
+    "loans": [
+     5
+    ],
+    "binding": [
+     18
+    ],
+    "source": [
+     278,
+     279
+    ],
+    "guards": [
+     [
+      2,
+      [
+       283,
+       327
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "t@L10:dot:borrow+use"
+    ]
+   }
+  ],
+  "guard_exit_selection": [
+   {
+    "body": 3,
+    "alias": 8,
+    "loans": [
+     1
+    ],
+    "binding": [
+     7
+    ],
+    "source": [
+     225,
+     229
+    ],
+    "guards": [
+     [
+      0,
+      [
+       234,
+       248
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "word@b3_p0@L6:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 4,
+    "alias": 10,
+    "loans": [
+     1
+    ],
+    "binding": [
+     9
+    ],
+    "source": [
+     477,
+     481
+    ],
+    "guards": [
+     [
+      0,
+      [
+       486,
+       523
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "word@b4_p1@L16:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 5,
+    "alias": 8,
+    "loans": [
+     1
+    ],
+    "binding": [
+     7
+    ],
+    "source": [
+     747,
+     751
+    ],
+    "guards": [
+     [
+      0,
+      [
+       756,
+       770
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "word@b5_p2@L26:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 6,
+    "alias": 10,
+    "loans": [
+     1,
+     4
+    ],
+    "binding": [
+     9
+    ],
+    "source": [
+     1028,
+     1029
+    ],
+    "guards": [
+     [
+      0,
+      [
+       1044,
+       1057
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "x@L36:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 7,
+    "alias": 8,
+    "loans": [
+     1
+    ],
+    "binding": [
+     7
+    ],
+    "source": [
+     1250,
+     1251
+    ],
+    "guards": [
+     [
+      0,
+      [
+       1256,
+       1267
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "v@b7_p0@L46:dot:acquire+borrow+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 8,
+    "alias": 8,
+    "loans": [
+     1
+    ],
+    "binding": [
+     7
+    ],
+    "source": [
+     1449,
+     1450
+    ],
+    "guards": [
+     [
+      0,
+      [
+       1455,
+       1466
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "v@b8_p1@L55:dot:acquire+borrow+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 9,
+    "alias": 8,
+    "loans": [
+     1
+    ],
+    "binding": [
+     7
+    ],
+    "source": [
+     1659,
+     1660
+    ],
+    "guards": [
+     [
+      0,
+      [
+       1665,
+       1674
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "w@L63:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 10,
+    "alias": 9,
+    "loans": [
+     1
+    ],
+    "binding": [
+     8
+    ],
+    "source": [
+     1863,
+     1867
+    ],
+    "guards": [
+     [
+      0,
+      [
+       1872,
+       1915
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "word@b10_p3@L69:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   }
+  ],
+  "guard_keeps_the_only_payload": [
+   {
+    "body": 3,
+    "alias": 5,
+    "loans": [
+     0
+    ],
+    "binding": [
+     4
+    ],
+    "source": [
+     182,
+     183
+    ],
+    "guards": [
+     [
+      0,
+      [
+       188,
+       200
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "s@L5:dot:acquire+borrow+owner_go_out_of_scope+use"
+    ]
+   }
+  ],
+  "intact_drop_fields": [
+   {
+    "body": 31,
+    "alias": 9,
+    "loans": [
+     0
+    ],
+    "binding": [
+     8
+    ],
+    "source": [
+     2269,
+     2273
+    ],
+    "guards": [
+     [
+      0,
+      [
+       2282,
+       2286
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "name@b31_p4@L99:dot:acquire+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   }
+  ],
+  "nested_drop_choices": [
+   {
+    "body": 19,
+    "alias": 9,
+    "loans": [
+     0
+    ],
+    "binding": [
+     8
+    ],
+    "source": [
+     989,
+     993
+    ],
+    "guards": [
+     [
+      0,
+      [
+       1003,
+       1005
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "name@b19_p0@L38:dot:acquire+use"
+    ]
+   }
+  ],
+  "nested_guard_bindings": [
+   {
+    "body": 3,
+    "alias": 5,
+    "loans": [
+     1,
+     10,
+     12,
+     14,
+     3,
+     5,
+     7,
+     8
+    ],
+    "binding": [
+     4
+    ],
+    "source": [
+     324,
+     325
+    ],
+    "guards": [
+     [
+      0,
+      [
+       358,
+       371
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "x@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 3,
+    "alias": 7,
+    "loans": [
+     0,
+     11,
+     13,
+     15,
+     2,
+     4,
+     6,
+     9
+    ],
+    "binding": [
+     6
+    ],
+    "source": [
+     331,
+     332
+    ],
+    "guards": [
+     [
+      0,
+      [
+       358,
+       371
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "y@L8:dot:acquire+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   }
+  ],
+  "selected_operands": [
+   {
+    "body": 5,
+    "alias": 5,
+    "loans": [
+     1
+    ],
+    "binding": [
+     4
+    ],
+    "source": [
+     201,
+     202
+    ],
+    "guards": [
+     [
+      0,
+      [
+       207,
+       219
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "s@b5_p0@L12:dot:acquire+borrow+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 6,
+    "alias": 5,
+    "loans": [
+     1
+    ],
+    "binding": [
+     4
+    ],
+    "source": [
+     369,
+     370
+    ],
+    "guards": [
+     [
+      0,
+      [
+       387,
+       399
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "s@b6_p1@L20:dot:use"
+    ]
+   }
+  ],
+  "two_question_exits": [
+   {
+    "body": 17,
+    "alias": 22,
+    "loans": [
+     0,
+     3,
+     6
+    ],
+    "binding": [
+     21
+    ],
+    "source": [
+     432,
+     433
+    ],
+    "guards": [
+     [
+      4,
+      [
+       460,
+       471
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "x@L8:dot:acquire+borrow+use",
+     "x@L8:dot:acquire+borrow+use#2",
+     "x@L8:dot:acquire+borrow+use#3"
+    ]
+   }
+  ]
+ }
+}

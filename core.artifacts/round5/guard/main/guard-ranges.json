@@ -1,0 +1,16 @@
+{
+ "stats": {
+  "guard variables": 289,
+  "move": 151,
+  "stores": 302,
+  "guard dot": 292,
+  "refused change": 1848,
+  "copy": 138,
+  "guard line": 16,
+  "gaps": 21,
+  "guard": 21,
+  "guard active": 17,
+  "guard inactive": 4,
+  "without source guard": 3
+ }
+}

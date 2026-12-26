@@ -261,6 +261,15 @@ pub(crate) enum Region {
 pub(crate) enum Phase { Binding, Guard, Body }
 
 impl BodySource {
+    /// A guard may contain more decisions, including another match.
+    /// Test the enclosing arm that introduced this particular binding.
+    pub fn in_guard(&self,binding:Point,n:Point)->bool {
+        let site=&self.sites[n];
+        site.arms.iter().any(|&i| self.arms[i].pattern.is_some_and(|p|
+            contains(p.span,self.sites[binding].span) &&
+                p.guard.is_some_and(|g|contains(g,site.span))))
+    }
+
     fn arm_phase(&self,s:&Site)->Option<(usize,Phase)> {
         s.arms.iter().rev().find_map(|&i| {
             let a=&self.arms[i];

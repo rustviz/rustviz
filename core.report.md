@@ -134,6 +134,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [Lifetime constraints](core.artifacts/round5/constraints/README.md) can keep a borrow active even if the named binding received its value earlier or a reference field moved out. Rust agreed on all 520 inserted uses. The new proof distinguishes all 72 cases on main and five extra. The sentences now explain all 35 mutable ones. The 42 shared ones still need wording. Two main lines split in four where the reason changed.
 
+[Inside a match guard](core.artifacts/round5/guard/README.md), the last actual read can precede the last restriction on the name. Rust agreed with all 522 new trials. Four missing line explanations brought the main set to 21 of 21 guard insertion points. Of 205 questions from the other reader, 204 have a line or same-row dot on the exact column. The remaining question concerns a closure capture.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

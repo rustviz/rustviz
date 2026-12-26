@@ -1,0 +1,11 @@
+{
+ "counts": {
+  "guard same row dot": 186,
+  "accepted labels": 221,
+  "rejected empty": 221,
+  "rejected missing subject": 221,
+  "block line": 11,
+  "block same row dot": 7,
+  "closure_expr unanswered": 1
+ }
+}

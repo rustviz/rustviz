@@ -132,6 +132,8 @@ pub(crate) enum CallLimit {
 }
 
 pub(crate) struct Limits {
+    /// The compiler's RefForGuard local for each guarded binding.
+    guards:BTreeMap<Slot,Slot>,
     pub(super) certain: Vec<Rc<intervals::Must>>,
     pub ends: Vec<EndReason>,
     pub calls:BTreeMap<usize,CallLimit>,
@@ -279,7 +281,8 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             }
             if here!=**outward { *outward=Rc::new(here); }
         });
-    Limits { certain:intervals::certain(g,flow,steps,borrows), ends, future, by,calls }
+    let guards=vars.iter().enumerate().filter_map(|(s,v)|v.guard_of.map(|l|(l.index(),s))).collect();
+    Limits { certain:intervals::certain(g,flow,steps,borrows), ends, future, by,calls,guards }
 }
 
 impl Table {
@@ -562,13 +565,18 @@ impl Table {
         Some(Movement {possible,partial,by_lines})
     }
 
-    /// StorageLive for a by-value arm binding follows a successful
-    /// test. Its guard has distinct storage and a shorter loan.
+    /// The name denotes the guard's shared pointer throughout the
+    /// test. Its last actual read can come earlier. Keep the store
+    /// that reached this way, including the right or-pattern input.
     pub fn active_guard(&self,place:Slot,at:At)->Option<usize> {
-        self.flow.loans(at).iter().find_map(|l| {
-            if self.guard_binding(l.id)!=Some(place) {return None}
-            let alias=self.borrows[l.id].into;
-            self.flow.certainty(&self.graph,alias,at).whole().then_some(l.id)
+        let &alias=self.limits.guards.get(&place)?;
+        if !self.flow.certainty(&self.graph,alias,at).whole() {return None}
+        let n=self.graph.point(at);
+        self.reaching.get(&self.graph,at).contents(&self.vars[alias].key).find_map(|r| {
+            let b=&self.borrows[r.loan];
+            if !r.definition || b.into!=alias {return None}
+            (self.flow.loans(at).iter().any(|l|l.id==b.id) ||
+                self.source.in_guard(self.graph.id(b.made)?,n)).then_some(b.id)
         })
     }
 

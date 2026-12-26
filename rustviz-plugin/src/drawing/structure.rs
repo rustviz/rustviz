@@ -196,8 +196,11 @@ impl Audit {
                     }
                     let storage=if let Some(loan)=p.intervals[c][e].state.guard {
                         assert_eq!(t.guard_binding(loan),Some(s));
-                        assert!(t.flow.loans(At::Along(e)).iter().any(|l|l.id==loan));
                         let pointer=t.borrows[loan].into;
+                        assert!(t.reaching.get(&t.graph,At::Along(e)).contents(&t.vars[pointer].key)
+                            .any(|r|r.loan==loan && r.definition));
+                        assert!(t.flow.loans(At::Along(e)).iter().any(|l|l.id==loan) ||
+                            t.source.in_guard(t.graph.id(t.borrows[loan].made).unwrap(),_edge.to));
                         assert!(t.flow.certainty(&t.graph,pointer,At::Along(e)).whole());
                         pointer
                     } else {s};

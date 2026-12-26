@@ -1,0 +1,537 @@
+{
+ "stats": {
+  "guard variables": 10,
+  "move": 10,
+  "stores": 12,
+  "guard line": 11,
+  "refused change": 138,
+  "guard dot": 12,
+  "gaps": 26,
+  "guard": 14,
+  "guard active": 14,
+  "other": 12,
+  "other inactive": 11,
+  "other active": 1
+ },
+ "cases": {
+  "later": [
+   {
+    "body": 3,
+    "alias": 4,
+    "loans": [
+     1
+    ],
+    "binding": [
+     3
+    ],
+    "source": [
+     53,
+     62
+    ],
+    "guards": [
+     [
+      0,
+      [
+       66,
+       132
+      ]
+     ]
+    ],
+    "points": [
+     [
+      4,
+      7,
+      "guard",
+      true,
+      [
+       "x@b3_p0@L3-4:line:partial_privilege"
+      ]
+     ],
+     [
+      5,
+      13,
+      "other",
+      false,
+      [
+       "x@b3_p0@L4-5:line:partial_privilege"
+      ]
+     ]
+    ],
+    "dots": [
+     "x@b3_p0@L3:dot:acquire+use"
+    ]
+   },
+   {
+    "body": 4,
+    "alias": 6,
+    "loans": [
+     1
+    ],
+    "binding": [
+     5
+    ],
+    "source": [
+     270,
+     279
+    ],
+    "guards": [
+     [
+      0,
+      [
+       284,
+       426
+      ]
+     ]
+    ],
+    "points": [
+     [
+      15,
+      13,
+      "guard",
+      true,
+      [
+       "x@b4_p1@L14-15:line:partial_privilege"
+      ]
+     ],
+     [
+      16,
+      20,
+      "other",
+      false,
+      [
+       "x@b4_p1@L15-17:line:partial_privilege"
+      ]
+     ],
+     [
+      17,
+      23,
+      "other",
+      false,
+      [
+       "x@b4_p1@L15-17:line:partial_privilege"
+      ]
+     ],
+     [
+      19,
+      28,
+      "other",
+      false,
+      [
+       "x@b4_p1@L18-19:line:partial_privilege"
+      ]
+     ]
+    ],
+    "dots": [
+     "x@b4_p1@L14:dot:acquire+use"
+    ]
+   },
+   {
+    "body": 5,
+    "alias": 6,
+    "loans": [
+     0
+    ],
+    "binding": [
+     5
+    ],
+    "source": [
+     529,
+     530
+    ],
+    "guards": [
+     [
+      0,
+      [
+       535,
+       585
+      ]
+     ]
+    ],
+    "points": [
+     [
+      28,
+      11,
+      "guard",
+      true,
+      [
+       "x@b5_p2@L27-29:line:partial_privilege"
+      ]
+     ],
+     [
+      29,
+      17,
+      "guard",
+      true,
+      [
+       "x@b5_p2@L27-29:line:partial_privilege"
+      ]
+     ]
+    ],
+    "dots": [
+     "x@b5_p2@L27:dot:use"
+    ]
+   },
+   {
+    "body": 6,
+    "alias": 4,
+    "loans": [
+     1
+    ],
+    "binding": [
+     3
+    ],
+    "source": [
+     675,
+     684
+    ],
+    "guards": [
+     [
+      0,
+      [
+       688,
+       805
+      ]
+     ]
+    ],
+    "points": [
+     [
+      37,
+      7,
+      "guard",
+      true,
+      [
+       "x@b6_p3@L36-37:line:partial_privilege"
+      ]
+     ],
+     [
+      38,
+      14,
+      "other",
+      false,
+      [
+       "x@b6_p3@L37-38:line:partial_privilege"
+      ]
+     ],
+     [
+      39,
+      18,
+      "other",
+      false,
+      [
+       "x@b6_p3@L38-40:line:full_privilege_gray"
+      ]
+     ],
+     [
+      41,
+      28,
+      "other",
+      false,
+      [
+       "x@b6_p3@L40-41:line:partial_privilege"
+      ]
+     ]
+    ],
+    "dots": [
+     "x@b6_p3@L36:dot:acquire+use"
+    ]
+   }
+  ],
+  "mixed": [
+   {
+    "body": 3,
+    "alias": 6,
+    "loans": [
+     2
+    ],
+    "binding": [
+     5
+    ],
+    "source": [
+     75,
+     76
+    ],
+    "guards": [
+     [
+      0,
+      [
+       81,
+       210
+      ]
+     ]
+    ],
+    "points": [
+     [
+      4,
+      10,
+      "guard",
+      true,
+      [
+       "v@b3_p0@L3-5:line:partial_privilege"
+      ]
+     ],
+     [
+      5,
+      16,
+      "guard",
+      true,
+      [
+       "v@b3_p0@L3-5:line:partial_privilege"
+      ]
+     ],
+     [
+      6,
+      21,
+      "other",
+      true,
+      [
+       "v@b3_p0@L5-7:line:full_privilege_gray"
+      ]
+     ],
+     [
+      8,
+      25,
+      "guard",
+      true,
+      [
+       "v@b3_p0@L7-8:line:partial_privilege"
+      ]
+     ]
+    ],
+    "dots": [
+     "v@b3_p0@L3:dot:use"
+    ]
+   },
+   {
+    "body": 3,
+    "alias": 17,
+    "loans": [
+     0
+    ],
+    "binding": [
+     16
+    ],
+    "source": [
+     230,
+     231
+    ],
+    "guards": [
+     [
+      1,
+      [
+       236,
+       245
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "v\u2082@L10:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use"
+    ]
+   },
+   {
+    "body": 5,
+    "alias": 6,
+    "loans": [
+     0
+    ],
+    "binding": [
+     5
+    ],
+    "source": [
+     363,
+     364
+    ],
+    "guards": [
+     [
+      0,
+      [
+       381,
+       545
+      ]
+     ]
+    ],
+    "points": [
+     [
+      17,
+      15,
+      "guard",
+      true,
+      [
+       "a@b5_p0@L16-20:line:partial_privilege"
+      ]
+     ],
+     [
+      18,
+      31,
+      "guard",
+      true,
+      [
+       "a@b5_p0@L16-20:line:partial_privilege"
+      ]
+     ],
+     [
+      19,
+      34,
+      "guard",
+      true,
+      [
+       "a@b5_p0@L16-20:line:partial_privilege"
+      ]
+     ],
+     [
+      20,
+      35,
+      "guard",
+      true,
+      [
+       "a@b5_p0@L16-20:line:partial_privilege"
+      ]
+     ],
+     [
+      22,
+      37,
+      "guard",
+      true,
+      [
+       "a@b5_p0@L21-22:line:partial_privilege"
+      ]
+     ]
+    ],
+    "dots": [
+     "a@b5_p0@L16:dot:use"
+    ]
+   },
+   {
+    "body": 5,
+    "alias": 8,
+    "loans": [
+     2
+    ],
+    "binding": [
+     7
+    ],
+    "source": [
+     366,
+     375
+    ],
+    "guards": [
+     [
+      0,
+      [
+       381,
+       545
+      ]
+     ]
+    ],
+    "points": [
+     [
+      17,
+      15,
+      "guard",
+      true,
+      [
+       "b@b5_p1@L16-17:line:partial_privilege"
+      ]
+     ],
+     [
+      18,
+      31,
+      "other",
+      false,
+      [
+       "b@b5_p1@L17-20:line:partial_privilege"
+      ]
+     ],
+     [
+      19,
+      34,
+      "other",
+      false,
+      [
+       "b@b5_p1@L17-20:line:partial_privilege"
+      ]
+     ],
+     [
+      20,
+      35,
+      "other",
+      false,
+      [
+       "b@b5_p1@L17-20:line:partial_privilege"
+      ]
+     ],
+     [
+      22,
+      37,
+      "other",
+      false,
+      [
+       "b@b5_p1@L21-22:line:partial_privilege"
+      ]
+     ]
+    ],
+    "dots": [
+     "b@b5_p1@L16:dot:acquire+use"
+    ]
+   },
+   {
+    "body": 6,
+    "alias": 6,
+    "loans": [
+     2,
+     6
+    ],
+    "binding": [
+     5
+    ],
+    "source": [
+     669,
+     670
+    ],
+    "guards": [
+     [
+      0,
+      [
+       708,
+       775
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "a@b6_p1@L30:dot:use",
+     "a@b6_p1@L32:dot:acquire+borrow+use"
+    ]
+   },
+   {
+    "body": 6,
+    "alias": 8,
+    "loans": [
+     1,
+     8
+    ],
+    "binding": [
+     7
+    ],
+    "source": [
+     672,
+     681
+    ],
+    "guards": [
+     [
+      0,
+      [
+       708,
+       775
+      ]
+     ]
+    ],
+    "points": [],
+    "dots": [
+     "b@b6_p2@L30:dot:acquire+use",
+     "b@b6_p2@L32:dot:acquire+borrow+return+use"
+    ]
+   }
+  ]
+ }
+}

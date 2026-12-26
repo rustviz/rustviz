@@ -1,0 +1,90 @@
+{
+ "added": [
+  18,
+  2
+ ],
+ "added Arrow": [
+  1,
+  1
+ ],
+ "added Bracket": [
+  2,
+  1
+ ],
+ "added Dot": [
+  1,
+  1
+ ],
+ "added Line": [
+  14,
+  2
+ ],
+ "after": [
+  604,
+  2
+ ],
+ "before": [
+  602,
+  2
+ ],
+ "changed timeline_panel": [
+  2,
+  2
+ ],
+ "identical": [
+  576,
+  2
+ ],
+ "pages": [
+  2,
+  2
+ ],
+ "paired": [
+  10,
+  2
+ ],
+ "paired Bracket": [
+  1,
+  1
+ ],
+ "paired Line": [
+  9,
+  2
+ ],
+ "paired claims": [
+  3,
+  2
+ ],
+ "paired labels": [
+  3,
+  2
+ ],
+ "paired reason": [
+  10,
+  2
+ ],
+ "removed": [
+  16,
+  2
+ ],
+ "removed Arrow": [
+  1,
+  1
+ ],
+ "removed Bracket": [
+  2,
+  1
+ ],
+ "removed Dot": [
+  1,
+  1
+ ],
+ "removed Line": [
+  12,
+  2
+ ],
+ "renamed": [
+  0,
+  0
+ ]
+}
