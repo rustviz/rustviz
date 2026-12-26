@@ -1,0 +1,11 @@
+{
+ "programs": 2,
+ "stats": {
+  "checked only": 35,
+  "checked only Dot Destruction": 6,
+  "checked only Dot Leaves": 12,
+  "checked only Line State": 17,
+  "checked only unique": 17,
+  "extra edge caught": 70
+ }
+}

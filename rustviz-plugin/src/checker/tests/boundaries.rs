@@ -2587,7 +2587,7 @@ fn an_imaginary_pattern_failure_can_prevent_a_read_but_cannot_skip_cleanup() {
             let d=&t.destruction[&site.at];
             assert_eq!(d.frequency,Frequency::Always);
             assert_eq!(d.parts[&s].frequency,Frequency::Always);
-            assert_eq!(site.frequency,Frequency::Always);
+            assert_eq!(site.frequency,Frequency::Sometimes);
             assert!(site.inputs.iter().any(|&at|{
                 let v=t.flow.certainty(&t.graph,s,at);
                 v.present && v.absent
@@ -2608,9 +2608,10 @@ fn an_imaginary_pattern_failure_can_prevent_a_read_but_cannot_skip_cleanup() {
                 l.mark().text().words()==format!("{name} may have no value yet.")));
             let ends=col.dots.iter().filter(|m|m.text().words().contains("out of scope")).collect::<Vec<_>>();
             assert_eq!(ends.len(),1);
-            assert_eq!(ends[0].text().words(),format!("{name} goes out of scope. The String it owns is dropped here."));
-            assert_eq!(ends[0].drops(false),(Falls::Always,Falls::Never));
-            assert!(ends[0].causes.iter().all(|r|r.data.forks().next().is_none()));
+            assert_eq!(ends[0].text().words(),format!("{name} goes out of scope. If it still owns a String, that is dropped here."));
+            assert_eq!(ends[0].drops(false),(Falls::Sometimes,Falls::Never));
+            let proofs=ends[0].causes.iter().flat_map(|r|r.data.forks()).collect::<Vec<_>>();
+            assert!(!proofs.is_empty() && proofs.iter().all(|x|*x==f));
         });
     }
 }
@@ -2624,14 +2625,13 @@ fn the_old_value_can_be_required_or_optional_before_a_common_write() {
             let [init,c]=replacements[..] else {panic!("expected two stores")};
             assert_eq!(init.frequency,Frequency::Never);
             assert_eq!(t.destruction[&c.at].parts[&s].frequency,rate);
-            assert_eq!(c.frequency,rate);
+            assert_eq!(c.frequency,Frequency::Sometimes);
+            assert!(c.inputs.iter().any(|&at|t.flow.certainty(&t.graph,s,at).absent));
             assert!(t.value_choice(s,&c.inputs).is_some());
             let pic=crate::drawing::project(t).draw(t).unwrap();
             let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
             let m=col.dots.iter().find(|m|m.text().words().contains("b moves into t.")).unwrap();
-            let phrase=if rate==Frequency::Always {"The String that t owned is dropped here."}
-                else {"If t still owns a String, that is dropped here."};
-            assert_eq!(m.text().words(),format!("{phrase} b moves into t."));
+            assert_eq!(m.text().words(),"If t still owns a String, that is dropped here. b moves into t.");
         });
     }
 }
@@ -2652,8 +2652,16 @@ fn checked_moves_of_an_unreachable_field_do_not_open_the_whole_drop() {
             assert!(!moved.is_empty());
             assert!(moved.iter().all(|m|!t.consumes(root,m) && t.graph.id(m.at).is_none()));
             assert_eq!(t.destruction[&c.at].parts[&root].frequency,Frequency::Always);
-            assert_eq!(c.frequency,Frequency::Always);
-            assert_eq!(scope_words(t,root),[format!("{name} goes out of scope. The {noun} it owns is dropped here.")]);
+            assert_eq!(c.frequency,Frequency::Sometimes);
+            assert_eq!(scope_words(t,root),[format!("{name} goes out of scope. If it still owns a {noun}, that is dropped here.")]);
+            let (field,ty)=match path {
+                "or_pattern_let_different_fields_reassign"=>("p.a","String"),
+                "or_pattern_let_reassign_holds"=>("p.a","Option"),
+                _=>("de.b","String"),
+            };
+            let slot=var(t,field);
+            assert!(t.flow.certainty(&t.graph,slot,at).whole());
+            assert_eq!(scope_words(t,slot),[format!("{name} goes out of scope. The {ty} it owns is dropped here.")]);
         });
     }
 }
@@ -4650,6 +4658,41 @@ fn freeing_a_box_in_a_record_keeps_the_sibling() {
 }
 
 #[test]
+fn a_boxed_fields_drop_has_its_own_incoming_state() {
+    in_body("drop_exit_sites_1904","boxed",|t| {
+        let root=var(t,"p");
+        let field=var(t,"p.1");
+        let c=t.cleanup.iter().find(|c|c.subject().0==root && c.place==field && c.jump.is_none()).unwrap();
+        let d=&t.destruction[&c.at];
+        assert_eq!(d.destructors[&root].frequency,Frequency::Always);
+        assert_eq!(d.parts[&field].frequency,Frequency::Sometimes);
+        assert_eq!(c.frequency,Frequency::Sometimes);
+        assert!(c.member && c.in_parts);
+        assert!(c.inputs.iter().any(|&at|{
+            let v=t.flow.certainty(&t.graph,field,at);
+            v.present && v.absent
+        }));
+        let words=scope_words(t,field);
+        assert_eq!(words.len(),2);
+        assert!(words.contains(&"p goes out of scope. The String it owns is dropped here.".into()));
+        assert!(words.contains(&"p goes out of scope. If it still owns a String, that is dropped here.".into()));
+        assert!(scope_words(t,var(t,"p.0")).contains(&"p goes out of scope.".into()));
+    });
+}
+
+#[test]
+fn only_the_remainder_is_certain_after_an_alternative_field_move() {
+    in_body("or_pattern_tuple_scrutinee","one_arm",|t| {
+        let c=t.cleanup.iter().find(|c|c.in_parts && c.member).unwrap();
+        let (s,rate)=c.member_value();
+        assert_eq!(t.destruction[&c.at].parts[&s].frequency,Frequency::Always);
+        assert_eq!(rate,Frequency::Sometimes);
+        assert!(t.value_choice(s,&c.inputs).is_some());
+        assert_eq!(scope_words(t,c.subject().0),["The temporary (String, String) goes out of scope. The String it owns is dropped here."]);
+    });
+}
+
+#[test]
 fn the_two_fields_of_a_boxed_record_have_their_own_drop_flags() {
     let controls="../../core.artifacts/round4/box-payload/controls/fields";
     in_body(controls,"conditional_member",|t| {
@@ -4712,12 +4755,13 @@ fn drops_on_the_owner_identify_both_unmentioned_fields() {
         for c in t.cleanup.iter().filter(|c|c.member && c.subject().0==root) {
             fields.push(t.vars[c.place].key.projection.clone());
             assert_eq!(t.destruction[&c.at].parts[&c.place].frequency,Frequency::Always);
-            assert_eq!(c.frequency,Frequency::Always);
+            assert_eq!(c.frequency,Frequency::Sometimes);
+            assert!(c.inputs.iter().any(|&at|t.flow.certainty(&t.graph,c.place,at).absent));
             assert!(t.value_choice(c.place,&c.inputs).is_some());
         }
         fields.sort();
         assert_eq!(fields,[vec![Part::Field(1)],vec![Part::Field(2)]]);
-        assert_eq!(scope_words(t,root),["t goes out of scope. The String that t.1 owned is dropped here. The String that t.2 owned is dropped here."]);
+        assert_eq!(scope_words(t,root),["t goes out of scope. If t.1 still owns a String, that is dropped here. If t.2 still owns a String, that is dropped here."]);
     });
 }
 

@@ -1,0 +1,35 @@
+{
+ "counts": {
+  "certainty": 5,
+  "hover": 5,
+  "path": 5,
+  "lost evidence": 5
+ },
+ "checked": [
+  [
+   "normal_cleanup",
+   "t@b3_p0@L5:dot:owner_go_out_of_scope",
+   "Sometimes"
+  ],
+  [
+   "normal_cleanup",
+   "t@b5_p2@L15:dot:owner_go_out_of_scope",
+   "Sometimes"
+  ],
+  [
+   "normal_cleanup",
+   "t@b6_p3@L20:dot:owner_go_out_of_scope",
+   "Sometimes"
+  ],
+  [
+   "normal_cleanup",
+   "t@b7_p4@L24:dot:acquire+drop",
+   "Sometimes"
+  ],
+  [
+   "normal_cleanup",
+   "t@b10_p7@L46:dot:owner_go_out_of_scope",
+   "Sometimes"
+  ]
+ ]
+}

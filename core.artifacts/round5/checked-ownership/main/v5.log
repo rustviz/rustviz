@@ -1,0 +1,12 @@
+Checked 4706 pages in 9.37s -> 143 findings across 82 pages
+Sentences parsed: 360770 (to-the-caller extensions: 2177); unparsed: 0 (0 distinct)
+      39  hover_self_transfer (7 pages)
+      37  hover_duplicate_sentence (30 pages)
+      19  story_move_line_mismatch (10 pages)
+      15  story_certainty_flip (13 pages)
+       9  source_phantom_column (9 pages)
+       7  geom_timeline_gap (6 pages)
+       7  story_after_scope_end (4 pages)
+       6  story_end_without_borrow (1 pages)
+       3  story_until_no_end (3 pages)
+       1  agree_arrow_dot_mismatch (1 pages)

@@ -1,0 +1,352 @@
+[
+ [
+  "drop_exit_sites_1904",
+  [
+   23,
+   14,
+   "Drop",
+   99,
+   {
+    "local": 2,
+    "projection": [
+     "deref",
+     {
+      "field": 1
+     }
+    ]
+   },
+   "projection",
+   "said",
+   [
+    [
+     2,
+     "in owner",
+     "said",
+     [
+      "p@b23_p0@L99:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     null
+    ]
+   ]
+  ],
+  [
+   23,
+   14,
+   "Drop",
+   99,
+   {
+    "local": 2,
+    "projection": [
+     "deref",
+     {
+      "field": 1
+     }
+    ]
+   },
+   "projection",
+   "mark without explanation",
+   [
+    [
+     3,
+     "exact",
+     "mark without explanation",
+     [],
+     "Sometimes",
+     null
+    ],
+    [
+     2,
+     "in owner",
+     "mark without explanation",
+     [],
+     "Always",
+     null
+    ]
+   ]
+  ]
+ ],
+ [
+  "drop_exit_sites_1904",
+  [
+   23,
+   13,
+   "Box",
+   99,
+   {
+    "local": 2,
+    "projection": []
+   },
+   "argument",
+   "said",
+   [
+    [
+     2,
+     "exact",
+     "said",
+     [
+      "p@b23_p0@L99:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     null
+    ]
+   ]
+  ],
+  [
+   23,
+   13,
+   "Box",
+   99,
+   {
+    "local": 2,
+    "projection": []
+   },
+   "argument",
+   "mark without explanation",
+   [
+    [
+     2,
+     "exact",
+     "mark without explanation",
+     [],
+     "Always",
+     null
+    ]
+   ]
+  ]
+ ],
+ [
+  "let_else_exit_drops_906",
+  [
+   9,
+   7,
+   "Box",
+   38,
+   {
+    "local": 1,
+    "projection": []
+   },
+   "argument",
+   "said",
+   [
+    [
+     2,
+     "exact",
+     "said",
+     [
+      "b@L38:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     null
+    ]
+   ]
+  ],
+  [
+   9,
+   7,
+   "Box",
+   38,
+   {
+    "local": 1,
+    "projection": []
+   },
+   "argument",
+   "mark without explanation",
+   [
+    [
+     2,
+     "exact",
+     "mark without explanation",
+     [],
+     "Always",
+     null
+    ]
+   ]
+  ]
+ ],
+ [
+  "let_else_nested_part_899",
+  [
+   6,
+   49,
+   "Box",
+   28,
+   {
+    "local": 23,
+    "projection": []
+   },
+   "local",
+   "said",
+   [
+    [
+     8,
+     "exact",
+     "said",
+     [
+      "b@L18:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     90
+    ],
+    [
+     9,
+     "exact",
+     "said",
+     [
+      "b@L22:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     168
+    ],
+    [
+     10,
+     "exact",
+     "said",
+     [
+      "b@L26:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     229
+    ]
+   ]
+  ],
+  [
+   6,
+   49,
+   "Box",
+   28,
+   {
+    "local": 23,
+    "projection": []
+   },
+   "local",
+   "some entrances only",
+   [
+    [
+     8,
+     "exact",
+     "said",
+     [
+      "b@L18:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     90
+    ],
+    [
+     9,
+     "exact",
+     "mark without explanation",
+     [],
+     "Always",
+     168
+    ],
+    [
+     10,
+     "exact",
+     "mark without explanation",
+     [],
+     "Always",
+     229
+    ]
+   ]
+  ]
+ ],
+ [
+  "let_else_nested_part_899",
+  [
+   6,
+   32,
+   "Box",
+   28,
+   {
+    "local": 23,
+    "projection": []
+   },
+   "local",
+   "said",
+   [
+    [
+     29,
+     "exact",
+     "said",
+     [
+      "b@L28:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     null
+    ]
+   ]
+  ],
+  [
+   6,
+   32,
+   "Box",
+   28,
+   {
+    "local": 23,
+    "projection": []
+   },
+   "local",
+   "mark without explanation",
+   [
+    [
+     29,
+     "exact",
+     "mark without explanation",
+     [],
+     "Always",
+     null
+    ]
+   ]
+  ]
+ ],
+ [
+  "no_crash__cycle_two_types",
+  [
+   7,
+   13,
+   "Box",
+   12,
+   {
+    "local": 10,
+    "projection": []
+   },
+   "local",
+   "said",
+   [
+    [
+     8,
+     "exact",
+     "said",
+     [
+      "red@L12:dot:owner_go_out_of_scope"
+     ],
+     "Always",
+     null
+    ]
+   ]
+  ],
+  [
+   7,
+   13,
+   "Box",
+   12,
+   {
+    "local": 10,
+    "projection": []
+   },
+   "local",
+   "mark without explanation",
+   [
+    [
+     8,
+     "exact",
+     "mark without explanation",
+     [],
+     "Always",
+     null
+    ]
+   ]
+  ]
+ ]
+]

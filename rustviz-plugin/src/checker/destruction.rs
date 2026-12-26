@@ -461,20 +461,11 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             let mut record=|s:Slot,lowered:Frequency| {
                 let present=incoming(s).any(|v|v.present);
                 let destructor=drop.destructors.contains_key(&s);
-                // An imaginary pattern failure can prevent reading a value
-                // without giving the elaborated drop a way to skip it.
-                // Dropping glue for a partial value still does not imply
-                // ownership of the entire original value.
-                let missing=entries.iter().any(|&at| {
-                    let v=flow.certainty(g,s,at);
-                    if lowered!=Frequency::Always {return v.absent || v.partial && !destructor}
-                    // A partial move can itself be on the imaginary arm.
-                    // Only disregard it with a positive move witness and
-                    // no reaching move of a part on the ordinary graph.
-                    if !v.partial || destructor {return false}
-                    let mut moves=flow.moves(g,vars,s,at).filter(|m|!t.consumes(s,m)).peekable();
-                    moves.peek().is_none() || moves.any(|m|g.id(m.at).is_some())
-                });
+                // Lowering answers whether the instruction runs. A claim
+                // about owning its argument also requires the borrow
+                // checker's incoming state, including imaginary edges.
+                // The allocation can outlive moves out of its contents.
+                let missing=incoming(s).any(|v|v.absent || v.partial && !destructor);
                 let incomplete=!destructor && entries.iter().all(|&at|flow.incomplete(g,s,at));
                 let mut selected=Frequency::Always;
                 let mut tested=vec![];
@@ -555,8 +546,12 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             // drop the variable. If only particular fields survive, each
             // surviving field has its own outcome instead.
             let whole=incoming(root).all(Value::whole);
+            // A compulsory field instruction can still be about a
+            // conditional value. Keep its own name and state in that
+            // case, rather than making one claim for the whole.
             let whole_missing=incoming(root).any(|v|v.absent) &&
-                !parts.iter().any(|c|c.frequency==Frequency::Always);
+                !parts.iter().any(|c|c.frequency==Frequency::Always ||
+                    c.place!=root && drop.parts.get(&c.place).is_some_and(|p|p.frequency==Frequency::Always));
             let environment=vars[root].storage==Storage::Capture;
             // The whole-value arm must still be reachable on this
             // exit. A known variant can leave just its surviving fields.
@@ -693,6 +688,30 @@ impl ExitProof {
 }
 
 impl Table {
+    /// A checked-only alternative can take a different field, even
+    /// when only one of the siblings needs drop glue on normal paths.
+    /// A sentence naming just the remaining type can cover both.
+    fn one_remaining(&self,c:&Cleanup)->bool {
+        let (s,rate)=c.member_value();
+        let d=&self.destruction[&c.at];
+        let item=&self.vars[s];
+        let product=|v:&Variable|v.key.projection.iter().all(|p|matches!(p,Part::Field(_)));
+        if rate!=Frequency::Sometimes || !product(item) ||
+            !d.parts.get(&s).is_some_and(|p|p.frequency==Frequency::Always) {return false}
+        let mut fields=BTreeSet::from([s]);
+        for &at in &c.inputs {
+            for m in self.flow.moves(&self.graph,&self.vars,item.root(),at) {
+                let v=&self.vars[m.operand];
+                if !d.parts.contains_key(&m.operand) && product(v) && item.ty.spelling==v.ty.spelling &&
+                    !item.key.contains(&v.key) && !v.key.contains(&item.key) {
+                    fields.insert(m.operand);
+                }
+            }
+        }
+        let fields=fields.into_iter().collect::<Vec<_>>();
+        fields.len()>1 && self.flow.part_counts(&self.graph,&self.source,&fields,&c.inputs)==Some(BTreeSet::from([1]))
+    }
+
     /// A conditional payload need not be mentioned twice. Where
     /// several parts can remain, the owner can speak for the whole
     /// group only with a proof covering every entrance.
@@ -717,7 +736,7 @@ impl Table {
             let first=&self.cleanup[id];
             let single=if ids.len()==1 {
                 if total!=1 && first.member_value().1!=Frequency::Always {continue}
-                false
+                self.one_remaining(first)
             } else {
                 if ids.len()!=total || ids.iter().any(|&id|self.cleanup[id].member_value().1!=Frequency::Sometimes) {continue}
                 let slots=ids.iter().map(|&id|self.cleanup[id].member_value().0).collect::<Vec<_>>();
@@ -798,7 +817,13 @@ impl Table {
         for &at in inputs {
             for m in self.flow.moves(&self.graph,&self.vars,slot,at) {
                 if m.operand==slot {continue}
-                if !field(m.operand) {return false}
+                // Taking a variant's payload from one product field
+                // leaves the other fields disjoint. Still require a
+                // product projection for each actual drop above.
+                let path=&self.vars[m.operand].key;
+                if !key.contains(path) || !matches!(path.projection.get(key.projection.len()),Some(Part::Field(_))) {
+                    return false
+                }
                 split=true;
             }
         }
@@ -855,6 +880,11 @@ impl Table {
                             let c=&self.cleanup[id];
                             let rate=match c.outcome {
                                 Ok(Outcome::InParts(x)) if self.vars[c.member_value().0].key.contains(&v.key)=>x,
+                                // A conditional owner can have an intact
+                                // sibling even when a checked move prevents
+                                // reading the whole product.
+                                Ok(Outcome::Whole(Some(_))) if inputs.iter().all(|&at|
+                                    self.flow.certainty(&self.graph,s,at).whole())=>Some(rustviz_words::Frequency::Always),
                                 Ok(Outcome::Whole(x))=>x,
                                 _=>None,
                             };

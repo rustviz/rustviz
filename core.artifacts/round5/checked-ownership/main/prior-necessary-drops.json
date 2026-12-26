@@ -1,0 +1,32 @@
+{
+ "stats": {
+  "matched graph places": 13758,
+  "compulsory graph places": 11844,
+  "occurrences": 29720,
+  "Never to Never": 15516,
+  "unmatched graph to Never": 15482,
+  "Always to Always": 12310,
+  "compulsory graph to Always": 11978,
+  "Sometimes to Sometimes": 1753,
+  "optional graph to Sometimes": 1735,
+  "unmatched graph to Sometimes": 18,
+  "unmatched graph to Always": 298,
+  "Always to Sometimes": 5,
+  "compulsory graph to Sometimes": 5,
+  "downgraded whole": 5,
+  "missed whole Sometimes": 5,
+  "single whole DroppedIfThere": 3,
+  "conditional despite normal whole": 3,
+  "single whole ItsDropped": 20,
+  "optional graph to Always": 97,
+  "optional graph to Never": 106,
+  "Sometimes to Always": 63,
+  "Sometimes to Never": 72,
+  "single part OldDropped": 27,
+  "single replacement OldDropped": 8,
+  "Always to Never": 1,
+  "compulsory graph to Never": 1,
+  "missed whole Never": 1,
+  "single part ItsDropped": 6
+ }
+}

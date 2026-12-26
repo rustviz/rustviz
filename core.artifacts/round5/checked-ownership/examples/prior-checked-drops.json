@@ -1,0 +1,1082 @@
+{
+ "stats": {
+  "occurrences": 36,
+  "compulsory instructions": 18,
+  "compulsory mixed": 12,
+  "linked mixed": 12,
+  "replayed": 12,
+  "claim error": 12,
+  "joint": 0,
+  "normal still complete": 12
+ },
+ "cases": {
+  "checked": {
+   "records": [
+    {
+     "body": 3,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b3_p0@L7:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 4,
+     "index": 2,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b4_p1@L14:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        2,
+        0,
+        6,
+        7
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        3,
+        5,
+        7
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        3,
+        5,
+        7
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 5,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b5_p2@L17:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that s owned is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 6,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b6_p3@L25:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        5,
+        6
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        4,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        4,
+        6
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 7,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ],
+     "claim": {
+      "mid": "t@b7_p0.1@L31:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        4,
+        5,
+        6,
+        7
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        4,
+        5,
+        6,
+        7
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        4,
+        5,
+        6,
+        7
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 8,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ],
+     "claim": {
+      "mid": "t@b8_p1@L36:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        4,
+        5,
+        6
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    }
+   ],
+   "fields": []
+  },
+  "compact": {
+   "records": [
+    {
+     "body": 3,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b3_p0@L1:dot:owner_go_out_of_scope+parameter",
+      "j": 2,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 4,
+     "index": 2,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b4_p1@L2:dot:acquire+owner_go_out_of_scope",
+      "j": 3,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        2,
+        0,
+        6,
+        7
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        3,
+        5,
+        7
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        3,
+        5,
+        7
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 5,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b5_p2@L3:dot:acquire+drop+owner_go_out_of_scope+parameter",
+      "j": 1,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that s owned is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 6,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "s@b6_p3@L4:dot:owner_go_out_of_scope+parameter",
+      "j": 2,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        5,
+        6
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        4,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        4,
+        6
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 7,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ],
+     "claim": {
+      "mid": "t@b7_p0.1@L5:dot:acquire+borrow+drop+owner_go_out_of_scope+parameter+return",
+      "j": 3,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        4,
+        5,
+        6,
+        7
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        4,
+        5,
+        6,
+        7
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        4,
+        5,
+        6,
+        7
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    },
+    {
+     "body": 8,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ],
+     "claim": {
+      "mid": "t@b8_p1@L6:dot:acquire+drop+owner_go_out_of_scope+parameter",
+      "j": 1,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     },
+     "state": "mixed",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        3,
+        4,
+        5,
+        6
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        2,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "errors": [
+      "claim",
+      "hover"
+     ]
+    }
+   ],
+   "fields": []
+  }
+ }
+}

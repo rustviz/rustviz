@@ -1,0 +1,1221 @@
+{
+ "stats": {
+  "matched graph places": 18,
+  "compulsory graph places": 18,
+  "occurrences": 36,
+  "Always to Always": 18,
+  "compulsory graph to Always": 18,
+  "single whole ItsDropped": 6,
+  "Never to Never": 18,
+  "unmatched graph to Never": 18,
+  "single replacement OldDropped": 6
+ },
+ "cases": {
+  "checked": [
+   {
+    "body": 3,
+    "name": "owned",
+    "loc": [
+     4,
+     6
+    ],
+    "index": 0,
+    "kind": "whole",
+    "graph": {
+     "enter": [
+      0
+     ],
+     "calls": [
+      0
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      2
+     ]
+    ],
+    "occurrence": {
+     "at": 14,
+     "blocks": [
+      0
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 14
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": false,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b3_p0@L7:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 4,
+    "name": "assigned",
+    "loc": [
+     7,
+     6
+    ],
+    "index": 2,
+    "kind": "whole",
+    "graph": {
+     "enter": [
+      1
+     ],
+     "calls": [
+      1
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      6
+     ]
+    ],
+    "occurrence": {
+     "at": 21,
+     "blocks": [
+      1
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 21
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": false,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b4_p1@L14:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 5,
+    "name": "changed",
+    "loc": [
+     5,
+     0
+    ],
+    "index": 0,
+    "kind": "replacement",
+    "graph": {
+     "enter": [
+      1
+     ],
+     "calls": [
+      1
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      2
+     ]
+    ],
+    "occurrence": {
+     "at": 11,
+     "blocks": [
+      1
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 11
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": true,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b5_p2@L17:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that s owned is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 6,
+    "name": "shadow",
+    "loc": [
+     6,
+     6
+    ],
+    "index": 0,
+    "kind": "whole",
+    "graph": {
+     "enter": [
+      0
+     ],
+     "calls": [
+      0
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      1
+     ]
+    ],
+    "occurrence": {
+     "at": 11,
+     "blocks": [
+      0
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 11
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": false,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b6_p3@L25:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 7,
+    "name": "mentioned",
+    "loc": [
+     7,
+     0
+    ],
+    "index": 0,
+    "kind": "replacement",
+    "graph": {
+     "enter": [
+      8
+     ],
+     "calls": [
+      8
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      1,
+      2
+     ]
+    ],
+    "occurrence": {
+     "at": 24,
+     "blocks": [
+      8
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 24
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": false,
+       "ever": true,
+       "partial": true,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "replaced": true,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "t@b7_p0.1@L31:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 8,
+    "name": "unseen",
+    "loc": [
+     6,
+     0
+    ],
+    "index": 0,
+    "kind": "replacement",
+    "graph": {
+     "enter": [
+      7
+     ],
+     "calls": [
+      7
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      1
+     ]
+    ],
+    "occurrence": {
+     "at": 15,
+     "blocks": [
+      7
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 15
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": false,
+       "ever": true,
+       "partial": true,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "replaced": true,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "t@b8_p1@L36:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     }
+    ]
+   }
+  ],
+  "compact": [
+   {
+    "body": 3,
+    "name": "owned",
+    "loc": [
+     4,
+     6
+    ],
+    "index": 0,
+    "kind": "whole",
+    "graph": {
+     "enter": [
+      0
+     ],
+     "calls": [
+      0
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      2
+     ]
+    ],
+    "occurrence": {
+     "at": 14,
+     "blocks": [
+      0
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 14
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": false,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b3_p0@L1:dot:owner_go_out_of_scope+parameter",
+      "j": 2,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 4,
+    "name": "assigned",
+    "loc": [
+     7,
+     6
+    ],
+    "index": 2,
+    "kind": "whole",
+    "graph": {
+     "enter": [
+      1
+     ],
+     "calls": [
+      1
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      6
+     ]
+    ],
+    "occurrence": {
+     "at": 21,
+     "blocks": [
+      1
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 21
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": false,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b4_p1@L2:dot:acquire+owner_go_out_of_scope",
+      "j": 3,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 5,
+    "name": "changed",
+    "loc": [
+     5,
+     0
+    ],
+    "index": 0,
+    "kind": "replacement",
+    "graph": {
+     "enter": [
+      1
+     ],
+     "calls": [
+      1
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      2
+     ]
+    ],
+    "occurrence": {
+     "at": 11,
+     "blocks": [
+      1
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 11
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": true,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b5_p2@L3:dot:acquire+drop+owner_go_out_of_scope+parameter",
+      "j": 1,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "s",
+          "var": "s"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that s owned is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 6,
+    "name": "shadow",
+    "loc": [
+     6,
+     6
+    ],
+    "index": 0,
+    "kind": "whole",
+    "graph": {
+     "enter": [
+      0
+     ],
+     "calls": [
+      0
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      1
+     ]
+    ],
+    "occurrence": {
+     "at": 11,
+     "blocks": [
+      0
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 11
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": true,
+       "ever": true,
+       "partial": false,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "replaced": false,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "s@b6_p3@L4:dot:owner_go_out_of_scope+parameter",
+      "j": 2,
+      "kind": "ItsDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "ItsDropped": {
+         "noun": "String"
+        }
+       }
+      },
+      "text": [
+       "s goes out of scope. The String it owns is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 7,
+    "name": "mentioned",
+    "loc": [
+     7,
+     0
+    ],
+    "index": 0,
+    "kind": "replacement",
+    "graph": {
+     "enter": [
+      8
+     ],
+     "calls": [
+      8
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      1,
+      2
+     ]
+    ],
+    "occurrence": {
+     "at": 24,
+     "blocks": [
+      8
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 24
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": false,
+       "ever": true,
+       "partial": true,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "replaced": true,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "t@b7_p0.1@L5:dot:acquire+borrow+drop+owner_go_out_of_scope+parameter+return",
+      "j": 3,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     }
+    ]
+   },
+   {
+    "body": 8,
+    "name": "unseen",
+    "loc": [
+     6,
+     0
+    ],
+    "index": 0,
+    "kind": "replacement",
+    "graph": {
+     "enter": [
+      7
+     ],
+     "calls": [
+      7
+     ],
+     "must": true
+    },
+    "checked_only": [
+     [
+      0,
+      1
+     ]
+    ],
+    "occurrence": {
+     "at": 15,
+     "blocks": [
+      7
+     ],
+     "destructor": false,
+     "frequency": "Always",
+     "guarded": false,
+     "in_parts": false,
+     "inputs": [
+      [
+       {
+        "Before": 15
+       },
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ]
+     ],
+     "jump": null,
+     "ladder": "Always",
+     "member": false,
+     "moves": [],
+     "original": "Always",
+     "owner": null,
+     "owner_inputs": [
+      {
+       "absent": false,
+       "ever": true,
+       "partial": true,
+       "present": true,
+       "stored": true
+      }
+     ],
+     "place": {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     "replaced": true,
+     "variants": null,
+     "whole": {
+      "local": 1,
+      "projection": []
+     }
+    },
+    "dots": [
+     {
+      "mid": "t@b8_p1@L6:dot:acquire+drop+owner_go_out_of_scope+parameter",
+      "j": 1,
+      "kind": "OldDropped",
+      "conditional": false,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": false,
+         "noun": "String",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "t.1",
+          "var": "t"
+         }
+        }
+       }
+      },
+      "text": [
+       "The String that t.1 owned is dropped here."
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

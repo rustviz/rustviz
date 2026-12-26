@@ -1,0 +1,30 @@
+{
+ "stats": {
+  "occurrences": 29720,
+  "compulsory instructions": 12316,
+  "fields": 1948,
+  "field moved absent": 501,
+  "field Scope whole": 365,
+  "field Always whole": 732,
+  "field Conditional mixed": 167,
+  "compulsory partial": 225,
+  "linked partial": 69,
+  "allocation": 60,
+  "replayed": 67,
+  "claim error": 6,
+  "joint": 6,
+  "normal still complete": 61,
+  "field Scope partial": 110,
+  "field Scope mixed": 44,
+  "compulsory mixed": 58,
+  "linked mixed": 58,
+  "field Scope absent": 11,
+  "field Always partial": 6,
+  "field error": 10,
+  "field Always mixed": 1,
+  "whole without field drop": 9,
+  "field Conditional whole": 3,
+  "field moved partial": 5,
+  "field Conditional partial": 3
+ }
+}

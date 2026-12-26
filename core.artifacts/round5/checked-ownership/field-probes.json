@@ -1,0 +1,3706 @@
+[
+ {
+  "case": "checked s",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String,n:u8){ match n {_=>{},1=>drop(s),} let test=&s; }",
+  "inserted": "let test=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    58,
+    60,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String,n:u8){ match n {_=>{},1=>drop(s),} drop( s ); }",
+  "inserted": "drop( s );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `s`",
+    55,
+    56,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){ if let _=() {} else {drop(s)} let test=&s; }",
+  "inserted": "let test=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    55,
+    57,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(s:String){ if let _=() {} else {drop(s)} drop( s ); }",
+  "inserted": "drop( s );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `s`",
+    52,
+    53,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(){ let s; if let _=() {s=String::new();} let test=&s; }",
+  "inserted": "let test=&s;",
+  "expected": "E0381",
+  "observed": [
+   [
+    "E0381",
+    "used binding `s` is possibly-uninitialized",
+    55,
+    57,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(){ let s; if let _=() {s=String::new();} drop( s ); }",
+  "inserted": "drop( s );",
+  "expected": "E0381",
+  "observed": [
+   [
+    "E0381",
+    "used binding `s` is possibly-uninitialized",
+    52,
+    53,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    68,
+    70,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    65,
+    66,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.0`",
+    68,
+    72,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.0`",
+    65,
+    68,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    68,
+    72,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    65,
+    68,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); p.0=String::new(); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    87,
+    89,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); p.0=String::new(); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    84,
+    85,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); p.0=String::new(); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); p.0=String::new(); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); p.0=String::new(); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    87,
+    91,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){ let ((x,_)|(_,x))=p; drop(x); p.0=String::new(); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    84,
+    87,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(p:(String,String)){ if let _=() {} else { drop(p.0) } let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    68,
+    70,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(p:(String,String)){ if let _=() {} else { drop(p.0) } drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    65,
+    66,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(p:(String,String)){ if let _=() {} else { drop(p.0) } let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.0`",
+    68,
+    72,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(p:(String,String)){ if let _=() {} else { drop(p.0) } drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.0`",
+    65,
+    68,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(p:(String,String)){ if let _=() {} else { drop(p.0) } let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(p:(String,String)){ if let _=() {} else { drop(p.0) } drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){ if let _=() {if c {drop(p.0)}} else {drop(p)} let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p`",
+    91,
+    93,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){ if let _=() {if c {drop(p.0)}} else {drop(p)} drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p`",
+    88,
+    89,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){ if let _=() {if c {drop(p.0)}} else {drop(p)} let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.0`",
+    91,
+    95,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){ if let _=() {if c {drop(p.0)}} else {drop(p)} drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.0`",
+    88,
+    91,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){ if let _=() {if c {drop(p.0)}} else {drop(p)} let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p`",
+    91,
+    95,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){ if let _=() {if c {drop(p.0)}} else {drop(p)} drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    88,
+    91,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); let test=&t; }",
+  "inserted": "let test=&t;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `t`",
+    83,
+    85,
+    "&t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); drop( t ); }",
+  "inserted": "drop( t );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `t`",
+    80,
+    81,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); let test=&t.0; }",
+  "inserted": "let test=&t.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.0`",
+    83,
+    87,
+    "&t.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); drop( t.0 ); }",
+  "inserted": "drop( t.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t.0`",
+    80,
+    83,
+    "t.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); let test=&t.1; }",
+  "inserted": "let test=&t.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.1`",
+    83,
+    87,
+    "&t.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); drop( t.1 ); }",
+  "inserted": "drop( t.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t.1`",
+    80,
+    83,
+    "t.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.2",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); let test=&t.2; }",
+  "inserted": "let test=&t.2;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.2`",
+    83,
+    87,
+    "&t.2"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.2",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){ let ((x,_,_)|(_,x,_)|(_,_,x))=t; drop(x); drop( t.2 ); }",
+  "inserted": "drop( t.2 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t.2`",
+    80,
+    83,
+    "t.2"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    106,
+    108,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    103,
+    104,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    106,
+    110,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    103,
+    106,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    123,
+    125,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    120,
+    121,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    123,
+    127,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    120,
+    123,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    123,
+    127,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    120,
+    123,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop(p.1); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    117,
+    119,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop(p.1); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    114,
+    115,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop(p.1); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    117,
+    121,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop(p.1); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    114,
+    117,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop(p.1); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    117,
+    121,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); drop(p.1); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    114,
+    117,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    142,
+    144,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    139,
+    140,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    142,
+    146,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    139,
+    142,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){ let Some(word) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    120,
+    122,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    117,
+    118,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    120,
+    124,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    117,
+    120,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    137,
+    139,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    134,
+    135,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    137,
+    141,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    134,
+    137,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    137,
+    141,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    134,
+    137,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop(p.1); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    131,
+    133,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop(p.1); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    128,
+    129,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop(p.1); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    131,
+    135,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop(p.1); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    128,
+    131,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop(p.1); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    131,
+    135,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); drop(p.1); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    128,
+    131,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    156,
+    158,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    153,
+    154,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    156,
+    160,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    153,
+    156,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){ let Some(Some(word)) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    134,
+    136,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    131,
+    132,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    134,
+    138,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    131,
+    134,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    151,
+    153,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    148,
+    149,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    151,
+    155,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    148,
+    151,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    151,
+    155,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    148,
+    151,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop(p.1); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    145,
+    147,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop(p.1); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    142,
+    143,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop(p.1); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    145,
+    149,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop(p.1); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    142,
+    145,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop(p.1); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    145,
+    149,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); drop(p.1); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    142,
+    145,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p; }",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    170,
+    172,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p ); }",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    167,
+    168,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p.0; }",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    170,
+    174,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p.0 ); }",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    167,
+    170,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); let test=&p.1; }",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": false,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){ let Some(Some(Some(word))) = p.0 else {return}; drop(word); if c {drop(p.1)} p.1=String::new(); drop( p.1 ); }",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String,n:u8){\nmatch n {_=>{},1=>drop(s),}\nlet test=&s;\n}",
+  "inserted": "let test=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    58,
+    60,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String,n:u8){\nmatch n {_=>{},1=>drop(s),}\ndrop( s );\n}",
+  "inserted": "drop( s );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `s`",
+    55,
+    56,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\nif let _=() {} else {drop(s)}\nlet test=&s;\n}",
+  "inserted": "let test=&s;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `s`",
+    55,
+    57,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(s:String){\nif let _=() {} else {drop(s)}\ndrop( s );\n}",
+  "inserted": "drop( s );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `s`",
+    52,
+    53,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(){\nlet s;\nif let _=() {s=String::new();}\nlet test=&s;\n}",
+  "inserted": "let test=&s;",
+  "expected": "E0381",
+  "observed": [
+   [
+    "E0381",
+    "used binding `s` is possibly-uninitialized",
+    55,
+    57,
+    "&s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked s",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(){\nlet s;\nif let _=() {s=String::new();}\ndrop( s );\n}",
+  "inserted": "drop( s );",
+  "expected": "E0381",
+  "observed": [
+   [
+    "E0381",
+    "used binding `s` is possibly-uninitialized",
+    52,
+    53,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    68,
+    70,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    65,
+    66,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.0`",
+    68,
+    72,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.0`",
+    65,
+    68,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    68,
+    72,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    65,
+    68,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\np.0=String::new();\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    87,
+    89,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\np.0=String::new();\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    84,
+    85,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\np.0=String::new();\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\np.0=String::new();\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\np.0=String::new();\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    87,
+    91,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String)){\nlet ((x,_)|(_,x))=p;\ndrop(x);\np.0=String::new();\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    84,
+    87,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(p:(String,String)){\nif let _=() {} else { drop(p.0) }\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    68,
+    70,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(p:(String,String)){\nif let _=() {} else { drop(p.0) }\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    65,
+    66,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(p:(String,String)){\nif let _=() {} else { drop(p.0) }\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.0`",
+    68,
+    72,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(p:(String,String)){\nif let _=() {} else { drop(p.0) }\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.0`",
+    65,
+    68,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(p:(String,String)){\nif let _=() {} else { drop(p.0) }\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(p:(String,String)){\nif let _=() {} else { drop(p.0) }\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){\nif let _=() {if c {drop(p.0)}} else {drop(p)}\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p`",
+    91,
+    93,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){\nif let _=() {if c {drop(p.0)}} else {drop(p)}\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p`",
+    88,
+    89,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){\nif let _=() {if c {drop(p.0)}} else {drop(p)}\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.0`",
+    91,
+    95,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){\nif let _=() {if c {drop(p.0)}} else {drop(p)}\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.0`",
+    88,
+    91,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){\nif let _=() {if c {drop(p.0)}} else {drop(p)}\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p`",
+    91,
+    95,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:(String,String),c:bool){\nif let _=() {if c {drop(p.0)}} else {drop(p)}\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    88,
+    91,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\nlet test=&t;\n}",
+  "inserted": "let test=&t;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `t`",
+    83,
+    85,
+    "&t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\ndrop( t );\n}",
+  "inserted": "drop( t );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `t`",
+    80,
+    81,
+    "t"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\nlet test=&t.0;\n}",
+  "inserted": "let test=&t.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.0`",
+    83,
+    87,
+    "&t.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\ndrop( t.0 );\n}",
+  "inserted": "drop( t.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t.0`",
+    80,
+    83,
+    "t.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\nlet test=&t.1;\n}",
+  "inserted": "let test=&t.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.1`",
+    83,
+    87,
+    "&t.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\ndrop( t.1 );\n}",
+  "inserted": "drop( t.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t.1`",
+    80,
+    83,
+    "t.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.2",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\nlet test=&t.2;\n}",
+  "inserted": "let test=&t.2;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `t.2`",
+    83,
+    87,
+    "&t.2"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "checked t.2",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(t:(String,String,String)){\nlet ((x,_,_)|(_,x,_)|(_,_,x))=t;\ndrop(x);\ndrop( t.2 );\n}",
+  "inserted": "drop( t.2 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `t.2`",
+    80,
+    83,
+    "t.2"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    106,
+    108,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    103,
+    104,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    106,
+    110,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    103,
+    106,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    123,
+    125,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    120,
+    121,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    123,
+    127,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    120,
+    123,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    123,
+    127,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    120,
+    123,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    117,
+    119,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    114,
+    115,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    117,
+    121,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    114,
+    117,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    117,
+    121,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    114,
+    117,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    142,
+    144,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    139,
+    140,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    142,
+    146,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    139,
+    142,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<String>,String)>,c:bool){\nlet Some(word) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    120,
+    122,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    117,
+    118,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    120,
+    124,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    117,
+    120,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    137,
+    139,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    134,
+    135,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    137,
+    141,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    134,
+    137,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    137,
+    141,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    134,
+    137,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    131,
+    133,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    128,
+    129,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    131,
+    135,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    128,
+    131,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    131,
+    135,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    128,
+    131,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    156,
+    158,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    153,
+    154,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    156,
+    160,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    153,
+    156,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<String>>,String)>,c:bool){\nlet Some(Some(word)) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    134,
+    136,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    131,
+    132,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    134,
+    138,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    131,
+    134,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 0,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    151,
+    153,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    148,
+    149,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    151,
+    155,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    148,
+    151,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    151,
+    155,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 1,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    148,
+    151,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    145,
+    147,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    142,
+    143,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    145,
+    149,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    142,
+    145,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop(p.1);\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of moved value: `p.1`",
+    145,
+    149,
+    "&p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 2,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\ndrop(p.1);\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `p.1`",
+    142,
+    145,
+    "p.1"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p;\n}",
+  "inserted": "let test=&p;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p`",
+    170,
+    172,
+    "&p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p );\n}",
+  "inserted": "drop( p );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p`",
+    167,
+    168,
+    "p"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p.0;\n}",
+  "inserted": "let test=&p.0;",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "borrow of partially moved value: `p.0`",
+    170,
+    174,
+    "&p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.0",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p.0 );\n}",
+  "inserted": "drop( p.0 );",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of partially moved value: `p.0`",
+    167,
+    170,
+    "p.0"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\nlet test=&p.1;\n}",
+  "inserted": "let test=&p.1;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "box p.1",
+  "tall": true,
+  "point": 3,
+  "source": "fn f(mut p:Box<(Option<Option<Option<String>>>,String)>,c:bool){\nlet Some(Some(Some(word))) = p.0 else {return};\ndrop(word);\nif c {drop(p.1)}\np.1=String::new();\ndrop( p.1 );\n}",
+  "inserted": "drop( p.1 );",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

@@ -8450,3 +8450,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T06:15:22Z 74201126d8d00904d5682240b9084321b6e48b3b Apply skip to the marked HIR bindings and keep every visible endpoint
 2026-12-26T06:26:45Z 126/b 406 tests, 1342 compiler trials. Four certain groups fixed across 217 affected input pages. Main ongoing. #185 regression and y>y next.
 2026-12-26T06:32:11Z Count what survives each way through a group of conditional field drops
+2026-12-26T06:32:11Z 14d887b73b9dabdf642f13c950fc2a930f652d81 Count what survives each way through a group of conditional field drops
+2026-12-26T06:49:24Z Require incoming ownership for a definite drop, including each field of an opened box

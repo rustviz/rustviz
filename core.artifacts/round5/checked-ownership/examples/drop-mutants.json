@@ -1,0 +1,72 @@
+{
+ "counts": {
+  "field certainty": 6,
+  "certainty": 12,
+  "hover": 12,
+  "path": 12,
+  "lost evidence": 12,
+  "also drops the new value": 3
+ },
+ "checked": [
+  [
+   "checked",
+   "s@b3_p0@L7:dot:owner_go_out_of_scope",
+   "Sometimes"
+  ],
+  [
+   "checked",
+   "s@b4_p1@L14:dot:owner_go_out_of_scope",
+   "Sometimes"
+  ],
+  [
+   "checked",
+   "s@b5_p2@L17:dot:acquire+drop",
+   "Sometimes"
+  ],
+  [
+   "checked",
+   "s@b6_p3@L25:dot:owner_go_out_of_scope",
+   "Sometimes"
+  ],
+  [
+   "checked",
+   "t@b7_p0.1@L31:dot:acquire+drop",
+   "Sometimes"
+  ],
+  [
+   "checked",
+   "t@b8_p1@L36:dot:acquire+drop",
+   "Sometimes"
+  ],
+  [
+   "compact",
+   "s@b3_p0@L1:dot:owner_go_out_of_scope+parameter",
+   "Sometimes"
+  ],
+  [
+   "compact",
+   "s@b4_p1@L2:dot:acquire+owner_go_out_of_scope",
+   "Sometimes"
+  ],
+  [
+   "compact",
+   "s@b5_p2@L3:dot:acquire+drop+owner_go_out_of_scope+parameter",
+   "Always"
+  ],
+  [
+   "compact",
+   "s@b6_p3@L4:dot:owner_go_out_of_scope+parameter",
+   "Sometimes"
+  ],
+  [
+   "compact",
+   "t@b7_p0.1@L5:dot:acquire+borrow+drop+owner_go_out_of_scope+parameter+return",
+   "Always"
+  ],
+  [
+   "compact",
+   "t@b8_p1@L6:dot:acquire+drop+owner_go_out_of_scope+parameter",
+   "Always"
+  ]
+ ]
+}

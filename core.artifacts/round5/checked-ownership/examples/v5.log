@@ -1,0 +1,5 @@
+Checked 2 pages in 0.27s -> 7 findings across 1 pages
+Sentences parsed: 254 (to-the-caller extensions: 0); unparsed: 0 (0 distinct)
+       3  story_move_line_mismatch (1 pages)
+       2  source_drop_unmarked (1 pages)
+       2  source_missing_fn_arg (1 pages)

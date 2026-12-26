@@ -138,7 +138,7 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [A transfer at one dot](core.artifacts/round5/deliveries/README.md) now has the same certainty and source piece at both ends. For `y = if c { y } else { m }` the page says once that `y` may move into itself. All 20 named pairs agree, up from 16. Separate successive moves keep their own numbers. The change affected 17 main dots and two extra dots. All 200 compiler checks and 398 active tests passed.
 
-[A checked path can prevent a read without making a drop optional](core.artifacts/round5/cleanup/README.md). Of 66 cases where a required drop instruction gave a conditional result, five remain for partial moves. The change affected 63 dots on 38 main pages and five dots on the new control. The lines still show the compiler's restrictions on reads. All 332 compiler trials and 401 active tests passed.
+The original [comparison of cleanup instructions](core.artifacts/round5/cleanup/README.md) treated an unguarded instruction as proof of ownership. The reader found contradictions with incoming lines. The change affected 63 dots on 38 main pages and five dots on the new control. The lines still show the compiler's restrictions on reads. All 332 compiler trials and 401 active tests passed.
 
 [A borrow inside a call](core.artifacts/round5/returns/README.md) now gets “until it returns” only with a normal return target on the borrowing path. The change removed 40 unsupported promises on 26 main pages and five on two extra pages. All 17,399 remaining promises on main dots have that evidence. All 196 compiler checks and 402 active tests passed.
 
@@ -147,6 +147,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 [Marked helper bindings](core.artifacts/round5/skipped/README.md) stay in the source without columns or colors. The comparison accounts for all 189 removals on 12 main pages, including 35 colored words and seven drop marks. The reverse count of missing drop marks rises from 21 to 28. The seven additional omissions are the exact marked locals. The other end of each move and borrow keeps its explanation. Both targeted repository checks, all 404 active library tests and 228 compiler trials passed.
 
 [One surviving field](core.artifacts/round5/joint/README.md) now gets a drop triangle and the type of the surviving value even when different arms take different fields. The reverse check found four main groups in which a drop was inevitable and every member hidden. All four are explained. Three controls still lack a general sentence for different types or multiple survivors. All 90 planted errors were caught, 1,342 compiler checks agreed and 406 active tests passed.
+
+[The checked ownership answer](core.artifacts/round5/checked-ownership/README.md) now controls both the line and the dot. The independent reader found zero drop conflicts, down from 21. On 39 main pages 67 dots changed. The old comparison now counts 66 unconditional instructions with conditional ownership, up from five. The reverse drop count lost six matches, five allocation releases and a field with its own verified claim. All 552 compiler trials and 408 active library tests passed. The new checks caught 404 planted errors.
 
 ## How to follow one mark
 

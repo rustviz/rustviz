@@ -285,6 +285,11 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let discriminants=t.cleanup.iter().enumerate().filter(|(_,c)|!c.tested.is_empty())
         .map(|(i,c)|(i,c.tested.iter().map(|(s,v,set)|(t.vars[*s].key.source(),v,set)).collect::<Vec<_>>()))
         .collect::<BTreeMap<_,_>>();
+    let fields=t.field_ends.iter().map(|f| {
+        let c=&t.cleanup[f.cleanup];
+        json!({"end":f,"place":t.vars[f.slot].key.source(),"needs_drop":t.vars[f.slot].ty.needs_drop,
+            "inputs":c.inputs.iter().map(|&at|t.flow.certainty(&t.graph,f.slot,at)).collect::<Vec<_>>()})
+    }).collect::<Vec<_>>();
     let cleanup=t.cleanup.iter().map(|c| {
         let d=&t.destruction[&c.at];
         let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
@@ -344,6 +349,6 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     json!({"body":t.def.index.as_u32(),"issues":issues,"reborrowed":t.routes.reborrowed,
         "decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
         "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"expression_ends":expression_ends,"regions":regions,"edge_arms":t.source.edges,"tests":tests,"places":places,"ranges":ranges,"routes":routes,"pending":pending,
-        "cleanup":cleanup,"discriminants":discriminants,"gaps":t.source.gaps,"insertions":t.source.insertions,
+        "field_ends":fields,"cleanup":cleanup,"discriminants":discriminants,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "forks":t.source.forks,"temporaries":temporaries,"lifetimes":lifetimes})
 }

@@ -1,0 +1,15 @@
+{
+ "stats": {
+  "occurrences": 29720,
+  "compulsory instructions": 12316,
+  "compulsory partial": 225,
+  "linked partial": 69,
+  "allocation": 60,
+  "replayed": 67,
+  "claim error": 55,
+  "joint": 6,
+  "normal still complete": 61,
+  "compulsory mixed": 58,
+  "linked mixed": 58
+ }
+}
