@@ -1,5 +1,22 @@
 # What the reader sees
 
+## 02:25 UTC · 43 · Keep the source visible during the hover
+
+`placeTooltip` chose a side using only the window and the pointer. The 16px gap from the pointer can meet a number 14px below the baseline when the dot is already 5px above that baseline. The text and piece checks ran independently. This also affects an unnumbered span, for example `learner__strings_trim_shadow` L3, and keys 3 and 4 of `repoint_occurrences` L7.
+
+The viewer now measures the highlighted rows and their annotations in viewport coordinates, including the origin of an embedded SVG. When the usual flips would cover them it finds the nearest place clear of the source rows and the pointer. If the whole row won't fit, try protecting just the annotated spans. If *neither* fits in a very small window, the box keeps its ordinary clamped position. No such overlap was seen in the measured windows.
+
+`tooltip` found a pointer position by hit testing for every trigger, then invoked the shipping handlers at that point and on the accessible sides of dots. It compared the displayed box with actual character extents, stroke edges and number rectangles after movement. These counts are affected marks, once per kind, with pages in parentheses. The input to this change already has the number positions from 51.
+
+| Obscured | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Source character | 915 (668) | 28 (6) | 30 (27) | 0 |
+| Underline | 706 (545) | 25 (5) | 0 | 0 |
+| Key | 694 (507) | 6 (5) | 8 (7) | 0 |
+
+The unmodified viewer had 670 / 6 / 7 obstructed keys and 681 / 25 / 0 obstructed underlines. After both changes 326,437 / 5,260 / 484,210 reachable triggers at 773,109 / 12,628 / 1,046,738 positions. All three planted obstructions rejected, 4,706 / 73 / 4,510 times each for text and stroke, 3,687 / 62 / 4,510 for a number. No missing highlights, clipping or changes of words. The existing `hover_pieces.mjs` check also tests annotation visibility. All 3,390 hovers on 39 focused pages passed in each of the inline, wrapper and object modes. The 7,966 sampled positions passed at 85%, 100% and 125%.
+With `RV_DENSE=1` this also covers every reachable integer position across the focused dots, 110,092 positions in all including the other marks. No obstructions.
+
 ## 02:13 UTC · 55 · The heading belongs to the same loop as the marked brace
 
 `headings` reads the actual bold heading, finds the numbered piece of the corresponding item, and requires its live underline at the measured closing character. Follow the item through the recorded sentences to the compiler decisions. A loop ending on that row *and* at that byte must support the printed heading. Translate file rows to displayed rows before comparing. An earlier check repeated the writer's test that the decision lies within the whole operation. That can pick a completed inner loop. A comparison by row alone can also confuse an inner brace with an outer one when a hidden line shifts the display.

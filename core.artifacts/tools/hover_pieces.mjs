@@ -206,6 +206,17 @@ function inspect(joined) {
         const painted=[...code.querySelectorAll('.emph')];
         const labels=[...code.querySelectorAll('.rv-pieces text')];
         const labelsById=new Map(labels.map(t=>[+t.textContent,t]));
+        // A code panel in an object reports coordinates in its own
+        // document. Compare in the same viewport as the tooltip.
+        const parent=code.ownerDocument===document ? {top:0,left:0} :
+            code.ownerDocument.defaultView.frameElement.getBoundingClientRect();
+        const tipBox=tip.getBoundingClientRect();
+        for (const el of [...painted,...labels]) {
+            const r=el.getBoundingClientRect();
+            if (parent.left+r.left<tipBox.right && parent.left+r.right>tipBox.left &&
+                parent.top+r.top<tipBox.bottom && parent.top+r.bottom>tipBox.top)
+                issue('obscured source annotation',mark,el.tagName);
+        }
         if (labels.length!==(numbered ? pieces.length : 0) || labels.length!==labelsById.size) issue('numbers',mark);
         let i=0;
         for (const [index,segments] of pieces.entries()) {

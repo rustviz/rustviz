@@ -288,6 +288,7 @@ function underlinePieces(code, pieces) {
     code.append(annotations);
     for (const {text,parts} of row.values()) arrangeKeys(text, parts);
     annotations.style.removeProperty('visibility');
+    return [...row.values()];
 }
 
 function displayTooltip(tooltip, classname) {
@@ -300,6 +301,7 @@ function displayTooltip(tooltip, classname) {
 
     let time_start = null;
     let active;
+    let highlighted = [];
     const byMark = new WeakMap();
     function details(mark) {
         if (!byMark.has(mark)) {
@@ -338,7 +340,7 @@ function displayTooltip(tooltip, classname) {
             tooltip.style.display = "block";
         }
 
-        let pos = placeTooltip(tooltip, mousePos(e, tl_obj));
+        const pos = placeTooltip(tooltip, mousePos(e, tl_obj), highlighted);
         tooltip.style.transform = "translate(" + pos.x + "px, " + pos.y + "px)";
         // Wrapping is handled by CSS (max-width + overflow-wrap on
         // the tooltip element itself); no JS string surgery here.
@@ -348,6 +350,7 @@ function displayTooltip(tooltip, classname) {
         tooltip.style.display = 'none';
         tooltip.replaceChildren();
         active = null;
+        highlighted = [];
 
         // Telemetry hook, a no-op by default. RustViz 1 sent every hover
         // to Google Analytics here; that is gone. Only a page that loads
@@ -374,7 +377,10 @@ function displayTooltip(tooltip, classname) {
         if (!code_g) return;
         removeUnderline(e, classname);
         const claims = details(e.currentTarget);
-        if (claims) return underlinePieces(code_g, claims.pieces);
+        if (claims) {
+            highlighted = underlinePieces(code_g, claims.pieces);
+            return;
+        }
         // Compatibility with saved SVGs from before piece-level underlines.
         for (const text of [...code_g.children]) {
             // (A row's dots stand 5 above the foot of its text.)
@@ -505,22 +511,92 @@ function mousePos(evt, obj) {
 // second `const` would be an error.)
 var TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
 
-function placeTooltip(tooltip, mouse) {
+// Use the row's actual height and the measured ends of each underline.
+// In an object both are local to the SVG viewport, like a mouse event.
+function protectedPieces(rows) {
+    const ink = [], context = [];
+    for (const {text,parts} of rows) {
+        const panel = text.ownerDocument !== document && text.ownerDocument.defaultView.frameElement;
+        const origin = panel ? panel.getBoundingClientRect() : {left:0,top:0};
+        const row = text.getBoundingClientRect();
+        const full = {
+            left: origin.left + row.left - 3,
+            right: origin.left + row.right + 3,
+            top: origin.top + row.top - 3,
+            bottom: origin.top + row.bottom + 3
+        };
+        for (const {line,badge} of parts) {
+            const span = line.getBoundingClientRect();
+            const label = badge ? badge.getBoundingClientRect() : span;
+            const bottom = origin.top + Math.max(row.bottom,span.bottom,label.bottom) + 3;
+            full.bottom = Math.max(full.bottom,bottom);
+            ink.push({
+                left: origin.left + Math.min(span.left,label.left) - 3,
+                right: origin.left + Math.max(span.right,label.right) + 3,
+                top: full.top, bottom
+            });
+        }
+        context.push(full);
+    }
+    return {context, ink};
+}
+
+// Candidate positions for the box begin or end against a protected edge.
+// At each x, the remaining forbidden intervals for y form a sorted union.
+// Try the usual pointer offset first and only search if it would hide code.
+function besidePieces(preferred, limits, size, pieces, mouse) {
+    const {x,y} = preferred, {width,height} = size;
+    const keep = pieces.concat({
+        left:mouse.x-6, right:mouse.x+6, top:mouse.y-6, bottom:mouse.y+6
+    });
+    if (!keep.some(r => x < r.right && x+width > r.left && y < r.bottom && y+height > r.top))
+        return preferred;
+    keep.sort((a,b)=>a.top-b.top);
+    const candidates = new Set([x,limits.left,limits.right]);
+    for (const r of keep) {
+        candidates.add(Math.floor(r.left-width));
+        candidates.add(Math.ceil(r.right));
+    }
+    let best, distance = Infinity;
+    for (const u of candidates) {
+        if (u < limits.left || u > limits.right) continue;
+        let start = limits.top;
+        function consider(end) {
+            if (end < start) return;
+            const v = Math.min(end,Math.max(start,y));
+            const d = (x-u)**2 + (y-v)**2;
+            if (d < distance) { best = {x:u,y:v}; distance = d; }
+        }
+        for (const r of keep) {
+            if (u >= r.right || u+width <= r.left) continue;
+            consider(Math.min(limits.bottom,Math.floor(r.top-height)));
+            start = Math.max(start,Math.ceil(r.bottom));
+        }
+        consider(limits.bottom);
+    }
+    return best;
+}
+
+function placeTooltip(tooltip, mouse, highlighted=[]) {
     const margin = 8;
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = window.innerHeight || document.documentElement.clientHeight;
-    const w = tooltip.offsetWidth;
-    const h = tooltip.offsetHeight;
+    const width = tooltip.offsetWidth;
+    const height = tooltip.offsetHeight;
     let x = mouse.x + TOOLTIP_DX;
-    if (x + w > vw - margin) x = mouse.x - TOOLTIP_DX - w;
-    x = Math.max(margin, Math.min(x, vw - margin - w));
+    if (x + width > vw - margin) x = mouse.x - TOOLTIP_DX - width;
     let y = mouse.y + TOOLTIP_DY;
-    if (y + h > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - h;
-    y = Math.max(margin, Math.min(y, vh - margin - h));
-    return {
-        x: Math.round(x + window.scrollX),
-        y: Math.round(y + window.scrollY)
-    };
+    if (y + height > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - height;
+    const right = vw - margin - width, bottom = vh - margin - height;
+    x = Math.round(Math.max(margin, Math.min(x,right)));
+    y = Math.round(Math.max(margin, Math.min(y,bottom)));
+    const {context,ink} = protectedPieces(highlighted);
+    const place = keep => besidePieces({x,y}, {left:margin,top:margin,right,bottom},
+        {width,height}, keep, mouse);
+    // Prefer to keep the surrounding expression in view too. Fall
+    // back to just the marked ranges on a crowded or narrow page.
+    const pos = place(context) || place(ink) || {x,y};
+    return {x:pos.x+window.scrollX, y:pos.y+window.scrollY};
 }
 
 function removeUnderline(e, classname) {
