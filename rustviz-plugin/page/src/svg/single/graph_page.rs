@@ -169,11 +169,60 @@ fn pointer_path(runs:&[Stroke])->Vec<Xy> {
     path
 }
 
+fn contact((x,y):Xy)->(i64,i64) { (x.round() as i64,y.round() as i64) }
+
+fn starts(s:&Stroke)->impl Iterator<Item=Xy> + '_ {
+    std::iter::once(s.points[0]).chain(s.inlets.iter().map(|leg|leg[0]))
+}
+
+/// A change of claim at an ordinary contact on a binding has to fit
+/// one execution. An event, fork, join or waiting interval is itself
+/// a visible boundary. Test the raw intervals, before coalescing all
+/// the consecutive ones that say the same thing.
+fn changes(c:&Shown, strokes:&[Stroke], x:&dyn Fn(usize)->f64, y:&dyn Fn(usize)->f64) -> BTreeSet<(i64,i64)> {
+    use rustviz_words::Stretch;
+    use crate::plan::At;
+    let d=&c.drawn;
+    let mut ends=BTreeMap::<_,(Vec<_>,Vec<_>)>::new();
+    for s in strokes {
+        ends.entry(contact(*s.points.last().unwrap())).or_default().0.push(s);
+        for p in starts(s) {
+            ends.entry(contact(p)).or_default().1.push(s);
+        }
+    }
+    for dot in &d.dots { ends.remove(&contact((x(dot.lane),y(dot.row)))); }
+    let line=|s:&Stroke|&c.lines[s.of.0][s.of.1];
+    let sites=|s:&Stroke|match line(s).point() {
+        At::Before(n)=>d.paths.before(n).to_vec(),
+        At::Along(e)=>d.paths.along(e).to_vec(),
+        At::Entering(_,n)=>{
+            let mut sites=vec![];
+            d.paths.entering(&d.pieces[s.of.0],n,&mut sites);
+            sites
+        }
+    };
+    let mut cuts=BTreeSet::new();
+    for (at,(a,b)) in ends {
+        let ([top],[bottom])=(a.as_slice(),b.as_slice()) else {continue};
+        let (above,below)=(&line(top).stretch,&line(bottom).stretch);
+        if !matches!((above,below),(Stretch::Here(_),Stretch::Here(_))) || above.same_claim(below) {
+            continue;
+        }
+        let (left,right)=(sites(top),sites(bottom));
+        if !left.is_empty() && !right.is_empty() &&
+            d.paths.continuing(left.clone(),&right).is_empty() &&
+            d.paths.continuing(right,&left).is_empty() {
+            cuts.insert(at);
+        }
+    }
+    cuts
+}
+
 /// A path that splits in one column can be shared by several paths
 /// elsewhere. Even after agreeing on the sides, not all such graphs
 /// have a planar drawing with their rows fixed. Leave a clear opening
 /// on one of the crossing legs. Do this for the pointer and ink alike.
-fn crossings(sections:&[(Vec<Stroke>,drawing::Mark)]) -> Vec<String> {
+fn crossings(sections:&[(Vec<Stroke>,drawing::Mark)], changes:&BTreeSet<(i64,i64)>) -> Vec<String> {
     use crate::svg::arrow_layout::{cross,seg_cross_pt};
     let mut legs=Vec::new();
     for (i,(runs,_)) in sections.iter().enumerate() {
@@ -184,6 +233,12 @@ fn crossings(sections:&[(Vec<Stroke>,drawing::Mark)]) -> Vec<String> {
     }
     legs.sort_by(|(_,a),(_,b)|a.0.1.total_cmp(&b.0.1));
     let mut cuts=vec![Vec::new();sections.len()];
+    for (i,(runs,_)) in sections.iter().enumerate() {
+        for run in runs {
+            let ends=starts(run).chain(run.points.last().copied());
+            cuts[i].extend(ends.filter(|&p|changes.contains(&contact(p))));
+        }
+    }
     for (k,&(i,a)) in legs.iter().enumerate() {
         for &(j,b) in &legs[k+1..] {
             if b.0.1>=a.1.1 {break;}
@@ -394,6 +449,15 @@ mod line_targets {
     }
 
     #[test]
+    fn a_break_reaches_the_side_leg_of_a_longer_line() {
+        let mut lines=example(&[(5,7,1,31,1,Brush::Hollow),(7,8,31,61,1,Brush::Hollow)]);
+        assert_eq!(lines[0].0.len(),1);
+        lines[0].0[0].inlets.push([(30.,31.),(5.,41.)]);
+        let cuts=BTreeSet::from([contact((30.,31.))]);
+        assert_eq!(crossings(&lines,&cuts),[openings(&[(30.,31.)],42.,73.)]);
+    }
+
+    #[test]
     fn a_waiting_arm_can_move_sideways_and_change_ink() {
         let lines=example(&[(7,8,2,3,1,Brush::Part),(5,7,1,2,2,Brush::Hollow)]);
         let [(runs,why)]=lines.as_slice() else {panic!("one target expected")};
@@ -535,8 +599,9 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         rs.strokes.extend(s.inlets.iter().map(|p|(p[0],p[1])));
         rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
     }
+    let changes=changes(c,&strokes,&x,&y);
     let sections=stretches(c,strokes);
-    let bridges=crossings(&sections);
+    let bridges=crossings(&sections,&changes);
     for ((runs,mark),clip) in sections.into_iter().zip(bridges) {
         let s=&runs[0];
         let end=runs.last().unwrap().rows.1;

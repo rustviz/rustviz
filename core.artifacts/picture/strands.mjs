@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {join} from 'node:path';
 
-function nextSteps(w,{points,edges}) {
+export function nextSteps(w,{points,edges}) {
     const n=points.length;
     const next=Array.from({length:n+edges.length},()=>[]);
     const before=new Map(),along=new Map();

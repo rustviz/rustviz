@@ -71,7 +71,7 @@ impl Figure {
                 "picture":single::inventory(&ctx.bodies),
                 "strands":single::strands(&ctx.bodies),
                 "passes":ctx.bodies.iter().filter_map(|b| {
-                    let col=b.graph.columns.iter().find(|c|!c.strand.is_empty())?;
+                    let col=b.graph.columns.iter().find(|c|!c.lines.is_empty() || !c.strand.is_empty())?;
                     Some((b.function.body.0,&*col.drawn.paths))
                 }).collect::<Vec<_>>(),
                 "steps":texts.steps(&ctx.marks),

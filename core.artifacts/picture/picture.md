@@ -1,5 +1,17 @@
 # What the reader sees
 
+## 07:24 UTC · 60 · A change along the binding itself
+
+On `aggregate_hold_end_1941` L141–143, **a** changes on the line of the else. The upper piece mentions keep, the lower one r and keep. Each claim holds at its own point, 35 or 29. No execution can see one and then the other. The same problem affects r in a different branch, fields of partial values and t on L4–6 of `mixed_move_lines`. In [chains.rs](controls/chains.rs) see the gap in text beside the else on L9 and, below, a real sequence.
+
+The layout matched the two strokes at the contracted row. The caption checks and the test for the path through a reference's **other** stroke could not see an uninterrupted change of state on a binding. Before joining adjacent stretches with the same claim, compare the actual incoming and outgoing instructions across a change. A single contact with two active claims needs a possible path. Keep a gap in both the visible line and its pointer target if neither can lead to the other. A dot, a fork or a waiting segment already shows a boundary.
+
+Independently, `chains` inserts the compiler edges themselves as vertices so that two arrivals at the same node need not be interchangeable. It finds actual contacts from the outer SVG strokes, allowing for double lines, and tests both sides at 1, 3 and 4.5 px with `elementsFromPoint`. Of 33 / 1 / 0 changes between exclusive arms, 33 / 1 / 0 appeared continuous before and 33 / 1 / 0 are now separated. Kept 3,750 / 48 / 3,758 changes on possible paths joined. A loop can be retested at the end of a pass. `if_inside_for` L12 is a useful contrast. From point 66 to 55 one has to go through 82 → 24 and into the body again. A first test on unrestricted compiler paths took this to be a genuine continuation. Check paths without going back first. If a path needs a back edge, validate the occurrence edges of the drawn pass against the compiler. Kept 114 / 0 / 85 actual retests joined. Separated 19 / 0 / 101 requiring another iteration of the body. On a selection of 78 pages tested at 1 and 0.85, 120 of the latter and 34 exclusive changes remained open, while 20 loop retests and 534 other continuations stayed together.
+
+The test also counted 16,426 / 276 / 7,952 pairs at dots and 3,429 / 44 / 325 at junctions separately. Caught 21 / 1 / 0 planted false joins of exclusive arms, 16 / 0 / 39 false joins across iterations and 1,147 / 20 / 672 false gaps. All words unchanged.
+
+388 active library tests pass. No archived drawing or route differences. Caught all 7,200 drawing and 1,128 route corruptions sampled.
+
 ## 06:46 UTC · 54 · A frame surrounds the closure it describes
 
 The old layout drew a frame across the entire timeline. It compared the **rows** of the first and last expression, so two closures on one line could look like parent and child. The old frame check matched a border to the evidence for one body. It also required the visible and hover rectangles to agree. Neither condition excludes a foreign mark inside those rectangles. The same problem can put the closure's incoming dot above the border, or leave a return arrow in a common gutter. [frames.rs](controls/frames.rs) varies whether a drop is inside the closure, nests one expression and places several empty closures on a single line.
