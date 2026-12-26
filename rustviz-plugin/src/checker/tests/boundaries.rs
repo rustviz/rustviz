@@ -4074,6 +4074,34 @@ fn the_live_holder_of_a_static_named_on_both_columns() {
 }
 
 #[test]
+fn alternative_suppliers_need_a_choice_with_two_normal_successors() {
+    use rustviz_words::{Event,Fact,ForkKind};
+    for (body,variable) in [("if_let_ref_default","r2"),("pick","r8")] {
+        in_body("arm_binding_value_1327",body,move |t| {
+            let slot=var(t,variable);
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let column=pic.columns.iter().find(|c|c.slot==slot).unwrap();
+            let mut found=Vec::new();
+            for r in column.dots.iter().flat_map(|m|&m.causes) {
+                let Fact::Event{what:Event::Store(_),may,..}=&r.data else {continue};
+                let fork=may.witness().expect("one of two inputs");
+                assert_eq!(fork.kind,ForkKind::If);
+                assert_ne!(fork.along[0],fork.along[1]);
+                for to in fork.along {
+                    assert!(t.graph.edges.iter().any(|e|
+                        t.graph.at(e.from).block.index()==fork.at && t.graph.at(e.to).block.index()==to
+                    ),"{body} {fork:?}");
+                }
+                found.push(fork);
+            }
+            assert_eq!(found.len(),2);
+            assert_eq!(found[0].at,found[1].at);
+            assert_eq!(found[0].along,[found[1].along[1],found[1].along[0]]);
+        });
+    }
+}
+
+#[test]
 fn a_call_carries_the_static_only_on_ways_that_reached_the_borrow() {
     let base="inline/geometry_routes_invalidated_conditional_or_independent_holder";
     for (suffix,possible) in [("",false),("_2",true),("_3",false)] {

@@ -483,7 +483,7 @@ impl Table {
             }
             path
         };
-        forks.between(&trace(ends[0]),&trace(ends[1]))
+        forks.checked(&trace(ends[0]),&trace(ends[1]))
     }
 
     pub fn value_choice(&self,s:Slot,inputs:&[At])->Option<rustviz_words::Fork> {

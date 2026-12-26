@@ -147,6 +147,14 @@ impl Graph {
         Self { nodes, edges, starts, order }
     }
 
+    /// Predecessors at the start of a block, in the breadth-first
+    /// order in which the normal edges were recorded.
+    pub(super) fn previous_blocks(&self,bb:usize)->impl Iterator<Item=usize> + '_ {
+        self.starts[bb].into_iter()
+            .flat_map(|n|&self.nodes[n].before)
+            .map(|&e|self.at(self.edges[e].from).block.index())
+    }
+
     pub fn id(&self, at: Location) -> Option<Point> {
         let n = self.starts.get(at.block.index())?.as_ref()? + at.statement_index;
         (self.nodes.get(n)?.at == at).then_some(n)

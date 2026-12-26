@@ -8424,3 +8424,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T04:02:17Z Explain the restrictions on one shared target together
 2026-12-26T04:02:17Z fccc0b05637d0752857bb732187bbe689d8d77de Explain the restrictions on one shared target together
 2026-12-26T04:11:03Z Name the previous target when replacing a reference ends its reborrow
+2026-12-26T04:11:03Z 9a513e33275f96814313e95bb91a50b164696ae6 Name the previous target when replacing a reference ends its reborrow
+2026-12-26T04:21:37Z Prove alternative deliveries along both ordinary arms of the written choice

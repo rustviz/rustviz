@@ -107,7 +107,7 @@ impl Table {
         let mut ways=BTreeMap::new();
         for (other,write) in others {
             if connected.contains(&other) || ways.contains_key(&write) {continue;}
-            if let Some(split)=self.source.forks.between(&[block(origins[0])],&[block(other)]) {
+            if let Some(split)=self.source.forks.normal(&self.graph,&[block(origins[0])],&[block(other)]) {
                 ways.insert(write,split);
             }
         }

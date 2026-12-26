@@ -1,0 +1,42 @@
+{
+ "after": [
+  768,
+  2
+ ],
+ "before": [
+  768,
+  2
+ ],
+ "identical": [
+  761,
+  2
+ ],
+ "pages": [
+  2,
+  2
+ ],
+ "paired": [
+  7,
+  1
+ ],
+ "paired Dot": [
+  7,
+  1
+ ],
+ "paired claims": [
+  0,
+  0
+ ],
+ "paired labels": [
+  0,
+  0
+ ],
+ "paired reason": [
+  7,
+  1
+ ],
+ "renamed": [
+  0,
+  0
+ ]
+}

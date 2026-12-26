@@ -1,6 +1,6 @@
-//! A choice a reader can find in the program. The checked predecessors
-//! include imaginary pattern failures. The two successors of a choice
-//! can never name a cleanup or cancellation edge.
+//! A choice a reader can find in the program. Initialization and move
+//! dataflow include imaginary pattern failures. Evidence for an actual
+//! transfer must use the same normal edges as the transfer itself.
 use super::*;
 use rustviz_words::{Fork,ForkKind};
 
@@ -127,17 +127,14 @@ struct Invocation {
     enclosing:Option<[u32;2]>,
 }
 
-/// One way of reaching each block, shared by all queries. When
-/// comparing two paths ending at a join, extend each of their
-/// distinct suffixes from a common entry. The first difference
-/// identifies the exact terminator and its two distinct targets.
+/// Both graphs record incoming edges in breadth-first order.
+/// Following the first incoming edge backwards gives an entry
+/// path in the graph that supplied the question.
 #[derive(Debug,Serialize)]
 pub(crate) struct Forks {
     pub(crate) incoming:Vec<Vec<usize>>,
     choices:BTreeMap<usize,WrittenFork>,
     loops:BTreeMap<usize,WrittenFork>,
-    #[serde(skip)]
-    from:Vec<Option<usize>>,
     #[serde(skip)]
     in_macro:BTreeMap<Point,Invocation>,
 }
@@ -146,11 +143,9 @@ impl Forks {
     pub(super) fn new(body:&Body<'_>,written:&Choices,g:&Graph,sites:&[Site])->Self {
         let size=body.basic_blocks.len();
         let mut incoming=vec![vec![];size];
-        let mut from=vec![None;size];
         let mut choices=BTreeMap::new();
         let mut loops=BTreeMap::new();
         let mut queue=std::collections::VecDeque::from([mir::START_BLOCK]);
-        from[0]=Some(0);
         while let Some(bb)=queue.pop_front() {
             let next=super::super::graph::checked(body,bb);
             if next.len()>1 {
@@ -162,11 +157,9 @@ impl Forks {
                 loops.insert(bb.index(),scope);
             }
             for succ in next {
-                incoming[succ.index()].push(bb.index());
-                if from[succ.index()].is_none() {
-                    from[succ.index()]=Some(bb.index());
-                    queue.push_back(succ);
-                }
+                let prev=&mut incoming[succ.index()];
+                if succ!=mir::START_BLOCK && prev.is_empty() {queue.push_back(succ);}
+                prev.push(bb.index());
             }
         }
         let mut invocations=BTreeMap::<u32,u32>::new();
@@ -221,7 +214,7 @@ impl Forks {
                 in_macro.insert(n,Invocation {span:[lo,hi],enclosing});
             }
         }
-        Self {incoming,from,choices,loops,in_macro}
+        Self {incoming,choices,loops,in_macro}
     }
 
     pub(super) fn expansion(&self,n:Point)->Option<[u32;2]> {
@@ -237,13 +230,13 @@ impl Forks {
     /// common predecessor of the two opposite inputs. For example
     /// an untouched payload can arrive after a rejected guard or
     /// after matching a different variant. The guard alone suffices.
-    fn nearest(&self,left:usize,right:usize)->Option<Fork> {
+    fn nearest<I:Iterator<Item=usize>>(&self,left:usize,right:usize,previous:&impl Fn(usize)->I)->Option<Fork> {
         if left==right {return None;}
         let mut next=[BTreeMap::new(),BTreeMap::new()];
         let mut queue=std::collections::VecDeque::from([(left,0usize),(right,1)]);
         while let Some((bb,i))=queue.pop_front() {
             budget::Work::Graph.charge(1);
-            for &prev in &self.incoming[bb] {
+            for prev in previous(bb) {
                 if prev==left || prev==right || next[i].contains_key(&prev) {continue;}
                 next[i].insert(prev,bb);
                 if let (Some(other),Some(site))=(next[1-i].get(&prev),self.choices.get(&prev)) {
@@ -258,29 +251,37 @@ impl Forks {
         None
     }
 
+    pub fn checked(&self,left:&[usize],right:&[usize])->Option<Fork> {
+        self.between(left,right,|bb|self.incoming[bb].iter().copied())
+    }
+
+    pub fn normal(&self,g:&Graph,left:&[usize],right:&[usize])->Option<Fork> {
+        self.between(left,right,|bb|g.previous_blocks(bb))
+    }
+
     /// Both suffixes must be contiguous paths. They are allowed to
     /// make different numbers of passes around the same loop.
-    pub fn between(&self,left:&[usize],right:&[usize])->Option<Fork> {
+    fn between<I:Iterator<Item=usize>>(&self,left:&[usize],right:&[usize],previous:impl Fn(usize)->I)->Option<Fork> {
         let extend=|suffix:&[usize]| {
             let mut at=*suffix.first()?;
             let mut path=vec![at];
             while at!=0 {
                 budget::Work::Graph.charge(1);
-                at=self.from[at]?;
+                at=previous(at).next()?;
                 path.push(at);
             }
             path.reverse();
             for &bb in &suffix[1..] {
                 let last=*path.last()?;
                 if last==bb {continue;}
-                if !self.incoming[bb].contains(&last) {return None;}
+                if !previous(bb).any(|n|n==last) {return None;}
                 path.push(bb);
             }
             Some(path)
         };
         let a=extend(left)?;
         let b=extend(right)?;
-        if let Some(proof)=self.nearest(*left.first()?,*right.first()?) {return Some(proof);}
+        if let Some(proof)=self.nearest(*left.first()?,*right.first()?,&previous) {return Some(proof);}
         if let Some(k)=a.iter().zip(&b).position(|(u,v)|u!=v) {
             let at=a[k-1];
             let site=self.choices.get(&at)?;
@@ -336,6 +337,6 @@ impl<'a> Trails<'a> {
     }
 
     pub fn split(&self,a:Trail,b:Trail)->Option<Fork> {
-        self.table.source.forks.between(&self.blocks(a),&self.blocks(b))
+        self.table.source.forks.normal(&self.table.graph,&self.blocks(a),&self.blocks(b))
     }
 }

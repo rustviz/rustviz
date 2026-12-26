@@ -128,6 +128,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [The former target of a reference](core.artifacts/round5/referent/README.md) is named in the past tense when an assignment ends the borrow. 54 dots and 20 arrows changed on 24 pages. 288 compiler trials agreed. A lifetime can still restrict the former target after the replacement.
 
+[Two paths to the receiving dot](core.artifacts/round5/forks/README.md) support all 117 cases where an independent check questioned “may”. The branch evidence used to lead directly to both inputs in 92. There were 291 store and call receipts in the main set and 19 extra that used a path considered only for checking. Both counts went to zero. The wording still needs work on 21 where only the input is optional and the words state the type. All 391 active unit tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
