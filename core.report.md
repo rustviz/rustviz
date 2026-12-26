@@ -104,6 +104,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Overloaded dereferences](core.artifacts/round5/deref/README.md) now carry the move restriction of their hidden reference result back to the written receiver. All 24 new main restrictions matched the selected places. One unnamed call result has no column. All 284 compiler trials matched.
 
+[Following each index receiver](core.artifacts/round5/index/README.md) found nine further move restrictions. The outside report of missing rules fell from 22 to 16, all looking for a field rule on its parent. It newly disputed two headers. Rustc confirmed both in the 112 compiler trials.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

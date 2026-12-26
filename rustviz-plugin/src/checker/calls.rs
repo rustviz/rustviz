@@ -240,10 +240,16 @@ impl Calls {
         let adjustment=callee.and_then(|d|self.adjustments.get(&(span,d)));
         // A method receiver can also need a hidden Deref. Only an operator
         // or a projected field denotes a written place behind that address.
-        let deref=operator && adjustment.copied().unwrap_or(true) &&
-            callee.and_then(|d|tcx.trait_of_assoc(d)).is_some_and(|id|
-                tcx.is_lang_item(id,rustc_hir::LangItem::Deref) ||
-                tcx.is_lang_item(id,rustc_hir::LangItem::DerefMut));
+        let projection=if operator && adjustment.copied().unwrap_or(true) {
+            use rustc_hir::LangItem;
+            callee.and_then(|d|tcx.trait_of_assoc(d)).and_then(|id| {
+                if tcx.is_lang_item(id,LangItem::Deref) || tcx.is_lang_item(id,LangItem::DerefMut) {
+                    Some(ProjectionOp::Deref)
+                } else if tcx.is_lang_item(id,LangItem::Index) || tcx.is_lang_item(id,LangItem::IndexMut) {
+                    Some(ProjectionOp::Index)
+                } else {None}
+            })
+        } else {None};
         let written = if adjustment.is_some() {
             None
         } else if let Some(call) = self.explicit.get(&span) {
@@ -263,7 +269,7 @@ impl Calls {
             callee,
             generated: span.from_expansion(),
             operator,
-            deref,
+            projection,
             #[cfg(test)]
             name: callee
                 .and_then(|d| tcx.opt_item_name(d))

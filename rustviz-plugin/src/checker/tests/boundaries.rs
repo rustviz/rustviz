@@ -4406,6 +4406,32 @@ fn moving_a_target_and_copying_an_element_have_separate_rules() {
 }
 
 #[test]
+fn indexing_restricts_the_selected_container_including_an_overloaded_receiver() {
+    for (fixture,body,name) in [
+        ("inline/index_result_only_the_element_store_gets_an_index_mut_result","custom","w"),
+        ("inline/indexed_places_a_lookalike_index_mut_call_cannot_name_the_returned_fie","unrelated","q"),
+        ("learner/maps_contains_then_insert","lookup","cache"),
+        ("learner/maps_insert_returns_old","main","phone"),
+        ("learner/methods_deref_to_vec","main","names"),
+        ("rv3_1969_review","indexed_deque","q"),
+    ] {
+        in_body(fixture,body,|t| {
+            let h=header_for(t,var(t,name));
+            let rule=format!("{name}[i] can’t be moved out of {name}.");
+            assert_eq!(h.matches(&rule).count(),1,"{fixture}: {h}");
+        });
+    }
+    // The index operand belongs to a field. A common root alone is
+    // insufficient evidence for an Index operation on the parent.
+    in_body("learner/y35","Bag::pick",|t| {
+        let bag=header_for(t,var(t,"self"));
+        assert!(!bag.contains("self[i]"),"{bag}");
+        let items=header_for(t,var(t,"self.items"));
+        assert!(items.contains("self.items[i] can’t be moved out of self.items."),"{items}");
+    });
+}
+
+#[test]
 fn the_deref_operator_uses_its_receiver_even_when_the_reference_is_anonymous() {
     // A named field can select a method result via multiple built-in
     // and overloaded dereferences. Both hidden addresses bar moving.

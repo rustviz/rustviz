@@ -8399,3 +8399,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T01:35:00Z ed226315b586f37d129733a3babcb72015627b73 Separate the move rule behind a reference from copying it or an indexed element
 2026-12-26T01:48:30Z 104/c targeted 24/24 main, 21/21 controls, 2/2 extra overloaded Deref rules traced to actual receiver. 106 index classification reported.
 2026-12-26T01:54:42Z Carry the move restriction of an overloaded dereference back to the written receiver
+2026-12-26T01:54:42Z f3f4888c9acbf456e83de237886dda61ffc9d014 Carry the move restriction of an overloaded dereference back to the written receiver
+2026-12-26T02:01:25Z Follow Index and IndexMut to the selected field or binding for the move rule

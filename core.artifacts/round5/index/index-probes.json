@@ -1,0 +1,1426 @@
+[
+ {
+  "case": "c1__matrix_struct",
+  "tall": false,
+  "point": "14",
+  "source": "struct Matrix {\n    data: Vec<Vec<f64>>,\n    rows: usize,\n    cols: usize,\n}\n\nimpl Matrix {\n    fn new(rows: usize, cols: usize) -> Matrix {\n        let data = vec![vec![0.0; cols]; rows];\n        Matrix { data, rows, cols }\n    }\n\n    fn set(&mut self, row: usize, col: usize, value: f64) {\nlet taken = &self.data[row];         self.data[row][col] = value;\n    }\n\n    fn get(&self, row: usize, col: usize) -> Option<&f64> {\n        self.data.get(row)?.get(col)\n    }\n}\n\nfn main() {\n    let mut matrix = Matrix::new(2, 3);\n    matrix.set(1, 2, 7.5);\n    println!(\"{} x {}\", matrix.rows, matrix.cols);\n    match matrix.get(1, 2) {\n        Some(value) => println!(\"Value: {}\", value),\n        None => println!(\"Outside of the matrix\"),\n    }\n    println!(\"{:?}\", matrix.get(5, 0));\n}\n",
+  "inserted": "let taken = &self.data[row];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "c1__matrix_struct",
+  "tall": false,
+  "point": "14",
+  "source": "struct Matrix {\n    data: Vec<Vec<f64>>,\n    rows: usize,\n    cols: usize,\n}\n\nimpl Matrix {\n    fn new(rows: usize, cols: usize) -> Matrix {\n        let data = vec![vec![0.0; cols]; rows];\n        Matrix { data, rows, cols }\n    }\n\n    fn set(&mut self, row: usize, col: usize, value: f64) {\nlet taken = self.data[row];         self.data[row][col] = value;\n    }\n\n    fn get(&self, row: usize, col: usize) -> Option<&f64> {\n        self.data.get(row)?.get(col)\n    }\n}\n\nfn main() {\n    let mut matrix = Matrix::new(2, 3);\n    matrix.set(1, 2, 7.5);\n    println!(\"{} x {}\", matrix.rows, matrix.cols);\n    match matrix.get(1, 2) {\n        Some(value) => println!(\"Value: {}\", value),\n        None => println!(\"Outside of the matrix\"),\n    }\n    println!(\"{:?}\", matrix.get(5, 0));\n}\n",
+  "inserted": "let taken = self.data[row];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<f64>>`",
+    304,
+    318,
+    "self.data[row]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "c4__matrix_seats",
+  "tall": false,
+  "point": "7",
+  "source": "struct Cinema {\n    seats: Vec<Vec<bool>>,\n}\n\nimpl Cinema {\n    fn reserve(&mut self, row: usize, seat: usize) -> bool {\nlet taken = &self.seats[row];         let line = &mut self.seats[row];\n        if line[seat] {\n            return false;\n        }\n        line[seat] = true;\n        true\n    }\n\n    fn free_in_row(&self, row: usize) -> usize {\n        self.seats[row].iter().filter(|taken| !**taken).count()\n    }\n}\n\nfn main() {\n    let mut cinema = Cinema { seats: vec![vec![false; 5]; 3] };\n    let first = cinema.reserve(1, 2);\n    let second = cinema.reserve(1, 2);\n    println!(\"First try: {}, second try: {}\", first, second);\n    println!(\"{} seats left in row 1\", cinema.free_in_row(1));\n}\n",
+  "inserted": "let taken = &self.seats[row];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "c4__matrix_seats",
+  "tall": false,
+  "point": "7",
+  "source": "struct Cinema {\n    seats: Vec<Vec<bool>>,\n}\n\nimpl Cinema {\n    fn reserve(&mut self, row: usize, seat: usize) -> bool {\nlet taken = self.seats[row];         let line = &mut self.seats[row];\n        if line[seat] {\n            return false;\n        }\n        line[seat] = true;\n        true\n    }\n\n    fn free_in_row(&self, row: usize) -> usize {\n        self.seats[row].iter().filter(|taken| !**taken).count()\n    }\n}\n\nfn main() {\n    let mut cinema = Cinema { seats: vec![vec![false; 5]; 3] };\n    let first = cinema.reserve(1, 2);\n    let second = cinema.reserve(1, 2);\n    println!(\"First try: {}, second try: {}\", first, second);\n    println!(\"{} seats left in row 1\", cinema.free_in_row(1));\n}\n",
+  "inserted": "let taken = self.seats[row];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<bool>>`",
+    133,
+    148,
+    "self.seats[row]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "c4__matrix_seats",
+  "tall": false,
+  "point": "16",
+  "source": "struct Cinema {\n    seats: Vec<Vec<bool>>,\n}\n\nimpl Cinema {\n    fn reserve(&mut self, row: usize, seat: usize) -> bool {\n        let line = &mut self.seats[row];\n        if line[seat] {\n            return false;\n        }\n        line[seat] = true;\n        true\n    }\n\n    fn free_in_row(&self, row: usize) -> usize {\nlet taken = &self.seats[row];         self.seats[row].iter().filter(|taken| !**taken).count()\n    }\n}\n\nfn main() {\n    let mut cinema = Cinema { seats: vec![vec![false; 5]; 3] };\n    let first = cinema.reserve(1, 2);\n    let second = cinema.reserve(1, 2);\n    println!(\"First try: {}, second try: {}\", first, second);\n    println!(\"{} seats left in row 1\", cinema.free_in_row(1));\n}\n",
+  "inserted": "let taken = &self.seats[row];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "c4__matrix_seats",
+  "tall": false,
+  "point": "16",
+  "source": "struct Cinema {\n    seats: Vec<Vec<bool>>,\n}\n\nimpl Cinema {\n    fn reserve(&mut self, row: usize, seat: usize) -> bool {\n        let line = &mut self.seats[row];\n        if line[seat] {\n            return false;\n        }\n        line[seat] = true;\n        true\n    }\n\n    fn free_in_row(&self, row: usize) -> usize {\nlet taken = self.seats[row];         self.seats[row].iter().filter(|taken| !**taken).count()\n    }\n}\n\nfn main() {\n    let mut cinema = Cinema { seats: vec![vec![false; 5]; 3] };\n    let first = cinema.reserve(1, 2);\n    let second = cinema.reserve(1, 2);\n    println!(\"First try: {}, second try: {}\", first, second);\n    println!(\"{} seats left in row 1\", cinema.free_in_row(1));\n}\n",
+  "inserted": "let taken = self.seats[row];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<bool>>`",
+    330,
+    345,
+    "self.seats[row]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "d__phone_08_change_number",
+  "tall": false,
+  "point": "28",
+  "source": "use std::collections::HashMap;\n\nstruct Contact {\n    number: String,\n    email: Option<String>,\n}\n\nfn change_number(book: &mut HashMap<String, Contact>, name: &str, number: String) -> bool {\n    if let Some(contact) = book.get_mut(name) {\n        contact.number = number;\n        return true;\n    }\n    false\n}\n\nfn main() {\n    let mut book = HashMap::new();\n    let paul = Contact {\n        number: String::from(\"555-1111\"),\n        email: Some(String::from(\"paul@example.com\")),\n    };\n    book.insert(String::from(\"Paul\"), paul);\n\n    let new_number = String::from(\"555-2222\");\n    let changed = change_number(&mut book, \"Paul\", new_number);\n    println!(\"changed: {}\", changed);\n\nlet taken = &book[\"Paul\"];     let contact = &book[\"Paul\"];\n    println!(\"number: {}\", contact.number);\n    if let Some(email) = &contact.email {\n        println!(\"email: {}\", email);\n    }\n}\n",
+  "inserted": "let taken = &book[\"Paul\"];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "d__phone_08_change_number",
+  "tall": false,
+  "point": "28",
+  "source": "use std::collections::HashMap;\n\nstruct Contact {\n    number: String,\n    email: Option<String>,\n}\n\nfn change_number(book: &mut HashMap<String, Contact>, name: &str, number: String) -> bool {\n    if let Some(contact) = book.get_mut(name) {\n        contact.number = number;\n        return true;\n    }\n    false\n}\n\nfn main() {\n    let mut book = HashMap::new();\n    let paul = Contact {\n        number: String::from(\"555-1111\"),\n        email: Some(String::from(\"paul@example.com\")),\n    };\n    book.insert(String::from(\"Paul\"), paul);\n\n    let new_number = String::from(\"555-2222\");\n    let changed = change_number(&mut book, \"Paul\", new_number);\n    println!(\"changed: {}\", changed);\n\nlet taken = book[\"Paul\"];     let contact = &book[\"Paul\"];\n    println!(\"number: {}\", contact.number);\n    if let Some(email) = &contact.email {\n        println!(\"email: {}\", email);\n    }\n}\n",
+  "inserted": "let taken = book[\"Paul\"];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<String, Contact>`",
+    696,
+    708,
+    "book[\"Paul\"]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "e3__table_struct",
+  "tall": false,
+  "point": "20",
+  "source": "struct Table {\n    rows: Vec<Vec<f64>>,\n}\n\nimpl Table {\n    fn from_text(text: &str) -> Table {\n        let mut rows = Vec::new();\n        for line in text.lines() {\n            let row = line.split(';').filter_map(|cell| cell.parse().ok()).collect();\n            rows.push(row);\n        }\n        Table { rows }\n    }\n\n    fn get(&self, row: usize, column: usize) -> Option<&f64> {\n        self.rows.get(row)?.get(column)\n    }\n\n    fn set(&mut self, row: usize, column: usize, value: f64) {\nlet taken = &self.rows[row];         self.rows[row][column] = value;\n    }\n}\n\nfn main() {\n    let mut table = Table::from_text(\"1.5;2.5\\n3.5;4.5\");\n    table.set(0, 1, 9.0);\n    if let Some(value) = table.get(0, 1) {\n        println!(\"Cell (0, 1) = {}\", value);\n    }\n    match table.get(5, 5) {\n        Some(value) => println!(\"Cell (5, 5) = {}\", value),\n        None => println!(\"No such cell\"),\n    }\n}\n",
+  "inserted": "let taken = &self.rows[row];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "e3__table_struct",
+  "tall": false,
+  "point": "20",
+  "source": "struct Table {\n    rows: Vec<Vec<f64>>,\n}\n\nimpl Table {\n    fn from_text(text: &str) -> Table {\n        let mut rows = Vec::new();\n        for line in text.lines() {\n            let row = line.split(';').filter_map(|cell| cell.parse().ok()).collect();\n            rows.push(row);\n        }\n        Table { rows }\n    }\n\n    fn get(&self, row: usize, column: usize) -> Option<&f64> {\n        self.rows.get(row)?.get(column)\n    }\n\n    fn set(&mut self, row: usize, column: usize, value: f64) {\nlet taken = self.rows[row];         self.rows[row][column] = value;\n    }\n}\n\nfn main() {\n    let mut table = Table::from_text(\"1.5;2.5\\n3.5;4.5\");\n    table.set(0, 1, 9.0);\n    if let Some(value) = table.get(0, 1) {\n        println!(\"Cell (0, 1) = {}\", value);\n    }\n    match table.get(5, 5) {\n        Some(value) => println!(\"Cell (5, 5) = {}\", value),\n        None => println!(\"No such cell\"),\n    }\n}\n",
+  "inserted": "let taken = self.rows[row];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Vec<f64>>`",
+    505,
+    519,
+    "self.rows[row]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__held_loans_a_returned_borrow_does_not_restrict_the_line_below",
+  "tall": false,
+  "point": "8",
+  "source": "struct Shelf {\n    names: Vec<String>,\n}\n\nimpl Shelf {\n    fn slot(&mut self, name: &str) -> &mut String {\n        if let Some(i) = self.names.iter().position(|n| n == name) {\nlet taken = &self.names[i];             return &mut self.names[i];\n        }\n        self.names.push(name.to_string());\n        self.names.last_mut().unwrap()\n    }\n}\n\nfn main() {\n    let mut shelf = Shelf { names: vec![] };\n    shelf.slot(\"a\").push('!');\n}\n",
+  "inserted": "let taken = &self.names[i];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__held_loans_a_returned_borrow_does_not_restrict_the_line_below",
+  "tall": false,
+  "point": "8",
+  "source": "struct Shelf {\n    names: Vec<String>,\n}\n\nimpl Shelf {\n    fn slot(&mut self, name: &str) -> &mut String {\n        if let Some(i) = self.names.iter().position(|n| n == name) {\nlet taken = self.names[i];             return &mut self.names[i];\n        }\n        self.names.push(name.to_string());\n        self.names.last_mut().unwrap()\n    }\n}\n\nfn main() {\n    let mut shelf = Shelf { names: vec![] };\n    shelf.slot(\"a\").push('!');\n}\n",
+  "inserted": "let taken = self.names[i];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    188,
+    201,
+    "self.names[i]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+  "tall": false,
+  "point": "13",
+  "source": "fn neighbors(v:&mut Vec<String>,s:String){v[0].clear(); v[1]=s; v[2].push('a');}\n    fn field(mut v:Vec<(String,String)>,s:String){v[0].1=s;}\n    fn array(v:&mut [i32;4]){v[1]=2;}\n    fn explicit(v:&mut Vec<i32>){*std::ops::IndexMut::index_mut(v,0)=2;}\n    struct Wrapper(String);\n    impl std::ops::Index<usize> for Wrapper {\n        type Output=String;\n        fn index(&self,_:usize)->&String {&self.0}\n    }\n    impl std::ops::IndexMut<usize> for Wrapper {\n        fn index_mut(&mut self,_:usize)->&mut String {&mut self.0}\n    }\n    fn custom(mut w:Wrapper,s:String){let taken = &w[1]; w[1]=s;}\n",
+  "inserted": "let taken = &w[1];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+  "tall": false,
+  "point": "13",
+  "source": "fn neighbors(v:&mut Vec<String>,s:String){v[0].clear(); v[1]=s; v[2].push('a');}\n    fn field(mut v:Vec<(String,String)>,s:String){v[0].1=s;}\n    fn array(v:&mut [i32;4]){v[1]=2;}\n    fn explicit(v:&mut Vec<i32>){*std::ops::IndexMut::index_mut(v,0)=2;}\n    struct Wrapper(String);\n    impl std::ops::Index<usize> for Wrapper {\n        type Output=String;\n        fn index(&self,_:usize)->&String {&self.0}\n    }\n    impl std::ops::IndexMut<usize> for Wrapper {\n        fn index_mut(&mut self,_:usize)->&mut String {&mut self.0}\n    }\n    fn custom(mut w:Wrapper,s:String){let taken = w[1]; w[1]=s;}\n",
+  "inserted": "let taken = w[1];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Wrapper`",
+    584,
+    588,
+    "w[1]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "tall": false,
+  "point": "4",
+  "source": "struct Custom(Vec<String>);\n        impl std::ops::Index<usize> for Custom {\n            type Output=String;\n            fn index(&self,_i:usize)->&String {let taken = &self.0[0];  &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Custom {\n            fn index_mut(&mut self,_i:usize)->&mut String { &mut self.0[0] }\n        }\n        fn f(xs:&mut Custom, new:String) { xs[1] = new; }\n",
+  "inserted": "let taken = &self.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "tall": false,
+  "point": "4",
+  "source": "struct Custom(Vec<String>);\n        impl std::ops::Index<usize> for Custom {\n            type Output=String;\n            fn index(&self,_i:usize)->&String {let taken = self.0[0];  &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Custom {\n            fn index_mut(&mut self,_i:usize)->&mut String { &mut self.0[0] }\n        }\n        fn f(xs:&mut Custom, new:String) { xs[1] = new; }\n",
+  "inserted": "let taken = self.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    168,
+    177,
+    "self.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "tall": false,
+  "point": "7",
+  "source": "struct Custom(Vec<String>);\n        impl std::ops::Index<usize> for Custom {\n            type Output=String;\n            fn index(&self,_i:usize)->&String { &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Custom {\n            fn index_mut(&mut self,_i:usize)->&mut String {let taken = &self.0[0];  &mut self.0[0] }\n        }\n        fn f(xs:&mut Custom, new:String) { xs[1] = new; }\n",
+  "inserted": "let taken = &self.0[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "tall": false,
+  "point": "7",
+  "source": "struct Custom(Vec<String>);\n        impl std::ops::Index<usize> for Custom {\n            type Output=String;\n            fn index(&self,_i:usize)->&String { &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Custom {\n            fn index_mut(&mut self,_i:usize)->&mut String {let taken = self.0[0];  &mut self.0[0] }\n        }\n        fn f(xs:&mut Custom, new:String) { xs[1] = new; }\n",
+  "inserted": "let taken = self.0[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    303,
+    312,
+    "self.0[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "tall": false,
+  "point": "9",
+  "source": "struct Custom(Vec<String>);\n        impl std::ops::Index<usize> for Custom {\n            type Output=String;\n            fn index(&self,_i:usize)->&String { &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Custom {\n            fn index_mut(&mut self,_i:usize)->&mut String { &mut self.0[0] }\n        }\n        fn f(xs:&mut Custom, new:String) {let taken = &xs[1];  xs[1] = new; }\n",
+  "inserted": "let taken = &xs[1];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "tall": false,
+  "point": "9",
+  "source": "struct Custom(Vec<String>);\n        impl std::ops::Index<usize> for Custom {\n            type Output=String;\n            fn index(&self,_i:usize)->&String { &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Custom {\n            fn index_mut(&mut self,_i:usize)->&mut String { &mut self.0[0] }\n        }\n        fn f(xs:&mut Custom, new:String) {let taken = xs[1];  xs[1] = new; }\n",
+  "inserted": "let taken = xs[1];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Custom`",
+    373,
+    378,
+    "xs[1]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__inv_sell_result",
+  "tall": false,
+  "point": "12",
+  "source": "struct Shop {\n    names: Vec<String>,\n    counts: Vec<u32>,\n}\n\nimpl Shop {\n    fn sell(&mut self, index: usize, amount: u32) -> Result<u32, String> {\n        if index >= self.counts.len() {\n            return Err(String::from(\"no such item\"));\n        }\n        if self.counts[index] < amount {\nlet taken = &self.names[index];             let message = format!(\"not enough {}\", self.names[index]);\n            return Err(message);\n        }\n        self.counts[index] -= amount;\n        Ok(self.counts[index])\n    }\n}\n\nfn main() {\n    let mut shop = Shop {\n        names: vec![String::from(\"apples\"), String::from(\"pears\")],\n        counts: vec![10, 2],\n    };\n\n    match shop.sell(1, 5) {\n        Ok(left) => println!(\"{} left\", left),\n        Err(reason) => println!(\"Could not sell: {}\", reason),\n    }\n    println!(\"We sell {} kinds of fruit\", shop.names.len());\n}\n",
+  "inserted": "let taken = &self.names[index];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__inv_sell_result",
+  "tall": false,
+  "point": "12",
+  "source": "struct Shop {\n    names: Vec<String>,\n    counts: Vec<u32>,\n}\n\nimpl Shop {\n    fn sell(&mut self, index: usize, amount: u32) -> Result<u32, String> {\n        if index >= self.counts.len() {\n            return Err(String::from(\"no such item\"));\n        }\n        if self.counts[index] < amount {\nlet taken = self.names[index];             let message = format!(\"not enough {}\", self.names[index]);\n            return Err(message);\n        }\n        self.counts[index] -= amount;\n        Ok(self.counts[index])\n    }\n}\n\nfn main() {\n    let mut shop = Shop {\n        names: vec![String::from(\"apples\"), String::from(\"pears\")],\n        counts: vec![10, 2],\n    };\n\n    match shop.sell(1, 5) {\n        Ok(left) => println!(\"{} left\", left),\n        Err(reason) => println!(\"Could not sell: {}\", reason),\n    }\n    println!(\"We sell {} kinds of fruit\", shop.names.len());\n}\n",
+  "inserted": "let taken = self.names[index];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    307,
+    324,
+    "self.names[index]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__mut_playlist",
+  "tall": false,
+  "point": "14",
+  "source": "struct Playlist {\n    songs: Vec<String>,\n    current: usize,\n}\n\nfn skip(playlist: &mut Playlist) {\n    playlist.current += 1;\n    if playlist.current >= playlist.songs.len() {\n        playlist.current = 0;\n    }\n}\n\nfn now_playing(playlist: &Playlist) -> &String {\nlet taken = &playlist.songs[playlist.current];     &playlist.songs[playlist.current]\n}\n\nfn main() {\n    let mut playlist = Playlist {\n        songs: vec![String::from(\"Intro\"), String::from(\"Sunrise\")],\n        current: 0,\n    };\n\n    println!(\"Playing {}\", now_playing(&playlist));\n    skip(&mut playlist);\n    let song = now_playing(&playlist);\n    println!(\"Playing {}\", song);\n    skip(&mut playlist);\n    println!(\"Playing {}\", now_playing(&playlist));\n}\n",
+  "inserted": "let taken = &playlist.songs[playlist.current];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__mut_playlist",
+  "tall": false,
+  "point": "14",
+  "source": "struct Playlist {\n    songs: Vec<String>,\n    current: usize,\n}\n\nfn skip(playlist: &mut Playlist) {\n    playlist.current += 1;\n    if playlist.current >= playlist.songs.len() {\n        playlist.current = 0;\n    }\n}\n\nfn now_playing(playlist: &Playlist) -> &String {\nlet taken = playlist.songs[playlist.current];     &playlist.songs[playlist.current]\n}\n\nfn main() {\n    let mut playlist = Playlist {\n        songs: vec![String::from(\"Intro\"), String::from(\"Sunrise\")],\n        current: 0,\n    };\n\n    println!(\"Playing {}\", now_playing(&playlist));\n    skip(&mut playlist);\n    let song = now_playing(&playlist);\n    println!(\"Playing {}\", song);\n    skip(&mut playlist);\n    println!(\"Playing {}\", now_playing(&playlist));\n}\n",
+  "inserted": "let taken = playlist.songs[playlist.current];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    277,
+    309,
+    "playlist.songs[playlist.current]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__maps_contains_then_insert",
+  "tall": false,
+  "point": "8",
+  "source": "use std::collections::HashMap;\n\nfn lookup(cache: &mut HashMap<u32, String>, id: u32) -> &String {\n    if !cache.contains_key(&id) {\n        let page = format!(\"page {id}\");\n        cache.insert(id, page);\n    }\nlet taken = &cache[&id];     &cache[&id]\n}\n\nfn main() {\n    let mut cache = HashMap::new();\n    let first = lookup(&mut cache, 1);\n    println!(\"{first}\");\n    let size = lookup(&mut cache, 2).len();\n    println!(\"{size} {}\", cache.len());\n}\n",
+  "inserted": "let taken = &cache[&id];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__maps_contains_then_insert",
+  "tall": false,
+  "point": "8",
+  "source": "use std::collections::HashMap;\n\nfn lookup(cache: &mut HashMap<u32, String>, id: u32) -> &String {\n    if !cache.contains_key(&id) {\n        let page = format!(\"page {id}\");\n        cache.insert(id, page);\n    }\nlet taken = cache[&id];     &cache[&id]\n}\n\nfn main() {\n    let mut cache = HashMap::new();\n    let first = lookup(&mut cache, 1);\n    println!(\"{first}\");\n    let size = lookup(&mut cache, 2).len();\n    println!(\"{size} {}\", cache.len());\n}\n",
+  "inserted": "let taken = cache[&id];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<u32, String>`",
+    223,
+    233,
+    "cache[&id]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__maps_insert_returns_old",
+  "tall": false,
+  "point": "13",
+  "source": "use std::collections::HashMap;\n\nfn main() {\n    let mut phone = HashMap::new();\n    phone.insert(\"Ann\", String::from(\"555\"));\n    let new = String::from(\"777\");\n    let old = phone.insert(\"Ann\", new);\n    if let Some(number) = old {\n        println!(\"replaced {number}\");\n    } else {\n        println!(\"new entry\");\n    }\nlet taken = &phone[\"Ann\"];     println!(\"{}\", phone[\"Ann\"]);\n}\n",
+  "inserted": "let taken = &phone[\"Ann\"];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__maps_insert_returns_old",
+  "tall": false,
+  "point": "13",
+  "source": "use std::collections::HashMap;\n\nfn main() {\n    let mut phone = HashMap::new();\n    phone.insert(\"Ann\", String::from(\"555\"));\n    let new = String::from(\"777\");\n    let old = phone.insert(\"Ann\", new);\n    if let Some(number) = old {\n        println!(\"replaced {number}\");\n    } else {\n        println!(\"new entry\");\n    }\nlet taken = phone[\"Ann\"];     println!(\"{}\", phone[\"Ann\"]);\n}\n",
+  "inserted": "let taken = phone[\"Ann\"];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<&str, String>`",
+    334,
+    346,
+    "phone[\"Ann\"]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_child_or_insert",
+  "tall": false,
+  "point": "11",
+  "source": "struct Folder {\n    name: String,\n    folders: Vec<Folder>,\n}\nimpl Folder {\n    fn new(name: &str) -> Folder {\n        Folder { name: name.to_string(), folders: Vec::new() }\n    }\n    fn child(&mut self, name: &str) -> &mut Folder {\n        if let Some(i) = self.folders.iter().position(|f| f.name == name) {\nlet taken = &self.folders[i];             return &mut self.folders[i];\n        }\n        self.folders.push(Folder::new(name));\n        self.folders.last_mut().unwrap()\n    }\n}\nfn main() {\n    let mut root = Folder::new(\"/\");\n    let mut here = &mut root;\n    for part in \"usr/bin\".split('/') {\n        here = here.child(part);\n    }\n    here.name.push_str(\" (here)\");\n    println!(\"{} {}\", root.name, root.folders.len());\n}\n",
+  "inserted": "let taken = &self.folders[i];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_child_or_insert",
+  "tall": false,
+  "point": "11",
+  "source": "struct Folder {\n    name: String,\n    folders: Vec<Folder>,\n}\nimpl Folder {\n    fn new(name: &str) -> Folder {\n        Folder { name: name.to_string(), folders: Vec::new() }\n    }\n    fn child(&mut self, name: &str) -> &mut Folder {\n        if let Some(i) = self.folders.iter().position(|f| f.name == name) {\nlet taken = self.folders[i];             return &mut self.folders[i];\n        }\n        self.folders.push(Folder::new(name));\n        self.folders.last_mut().unwrap()\n    }\n}\nfn main() {\n    let mut root = Folder::new(\"/\");\n    let mut here = &mut root;\n    for part in \"usr/bin\".split('/') {\n        here = here.child(part);\n    }\n    here.name.push_str(\" (here)\");\n    println!(\"{} {}\", root.name, root.folders.len());\n}\n",
+  "inserted": "let taken = self.folders[i];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Folder>`",
+    321,
+    336,
+    "self.folders[i]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_hit_current_player",
+  "tall": false,
+  "point": "28",
+  "source": "struct Player {\n    name: String,\n    lives: u32,\n    best: Option<u32>,\n}\nstruct Game {\n    players: Vec<Player>,\n    turn: usize,\n}\nimpl Game {\n    fn current(&mut self) -> &mut Player {\n        let n = self.players.len();\n        &mut self.players[self.turn % n]\n    }\n    fn hit(&mut self) -> Option<&String> {\n        let player = self.current();\n        player.lives = player.lives.checked_sub(1)?;\n        self.turn += 1;\n        self.players.iter().find(|p| p.lives == 0).map(|p| &p.name)\n    }\n}\nfn main() {\n    let ana = Player { name: String::from(\"Ana\"), lives: 1, best: Some(3) };\n    let mut game = Game { players: vec![ana], turn: 0 };\n    if let Some(out) = game.hit() {\n        println!(\"{out} is out\");\n    }\nlet taken = &game.players[0];     println!(\"{:?} {}\", game.players[0].best, game.turn);\n}\n",
+  "inserted": "let taken = &game.players[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_hit_current_player",
+  "tall": false,
+  "point": "28",
+  "source": "struct Player {\n    name: String,\n    lives: u32,\n    best: Option<u32>,\n}\nstruct Game {\n    players: Vec<Player>,\n    turn: usize,\n}\nimpl Game {\n    fn current(&mut self) -> &mut Player {\n        let n = self.players.len();\n        &mut self.players[self.turn % n]\n    }\n    fn hit(&mut self) -> Option<&String> {\n        let player = self.current();\n        player.lives = player.lives.checked_sub(1)?;\n        self.turn += 1;\n        self.players.iter().find(|p| p.lives == 0).map(|p| &p.name)\n    }\n}\nfn main() {\n    let ana = Player { name: String::from(\"Ana\"), lives: 1, best: Some(3) };\n    let mut game = Game { players: vec![ana], turn: 0 };\n    if let Some(out) = game.hit() {\n        println!(\"{out} is out\");\n    }\nlet taken = game.players[0];     println!(\"{:?} {}\", game.players[0].best, game.turn);\n}\n",
+  "inserted": "let taken = game.players[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Player>`",
+    739,
+    754,
+    "game.players[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_sell_one_item",
+  "tall": false,
+  "point": "27",
+  "source": "struct Item {\n    name: String,\n    count: u32,\n}\n\nstruct Inventory {\n    items: Vec<Item>,\n}\n\nimpl Inventory {\n    fn sell(&mut self, name: &str) -> bool {\n        for item in &mut self.items {\n            if item.name == name && item.count > 0 {\n                item.count -= 1;\n                return true;\n            }\n        }\n        false\n    }\n}\n\nfn main() {\n    let pen = Item { name: String::from(\"pen\"), count: 1 };\n    let mut shop = Inventory { items: vec![pen] };\n    let first = shop.sell(\"pen\");\n    let second = shop.sell(\"pen\");\nlet taken = &shop.items[0];     println!(\"{first} {second} {}\", shop.items[0].count);\n}\n",
+  "inserted": "let taken = &shop.items[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_sell_one_item",
+  "tall": false,
+  "point": "27",
+  "source": "struct Item {\n    name: String,\n    count: u32,\n}\n\nstruct Inventory {\n    items: Vec<Item>,\n}\n\nimpl Inventory {\n    fn sell(&mut self, name: &str) -> bool {\n        for item in &mut self.items {\n            if item.name == name && item.count > 0 {\n                item.count -= 1;\n                return true;\n            }\n        }\n        false\n    }\n}\n\nfn main() {\n    let pen = Item { name: String::from(\"pen\"), count: 1 };\n    let mut shop = Inventory { items: vec![pen] };\n    let first = shop.sell(\"pen\");\n    let second = shop.sell(\"pen\");\nlet taken = shop.items[0];     println!(\"{first} {second} {}\", shop.items[0].count);\n}\n",
+  "inserted": "let taken = shop.items[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Item>`",
+    561,
+    574,
+    "shop.items[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_slot_position_first",
+  "tall": false,
+  "point": "9",
+  "source": "// Fixed error[E0499]: cannot borrow `self.words` as mutable more than once at a time\nstruct Counter {\n    words: Vec<(String, u32)>,\n}\n\nimpl Counter {\n    fn slot(&mut self, word: &str) -> &mut u32 {\n        if let Some(i) = self.words.iter().position(|(known, _)| known == word) {\nlet taken = &self.words[i];             return &mut self.words[i].1;\n        }\n        self.words.push((word.to_string(), 0));\n        let last = self.words.len() - 1;\n        &mut self.words[last].1\n    }\n}\n\nfn main() {\n    let mut counter = Counter { words: Vec::new() };\n    for word in \"tea milk tea\".split(' ') {\n        *counter.slot(word) += 1;\n    }\n    println!(\"{:?}\", counter.words);\n}\n",
+  "inserted": "let taken = &self.words[i];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_slot_position_first",
+  "tall": false,
+  "point": "9",
+  "source": "// Fixed error[E0499]: cannot borrow `self.words` as mutable more than once at a time\nstruct Counter {\n    words: Vec<(String, u32)>,\n}\n\nimpl Counter {\n    fn slot(&mut self, word: &str) -> &mut u32 {\n        if let Some(i) = self.words.iter().position(|(known, _)| known == word) {\nlet taken = self.words[i];             return &mut self.words[i].1;\n        }\n        self.words.push((word.to_string(), 0));\n        let last = self.words.len() - 1;\n        &mut self.words[last].1\n    }\n}\n\nfn main() {\n    let mut counter = Counter { words: Vec::new() };\n    for word in \"tea milk tea\".split(' ') {\n        *counter.slot(word) += 1;\n    }\n    println!(\"{:?}\", counter.words);\n}\n",
+  "inserted": "let taken = self.words[i];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<(String, u32)>`",
+    295,
+    308,
+    "self.words[i]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_slot_position_first",
+  "tall": false,
+  "point": "13",
+  "source": "// Fixed error[E0499]: cannot borrow `self.words` as mutable more than once at a time\nstruct Counter {\n    words: Vec<(String, u32)>,\n}\n\nimpl Counter {\n    fn slot(&mut self, word: &str) -> &mut u32 {\n        if let Some(i) = self.words.iter().position(|(known, _)| known == word) {\n            return &mut self.words[i].1;\n        }\n        self.words.push((word.to_string(), 0));\n        let last = self.words.len() - 1;\nlet taken = &self.words[last];         &mut self.words[last].1\n    }\n}\n\nfn main() {\n    let mut counter = Counter { words: Vec::new() };\n    for word in \"tea milk tea\".split(' ') {\n        *counter.slot(word) += 1;\n    }\n    println!(\"{:?}\", counter.words);\n}\n",
+  "inserted": "let taken = &self.words[last];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_slot_position_first",
+  "tall": false,
+  "point": "13",
+  "source": "// Fixed error[E0499]: cannot borrow `self.words` as mutable more than once at a time\nstruct Counter {\n    words: Vec<(String, u32)>,\n}\n\nimpl Counter {\n    fn slot(&mut self, word: &str) -> &mut u32 {\n        if let Some(i) = self.words.iter().position(|(known, _)| known == word) {\n            return &mut self.words[i].1;\n        }\n        self.words.push((word.to_string(), 0));\n        let last = self.words.len() - 1;\nlet taken = self.words[last];         &mut self.words[last].1\n    }\n}\n\nfn main() {\n    let mut counter = Counter { words: Vec::new() };\n    for word in \"tea milk tea\".split(' ') {\n        *counter.slot(word) += 1;\n    }\n    println!(\"{:?}\", counter.words);\n}\n",
+  "inserted": "let taken = self.words[last];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<(String, u32)>`",
+    435,
+    451,
+    "self.words[last]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_transfer_two_accounts",
+  "tall": false,
+  "point": "29",
+  "source": "struct Account {\n    owner: String,\n    balance: u32,\n}\n\nstruct Bank {\n    accounts: Vec<Account>,\n}\n\nimpl Bank {\n    fn transfer(&mut self, from: usize, to: usize, amount: u32) -> bool {\n        let sender = &mut self.accounts[from];\n        if sender.balance < amount {\n            println!(\"{} is short of money\", sender.owner);\n            return false;\n        }\n        sender.balance -= amount;\n        let receiver = &mut self.accounts[to];\n        receiver.balance += amount;\n        true\n    }\n}\n\nfn main() {\n    let ann = Account { owner: String::from(\"Ann\"), balance: 50 };\n    let bob = Account { owner: String::from(\"Bob\"), balance: 0 };\n    let mut bank = Bank { accounts: vec![ann, bob] };\n    let done = bank.transfer(0, 1, 30);\nlet taken = &bank.accounts[1];     println!(\"{done} {}\", bank.accounts[1].balance);\n}\n",
+  "inserted": "let taken = &bank.accounts[1];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_transfer_two_accounts",
+  "tall": false,
+  "point": "29",
+  "source": "struct Account {\n    owner: String,\n    balance: u32,\n}\n\nstruct Bank {\n    accounts: Vec<Account>,\n}\n\nimpl Bank {\n    fn transfer(&mut self, from: usize, to: usize, amount: u32) -> bool {\n        let sender = &mut self.accounts[from];\n        if sender.balance < amount {\n            println!(\"{} is short of money\", sender.owner);\n            return false;\n        }\n        sender.balance -= amount;\n        let receiver = &mut self.accounts[to];\n        receiver.balance += amount;\n        true\n    }\n}\n\nfn main() {\n    let ann = Account { owner: String::from(\"Ann\"), balance: 50 };\n    let bob = Account { owner: String::from(\"Bob\"), balance: 0 };\n    let mut bank = Bank { accounts: vec![ann, bob] };\n    let done = bank.transfer(0, 1, 30);\nlet taken = bank.accounts[1];     println!(\"{done} {}\", bank.accounts[1].balance);\n}\n",
+  "inserted": "let taken = bank.accounts[1];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<Account>`",
+    758,
+    774,
+    "bank.accounts[1]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__y35",
+  "tall": false,
+  "point": "10",
+  "source": "struct Bag {\n    items: Vec<String>,\n    name: String,\n}\nimpl Bag {\n    fn pick(&mut self, k: bool) -> &mut String {\n        if k {\n            &mut self.name\n        } else {\nlet taken = &self.items[0];             &mut self.items[0]\n        }\n    }\n}\nfn main() {\n    let mut b = Bag { items: vec![String::from(\"a\")], name: String::from(\"bag\") };\n    let k = b.items.len() > 1;\n    let s = b.pick(k);\n    s.push('!');\n    println!(\"{} {:?}\", b.name, b.items);\n}\n",
+  "inserted": "let taken = &self.items[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__y35",
+  "tall": false,
+  "point": "10",
+  "source": "struct Bag {\n    items: Vec<String>,\n    name: String,\n}\nimpl Bag {\n    fn pick(&mut self, k: bool) -> &mut String {\n        if k {\n            &mut self.name\n        } else {\nlet taken = self.items[0];             &mut self.items[0]\n        }\n    }\n}\nfn main() {\n    let mut b = Bag { items: vec![String::from(\"a\")], name: String::from(\"bag\") };\n    let k = b.items.len() > 1;\n    let s = b.pick(k);\n    s.push('!');\n    println!(\"{} {:?}\", b.name, b.items);\n}\n",
+  "inserted": "let taken = self.items[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    188,
+    201,
+    "self.items[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "rv3_1969_review",
+  "tall": false,
+  "point": "20",
+  "source": "use std::collections::VecDeque;\n\nfn moved_none() {\n    let mut straight: Option<String> = None;\n    let _old = straight;\n    straight = Some(String::new());\n    drop(straight);\n}\n\nfn maybe_moved_none(take: bool) {\n    let mut joined: Option<String> = None;\n    if take {\n        drop(joined);\n    }\n    joined = Some(String::new());\n    drop(joined);\n}\n\nfn indexed_deque(q: &mut VecDeque<String>, i: usize, s: String) {\nlet taken = &q[i];     q[i] = s;\n}\n\nfn capture() {\n    let mut s = String::from(\"apple\");\n    let c = || s.len();\n    assert_eq!(c(), 5);\n    s.clear();\n}\n\nfn first(s: &String) -> &str {\n    s.as_str()\n}\n\nfn alternate(s: &String) -> &str {\n    s.as_str()\n}\n\nfn overwritten_result(flag: bool, other: &str) {\n    let s = String::from(\"first\");\n    let mut r = first(&s);\n    if flag {\n        r = other;\n    }\n    std::hint::black_box(r);\n}\n\nfn sibling_result(flag: bool, other: &str) {\n    let s = String::from(\"second\");\n    let mut h = (first(&s), other);\n    if flag {\n        h.0 = other;\n    }\n    h.1 = alternate(&s);\n    std::hint::black_box(&h);\n}\n",
+  "inserted": "let taken = &q[i];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "rv3_1969_review",
+  "tall": false,
+  "point": "20",
+  "source": "use std::collections::VecDeque;\n\nfn moved_none() {\n    let mut straight: Option<String> = None;\n    let _old = straight;\n    straight = Some(String::new());\n    drop(straight);\n}\n\nfn maybe_moved_none(take: bool) {\n    let mut joined: Option<String> = None;\n    if take {\n        drop(joined);\n    }\n    joined = Some(String::new());\n    drop(joined);\n}\n\nfn indexed_deque(q: &mut VecDeque<String>, i: usize, s: String) {\nlet taken = q[i];     q[i] = s;\n}\n\nfn capture() {\n    let mut s = String::from(\"apple\");\n    let c = || s.len();\n    assert_eq!(c(), 5);\n    s.clear();\n}\n\nfn first(s: &String) -> &str {\n    s.as_str()\n}\n\nfn alternate(s: &String) -> &str {\n    s.as_str()\n}\n\nfn overwritten_result(flag: bool, other: &str) {\n    let s = String::from(\"first\");\n    let mut r = first(&s);\n    if flag {\n        r = other;\n    }\n    std::hint::black_box(r);\n}\n\nfn sibling_result(flag: bool, other: &str) {\n    let s = String::from(\"second\");\n    let mut h = (first(&s), other);\n    if flag {\n        h.0 = other;\n    }\n    h.1 = alternate(&s);\n    std::hint::black_box(&h);\n}\n",
+  "inserted": "let taken = q[i];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `VecDeque<String>`",
+    432,
+    436,
+    "q[i]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "scope_end_given_anew",
+  "tall": false,
+  "point": "8",
+  "source": "struct Seats {\n    names: Vec<String>,\n}\n\nimpl Seats {\n    fn turn(&mut self, round: usize) -> &mut String {\n        let seat = round % self.names.len();\nlet taken = &self.names[seat];         &mut self.names[seat]\n    }\n}\n\nfn main() {\n    let mut seats = Seats { names: vec![String::from(\"Ann\"), String::from(\"Bo\")] };\n    seats.turn(3).push('!');\n    println!(\"{:?}\", seats.names);\n}\n",
+  "inserted": "let taken = &self.names[seat];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "scope_end_given_anew",
+  "tall": false,
+  "point": "8",
+  "source": "struct Seats {\n    names: Vec<String>,\n}\n\nimpl Seats {\n    fn turn(&mut self, round: usize) -> &mut String {\n        let seat = round % self.names.len();\nlet taken = self.names[seat];         &mut self.names[seat]\n    }\n}\n\nfn main() {\n    let mut seats = Seats { names: vec![String::from(\"Ann\"), String::from(\"Bo\")] };\n    seats.turn(3).push('!');\n    println!(\"{:?}\", seats.names);\n}\n",
+  "inserted": "let taken = self.names[seat];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    166,
+    182,
+    "self.names[seat]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_a_lookalike_index_mut_call_cannot_name_the_returned_fie",
+  "tall": false,
+  "point": "11",
+  "source": "pub struct Pair { pub a: i32, pub b: i32 }\n        pub fn member(v: &mut Vec<Pair>) -> &mut i32 { &mut v[1].b }\n        pub struct Other(Vec<Pair>);\n        impl std::ops::Index<usize> for Other {\n            type Output = Pair;\n            fn index(&self, _: usize) -> &Pair { &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Other {\n            fn index_mut(&mut self, _: usize) -> &mut Pair { &mut self.0[0] }\n        }\n        pub fn unrelated(q: &mut Other) -> &mut i32 {let taken = &q[1];  &mut q[1].b }\n",
+  "inserted": "let taken = &q[1];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "inline__indexed_places_a_lookalike_index_mut_call_cannot_name_the_returned_fie",
+  "tall": false,
+  "point": "11",
+  "source": "pub struct Pair { pub a: i32, pub b: i32 }\n        pub fn member(v: &mut Vec<Pair>) -> &mut i32 { &mut v[1].b }\n        pub struct Other(Vec<Pair>);\n        impl std::ops::Index<usize> for Other {\n            type Output = Pair;\n            fn index(&self, _: usize) -> &Pair { &self.0[0] }\n        }\n        impl std::ops::IndexMut<usize> for Other {\n            fn index_mut(&mut self, _: usize) -> &mut Pair { &mut self.0[0] }\n        }\n        pub fn unrelated(q: &mut Other) -> &mut i32 {let taken = q[1];  &mut q[1].b }\n",
+  "inserted": "let taken = q[1];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Other`",
+    505,
+    509,
+    "q[1]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_deref_to_vec",
+  "tall": false,
+  "point": "25",
+  "source": "use std::ops::{Deref, DerefMut};\nstruct Names {\n    list: Vec<String>,\n    changes: usize,\n}\nimpl Deref for Names {\n    type Target = Vec<String>;\n    fn deref(&self) -> &Self::Target {\n        &self.list\n    }\n}\nimpl DerefMut for Names {\n    fn deref_mut(&mut self) -> &mut Vec<String> {\n        self.changes += 1;\n        &mut self.list\n    }\n}\nfn main() {\n    let mut names = Names { list: vec![], changes: 0 };\n    names.push(String::from(\"Ana\"));\n    let count = names.len();\n    if let Some(first) = names.first_mut() {\n        first.push('!');\n    }\nlet taken = &names[0];     println!(\"{count} {} {}\", names[0], names.changes);\n}\n",
+  "inserted": "let taken = &names[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__methods_deref_to_vec",
+  "tall": false,
+  "point": "25",
+  "source": "use std::ops::{Deref, DerefMut};\nstruct Names {\n    list: Vec<String>,\n    changes: usize,\n}\nimpl Deref for Names {\n    type Target = Vec<String>;\n    fn deref(&self) -> &Self::Target {\n        &self.list\n    }\n}\nimpl DerefMut for Names {\n    fn deref_mut(&mut self) -> &mut Vec<String> {\n        self.changes += 1;\n        &mut self.list\n    }\n}\nfn main() {\n    let mut names = Names { list: vec![], changes: 0 };\n    names.push(String::from(\"Ana\"));\n    let count = names.len();\n    if let Some(first) = names.first_mut() {\n        first.push('!');\n    }\nlet taken = names[0];     println!(\"{count} {} {}\", names[0], names.changes);\n}\n",
+  "inserted": "let taken = names[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    569,
+    577,
+    "names[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "learner__threads_arc_clone_loop",
+  "tall": false,
+  "point": "10",
+  "source": "use std::sync::Arc;\nuse std::thread;\n\nfn main() {\n    let menu = Arc::new(vec![String::from(\"soup\"), String::from(\"pie\")]);\n    let mut waiters = Vec::new();\n    for table in 1..=2 {\n        let copy = Arc::clone(&menu);\n        waiters.push(thread::spawn(move || {\nlet taken = &copy[0];             println!(\"table {table}: {}\", copy[0]);\n        }));\n    }\n    for waiter in waiters {\n        waiter.join().unwrap();\n    }\n    println!(\"{}\", menu.len());\n}\n",
+  "inserted": "let taken = &copy[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "learner__threads_arc_clone_loop",
+  "tall": false,
+  "point": "10",
+  "source": "use std::sync::Arc;\nuse std::thread;\n\nfn main() {\n    let menu = Arc::new(vec![String::from(\"soup\"), String::from(\"pie\")]);\n    let mut waiters = Vec::new();\n    for table in 1..=2 {\n        let copy = Arc::clone(&menu);\n        waiters.push(thread::spawn(move || {\nlet taken = copy[0];             println!(\"table {table}: {}\", copy[0]);\n        }));\n    }\n    for waiter in waiters {\n        waiter.join().unwrap();\n    }\n    println!(\"{}\", menu.len());\n}\n",
+  "inserted": "let taken = copy[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `Vec<String>`",
+    278,
+    285,
+    "copy[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<u32>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<u32>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<u32>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<u32>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<u32>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<u32>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<u32>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<u32>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<u32>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<u32>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<u32>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<u32>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<String>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<String>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `VecDeque<String>`",
+    68,
+    72,
+    "x[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<String>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<String>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `VecDeque<String>`",
+    69,
+    73,
+    "x[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<String>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<String>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `VecDeque<String>`",
+    73,
+    77,
+    "x[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<T>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<T>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<T>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<T>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<T>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<T>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<T>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<T>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<T>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<T>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<T>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<T>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<U>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<U>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<U>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<U>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `VecDeque<U>`",
+    63,
+    67,
+    "x[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<U>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<U>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<U>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<U>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `VecDeque<U>`",
+    64,
+    68,
+    "x[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<U>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<U>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<U>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<U>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `VecDeque<U>`",
+    68,
+    72,
+    "x[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<&'static String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<&'static String>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::VecDeque<&'static String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: std::collections::VecDeque<&'static String>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<&'static String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<&'static String>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::VecDeque<&'static String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &std::collections::VecDeque<&'static String>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<&'static String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<&'static String>) { let taken = &x[0]; }",
+  "inserted": "let taken = &x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::VecDeque<&'static String>",
+  "tall": false,
+  "point": "0",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::VecDeque<&'static String>) { let taken = x[0]; }",
+  "inserted": "let taken = x[0];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,u32>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,u32>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,u32>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,u32>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,u32>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,u32>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,u32>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,u32>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,u32>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,u32>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,u32>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,u32>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,String>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,String>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<u32, String>`",
+    71,
+    76,
+    "x[&7]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,String>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,String>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<u32, String>`",
+    72,
+    77,
+    "x[&7]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,String>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,String>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<u32, String>`",
+    76,
+    81,
+    "x[&7]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,T>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,T>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,T>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,T>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,T>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,T>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,T>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,T>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,T>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,T>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,T>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,T>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,U>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,U>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,U>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,U>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<u32, U>`",
+    66,
+    71,
+    "x[&7]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,U>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,U>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,U>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,U>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<u32, U>`",
+    67,
+    72,
+    "x[&7]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,U>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,U>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,U>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,U>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of index of `HashMap<u32, U>`",
+    71,
+    76,
+    "x[&7]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,&'static String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,&'static String>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "std::collections::HashMap<u32,&'static String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: std::collections::HashMap<u32,&'static String>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,&'static String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,&'static String>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&std::collections::HashMap<u32,&'static String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &std::collections::HashMap<u32,&'static String>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,&'static String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,&'static String>) { let taken = &x[&7]; }",
+  "inserted": "let taken = &x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&mut std::collections::HashMap<u32,&'static String>",
+  "tall": false,
+  "point": "&7",
+  "source": "fn f<T:Copy,U>(x: &mut std::collections::HashMap<u32,&'static String>) { let taken = x[&7]; }",
+  "inserted": "let taken = x[&7];",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

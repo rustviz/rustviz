@@ -1,0 +1,316 @@
+[
+ {
+  "program": "c1__matrix_struct",
+  "mark": "hdr:self@b9_p0",
+  "ty": "&mut Matrix",
+  "elem": "std::vec::Vec<f64>",
+  "group": "field",
+  "selected": [
+   "hdr:self@b9_p0.data"
+  ],
+  "at": [
+   14
+  ]
+ },
+ {
+  "program": "c4__matrix_seats",
+  "mark": "hdr:self@b6_p0",
+  "ty": "&mut Cinema",
+  "elem": "std::vec::Vec<bool>",
+  "group": "field",
+  "selected": [
+   "hdr:self@b6_p0.seats"
+  ],
+  "at": [
+   7
+  ]
+ },
+ {
+  "program": "c4__matrix_seats",
+  "mark": "hdr:self@b7_p1",
+  "ty": "&Cinema",
+  "elem": "std::vec::Vec<bool>",
+  "group": "field",
+  "selected": [
+   "hdr:self@b7_p1.seats"
+  ],
+  "at": [
+   16
+  ]
+ },
+ {
+  "program": "d__phone_08_change_number",
+  "mark": "hdr:book@b8_p1",
+  "ty": "std::collections::HashMap<std::string::String, Contact>",
+  "elem": "Contact",
+  "group": "missing",
+  "selected": [
+   "hdr:book@b8_p1"
+  ],
+  "at": [
+   28
+  ]
+ },
+ {
+  "program": "e3__table_struct",
+  "mark": "hdr:self@b9_p1",
+  "ty": "&mut Table",
+  "elem": "std::vec::Vec<f64>",
+  "group": "field",
+  "selected": [
+   "hdr:self@b9_p1.rows"
+  ],
+  "at": [
+   20
+  ]
+ },
+ {
+  "program": "inline__held_loans_a_returned_borrow_does_not_restrict_the_line_below",
+  "mark": "hdr:self",
+  "ty": "&mut Shelf",
+  "elem": "std::string::String",
+  "group": "field",
+  "selected": [
+   "hdr:self.names"
+  ],
+  "at": [
+   8
+  ]
+ },
+ {
+  "program": "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+  "mark": "hdr:w",
+  "ty": "Wrapper",
+  "elem": "std::string::String",
+  "group": "missing",
+  "selected": [
+   "hdr:w"
+  ],
+  "at": [
+   13
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "mark": "hdr:self@b8_p0",
+  "ty": "&Custom",
+  "elem": "std::string::String",
+  "group": "field",
+  "selected": [
+   "hdr:self@b8_p0.0"
+  ],
+  "at": [
+   4
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "mark": "hdr:self@b10_p1",
+  "ty": "&mut Custom",
+  "elem": "std::string::String",
+  "group": "field",
+  "selected": [
+   "hdr:self@b10_p1.0"
+  ],
+  "at": [
+   7
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "mark": "hdr:xs",
+  "ty": "&mut Custom",
+  "elem": "std::string::String",
+  "group": "missing",
+  "selected": [
+   "hdr:xs"
+  ],
+  "at": [
+   9
+  ]
+ },
+ {
+  "program": "inline__inv_sell_result",
+  "mark": "hdr:self",
+  "ty": "&mut Shop",
+  "elem": "std::string::String",
+  "group": "field",
+  "selected": [
+   "hdr:self.names"
+  ],
+  "at": [
+   12
+  ]
+ },
+ {
+  "program": "inline__mut_playlist",
+  "mark": "hdr:playlist@b7_p1",
+  "ty": "&Playlist",
+  "elem": "std::string::String",
+  "group": "field",
+  "selected": [
+   "hdr:playlist@b7_p1.songs"
+  ],
+  "at": [
+   14
+  ]
+ },
+ {
+  "program": "learner__maps_contains_then_insert",
+  "mark": "hdr:cache@b4_p0",
+  "ty": "&mut std::collections::HashMap<u32, std::string::String>",
+  "elem": "std::string::String",
+  "group": "missing",
+  "selected": [
+   "hdr:cache@b4_p0"
+  ],
+  "at": [
+   8
+  ]
+ },
+ {
+  "program": "learner__maps_insert_returns_old",
+  "mark": "hdr:phone",
+  "ty": "std::collections::HashMap<&str, std::string::String>",
+  "elem": "std::string::String",
+  "group": "missing",
+  "selected": [
+   "hdr:phone"
+  ],
+  "at": [
+   13
+  ]
+ },
+ {
+  "program": "learner__methods_child_or_insert",
+  "mark": "hdr:self",
+  "ty": "&mut Folder",
+  "elem": "Folder",
+  "group": "field",
+  "selected": [
+   "hdr:self.folders"
+  ],
+  "at": [
+   11
+  ]
+ },
+ {
+  "program": "learner__methods_hit_current_player",
+  "mark": "hdr:game",
+  "ty": "Game",
+  "elem": "Player",
+  "group": "field",
+  "selected": [
+   "hdr:game.players"
+  ],
+  "at": [
+   28
+  ]
+ },
+ {
+  "program": "learner__methods_sell_one_item",
+  "mark": "hdr:shop",
+  "ty": "Inventory",
+  "elem": "Item",
+  "group": "field",
+  "selected": [
+   "hdr:shop.items"
+  ],
+  "at": [
+   27
+  ]
+ },
+ {
+  "program": "learner__methods_slot_position_first",
+  "mark": "hdr:self",
+  "ty": "&mut Counter",
+  "elem": "(std::string::String, u32)",
+  "group": "field",
+  "selected": [
+   "hdr:self.words"
+  ],
+  "at": [
+   9,
+   13
+  ]
+ },
+ {
+  "program": "learner__methods_transfer_two_accounts",
+  "mark": "hdr:bank",
+  "ty": "Bank",
+  "elem": "Account",
+  "group": "field",
+  "selected": [
+   "hdr:bank.accounts"
+  ],
+  "at": [
+   29
+  ]
+ },
+ {
+  "program": "learner__y35",
+  "mark": "hdr:self",
+  "ty": "&mut Bag",
+  "elem": "std::string::String",
+  "group": "field",
+  "selected": [
+   "hdr:self.items"
+  ],
+  "at": [
+   10
+  ]
+ },
+ {
+  "program": "rv3_1969_review",
+  "mark": "hdr:q",
+  "ty": "&mut std::collections::VecDeque<std::string::String>",
+  "elem": "std::string::String",
+  "group": "missing",
+  "selected": [
+   "hdr:q"
+  ],
+  "at": [
+   20
+  ]
+ },
+ {
+  "program": "scope_end_given_anew",
+  "mark": "hdr:self",
+  "ty": "&mut Seats",
+  "elem": "std::string::String",
+  "group": "field",
+  "selected": [
+   "hdr:self.names"
+  ],
+  "at": [
+   8
+  ]
+ },
+ {
+  "program": "inline__indexed_places_a_lookalike_index_mut_call_cannot_name_the_returned_fie",
+  "mark": "hdr:q",
+  "elem": "Pair",
+  "group": "additional",
+  "at": [
+   11
+  ]
+ },
+ {
+  "program": "learner__methods_deref_to_vec",
+  "mark": "hdr:names",
+  "elem": "std::string::String",
+  "group": "additional",
+  "at": [
+   25
+  ]
+ },
+ {
+  "program": "learner__threads_arc_clone_loop",
+  "mark": "hdr:copy@b6_p1",
+  "elem": "std::string::String",
+  "group": "additional",
+  "at": [
+   10
+  ]
+ }
+]

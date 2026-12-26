@@ -57,6 +57,7 @@ pub(crate) struct Routes {
     /// For a named base, the stars that select a non-Copy target through
     /// the hidden result of Deref or DerefMut.
     pub borrowed_derefs:BTreeMap<Slot,BTreeSet<usize>>,
+    pub indexed:BTreeSet<Slot>,
     pub paths: BTreeMap<Input,Vec<Route>>,
     /// A pending operand can survive a nested block in a later
     /// argument. Each resumption identifies its store and its gap.
@@ -215,7 +216,7 @@ impl Index<'_> {
     /// Read each compiler-generated address from its unique store. Stop
     /// at a written receiver, even if it is itself a reference. In a
     /// chain, only cross another anonymous operator result.
-    fn deref_base(&self,mut n:Point)->Option<(Slot,usize)> {
+    fn projection_base(&self,mut n:Point)->Option<(Slot,usize)> {
         let mut depth=1;
         let mut visited=BTreeSet::new();
         while visited.insert(n) {
@@ -231,7 +232,7 @@ impl Index<'_> {
             }
             let v=&self.vars[base];
             if let [prior]=self.uses[base].stores[..] {
-                if v.temporary() && self.steps[prior].call.as_ref().is_some_and(|call|call.deref) {
+                if v.temporary() && self.steps[prior].call.as_ref().is_some_and(|call|call.projection==Some(ProjectionOp::Deref)) {
                     n=prior;
                     continue;
                 }
@@ -644,13 +645,19 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         !uncovered
     });
     let mut borrowed_derefs=BTreeMap::<_,BTreeSet<_>>::new();
+    let mut indexed=BTreeSet::new();
     for (n,step) in steps.iter().enumerate() {
-        if !step.call.as_ref().is_some_and(|call|call.deref) {continue}
+        let Some(projection)=step.call.as_ref().and_then(|call|call.projection) else {continue};
         let Some(dst)=step.dest() else {continue};
-        if vars[dst].ty.pointee_copy {continue}
-        if let Some((base,depth))=idx.deref_base(n) {
-            borrowed_derefs.entry(base).or_default().insert(depth);
+        let result=&vars[dst].ty;
+        if result.pointee_copy {continue}
+        let Some((base,depth))=idx.projection_base(n) else {continue};
+        match projection {
+            ProjectionOp::Deref => {borrowed_derefs.entry(base).or_default().insert(depth);}
+            // A slice produced by a range is not an element. In particular,
+            // &bytes[a..b] says nothing about Copy of bytes[i].
+            ProjectionOp::Index => if result.pointee_sized {indexed.insert(base);}
         }
     }
-    Routes { borrowed_derefs, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
+    Routes { borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
 }

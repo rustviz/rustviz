@@ -80,8 +80,11 @@ pub(crate) struct Call {
     #[serde(skip)] pub callee: Option<DefId>,
     pub generated: bool,
     pub operator: bool,
-    pub deref: bool,
+    pub projection: Option<ProjectionOp>,
 }
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum ProjectionOp { Deref, Index }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Source { Reference, Parameter, Constant }

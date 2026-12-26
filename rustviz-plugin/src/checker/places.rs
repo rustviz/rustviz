@@ -37,6 +37,7 @@ pub(crate) struct Type {
     pub assignment_type: Option<TypeName>,
     pub reference: Option<How>,
     pub pointee_copy: bool,
+    pub pointee_sized: bool,
     pub indexed_noncopy: bool,
     pub outer: Option<usize>,
     pub mutable_inside: bool,
@@ -366,6 +367,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     };
     let spelling = Spelling(tcx).spell(t);
     Type {
+        pointee_sized: matches!(*t.kind(), ty::Ref(_,x,_) if traits && x.is_sized(tcx,env)),
         pointee_copy, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
         copy: copies(t),
         assignment_type: if traits && reference!=Some(How::Mutable) && !matches!(

@@ -7,8 +7,10 @@ Read both the printed header and the data backing its individual items.
 from collections import Counter,defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-import gzip,json,os,sys
+import gzip,json,os,sys,re
 from xml.etree.ElementTree import fromstring
+sys.path.insert(0,str(Path(__file__).parent))
+from overload_headers import inputs,origin,key as address
 
 
 def key(p):
@@ -30,6 +32,26 @@ def examine(page):
         for p,ref,idx in b["copy_targets"]:
             name=b["body"],key(p)
             assert inventory.setdefault(name,(ref,idx))==(ref,idx)
+    # The named receiver need not be a standard container. Resolve each
+    # hidden method result independently through its first MIR operand.
+    headers={}
+    for mid,i in c["marks"]["elements"]:
+        m=c["marks"]["list"][i]
+        if m["kind"]=="Header":
+            col=m["on"]["Column"]
+            for place in col["places"]:headers[col["body"],address(place)]=mid
+    selected=set()
+    for b in c["rustc"]:
+        access,addresses,operands=inputs(b)
+        for out,e in access.items():
+            if "Index" not in e["callee"] or b["blocks"][e["at"][0]].get("call_source")!="OverloadedOperator":
+                continue
+            ref=inventory[b["body"],key(e["place"])][0]
+            if ref[1]:continue
+            target=re.sub(r"^&(?:'\S+\s+)?(?:mut\s+)?","",e["type"])
+            if target=="str" or target.startswith("[") and ";" not in target:continue
+            receiver,_=origin(e,b,headers,access,addresses,operands)
+            if receiver:selected.add(receiver)
     details={e.get("data-rv-id"):json.loads(e.get("data-rv-details"))["items"]
              for e in fromstring(page["timeline_panel"]).iter()
              if e.get("data-rv-kind")=="header" and e.get("data-rv-details")}
@@ -46,6 +68,13 @@ def examine(page):
         printed=details.get(mid,[])
         claims=page["claims"].get(mid,[])
         by_claim={j:printed[pos]["text"] for pos,ids in enumerate(c["bullets"].get(str(i),[])) for j in ids}
+        # A field's existing ban can also come from a different place,
+        # its parent. Check its delivery separately from the type query.
+        required=[x["data"]["Rule"]["Declaration"] for _,part in mark["reason"]["parts"]
+                  for x in part["causes"] if "Declaration" in x["data"].get("Rule",{})]
+        stated=[x["claim"]["Declared"] for x in claims if "Declared" in x["claim"]]
+        if required!=stated:
+            errors.append(["declaration link",mid,required,stated])
         present=defaultdict(list)
         for j,claim in enumerate(claims):
             entry=claim["claim"]
@@ -58,6 +87,9 @@ def examine(page):
             what=args["what"]
             if what.get("place")!=p:
                 counts["rule through parent"]+=1
+                if r=="BehindReference" and not by_claim.get(j,"").endswith(
+                        f" can’t be moved out through {what['text']}."):
+                    errors.append(["wording",mid,r,by_claim.get(j),what])
                 continue
             holder=what["text"]
             subject=holder[:1].upper()+holder[1:] if holder.startswith(("the ","what ")) else holder
@@ -82,7 +114,10 @@ def examine(page):
             present[r].append(j)
         expected={"ImmutableReference":bool(ref and ref[0]=="shared"),
                   "BehindReference":bool(ref and not ref[1]),
-                  "ThroughIndex":bool(index and not index[1])}
+                  "ThroughIndex":bool(index and not index[1]) or mid in selected}
+        if mid in selected:
+            counts["selected noncopy"]+=1
+            counts["through operation only"]+=not index
         for info in (ref,index):
             if info:
                 counts[info[0]+(" Copy" if info[1] else " noncopy")]+=1
@@ -113,14 +148,17 @@ def plant(root):
         assert not examine(page)[1]
         for mid,claims in page["claims"].items():
             for j,claim in enumerate(claims):
+                if not isinstance(claim["claim"],dict):continue
                 args=claim["claim"].get("Declared")
                 if args is None or not isinstance(args["rule"],dict):continue
                 r=next(iter(args["rule"]))
                 if r not in ("BehindReference","ImmutableReference","ThroughIndex"):continue
+                parent=r=="BehindReference" and args["rule"][r]["target"].get("place")!=args["what"].get("place")
                 def refused(why):
                     _,issues=examine(page)
-                    assert any(e[:2]==[why,mid] for e in issues),(f,mid,why,issues[:1])
-                    yield r,why
+                    expect="declaration link" if parent and why!="wording" else why
+                    assert any(e[:2]==[expect,mid] for e in issues),(f,mid,expect,issues[:1])
+                    yield "parent "+r if parent else r,why
                 claims[j]={"claim":{}}
                 yield from refused("missing "+r)
                 claims[j]=claim
