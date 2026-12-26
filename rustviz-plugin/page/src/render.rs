@@ -40,7 +40,10 @@ pub struct Panels {
 }
 
 impl Figure {
-    pub fn render(self, export: Export) -> Panels {
+    pub fn render(mut self, export: Export) -> Panels {
+        for body in &mut self.bodies {
+            single::positions(&mut body.graph.columns);
+        }
         let (source, markup) = self.code.panels(&self.syntax);
         let mut ctx = RenderCtx {
             code: self.code,

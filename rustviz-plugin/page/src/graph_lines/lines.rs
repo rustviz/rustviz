@@ -145,6 +145,10 @@ pub struct Drawn {
     pub ink: Vec<Vec<Ink>>,
     pub dots: Vec<Dot>,
     pub lanes: usize,
+    /// Logical side of each stroke when its physical slot is shared
+    /// across columns. Caption boundaries follow the logical path.
+    #[serde(skip)]
+    pub(crate) side: Vec<bool>,
     /// Lane where all pieces at a node meet, with or without an event.
     pub meets:BTreeMap<usize,usize>,
     /// Legs that start at separate dots on the very row where
@@ -1022,7 +1026,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let present=|i:usize| value(&states[i]) ||
         c.reference=="own" && c.stopped.contains(&u.edges[i].2);
     let visits=visits(u,common,&at,&present,&pins);
-    Drawn { paths: common.paths.clone(), visits, name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, meets:lane, inlets:BTreeMap::new(), rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
+    Drawn { side: vec![], paths: common.paths.clone(), visits, name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, meets:lane, inlets:BTreeMap::new(), rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
 }
 
 pub fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {

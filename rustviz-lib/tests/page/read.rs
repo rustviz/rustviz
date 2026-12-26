@@ -228,6 +228,10 @@ fn stroke(n: Node, said: Said, unknown: &mut Vec<String>) -> Option<Stroke> {
     }
     // Each run is painted after its incoming legs. In a waiting arm
     // a new run can continue the line using a different pen.
+    // A common continuation can use the slot of any of its inputs.
+    // A vertical leg meeting a sloping stroke is as valid as a
+    // sloping leg meeting a vertical stroke. Each must approach
+    // from outside that stroke and end exactly on it.
     let (mut points, (pen, waits)) = rails.pop()?;
     let mut brushes = vec![pen];
     let mut inlets = Vec::new();
@@ -239,7 +243,7 @@ fn stroke(n: Node, said: Said, unknown: &mut Vec<String>) -> Option<Stroke> {
             points = p;
             brushes.push(brush);
         } else if p.len() == 2 && brush == *brushes.last()? && p[0].1 < p[1].1 &&
-            p[0].0 != p[1].0 && p[0].1 >= points[0].1 && off_line(p[1], &points) < 0.02 {
+            p[0].1 >= points[0].1 && off_line(p[0], &points) > 0.02 && off_line(p[1], &points) < 0.02 {
             inlets.push((p[0], p[1]));
         } else {
             return None

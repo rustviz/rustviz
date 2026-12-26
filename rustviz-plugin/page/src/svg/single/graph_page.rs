@@ -295,12 +295,14 @@ fn stretches(c:&Shown, mut strokes:Vec<Stroke>)->Vec<(Vec<Stroke>,drawing::Mark)
     let mut nodes=BTreeMap::<(usize,bool),(Vec<&Stroke>,Vec<&Stroke>)>::new();
     for s in &strokes {
         let p=&d.pieces[s.of.0];
-        // The main column and its side lanes have distinct marks.
+        // The main continuation and side trips have distinct marks
+        // even when sharing an order changes their physical positions.
+        let side=d.side.get(s.of.0).copied().unwrap_or(p.lane!=0);
         if s.rows.0==d.rows[&p.from] {
-            nodes.entry((p.from,p.lane!=0)).or_default().1.push(s);
+            nodes.entry((p.from,side)).or_default().1.push(s);
         }
         if s.rows.1==d.rows[&p.to] {
-            nodes.entry((p.to,p.lane!=0)).or_default().0.push(s);
+            nodes.entry((p.to,side)).or_default().0.push(s);
         }
     }
     let mut prior=BTreeMap::new();
