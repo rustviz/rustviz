@@ -1,0 +1,86 @@
+{
+ "counts": {
+  "questions": 2,
+  "aggregate": 2,
+  "arrow": 2,
+  "items": 2,
+  "noun": 2,
+  "source": 2
+ },
+ "errors": {
+  "inside_strokes": [
+   [
+    "len>_result@L20:arrow:copy",
+    {
+     "aggregate": [
+      "_result",
+      "the new tuple"
+     ],
+     "arrow": [
+      "_result is assigned a tuple.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "_result is assigned a tuple."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      "tuple",
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "written_signs": [
+   [
+    "len>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ]
+ }
+}

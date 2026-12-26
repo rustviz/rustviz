@@ -209,18 +209,7 @@ impl Entry {
                         };
                         [named(b,tag),if back {named(a,"gives")}else{None}]
                     }
-                    Passage::Result { to, .. }
-                        if matches!(
-                            &to.value,
-                            rustviz_words::Receipt::Into {
-                                what,
-                                supply: rustviz_words::Assignment::Produced(_),
-                                ..
-                            } if what.place.is_none()
-                        ) =>
-                    {
-                        [None, None]
-                    }
+                    Passage::Result {to,..} if to.value.is_component() => [None,None],
                     Passage::Parameter {..}|Passage::Result {..} => match *p.ends().1 {
                         Tip::Column(s,n) => [pin(s,n,tag),None],
                         Tip::Call(_)|Tip::Expression|Tip::Caller => [None,None],

@@ -586,14 +586,7 @@ impl Plan {
 
     pub(super) fn returns(&self)->Vec<Reason> {
         self.ledger.arrows.iter().filter(|a|matches!(&a.transfer,rustviz_words::Passage::Result {to,..}
-            if to.at==Tip::Caller || matches!(
-                &to.value,
-                rustviz_words::Receipt::Into {
-                    what,
-                    supply: rustviz_words::Assignment::Produced(_),
-                    ..
-                } if what.place.is_none()
-            ))).map(|a| {
+            if to.at==Tip::Caller || to.value.is_component())).map(|a| {
             let mut r = a.reason();
             if let rustviz_words::Passage::Result { to, .. } = &a.transfer {
                 if let Tip::Column(_, at) = to.at { r.site.at = at; }

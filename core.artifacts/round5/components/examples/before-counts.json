@@ -1,0 +1,16 @@
+{
+ "Copy C": 1,
+ "Copy Option": 4,
+ "Copy arrows": 16,
+ "Copy component": 14,
+ "Copy component pages": 1,
+ "Copy tuple": 9,
+ "Move arrows": 1,
+ "Move component": 1,
+ "Move component pages": 1,
+ "Move tuple": 1,
+ "named result or direct return": 2,
+ "observed Copy Caller": 11,
+ "observed Copy Value": 3,
+ "observed Move Produced": 1
+}

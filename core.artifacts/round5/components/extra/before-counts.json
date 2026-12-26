@@ -1,0 +1,23 @@
+{
+ "Copy Option": 1,
+ "Copy arrows": 53,
+ "Copy component": 2,
+ "Copy component pages": 2,
+ "Copy tuple": 1,
+ "Move Msg": 2,
+ "Move Option": 6,
+ "Move Pair": 1,
+ "Move Result": 2,
+ "Move Row": 1,
+ "Move array": 3,
+ "Move arrows": 123,
+ "Move component": 16,
+ "Move component pages": 11,
+ "Move tuple": 1,
+ "named projection": 11,
+ "named result or direct return": 114,
+ "no aggregate route": 33,
+ "observed Copy Caller": 1,
+ "observed Copy Value": 1,
+ "observed Move Produced": 16
+}

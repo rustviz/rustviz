@@ -1,0 +1,2690 @@
+[
+ {
+  "case": "length/tuple",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/tuple",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/tuple",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    130,
+    135,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/tuple",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.len();\n}",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    145,
+    152,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/tuple",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/tuple",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/tuple",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    130,
+    135,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/tuple",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=(part,other); let consumed=whole; let _: fn() -> () = s.len(); }",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    145,
+    152,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=[part];\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=[part];\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=[part];\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=[part];\nlet consumed=whole;\nlet _: fn() -> () = s.len();\n}",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    139,
+    146,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=[part]; let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=[part]; let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=[part]; let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/array",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=[part]; let consumed=whole; let _: fn() -> () = s.len(); }",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    139,
+    146,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some(part);\nlet consumed=whole;\nlet _: fn() -> () = s.len();\n}",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    143,
+    150,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/option",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some(part); let consumed=whole; let _: fn() -> () = s.len(); }",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    143,
+    150,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    138,
+    143,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\nlet _: fn() -> () = s.len();\n}",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    153,
+    160,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Ok::<_,String>(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Ok::<_,String>(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Ok::<_,String>(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    138,
+    143,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/result",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Ok::<_,String>(part); let consumed=whole; let _: fn() -> () = s.len(); }",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    153,
+    160,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Pair(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    134,
+    139,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Pair(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.len();\n}",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    149,
+    156,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Pair(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Pair(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Pair(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    134,
+    139,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/pair",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Pair(part,other); let consumed=whole; let _: fn() -> () = s.len(); }",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    149,
+    156,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some((part,other));\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    136,
+    141,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: usize=s.len();\nlet whole=Some((part,other));\nlet consumed=whole;\nlet _: fn() -> () = s.len();\n}",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    151,
+    158,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some((part,other)); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some((part,other)); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some((part,other)); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    136,
+    141,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "length/nested",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: usize=s.len(); let whole=Some((part,other)); let consumed=whole; let _: fn() -> () = s.len(); }",
+  "inserted": "let _: fn() -> () = s.len();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    151,
+    158,
+    "s.len()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    130,
+    135,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.trim();\n}",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    145,
+    153,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    130,
+    135,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/tuple",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=(part,other); let consumed=whole; let _: fn() -> () = s.trim(); }",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    145,
+    153,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=[part];\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=[part];\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=[part];\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=[part];\nlet consumed=whole;\nlet _: fn() -> () = s.trim();\n}",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    139,
+    147,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=[part]; let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=[part]; let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=[part]; let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/array",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=[part]; let consumed=whole; let _: fn() -> () = s.trim(); }",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    139,
+    147,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some(part);\nlet consumed=whole;\nlet _: fn() -> () = s.trim();\n}",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    143,
+    151,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/option",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some(part); let consumed=whole; let _: fn() -> () = s.trim(); }",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    143,
+    151,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    138,
+    143,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\nlet _: fn() -> () = s.trim();\n}",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    153,
+    161,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Ok::<_,String>(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Ok::<_,String>(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Ok::<_,String>(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    138,
+    143,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/result",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Ok::<_,String>(part); let consumed=whole; let _: fn() -> () = s.trim(); }",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    153,
+    161,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Pair(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    134,
+    139,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Pair(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.trim();\n}",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    149,
+    157,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Pair(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Pair(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Pair(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    134,
+    139,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/pair",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Pair(part,other); let consumed=whole; let _: fn() -> () = s.trim(); }",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    149,
+    157,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some((part,other));\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    136,
+    141,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: &str=s.trim();\nlet whole=Some((part,other));\nlet consumed=whole;\nlet _: fn() -> () = s.trim();\n}",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    151,
+    159,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some((part,other)); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some((part,other)); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some((part,other)); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    136,
+    141,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "trim/nested",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: &str=s.trim(); let whole=Some((part,other)); let consumed=whole; let _: fn() -> () = s.trim(); }",
+  "inserted": "let _: fn() -> () = s.trim();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    151,
+    159,
+    "s.trim()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    135,
+    140,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.as_bytes()[0];\n}",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    150,
+    165,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    135,
+    140,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/tuple",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=(part,other); let consumed=whole; let _: fn() -> () = s.as_bytes()[0]; }",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    150,
+    165,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=[part];\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=[part];\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=[part];\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=[part];\nlet consumed=whole;\nlet _: fn() -> () = s.as_bytes()[0];\n}",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    144,
+    159,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=[part]; let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=[part]; let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=[part]; let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/array",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=[part]; let consumed=whole; let _: fn() -> () = s.as_bytes()[0]; }",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    144,
+    159,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some(part);\nlet consumed=whole;\nlet _: fn() -> () = s.as_bytes()[0];\n}",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    148,
+    163,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/option",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some(part); let consumed=whole; let _: fn() -> () = s.as_bytes()[0]; }",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    148,
+    163,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    143,
+    148,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\nlet _: fn() -> () = s.as_bytes()[0];\n}",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    158,
+    173,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Ok::<_,String>(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Ok::<_,String>(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Ok::<_,String>(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    143,
+    148,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/result",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Ok::<_,String>(part); let consumed=whole; let _: fn() -> () = s.as_bytes()[0]; }",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    158,
+    173,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Pair(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    139,
+    144,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Pair(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.as_bytes()[0];\n}",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    154,
+    169,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Pair(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Pair(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Pair(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    139,
+    144,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/pair",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Pair(part,other); let consumed=whole; let _: fn() -> () = s.as_bytes()[0]; }",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    154,
+    169,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some((part,other));\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    141,
+    146,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: u8=s.as_bytes()[0];\nlet whole=Some((part,other));\nlet consumed=whole;\nlet _: fn() -> () = s.as_bytes()[0];\n}",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    156,
+    171,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some((part,other)); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some((part,other)); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some((part,other)); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    141,
+    146,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "byte/nested",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: u8=s.as_bytes()[0]; let whole=Some((part,other)); let consumed=whole; let _: fn() -> () = s.as_bytes()[0]; }",
+  "inserted": "let _: fn() -> () = s.as_bytes()[0];",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    156,
+    171,
+    "s.as_bytes()[0]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    136,
+    140,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    136,
+    141,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.to_owned();\n}",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    151,
+    163,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    136,
+    140,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    136,
+    141,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/tuple",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=(part,other); let consumed=whole; let _: fn() -> () = s.to_owned(); }",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    151,
+    163,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=[part];\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=[part];\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    130,
+    134,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=[part];\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    130,
+    135,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=[part];\nlet consumed=whole;\nlet _: fn() -> () = s.to_owned();\n}",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    145,
+    157,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=[part]; let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=[part]; let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    130,
+    134,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=[part]; let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    130,
+    135,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/array",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=[part]; let consumed=whole; let _: fn() -> () = s.to_owned(); }",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    145,
+    157,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    134,
+    138,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    134,
+    139,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some(part);\nlet consumed=whole;\nlet _: fn() -> () = s.to_owned();\n}",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    149,
+    161,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    134,
+    138,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    134,
+    139,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/option",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some(part); let consumed=whole; let _: fn() -> () = s.to_owned(); }",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    149,
+    161,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    144,
+    148,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    144,
+    149,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Ok::<_,String>(part);\nlet consumed=whole;\nlet _: fn() -> () = s.to_owned();\n}",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    159,
+    171,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Ok::<_,String>(part); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Ok::<_,String>(part); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    144,
+    148,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Ok::<_,String>(part); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    144,
+    149,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/result",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Ok::<_,String>(part); let consumed=whole; let _: fn() -> () = s.to_owned(); }",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    159,
+    171,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Pair(part,other);\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    140,
+    144,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Pair(part,other);\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    140,
+    145,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Pair(part,other);\nlet consumed=whole;\nlet _: fn() -> () = s.to_owned();\n}",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    155,
+    167,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Pair(part,other); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Pair(part,other); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    140,
+    144,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Pair(part,other); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    140,
+    145,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/pair",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Pair(part,other); let consumed=whole; let _: fn() -> () = s.to_owned(); }",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    155,
+    167,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": true,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some((part,other));\nlet consumed=whole;\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": true,
+  "point": "part",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(part);\n}",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    142,
+    146,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": true,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some((part,other));\nlet consumed=whole;\ndrop(whole);\n}",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    142,
+    147,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": true,
+  "point": "type",
+  "source": "struct Pair<T>(T,String);\nfn f(s: &str,other: String) {\nlet part: String=s.to_owned();\nlet whole=Some((part,other));\nlet consumed=whole;\nlet _: fn() -> () = s.to_owned();\n}",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    157,
+    169,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": false,
+  "point": "initial",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some((part,other)); let consumed=whole;  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": false,
+  "point": "part",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some((part,other)); let consumed=whole; drop(part); }",
+  "inserted": "drop(part);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `part`",
+    142,
+    146,
+    "part"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": false,
+  "point": "whole",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some((part,other)); let consumed=whole; drop(whole); }",
+  "inserted": "drop(whole);",
+  "expected": "E0382",
+  "observed": [
+   [
+    "E0382",
+    "use of moved value: `whole`",
+    142,
+    147,
+    "whole"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "text/nested",
+  "tall": false,
+  "point": "type",
+  "source": "struct Pair<T>(T,String); fn f(s: &str,other: String) { let part: String=s.to_owned(); let whole=Some((part,other)); let consumed=whole; let _: fn() -> () = s.to_owned(); }",
+  "inserted": "let _: fn() -> () = s.to_owned();",
+  "expected": "E0308",
+  "observed": [
+   [
+    "E0308",
+    "mismatched types",
+    157,
+    169,
+    "s.to_owned()"
+   ]
+  ],
+  "ok": true
+ }
+]

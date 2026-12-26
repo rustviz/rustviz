@@ -1,0 +1,504 @@
+{
+ "counts": {
+  "questions": 14,
+  "aggregate": 14,
+  "arrow": 14,
+  "items": 14,
+  "noun": 14,
+  "source": 14
+ },
+ "errors": {
+  "component": [
+   [
+    "len>p@L2:arrow:copy",
+    {
+     "aggregate": [
+      "p",
+      "the new tuple"
+     ],
+     "arrow": [
+      "p is assigned a tuple.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "p is assigned a tuple."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      "tuple",
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L6:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L9:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "trim>caller@L12:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "trim copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ],
+   [
+    "len>caller@L15:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L25:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L25:arrow:copy#2",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L27:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>c@b15_p1@L31:arrow:copy",
+    {
+     "aggregate": [
+      "c",
+      "the new C"
+     ],
+     "arrow": [
+      "c is assigned a C.",
+      "len copies a usize into the new C."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "c is assigned a C."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new C."
+       ]
+      ]
+     ],
+     "noun": [
+      "C",
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "trim>caller@L35:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "trim copies a &str into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ],
+   [
+    "len>pair@L38:arrow:copy",
+    {
+     "aggregate": [
+      "pair",
+      "the new tuple"
+     ],
+     "arrow": [
+      "pair is assigned a tuple.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "pair is assigned a tuple."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      "tuple",
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "==>caller@L42:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "== copies a bool into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "== copies a bool into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "bool"
+     ],
+     "source": [
+      null,
+      "=="
+     ]
+    }
+   ],
+   [
+    "len>caller@L42:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L44:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ]
+ }
+}

@@ -288,19 +288,21 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
         };
         // The call supplies a component rather than the whole
         // aggregate when the field has no column of its own.
+        let method=if v.ty.copy {Method::Copy} else {Method::Move};
         let arrival=match t.routes.result[n] {
-            Some(Sink::Component { at, of }) if !v.ty.copy => Receipt::Into {
+            Some(Sink::Component { at, of }) => Receipt::Into {
                 what:t.steps[at].closure.map_or_else(
                     || rustviz_words::Name::new_value(&t.vars[of].ty.noun),
                     rustviz_words::Environment::name,
                 ),
                 noun:noun(v),
-                supply:Assignment::Produced(call_name(t,n)),
+                supply:match method {
+                    Method::Copy=>Assignment::Copied(call_name(t,n)),
+                    Method::Move=>Assignment::Produced(call_name(t,n)),
+                },
             },
-            sink => {
-                let supply=if matches!(sink,Some(Sink::Component{..})) {
-                    Supplier::InPlace
-                } else {Supplier::Call(n)};
+            _ => {
+                let supply=Supplier::Call(n);
                 match target {
                     Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
                     Tip::Caller => receipt(t,0,supply),
@@ -309,7 +311,6 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
                 }
             }
         };
-        let method=if v.ty.copy {Method::Copy} else {Method::Move};
         e.event(t,Event::Transfer(Passage::Result {from:Tip::Call(n),to:Located::new(target,arrival),method}));
     } else if s == 0 {
         // For a forwarded value the source operation already delivers

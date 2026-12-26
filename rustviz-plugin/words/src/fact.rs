@@ -117,6 +117,7 @@ pub enum Passing { Copy, Move, MutableReference }
 pub enum Assignment {
     Value,
     Produced(super::Callee),
+    Copied(super::Callee),
     Reference { how:How, lenders:NonEmpty<Name> },
     StringLiteral,
 }
@@ -136,6 +137,17 @@ pub enum Receipt {
     Caller { noun:TypeName, producer:Option<super::Callee> },
     Temporary { of:super::Callee, noun:TypeName },
 }
+
+impl Receipt {
+    /// A component goes to the aggregate on the arrow. Its
+    /// enclosing value has a separate receipt at the binding.
+    pub fn is_component(&self) -> bool {
+        matches!(self, Self::Into {
+            what, supply: Assignment::Produced(_) | Assignment::Copied(_), ..
+        } if what.place.is_none())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Duration {
     Borrow {

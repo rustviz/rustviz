@@ -317,6 +317,7 @@ impl Claim {
             OtherPathBeside => fill!(W::Other),
             GetsNew { what, noun, supply } => match supply {
                 Assignment::Value => fill!(if may { W::MayAssigned } else { W::Assigned },"x"=what,"T"=noun.label()),
+                Assignment::Copied(f) => fill!(if may { W::MayCallCopies } else { W::CallCopies },"f"=f.label(),"x"=what,"T"=noun.label()),
                 Assignment::Produced(f) => fill!(if may { W::MayCallMoves } else { W::CallMoves },"f"=f.label(),"x"=what,"T"=noun.label()),
                 Assignment::StringLiteral => fill!(if may { W::MayStringLiteral } else { W::StringLiteral },"x"=what),
                 Assignment::Reference {how,lenders} =>
@@ -550,6 +551,7 @@ mod coverage {
             IsBorrowing { what:who(), owns:false, noun:crate::TypeName::of(crate::TypeForm::Rust("Option".parse().unwrap())), borrows:vec![loan()] },
             PassingMutable {what:name(),binding:None}, OtherPathBeside, GetsNew { what:name(), noun:noun(), supply:Assignment::Value }, CallerGetsThis { noun:noun(), producer:None },
             IsBorrowing {what:who(),owns:true,noun:noun(),borrows:vec![loan()]},
+            GetsNew {what:name(),noun:noun(),supply:Assignment::Copied(Callee::written("f",0..1).unwrap())},
             GetsNew {what:name(),noun:noun(),supply:Assignment::Produced(Callee::written("f",0..1).unwrap())},
             GetsNew {what:name(),noun:noun(),supply:Assignment::Reference {how:How::Shared,lenders:crate::NonEmpty::collect([name()]).unwrap()}},
             GetsNew {what:name(),noun:noun(),supply:Assignment::StringLiteral},

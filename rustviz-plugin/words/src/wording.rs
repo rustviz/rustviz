@@ -51,6 +51,8 @@ wordings! {
      7 CopiedParameter "The caller copies a {T} into {x}."
      7 CallMoves "{f} moves a {T} into {x}."
      7 MayCallMoves "{f} may move a {T} into {x}."
+     7 CallCopies "{f} copies a {T} into {x}."
+     7 MayCallCopies "{f} may copy a {T} into {x}."
      7 CallReturns "{f} moves a {T} to the caller."
      7 MayCallReturns "{f} may move a {T} to the caller."
      7 ReferenceResult "{x} is assigned an immutable|mutable reference that borrows {s}."
@@ -129,6 +131,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),102);
+    assert_eq!(actual.len(),104);
     assert_eq!(kind,24);
 }

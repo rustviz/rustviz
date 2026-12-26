@@ -8412,3 +8412,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T02:57:13Z Carry the received loan and its possible sources through a shared assignment
 2026-12-26T02:57:13Z f52c5f0f0c90cecb37b20ec9fa7548e94269c650 Carry the received loan and its possible sources through a shared assignment
 2026-12-26T03:06:51Z Use the delivered loan at both ends and follow nested reference adjustments
+2026-12-26T03:06:51Z 5045138e3a0831898578aba63d927a49ead0bef7 Use the delivered loan at both ends and follow nested reference adjustments
+2026-12-26T03:20:33Z Explain the value copied by a call separately from its container

@@ -912,6 +912,28 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn a_copy_call_result_and_its_container_have_separate_receipts() {
+    let f="../../core.artifacts/round5/components/controls/component";
+    let tuple="len copies a usize into the new tuple.";
+    for (id,row,start,end,words) in [
+      ("len>p@L2:arrow:copy",2,13,20,tuple),
+      ("p@L2:dot:",2,12,24,"p is assigned a tuple."),
+      ("len>caller@L6:arrow:copy",6,5,12,tuple),
+      ("len>caller@L9:arrow:copy",9,9,16,"len copies a usize into the new Option."),
+      ("return>caller@L9:arrow:return",9,4,17,"An Option is returned to the caller."),
+      ("len>n@L22:arrow:copy",22,10,17,"n is assigned a usize."),
+      ("len>caller@L25:arrow:copy",25,37,44,tuple),
+      ("len>caller@L25:arrow:copy#2",25,46,53,tuple),
+      ("to_owned>caller@L35:arrow:move",35,5,17,"to_owned moves a String into the new tuple."),
+      ("trim>caller@L35:arrow:copy",35,18,26,"trim copies a &str into the new tuple."),
+    ] {
+      let tip=explanation(f,id);
+      assert_eq!(tip["pieces"],serde_json::json!([[[row,start,end]]]),"{id}");
+      assert_eq!(tip["items"],serde_json::json!([{"text":words,"pieces":[1]}]),"{id}");
+    }
+  }
+
+  #[test]
   fn a_reference_slot_and_its_referent_are_distinct_at_both_ends_of_an_arrow() {
     let f="../../core.artifacts/round5/addresses/controls/direct";
     for (from,to,line,words) in [

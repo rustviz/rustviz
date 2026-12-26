@@ -116,6 +116,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [The receiving dot now follows the reference through a coercion](core.artifacts/round5/addresses/README.md). The 14 wrong loans and 119 generic assignments are resolved. All 3,630 checked arrivals agree. Agreement by itself missed 78 descriptions on nested references. A separate test of declared types, compiler places and printed words now passes on all 108 marks. All 637 compiler trials and 385 active unit tests passed.
 
+[Calls that copy into a new value](core.artifacts/round5/components/README.md) now identify the result and its container on 129 main arrows and two extra ones. The binding and return keep their own explanations. 192 compiler trials agreed and 386 active unit tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

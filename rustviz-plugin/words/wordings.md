@@ -1,6 +1,6 @@
 # Everything RustViz can say
 
-The page uses 24 kinds and 102 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
+The page uses 24 kinds and 104 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
 
 **1. What it is**
 - {x} owns a {T}.
@@ -51,6 +51,8 @@ The page uses 24 kinds and 102 wordings. Each line is one wording. Braces stand 
 - The caller copies a {T} into {x}.
 - {f} moves a {T} into {x}.
 - {f} may move a {T} into {x}.
+- {f} copies a {T} into {x}.
+- {f} may copy a {T} into {x}.
 - {f} moves a {T} to the caller.
 - {f} may move a {T} to the caller.
 - {x} is assigned an immutable|mutable reference that borrows {s}.

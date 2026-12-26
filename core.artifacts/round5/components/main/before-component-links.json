@@ -1,0 +1,4727 @@
+{
+ "counts": {
+  "questions": 129,
+  "aggregate": 129,
+  "arrow": 129,
+  "items": 129,
+  "noun": 129,
+  "source": 129
+ },
+ "errors": {
+  "arm_value_after_early_exit_1501": [
+   [
+    "len>caller@L50:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "borrow_through_aggregate_1340": [
+   [
+    "trim>caller@L51:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "trim copies a &str into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ],
+   [
+    "[]>caller@L54:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Part"
+     ],
+     "arrow": [
+      "A Part is returned to the caller.",
+      "[] copies a &str into the new Part."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Part is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new Part."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ],
+   [
+    "trim>caller@L57:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "trim copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ],
+   [
+    "len>caller@L82:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "constructor_articles_1950": [
+   [
+    "number>one@L7:arrow:copy",
+    {
+     "aggregate": [
+      "one",
+      "the new Number"
+     ],
+     "arrow": [
+      "one is assigned a Number.",
+      "number copies a u32 into the new Number."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "one is assigned a Number."
+       ]
+      ],
+      [
+       [
+        null,
+        "number copies a u32 into the new Number."
+       ]
+      ]
+     ],
+     "noun": [
+      "Number",
+      "u32"
+     ],
+     "source": [
+      null,
+      "number"
+     ]
+    }
+   ],
+   [
+    "number>unit@L8:arrow:copy",
+    {
+     "aggregate": [
+      "unit",
+      "the new Number"
+     ],
+     "arrow": [
+      "unit is assigned a Number.",
+      "number copies a u32 into the new Number."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "unit is assigned a Number."
+       ]
+      ],
+      [
+       [
+        null,
+        "number copies a u32 into the new Number."
+       ]
+      ]
+     ],
+     "noun": [
+      "Number",
+      "u32"
+     ],
+     "source": [
+      null,
+      "number"
+     ]
+    }
+   ],
+   [
+    "number>onerous@L9:arrow:copy",
+    {
+     "aggregate": [
+      "onerous",
+      "the new Number"
+     ],
+     "arrow": [
+      "onerous is assigned a Number.",
+      "number copies a u32 into the new Number."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "onerous is assigned a Number."
+       ]
+      ],
+      [
+       [
+        null,
+        "number copies a u32 into the new Number."
+       ]
+      ]
+     ],
+     "noun": [
+      "Number",
+      "u32"
+     ],
+     "source": [
+      null,
+      "number"
+     ]
+    }
+   ],
+   [
+    "number>ok@L10:arrow:copy",
+    {
+     "aggregate": [
+      "ok",
+      "the new Result"
+     ],
+     "arrow": [
+      "ok is assigned a Result.",
+      "number copies a u32 into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "ok is assigned a Result."
+       ]
+      ],
+      [
+       [
+        null,
+        "number copies a u32 into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      "Result",
+      "u32"
+     ],
+     "source": [
+      null,
+      "number"
+     ]
+    }
+   ],
+   [
+    "number>err@L11:arrow:copy",
+    {
+     "aggregate": [
+      "err",
+      "the new Result"
+     ],
+     "arrow": [
+      "err is assigned a Result.",
+      "number copies a u32 into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "err is assigned a Result."
+       ]
+      ],
+      [
+       [
+        null,
+        "number copies a u32 into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      "Result",
+      "u32"
+     ],
+     "source": [
+      null,
+      "number"
+     ]
+    }
+   ]
+  ],
+  "ctor_call_value_1183": [
+   [
+    "one>_x@L5:arrow:copy",
+    {
+     "aggregate": [
+      "_x",
+      "the new Option"
+     ],
+     "arrow": [
+      "_x is assigned an Option.",
+      "one copies an i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "_x is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "one copies an i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "i32"
+     ],
+     "source": [
+      null,
+      "one"
+     ]
+    }
+   ],
+   [
+    "the_call>_y@L7:arrow:copy",
+    {
+     "aggregate": [
+      "_y",
+      "the new Option"
+     ],
+     "arrow": [
+      "_y is assigned an Option.",
+      "The call copies an i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "_y is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies an i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ],
+   [
+    "one>_p@L8:arrow:copy",
+    {
+     "aggregate": [
+      "_p",
+      "the new Result"
+     ],
+     "arrow": [
+      "_p is assigned a Result.",
+      "one copies an i32 into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "_p is assigned a Result."
+       ]
+      ],
+      [
+       [
+        null,
+        "one copies an i32 into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      "Result",
+      "i32"
+     ],
+     "source": [
+      null,
+      "one"
+     ]
+    }
+   ]
+  ],
+  "downgrade_ends_1414": [
+   [
+    "downgrade>h@b14_p0@L26:arrow:copy",
+    {
+     "aggregate": [
+      "h",
+      "the new Holder"
+     ],
+     "arrow": [
+      "h is assigned a Holder.",
+      "downgrade copies a &String into the new Holder."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "h is assigned a Holder."
+       ]
+      ],
+      [
+       [
+        null,
+        "downgrade copies a &String into the new Holder."
+       ]
+      ]
+     ],
+     "noun": [
+      "Holder",
+      "&String"
+     ],
+     "source": [
+      null,
+      "downgrade"
+     ]
+    }
+   ],
+   [
+    "downgrade>t@L44:arrow:copy",
+    {
+     "aggregate": [
+      "t",
+      "the new tuple"
+     ],
+     "arrow": [
+      "t is assigned a tuple.",
+      "downgrade copies a &String into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "t is assigned a tuple."
+       ]
+      ],
+      [
+       [
+        null,
+        "downgrade copies a &String into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      "tuple",
+      "&String"
+     ],
+     "source": [
+      null,
+      "downgrade"
+     ]
+    }
+   ]
+  ],
+  "e1__question_first_char": [
+   [
+    "to_ascii_uppercase>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "to_ascii_uppercase copies a char into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "to_ascii_uppercase copies a char into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "char"
+     ],
+     "source": [
+      null,
+      "to_ascii_uppercase"
+     ]
+    }
+   ]
+  ],
+  "edition2024__progen_1906_1127_01_copied_parameter": [
+   [
+    "len>caller@L41:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "edition2024__progen_1906_2711_01_late_copy": [
+   [
+    "len>caller@L48:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "edition2024__rv3_1969_00113": [
+   [
+    "len>caller@L38:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "edition2024__rv3_1969_00272": [
+   [
+    "len>caller@L47:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "edition2024__rv3_1969_00283": [
+   [
+    "len>caller@L61:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "fnonce_call_nested_1140": [
+   [
+    "the_call>_x@L9:arrow:copy",
+    {
+     "aggregate": [
+      "_x",
+      "the new Option"
+     ],
+     "arrow": [
+      "_x is assigned an Option.",
+      "The call copies an i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "_x is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies an i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ],
+   [
+    "the_call>z@L20:arrow:copy",
+    {
+     "aggregate": [
+      "z",
+      "the new Option"
+     ],
+     "arrow": [
+      "z is assigned an Option.",
+      "The call copies an i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "z is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies an i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ],
+   [
+    "the_call>caller@L32:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "The call copies an i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies an i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ]
+  ],
+  "fubatch1_loop_exit_lines": [
+   [
+    "[]>target@b3_p0@L10:arrow:copy",
+    {
+     "aggregate": [
+      "target",
+      "the new Option"
+     ],
+     "arrow": [
+      "target is assigned an Option.",
+      "[] copies a &String into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "target is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &String into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&String"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "geometry_1907__rv3_1907_2711_05_arrow_along_leg": [
+   [
+    "len>caller@L10:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "geometry_1907__rv3_1907_2711_15_arrow_along_leg": [
+   [
+    "len>caller@L20:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "geometry_1907__rv3_1907_2711_22_arrow_along_leg": [
+   [
+    "len>caller@L5:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__brief_conditions_guarded_field_move_prevents_only_whole_use_at_the_joi": [
+   [
+    "len>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__corpus_txfix27_line_numbers_are_the_panels": [
+   [
+    "len>caller@L6:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__drop_glyphs_a_different_question_leaves_the_whole_option_initialized": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__drop_glyphs_an_early_return_without_a_value_keeps_the_notch_at_the_bra": [
+   [
+    "len>caller@L2:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__drop_glyphs_an_implicit_failure_exit_on_a_shared_receipt_is_plain": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__earlier_questions_top_2": [
+   [
+    "len>caller@L22:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__ends_tests_each_end_says_which_way_the_condition_went": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__geometry_routes_moved_exit_init": [
+   [
+    "len>caller@L5:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__geometry_routes_ports_macro_copy_continues_on_success": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__geometry_routes_ports_two_residuals_use_different_stops": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__geometry_routes_ref_end_try_success_borrows": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__geometry_routes_ref_end_try_success_borrows_2": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__geometry_routes_ref_end_try_success_outer_value": [
+   [
+    "len>caller@L5:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__guard_attempt_shared_field_until_release": [
+   [
+    "len>caller@L13:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__guard_copy_copy_field_then_read_again": [
+   [
+    "len>caller@L12:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "len copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__indexed_places_glyphs_of_ranges_follow_the_bound_into_its_own_aggregat": [
+   [
+    "[]>caller@L2:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "[] copies a &str into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ],
+   [
+    "[]>caller@L2:arrow:copy#2",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "[] copies a &str into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "inline__later_tests_later_test_after_a_question_mark": [
+   [
+    "len>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__later_tests_later_test_after_a_return": [
+   [
+    "len>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__opt_email_domain": [
+   [
+    "[]>caller@L10:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "[] copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "inline__opt_sum_first_two": [
+   [
+    "+>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "+ copies an i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "+ copies an i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "i32"
+     ],
+     "source": [
+      null,
+      "+"
+     ]
+    }
+   ]
+  ],
+  "inline__retained_access_both_short_circuit_causes": [
+   [
+    "len>caller@L6:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_a_body_exit_is_not_a_third_test": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_a_line_number_must_disambiguate_the_call": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_an_early_return_in_the_body": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_an_explicit_early_return_precedes_the_move": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_an_extra_residual_in_the_body": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_distinct_calls_leave_different_conditions": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_guard_tests_before_binding": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "When ? succeeds, An Option is returned to the caller.",
+      "When ? succeeds, len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        "When ? succeeds",
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        "When ? succeeds",
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_keep_the_failure_after_binding_separate": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_operator_in_a_macro_is_not_a_written_condition": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_shared_end_with_later_explicit_return": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_three_ordered_inputs": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_two_earlier_questions_can_keep_the_string": [
+   [
+    "len>caller@L5:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_two_ordered_inputs": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_two_ordered_inputs_renamed": [
+   [
+    "len>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__scope_conditions_visible_question_is_outside_the_invocation": [
+   [
+    "len>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__text_parse_setting": [
+   [
+    "trim>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "trim copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ],
+   [
+    "trim>caller@L7:arrow:copy#2",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "trim copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ]
+  ],
+  "inline__tooltip_question_path_quoted_operand": [
+   [
+    "len>caller@L5:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "inline__tooltip_same_cleanup_has_distinct_variant_tests_on_two_returns": [
+   [
+    "len>caller@L6:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "known_bugs__1660_try_after_diverging_assignment": [
+   [
+    "std::hint::black_box>caller@L27:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "When ? succeeds, An Option is returned to the caller.",
+      "When ? succeeds, std::hint::black_box copies a u8 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        "When ? succeeds",
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        "When ? succeeds",
+        "std::hint::black_box copies a u8 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "u8"
+     ],
+     "source": [
+      null,
+      "std::hint::black_box"
+     ]
+    }
+   ]
+  ],
+  "known_bugs__1689_kept_field_loans": [
+   [
+    "the_call>caller@L63:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "The call copies a &i32 into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies a &i32 into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ],
+   [
+    "the_call>caller@L64:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "The call copies a &i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies a &i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ],
+   [
+    "the_call>caller@L145:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "The call copies a &i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies a &i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ]
+  ],
+  "known_bugs__1699_try_projected_place": [
+   [
+    "len>caller@L8:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L14:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L21:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Poll"
+     ],
+     "arrow": [
+      "A Poll is returned to the caller.",
+      "len copies a usize into the new Poll."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Poll is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Poll."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L30:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Poll"
+     ],
+     "arrow": [
+      "A Poll is returned to the caller.",
+      "len copies a usize into the new Poll."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Poll is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Poll."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "known_bugs__1715_nested_downgrade": [
+   [
+    "id>held@L36:arrow:copy",
+    {
+     "aggregate": [
+      "held",
+      "the new Option"
+     ],
+     "arrow": [
+      "held is assigned an Option.",
+      "id copies a &i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "held is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "id copies a &i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&i32"
+     ],
+     "source": [
+      null,
+      "id"
+     ]
+    }
+   ]
+  ],
+  "known_bugs__1823_shared_ref_of_mut_siblings": [
+   [
+    "downgrade>o9@L97:arrow:copy",
+    {
+     "aggregate": [
+      "o9",
+      "the new Option"
+     ],
+     "arrow": [
+      "o9 is assigned an Option.",
+      "downgrade copies a &String into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "o9 is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "downgrade copies a &String into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&String"
+     ],
+     "source": [
+      null,
+      "downgrade"
+     ]
+    }
+   ]
+  ],
+  "learner__cow_match_in_loop": [
+   [
+    "as_str>text@L6:arrow:copy",
+    {
+     "aggregate": [
+      "text",
+      "the new Cow"
+     ],
+     "arrow": [
+      "text is assigned a Cow.",
+      "as_str copies a &str into the new Cow."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "text is assigned a Cow."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_str copies a &str into the new Cow."
+       ]
+      ]
+     ],
+     "noun": [
+      "Cow",
+      "&str"
+     ],
+     "source": [
+      null,
+      "as_str"
+     ]
+    }
+   ]
+  ],
+  "learner__dyn_biggest_in_guard": [
+   [
+    "as_ref>biggest@L22:arrow:copy",
+    {
+     "aggregate": [
+      "biggest",
+      "the new Option"
+     ],
+     "arrow": [
+      "biggest is assigned an Option.",
+      "as_ref copies a &(dyn Shape) into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "biggest is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_ref copies a &(dyn Shape) into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&(dyn Shape)"
+     ],
+     "source": [
+      null,
+      "as_ref"
+     ]
+    }
+   ]
+  ],
+  "learner__iter_all_or_give_back": [
+   [
+    "sum>caller@L10:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "sum copies a u32 into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "sum copies a u32 into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "u32"
+     ],
+     "source": [
+      null,
+      "sum"
+     ]
+    }
+   ]
+  ],
+  "learner__jumps_loop_gives_reference": [
+   [
+    "[]>first_long@L9:arrow:copy",
+    {
+     "aggregate": [
+      "first_long",
+      "the new Option"
+     ],
+     "arrow": [
+      "first_long is assigned an Option.",
+      "[] copies a &String into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "first_long is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &String into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&String"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "learner__lifetimes_excerpt": [
+   [
+    "[]>excerpt@L19:arrow:copy",
+    {
+     "aggregate": [
+      "excerpt",
+      "the new Excerpt"
+     ],
+     "arrow": [
+      "excerpt is assigned an Excerpt.",
+      "[] copies a &str into the new Excerpt."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "excerpt is assigned an Excerpt."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new Excerpt."
+       ]
+      ]
+     ],
+     "noun": [
+      "Excerpt",
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "learner__lifetimes_tuple_of_slices": [
+   [
+    "[]>caller@L3:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "[] copies a &str into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ],
+   [
+    "[]>caller@L3:arrow:copy#2",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "[] copies a &str into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "learner__lifetimes_value_outlives_key": [
+   [
+    "trim>caller@L9:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "trim copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ]
+  ],
+  "learner__moves_print_before_send": [
+   [
+    "len>caller@L6:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "learner__mutex_try_lock": [
+   [
+    "len>caller@L9:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "learner__option_ref_assigned_later": [
+   [
+    "[]>found@L5:arrow:copy",
+    {
+     "aggregate": [
+      "found",
+      "the new Option"
+     ],
+     "arrow": [
+      "found is assigned an Option.",
+      "[] copies a &String into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "found is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &String into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&String"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "learner__option_ref_set_in_branch": [
+   [
+    "[]>found@L5:arrow:copy",
+    {
+     "aggregate": [
+      "found",
+      "the new Option"
+     ],
+     "arrow": [
+      "found is assigned an Option.",
+      "[] copies a &String into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "found is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &String into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&String"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "learner__question_error_returns_input": [
+   [
+    "len>caller@L20:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "learner__question_on_self_field_take": [
+   [
+    "len>caller@L11:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "learner__results_send_until_ok": [
+   [
+    "len>caller@L6:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "learner__slices_sort_rest_behind_first": [
+   [
+    "len>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Reverse"
+     ],
+     "arrow": [
+      "A Reverse is returned to the caller.",
+      "len copies a usize into the new Reverse."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Reverse is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Reverse."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "learner__strings_split_once": [
+   [
+    "trim>caller@L4:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "trim copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "trim copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "trim"
+     ]
+    }
+   ]
+  ],
+  "learner__y57": [
+   [
+    "len>caller@L6:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "let_else_move_reborrowed_param_1537": [
+   [
+    "len>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "p4_arm_review": [
+   [
+    "the_call>caller@L31:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Held"
+     ],
+     "arrow": [
+      "A Held is returned to the caller.",
+      "The call copies a &i32 into the new Held."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Held is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies a &i32 into the new Held."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ],
+   [
+    "the_call>caller@L37:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "The call copies a &i32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies a &i32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&i32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ]
+  ],
+  "pattern_struct_fields_scope": [
+   [
+    "[]>e@L15:arrow:copy",
+    {
+     "aggregate": [
+      "e",
+      "the new Option"
+     ],
+     "arrow": [
+      "e is assigned an Option.",
+      "[] copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "e is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "pattern_struct_ref_fields": [
+   [
+    "[]>o@L10:arrow:copy",
+    {
+     "aggregate": [
+      "o",
+      "the new Option"
+     ],
+     "arrow": [
+      "o is assigned an Option.",
+      "[] copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "o is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ]
+  ],
+  "reborrow_explicit_deref_into_call_1332": [
+   [
+    "first_shared>o@L39:arrow:copy",
+    {
+     "aggregate": [
+      "o",
+      "the new Option"
+     ],
+     "arrow": [
+      "o is assigned an Option.",
+      "first_shared copies a &str into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "o is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "first_shared copies a &str into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&str"
+     ],
+     "source": [
+      null,
+      "first_shared"
+     ]
+    }
+   ]
+  ],
+  "rtfix1_rt34_try_result_reborrow_param": [
+   [
+    "[]>caller@L15:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "[] copies a &str into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "[] copies a &str into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "[]"
+     ]
+    }
+   ],
+   [
+    "as_str>caller@L17:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "as_str copies a &str into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_str copies a &str into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "as_str"
+     ]
+    }
+   ]
+  ],
+  "rv3_1954_inline_calls": [
+   [
+    "the_call>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "The call copies a u32 into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies a u32 into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "u32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ],
+   [
+    "the_call>result@L38:arrow:copy",
+    {
+     "aggregate": [
+      "result",
+      "the new Option"
+     ],
+     "arrow": [
+      "result is assigned an Option.",
+      "The call copies a u32 into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "result is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "The call copies a u32 into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "u32"
+     ],
+     "source": [
+      null,
+      "the call"
+     ]
+    }
+   ]
+  ],
+  "rv3_call_holder_review": [
+   [
+    "first>pair@L138:arrow:copy",
+    {
+     "aggregate": [
+      "pair",
+      "the new tuple"
+     ],
+     "arrow": [
+      "pair is assigned a tuple.",
+      "first copies a &String into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "pair is assigned a tuple."
+       ]
+      ],
+      [
+       [
+        null,
+        "first copies a &String into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      "tuple",
+      "&String"
+     ],
+     "source": [
+      null,
+      "first"
+     ]
+    }
+   ]
+  ],
+  "rv3_direct_value_flow": [
+   [
+    "answer>caller@L32:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "answer copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "answer copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "answer"
+     ]
+    }
+   ]
+  ],
+  "rv3_issues__1665_branch_downgrade_in_some": [
+   [
+    "downgrade>o9@L5:arrow:copy",
+    {
+     "aggregate": [
+      "o9",
+      "the new Option"
+     ],
+     "arrow": [
+      "o9 is assigned an Option.",
+      "downgrade copies a &String into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "o9 is assigned an Option."
+       ]
+      ],
+      [
+       [
+        null,
+        "downgrade copies a &String into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      "Option",
+      "&String"
+     ],
+     "source": [
+      null,
+      "downgrade"
+     ]
+    }
+   ]
+  ],
+  "rv3_mf2_staging_occurrences": [
+   [
+    "as_ptr>caller@L12:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "as_ptr copies a *const u8 into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_ptr copies a *const u8 into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "*const u8"
+     ],
+     "source": [
+      null,
+      "as_ptr"
+     ]
+    }
+   ],
+   [
+    "as_ptr>caller@L12:arrow:copy#2",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "as_ptr copies a *const u8 into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_ptr copies a *const u8 into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "*const u8"
+     ],
+     "source": [
+      null,
+      "as_ptr"
+     ]
+    }
+   ],
+   [
+    "as_ptr>caller@L17:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "as_ptr copies a *const u8 into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_ptr copies a *const u8 into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "*const u8"
+     ],
+     "source": [
+      null,
+      "as_ptr"
+     ]
+    }
+   ],
+   [
+    "as_ptr>caller@L17:arrow:copy#2",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "as_ptr copies a *const u8 into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_ptr copies a *const u8 into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "*const u8"
+     ],
+     "source": [
+      null,
+      "as_ptr"
+     ]
+    }
+   ]
+  ],
+  "rv3_review_value_results": [
+   [
+    "answer>caller@L23:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new tuple"
+     ],
+     "arrow": [
+      "A tuple is returned to the caller.",
+      "answer copies a usize into the new tuple."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A tuple is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "answer copies a usize into the new tuple."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "answer"
+     ]
+    }
+   ]
+  ],
+  "shapes__cxrt1_p21_scan_state": [
+   [
+    "len>caller@L7:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "shapes__v13_s42_question_closure_option": [
+   [
+    "to_ascii_uppercase>caller@L8:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "to_ascii_uppercase copies a char into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "to_ascii_uppercase copies a char into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "char"
+     ],
+     "source": [
+      null,
+      "to_ascii_uppercase"
+     ]
+    }
+   ]
+  ],
+  "shapes__v13b_f08_return_in_loop_in_arm": [
+   [
+    "len>caller@L22:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "shared_ref_holding_mut_loan_1122": [
+   [
+    "as_str>caller@L11:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new H"
+     ],
+     "arrow": [
+      "An H is returned to the caller.",
+      "as_str copies a &str into the new H."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An H is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_str copies a &str into the new H."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "&str"
+     ],
+     "source": [
+      null,
+      "as_str"
+     ]
+    }
+   ]
+  ],
+  "struct_field_holder_1088": [
+   [
+    "as_str>p@L48:arrow:copy",
+    {
+     "aggregate": [
+      "p",
+      "the new Pair"
+     ],
+     "arrow": [
+      "p is assigned a Pair.",
+      "as_str copies a &str into the new Pair."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "p is assigned a Pair."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_str copies a &str into the new Pair."
+       ]
+      ]
+     ],
+     "noun": [
+      "Pair",
+      "&str"
+     ],
+     "source": [
+      null,
+      "as_str"
+     ]
+    }
+   ],
+   [
+    "as_str>p@L48:arrow:copy#2",
+    {
+     "aggregate": [
+      "p",
+      "the new Pair"
+     ],
+     "arrow": [
+      "p is assigned a Pair.",
+      "as_str copies a &str into the new Pair."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "p is assigned a Pair."
+       ]
+      ],
+      [
+       [
+        null,
+        "as_str copies a &str into the new Pair."
+       ]
+      ]
+     ],
+     "noun": [
+      "Pair",
+      "&str"
+     ],
+     "source": [
+      null,
+      "as_str"
+     ]
+    }
+   ]
+  ],
+  "struct_from_call_unread_field_1355": [
+   [
+    "len>caller@L29:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "try_after_fnonce_call_1136": [
+   [
+    "len>caller@L27:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "try_drops_owned": [
+   [
+    "len>caller@L8:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "try_in_branch": [
+   [
+    "len>caller@L11:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "try_in_if_else_branch": [
+   [
+    "len>caller@L15:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ],
+  "try_moves_operand": [
+   [
+    "len>caller@L15:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Result"
+     ],
+     "arrow": [
+      "A Result is returned to the caller.",
+      "len copies a usize into the new Result."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "A Result is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Result."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ],
+   [
+    "len>caller@L20:arrow:copy",
+    {
+     "aggregate": [
+      null,
+      "the new Option"
+     ],
+     "arrow": [
+      "An Option is returned to the caller.",
+      "len copies a usize into the new Option."
+     ],
+     "items": [
+      [
+       [
+        null,
+        "An Option is returned to the caller."
+       ]
+      ],
+      [
+       [
+        null,
+        "len copies a usize into the new Option."
+       ]
+      ]
+     ],
+     "noun": [
+      null,
+      "usize"
+     ],
+     "source": [
+      null,
+      "len"
+     ]
+    }
+   ]
+  ]
+ }
+}

@@ -1,0 +1,8 @@
+{
+ "counts": {
+  "questions": 2,
+  "confirmed": 2,
+  "mutants rejected": 18
+ },
+ "errors": {}
+}
