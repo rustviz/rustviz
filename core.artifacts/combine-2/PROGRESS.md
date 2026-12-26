@@ -42,3 +42,15 @@
 - Re-verified `pages` (2 real page bugs), `learner` (13 real page bugs), `fixture_facts` (4 real page bugs), `regressions` (4 real page bugs), alongside `book` (1), `page_basics` (1), `rv3_issues` (1 case / 2 assertions), and `user_macros` (1 open question).
 - Audited all 61 rules of `drawing.rs` and `drawing_routes.rs` against `j11080-g1/core.artifacts/picture/` (26 Chromium checks) and wrote proposal (nothing deleted).
 - Report written to `core.artifacts/combine-2/tests-3.md`.
+
+## Missing Marks Repair on `cx/missing-marks` (2026-12-26)
+- Branched `cx/missing-marks` from `origin/cx/core-night` (`74201126d`), cherry-picked the 6 test commits + `tests-3.md` (`40bd21731`), and implemented the unified route walk and vertical tick check in two commits (nothing pushed):
+  - `a35e023d4`: `Unify route walk to follow call results through unnamed temporaries` (`routes.rs` `861 -> 858` total lines, `371 -> 351` walk lines; ONE unified walk replacing `walk` + `through`/`result`/`destination`; zero side maps; zero special cases for `[]`, `?`, or any name; `ways.rs` unchanged so certainty stays at the receiving expression per `words/wordings.md`).
+  - `c119529b7`: `Match vertical exit-tick drop triangles in pages.rs` (`pages.rs` proximity matching + removed resolved `known_bugs/1582_maybe_held_assign_move_join` from `pages_known.tsv`; 0 dots across 4,782 pages lack a drop triangle).
+- Verified on all 4,782 pages (`4,706` main + `76` extra, strict page-count assertions on both `125/b` and `after-commit`):
+  - Missing variable receipts dropped `1,425 -> 191` (`-1,234`, -86.6%): `call_enum_destructured` `786 -> 2`, `try_branch_from_call` `229 -> 2`, `call_tuple_struct_destructured` `93 -> 4`, `index_call_deref_copy` `53 -> 0`, `call_ref_slice_pattern` `45 -> 1`, `index_call_reborrow` `30 -> 0`, `deref_call_deref_copy` `8 -> 1`.
+  - `mark_pairs` vs `125/b`: `+1,330` arrows & `+1,330` `fn` signs on 761 main pages (`+10/+10` on 6 extra pages); all 35 removed arrows and 10 removed `fn` signs verified as 1-to-1 upgrades (`return>caller` -> call arrow or `:move` -> `:copy`). 20/20 random new arrows audited with full programs: all written calls, all real columns, 0 duplicate arrows.
+  - Certainty check (`if let` / `while let` / `match` arm): exact match to `125/b` (`763/143/484` certain dots, `1` `may` on `or_pattern_if_let`, `0` `may` on new arrows).
+  - `reader_check` v5: 0 rises on every semantic/agreement/story/geometry rule (`+4` `hover_unparsed_wording` on approved Wording 7.12). `one_to_one.py`: `-42` matching/MIR findings, `0` order/mutex/unnecessary-`may` rises (only expected `way_row_fork_skip_without_may` on newly-added `if let`/`while let`/`let else`/`match` arrows matching `words/wordings.md` Certainty).
+  - Plugin unit tests: 405/405 passed; `book` 31/31 passed; `pages` 0 `drop` findings; both `1626` regression tests green.
+- Report written to `core.artifacts/combine-2/missing-marks.md`.
