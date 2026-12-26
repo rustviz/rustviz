@@ -459,7 +459,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "rv3_issues/1779_vec_macro_loop_and_closure_elements",
         says: &[("lv@L3:dot", Gets("lv")), ("cv@L8:dot", Gets("cv"))],
         denies: &[("call_s@L12:dot", Drops("call_s")), ("loop_s@L5:dot", Drops("loop_s"))],
-        lines: &[Unusable("loop_s", 3, 5), Unusable("call_s", 8, 12), Arrow("loop_s", "lv", 3), Arrow("call_s", "cv", 8), Notch("lv", 5)],
+        lines: &[Unusable("loop_s", 3, 5), Unusable("call_s", 8, 12), Arrow("loop_s", "vec!", 3), Arrow("vec!", "lv", 3), Arrow("call_s", "vec!", 8), Arrow("vec!", "cv", 8), Notch("lv", 5)],
         ..PROGRAM
     },
     // This String is the program's own, in the module other: not std's.

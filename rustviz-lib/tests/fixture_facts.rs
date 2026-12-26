@@ -3712,7 +3712,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "mut_ref_moved_into_result_1128",
         says: &[
-            ("", Moves("r1", "id")), ("", Borrows("s", Mutable)), ("", Moves("r5", "k5")),
+            ("", Moves("r1", "id")), ("", Borrows("s", Mutable)), ("", Moves("r5", "vec!")), ("", Gets("k5")),
             ("", Moves("r6", "k6.0")), ("", Drops("k4")),
         ],
         ..PROGRAM
@@ -5446,11 +5446,11 @@ const FIXTURES: &[Program] = &[
         id: "struct_literal_moves_1143",
         says: &[
             ("", Moves("a1", "")), ("", Moves("a2", "")), ("", Moves("a3", "")),
-            ("", Moves("a5", "v5")), ("", Moves("name", "")), ("", Moves("a7", "")),
+            ("", Moves("a5", "vec!")), ("", Gets("v5")), ("", Moves("name", "")), ("", Moves("a7", "")),
             ("", Moves("base.bio", "")), ("", Gone("base.bio")), ("", Drops("base.name")),
             ("", Moves("p8.name", "")), ("", Borrows("a9", Shared)), ("", Moves("a12", "")),
             ("", Moves("a13", "")), ("", Moves("s18", "caller")), ("", Moves("s19", "caller")),
-            ("", Moves("s20", "caller")), ("", Moves("s21", "caller")),
+            ("", Moves("s20", "vec!")), ("", Moves("s21", "caller")),
         ],
         denies: &[
             ("", Drops("a11")), ("", Drops("s20")), ("", Drops("p8")),
@@ -5461,7 +5461,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "struct_literal_moves_1173",
         says: &[
-            ("", Moves("c", "ps")), ("", Moves("b4", "")), ("", Moves("e5", "")),
+            ("", Moves("c", "vec!")), ("", Gets("ps")), ("", Moves("b4", "")), ("", Moves("e5", "")),
             ("", Moves("d", "caller")),
         ],
         ..PROGRAM
@@ -5962,8 +5962,8 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "vec_macro_moves",
         says: &[
-            ("", Moves("s", "v")), ("", Moves("t", "v")), ("", Moves("m", "")),
-            ("", Moves("q", "caller")),
+            ("", Moves("s", "vec!")), ("", Moves("t", "vec!")), ("", Gets("v")), ("", Moves("m", "")),
+            ("", Moves("q", "vec!")),
         ],
         denies: &[
             ("", Drops("s")), ("", Drops("t")), ("", Drops("w")), ("", Drops("m")), ("", Drops("q")),
