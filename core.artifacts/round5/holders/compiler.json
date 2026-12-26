@@ -1,0 +1,1442 @@
+[
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {  drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {  s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {  let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=&H(&s);  }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=&H(&s); drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    115,
+    116,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=&H(&s); s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    110,
+    119,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=&H(&s); let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=&H(&s);  } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=&H(&s);  } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=&H(&s);  } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=&H(&s);\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=&H(&s);\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    115,
+    116,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=&H(&s);\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    110,
+    119,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=&H(&s);\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=&H(&s);\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=&H(&s);\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=&H(&s);\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); {   }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); {  drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    115,
+    116,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); {  s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    110,
+    119,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); {  let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); {   } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    118,
+    119,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); {   } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    113,
+    122,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); {   } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\n\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\n\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    115,
+    116,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\n\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    110,
+    119,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\n\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\n\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    118,
+    119,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\n\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    113,
+    122,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\n\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); { let b=&H(&s);  }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); { let b=&H(&s); drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    128,
+    129,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); { let b=&H(&s); s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    123,
+    132,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); { let b=&H(&s); let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); { let b=&H(&s);  } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    131,
+    132,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); { let b=&H(&s);  } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    126,
+    135,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=&H(&s); { let b=&H(&s);  } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\nlet b=&H(&s);\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\nlet b=&H(&s);\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    128,
+    129,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\nlet b=&H(&s);\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    123,
+    132,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\nlet b=&H(&s);\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\nlet b=&H(&s);\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    131,
+    132,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\nlet b=&H(&s);\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    126,
+    135,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "&H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=&H(&s);\n{\nlet b=&H(&s);\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {  drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {  s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {  let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  {   } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\n\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=H(&s);  }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=H(&s); drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    114,
+    115,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=H(&s); s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    109,
+    118,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=H(&s); let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=H(&s);  } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=H(&s);  } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) {  { let b=H(&s);  } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=H(&s);\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=H(&s);\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    114,
+    115,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=H(&s);\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    109,
+    118,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=H(&s);\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=H(&s);\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=H(&s);\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=False inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\n\n{\nlet b=H(&s);\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); {   }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); {  drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    114,
+    115,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); {  s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    109,
+    118,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); {  let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); {   } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    117,
+    118,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); {   } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    112,
+    121,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); {   } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\n\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\n\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    114,
+    115,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\n\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    109,
+    118,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\n\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\n\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    117,
+    118,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\n\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    112,
+    121,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=False",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\n\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); { let b=H(&s);  }  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); { let b=H(&s); drop(s); }  }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    126,
+    127,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); { let b=H(&s); s.clear(); }  }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    121,
+    130,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); { let b=H(&s); let _=s.len(); }  }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); { let b=H(&s);  } drop(s); }",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    129,
+    130,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); { let b=H(&s);  } s.clear(); }",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    124,
+    133,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": false,
+  "point": "after",
+  "source": "struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut s:String) { let a=H(&s); { let b=H(&s);  } let _=s.len(); }",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "unchanged",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\nlet b=H(&s);\n\n}\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\nlet b=H(&s);\ndrop(s);\n}\n\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    126,
+    127,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\nlet b=H(&s);\ns.clear();\n}\n\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    121,
+    130,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "inside",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\nlet b=H(&s);\nlet _=s.len();\n}\n\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\nlet b=H(&s);\n\n}\ndrop(s);\n}",
+  "inserted": "drop(s);",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    129,
+    130,
+    "s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\nlet b=H(&s);\n\n}\ns.clear();\n}",
+  "inserted": "s.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `s` as mutable because it is also borrowed as immutable",
+    124,
+    133,
+    "s.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "H(&s) outer=True inner=True",
+  "tall": true,
+  "point": "after",
+  "source": "struct H<'a>(&'a String);\nimpl Drop for H<'_> { fn drop(&mut self) {} }\nfn f(mut s:String) {\nlet a=H(&s);\n{\nlet b=H(&s);\n\n}\nlet _=s.len();\n}",
+  "inserted": "let _=s.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

@@ -18,6 +18,21 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use std::num::NonZeroUsize;
 
+/// `x`, `x₂`, `x₃`, …: the display name of the `n`th (1-based) variable
+/// called `ident` in a fn body.
+pub fn numbered_name(ident: &str, n: usize) -> String {
+    if n <= 1 {
+        return ident.to_owned();
+    }
+    const SUB: [char; 10] = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
+    let digits: String = n
+        .to_string()
+        .chars()
+        .map(|d| SUB[d.to_digit(10).unwrap() as usize])
+        .collect();
+    format!("{}{}", ident, digits)
+}
+
 /// The same selection numbers the code and every reference to it.
 /// File rows hidden by the author have no number on this panel.
 #[derive(Clone, Debug, Default, Serialize)]

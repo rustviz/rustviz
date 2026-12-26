@@ -3,7 +3,7 @@
 //! appearance table and the words layer.
 use super::{explain::*, ledger::*};
 use crate::checker::*;
-use rustviz_words::{Assignment,Passing,How,By,Duration,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
+use rustviz_words::{Assignment,Passing,How,By,Duration,Event,Keeper,Located,Method,Name,NonEmpty,Passage,Receipt,Then,To};
 use rustviz_words::{Destruction as Disposal, ScopeDrop,Frequency as Rate,State as Status};
 use std::collections::BTreeSet;
 
@@ -56,7 +56,7 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
             }
             by
         }
-        Sink::Caller|Sink::Component {of:0,..} => By::Holder(Keeper("the caller".into())),
+        Sink::Caller|Sink::Component {of:0,..} => By::Holder(Keeper(Name::caller())),
         Sink::Place(s) if !t.temporaries.hidden(&t.vars[s]) => By::Holder(Keeper(name(t,s))),
         Sink::Component {at,of} if t.steps[at].closure.is_some() =>
             if t.vars[of].temporary() {By::ThisLine}
@@ -92,7 +92,7 @@ fn combine_by(items: Vec<By>) -> By {
                 if !keepers.contains(&k) { keepers.push(k); }
             }
             By::ForLoop => {
-                let k = Keeper("the loop".into());
+                let k = Keeper(Name::loop_name(None,1));
                 if !keepers.contains(&k) { keepers.push(k); }
             }
             By::ThisLine => {}
@@ -163,7 +163,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
             for r in routes {
                 let pointer=match if r.to==Sink::Read { Tip::Column(step.dest().unwrap(),n) } else { terminal(t,r.to,r.via.last().unwrap().at) } {
                     Tip::Call(f)=>call_name(t,f).into(),
-                    Tip::Caller=>"the caller".into(),
+                    Tip::Caller=>Name::caller(),
                     Tip::Column(p,_) if !t.temporaries.hidden(&t.vars[p])=>name(t,p),
                     Tip::Column(..)=>"this line".into(),
                     Tip::Expression=>unreachable!("expressions are sources"),

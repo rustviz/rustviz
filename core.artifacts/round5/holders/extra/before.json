@@ -1,0 +1,20 @@
+{
+ "cases for review": 0,
+ "drop claims": 3,
+ "gap lists": 205,
+ "headers": 615,
+ "lists": 176,
+ "lists with loop": 4,
+ "lists with temporary": 0,
+ "multiple": 0,
+ "pages": 73,
+ "pages with same lender and label": 0,
+ "pages with shared labels": 0,
+ "pages with temporary holder": 0,
+ "refused omissions": 5,
+ "same lender and label": 0,
+ "temporary field labels": 1,
+ "temporary headers": 29,
+ "temporary mentions": 152,
+ "with drop": 5
+}

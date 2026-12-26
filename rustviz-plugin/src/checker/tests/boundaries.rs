@@ -1042,7 +1042,7 @@ fn drop_live_on_both_match_arms_including_one_without_the_binding() {
         expects_drop(t,"queue",&[
             ("the temporary Ref<'_, Vec<i32>>",8),
             ("the temporary RefMut<'_, Vec<i32>>",9),
-            ("the temporary RefMut<'_, Vec<i32>>",10),
+            ("the temporary RefMut<'_, Vec<i32>>₂",10),
         ]);
         assert!(!t.vars[var(t,"n")].ty.needs_drop);
     });

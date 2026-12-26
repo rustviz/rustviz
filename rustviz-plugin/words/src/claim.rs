@@ -13,6 +13,13 @@ pub struct Name {
 }
 impl Name {
     pub fn closure() -> Self { Self::from("the closure") }
+    pub fn caller() -> Self { Self::from("the caller") }
+
+    pub fn loop_name(row: Option<Row>, occurrence: usize) -> Self {
+        let mut text = crate::numbered_name("the loop", occurrence);
+        if let Some(r) = row { text.push_str(&format!(" on L{}", r.number())); }
+        Self::from(text)
+    }
 
     pub fn pointed_to(&self) -> Self {
         Self { text: format!("what {} points to", self.text), ..self.clone() }
@@ -66,7 +73,7 @@ impl Environment {
 // The caller is a named destination in the exported record. The key
 // `caller` denotes a nested claim, so the copied return flag is `to_caller`.
 fn caller_name<S: serde::Serializer>(s: S) -> Result<S::Ok, S::Error> {
-    Name::from("the caller").serialize(s)
+    Name::caller().serialize(s)
 }
 
 /// Where a value goes.

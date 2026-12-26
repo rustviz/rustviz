@@ -8386,3 +8386,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T00:47:43Z Underline the actual operand within a call, including macro arguments
 2026-12-26T00:47:43Z bbfbc7ea73d46ae30c5c4188c3a1145558f6cd9e Underline the actual operand within a call, including macro arguments
 2026-12-26T00:57:13Z Combine consecutive uses of a place after matching each occurrence across arms
+2026-12-26T00:57:13Z 84ffe545c360f9e3e6321f1c05ac904fa46985f5 Combine consecutive uses of a place after matching each occurrence across arms
+2026-12-26T01:08:43Z Keep distinct temporary holders and name each nested iterator in a list

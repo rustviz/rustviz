@@ -724,15 +724,39 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn two_drop_obligations_on_one_place_keep_both_owners() {
+    let two = "../../core.artifacts/round5/holders/controls/two";
+    let text = |mark| explanation(two,mark)["items"][0]["text"].as_str().unwrap().to_owned();
+    let outer="s is borrowed immutably by the temporary H<'_>. You can only read s or borrow it immutably here.";
+    assert_eq!(text("s@L4-6:line:"),outer);
+    assert_eq!(text("s@L6-8:line:"),
+        "s is borrowed immutably by the temporary H<'_> and the temporary H<'_>₂. You can only read s or borrow it immutably here.");
+    assert_eq!(text("s@L8-10:line:"),outer);
+    assert_eq!(text("s@L8:dot:"),format!("The immutable borrow of s ends here. {outer}"));
+    assert_eq!(explanation(two,"s@L6:dot:")["items"][1]["text"],
+        "s stays borrowed until the temporary H<'_>₂ is dropped on L8.");
+  }
+
+  #[test]
+  fn both_iterators_are_kept_in_a_nested_loop() {
+    let tip=explanation("../../core.artifacts/round5/holders/controls/groups","v@L65-66:line:");
+    assert_eq!(tip["items"][0]["text"],
+        "v is borrowed immutably by x, y, the loop on L64 and the loop on L65. Until L68, you can only read v or borrow it immutably.");
+  }
+
+  #[test]
   fn a_borrow_in_an_argument_can_end_before_the_call() {
     let hover = explanation("inline/temporary_intervals_later_argument_can_skip_the_call",
-                            "the_temporary_String@b4_p1@L4:dot:");
+                            "the_temporary_String₂@L4:dot:");
+    let first = explanation("inline/temporary_intervals_later_argument_can_skip_the_call",
+                            "the_temporary_String@L3:dot:");
+    assert_eq!(first["items"][1]["text"], "send borrows the temporary String immutably until it returns.");
     let items = hover["items"].as_array().unwrap();
-    assert_eq!(items[1]["text"], "send borrows the temporary String immutably.");
+    assert_eq!(items[1]["text"], "send borrows the temporary String₂ immutably.");
     assert_eq!(items[1]["pieces"], serde_json::json!([2]));
     // `&String::new()` is evaluated before the other argument can return.
     assert_eq!(hover["pieces"][1], serde_json::json!([[4,9,23]]));
-    assert_eq!(items[2]["text"], "The immutable borrow of the temporary String ends here.");
+    assert_eq!(items[2]["text"], "The immutable borrow of the temporary String₂ ends here.");
     assert_eq!(hover["pieces"][2], serde_json::json!([[4,35,41]]));
   }
 

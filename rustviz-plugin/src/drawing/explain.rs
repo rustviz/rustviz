@@ -130,7 +130,7 @@ fn carried(t:&Table,l:&Borrow) -> Name {
     let Some(at) = t.graph.id(l.made) else { return name(t,l.into) };
     match t.routes.result[at] {
         Some(Sink::Call(n)) => call_name(t,n).into(),
-        Some(Sink::Caller) => "the caller".into(),
+        Some(Sink::Caller) => Name::caller(),
         Some(Sink::Place(s)) | Some(Sink::Component { of:s,.. }) => name(t,s),
         _ => name(t,l.into),
     }
@@ -141,8 +141,8 @@ fn carried(t:&Table,l:&Borrow) -> Name {
 pub(super) fn keeper(t:&Table,s:Slot) -> Keeper {
     let v=&t.vars[s];
     let mut what=name(t,s);
-    if v.storage==Storage::Return {what.text="the caller".into();}
-    else if v.temporary() && v.generated==Written::For {what.text="the loop".into();}
+    if v.storage==Storage::Return {what.text=Name::caller().text;}
+    else if v.temporary() && v.generated==Written::For {what.text=Name::loop_name(None,1).text;}
     Keeper(what)
 }
 
@@ -153,14 +153,23 @@ fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
         let v=&t.vars[s];
         keys.insert((v.storage==Storage::Return, v.temporary() && v.generated==Written::For, s));
     }
-    for (_,_,s) in keys {
-        let x=keeper(t,s);
-        if !names.iter().any(|k:&Keeper|k.0.text==x.0.text) {names.push(x);}
+    // With nested iteration both implicit iterators can hold the
+    // same loan. Distinguish their source locations within the list.
+    let several=keys.iter().filter(|(_,is_loop,_)|*is_loop).nth(1).is_some();
+    let mut occurrences=std::collections::BTreeMap::new();
+    for (_,is_loop,s) in keys {
+        let holder=if several && is_loop {
+            let row=t.printed(t.vars[s].row);
+            let n=occurrences.entry(row).or_insert(0);
+            *n+=1;
+            Keeper(Name {text:Name::loop_name(row,*n).text,..name(t,s)})
+        } else {keeper(t,s)};
+        names.push(holder);
     }
     if names.is_empty() {
         for l in limits {
-            let x = carried(t,&t.borrows[l.loan]);
-            if !names.iter().any(|k| k.0.text==x.text) { names.push(Keeper(x)); }
+            let x = Keeper(carried(t,&t.borrows[l.loan]));
+            if !names.contains(&x) { names.push(x); }
         }
     }
     names

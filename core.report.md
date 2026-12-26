@@ -96,6 +96,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Consecutive uses](core.artifacts/round5/adjacent/README.md) of the same place now share one sentence with all the source pieces and loans. This combined 189 of 241 equal neighbouring pairs on the main pages. The other 52 include moves, replacements, separate releases and places that still sound alike.
 
+[Distinct holders](core.artifacts/round5/holders/README.md) keep their compiler identities even when the temporary type is the same. The name changes distinguish 163 groups of headings and 44 lists of loop iterators. Lines split at 15 additional changes of holder. The joined alternatives still need a separate reading.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

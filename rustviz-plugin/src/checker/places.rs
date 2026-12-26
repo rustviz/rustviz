@@ -518,6 +518,64 @@ impl<'tcx> Places<'tcx> {
         self.vars.push(var);
         id
     }
+    /// A projected name depends on its parent, including the ordinal
+    /// of an unnamed owner. The variant itself has its own spelling.
+    fn projected_name(&self, v:&Variable, place:Place<'tcx>) -> String {
+        let parent=&self.vars[v.parent.unwrap()];
+        match v.key.projection.last().unwrap() {
+            Part::Field(_) => {
+                let label=v.label.rsplit('.').next().unwrap();
+                if v.field {
+                    if v.temporary() {return format!("field {label} of {}",parent.name.text);}
+                    let home=&self.vars[v.captured.unwrap_or_else(||v.root())];
+                    let suffix=v.label.strip_prefix(&home.label).expect("member path");
+                    format!("{}{suffix}",home.name.text)
+                } else if matches!(parent.key.projection.last(),Some(Part::Downcast(_))) && label=="0" {
+                    parent.name.text.clone()
+                } else {
+                    format!("the field {label} of {}",parent.name.text)
+                }
+            }
+            Part::Deref if !parent.static_address()=>parent.dereferenced(&self.vars),
+            Part::Index(_)|Part::ConstantIndex{..}=>format!("an element of {}",parent.name.text),
+            Part::Subslice{..}=>{
+                if matches!(place.ty(self.body,self.tcx).ty.kind(),ty::Array(..)) { parent.name.part_of().text }
+                else { parent.name.slice_of().text }
+            }
+            Part::Downcast(_)=>v.name.text.clone(),
+            _=>parent.name.text.clone(),
+        }
+    }
+
+    /// Names are body-local, in source order as for shadowing. A scratch
+    /// operand without a lifetime of its own does not take a number.
+    pub fn number_temporaries(&mut self, temporaries:&Temporaries) {
+        let mut order:Vec<_>=temporaries.life.keys().filter_map(|&s|{
+            let v=&self.vars[s];
+            (v.parent.is_none() && v.temporary()).then_some((v.row,v.span.lo(),s))
+        }).collect();
+        order.sort_unstable();
+        let mut counts=BTreeMap::new();
+        let mut changed=BTreeSet::new();
+        for (_,_,s) in order {
+            let name=&mut self.vars[s].name.text;
+            let n=counts.entry(name.clone()).or_insert(0);
+            *n+=1;
+            if *n>1 {
+                *name=names::numbered_name(name,*n);
+                changed.insert(s);
+            }
+        }
+        if changed.is_empty() { return; }
+        // Interning always puts a parent before its projections.
+        for s in self.body.local_decls.len()..self.vars.len() {
+            let v=&self.vars[s];
+            if v.temporary() && changed.contains(&v.root()) {
+                self.vars[s].name.text=self.projected_name(v,self.raw[s]);
+            }
+        }
+    }
+
     /// Insert each prefix once. Keep rustc's actual place throughout, even
     /// when a pattern has opened an opaque type.
     pub fn intern(&mut self, place: Place<'tcx>) -> Slot {
@@ -548,16 +606,6 @@ impl<'tcx> Places<'tcx> {
                     }
                     v.field = !v.key.projection.iter().any(|p| matches!(p, Part::Downcast(_) | Part::Index(_) | Part::ConstantIndex { .. } | Part::Subslice { .. }));
                     v.label = format!("{}.{label}", v.label);
-                    if v.field {
-                        v.name.text = if v.temporary() { format!("field {label} of {}",v.name.text) }
-                        else {
-                            let home=&self.vars[v.captured.unwrap_or_else(||v.root())];
-                            let suffix=v.label.strip_prefix(&home.label).expect("member path");
-                            format!("{}{suffix}",home.name.text)
-                        };
-                    } else if !matches!(v.key.projection.last(),Some(Part::Downcast(_))) || label!="0" {
-                        v.name.text = format!("the field {label} of {}",v.name.text);
-                    }
                     Part::Field(field.index())
                 }
                 Projection::Deref if v.static_def.is_some() && v.key.projection.is_empty() => {
@@ -574,7 +622,6 @@ impl<'tcx> Places<'tcx> {
                         }
                     }
                     v.can_move_out &= v.ty.is_box;
-                    v.name.text=self.vars[slot].dereferenced(&self.vars);
                     Part::Deref
                 }
                 Projection::Downcast(_, i) => {
@@ -587,27 +634,21 @@ impl<'tcx> Places<'tcx> {
                 }
                 Projection::Index(index) => {
                     v.can_move_out = false;
-                    v.name.text = format!("an element of {}", v.name.text);
                     Part::Index(index.index())
                 }
                 Projection::ConstantIndex { offset, min_length, from_end } => {
                     if !matches!(base_ty.ty.kind(), ty::Array(..)) { v.can_move_out = false; }
-                    v.name.text = format!("an element of {}", v.name.text);
                     Part::ConstantIndex { offset, min_length, from_end }
                 }
                 Projection::Subslice { from, to, from_end } => {
-                    if matches!(current_ty.kind(), ty::Array(..)) {
-                        v.name.text = v.name.part_of().text;
-                    } else {
-                        v.can_move_out = false;
-                        v.name.text = v.name.slice_of().text;
-                    }
+                    if !matches!(current_ty.kind(), ty::Array(..)) { v.can_move_out = false; }
                     Part::Subslice { from, to, from_end }
                 }
                 Projection::OpaqueCast(t) => Part::OpaqueCast(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
                 Projection::UnwrapUnsafeBinder(t) => Part::UnwrapUnsafeBinder(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
             };
             v.key.projection.push(part);
+            v.name.text=self.projected_name(&v,current);
             if let Some(id)=v.static_def {
                 // Reusing the same item in another statement creates
                 // another MIR local. Keep every operand's original key.
