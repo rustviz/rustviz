@@ -1,0 +1,15 @@
+{
+ "stats": {
+  "effects": 29721,
+  "entrances": 29473,
+  "tested": 230,
+  "with tag": 208,
+  "parts": 142,
+  "selected": 50,
+  "replace": 5,
+  "whole": 61,
+  "whole instruction": 4,
+  "several": 23,
+  "selected with whole": 1
+ }
+}

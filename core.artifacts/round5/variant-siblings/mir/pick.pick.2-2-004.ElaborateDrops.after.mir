@@ -1,0 +1,200 @@
+// MIR for `pick` after ElaborateDrops
+
+fn pick(_1: Item) -> () {
+    debug v => _1;
+    let mut _0: ();
+    let mut _2: !;
+    let _3: Key;
+    let mut _4: isize;
+    let _5: ();
+    let mut _6: Key;
+    let mut _7: bool;
+    let mut _8: bool;
+    let mut _9: isize;
+    let mut _10: isize;
+    let mut _11: isize;
+    let mut _12: isize;
+    let mut _13: isize;
+    scope 1 {
+        debug k => _3;
+    }
+
+    bb0: {
+        _8 = const false;
+        _7 = const false;
+        _7 = const true;
+        _8 = const true;
+        PlaceMention(_1);
+        _4 = discriminant(_1);
+        switchInt(move _4) -> [0: bb3, 2: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        _0 = const ();
+        goto -> bb20;
+    }
+
+    bb2: {
+        StorageLive(_3);
+        _3 = move ((_1 as C).0: Key);
+        goto -> bb4;
+    }
+
+    bb3: {
+        StorageLive(_3);
+        _3 = move ((_1 as A).0: Key);
+        goto -> bb4;
+    }
+
+    bb4: {
+        StorageLive(_5);
+        StorageLive(_6);
+        _6 = move _3;
+        _5 = std::mem::drop::<Key>(move _6) -> [return: bb5, unwind: bb7];
+    }
+
+    bb5: {
+        StorageDead(_6);
+        StorageDead(_5);
+        _0 = const ();
+        StorageDead(_3);
+        goto -> bb33;
+    }
+
+    bb6: {
+        return;
+    }
+
+    bb7 (cleanup): {
+        goto -> bb38;
+    }
+
+    bb8 (cleanup): {
+        resume;
+    }
+
+    bb9: {
+        goto -> bb6;
+    }
+
+    bb10 (cleanup): {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb11 (cleanup): {
+        drop(((_1 as A).0: Key)) -> [return: bb10, unwind terminate(cleanup)];
+    }
+
+    bb12 (cleanup): {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb13: {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb9, unwind: bb8];
+    }
+
+    bb14 (cleanup): {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb15 (cleanup): {
+        drop(((_1 as C).0: Key)) -> [return: bb14, unwind terminate(cleanup)];
+    }
+
+    bb16 (cleanup): {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb17: {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb9, unwind: bb8];
+    }
+
+    bb18: {
+        drop(_1) -> [return: bb9, unwind: bb8];
+    }
+
+    bb19 (cleanup): {
+        drop(_1) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb20: {
+        _9 = discriminant(_1);
+        switchInt(move _9) -> [0: bb13, 2: bb17, otherwise: bb18];
+    }
+
+    bb21 (cleanup): {
+        _10 = discriminant(_1);
+        switchInt(move _10) -> [0: bb11, 2: bb15, otherwise: bb19];
+    }
+
+    bb22: {
+        goto -> bb6;
+    }
+
+    bb23 (cleanup): {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb24 (cleanup): {
+        drop(((_1 as A).0: Key)) -> [return: bb23, unwind terminate(cleanup)];
+    }
+
+    bb25 (cleanup): {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb26: {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb22, unwind: bb8];
+    }
+
+    bb27 (cleanup): {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb28 (cleanup): {
+        drop(((_1 as C).0: Key)) -> [return: bb27, unwind terminate(cleanup)];
+    }
+
+    bb29 (cleanup): {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb30: {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb22, unwind: bb8];
+    }
+
+    bb31: {
+        drop(_1) -> [return: bb22, unwind: bb8];
+    }
+
+    bb32 (cleanup): {
+        drop(_1) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb33: {
+        _11 = discriminant(_1);
+        switchInt(move _11) -> [0: bb26, 2: bb30, otherwise: bb31];
+    }
+
+    bb34 (cleanup): {
+        _12 = discriminant(_1);
+        switchInt(move _12) -> [0: bb24, 2: bb28, otherwise: bb32];
+    }
+
+    bb35 (cleanup): {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb36 (cleanup): {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb37 (cleanup): {
+        drop(_1) -> [return: bb8, unwind terminate(cleanup)];
+    }
+
+    bb38 (cleanup): {
+        _13 = discriminant(_1);
+        switchInt(move _13) -> [0: bb35, 2: bb36, otherwise: bb37];
+    }
+}

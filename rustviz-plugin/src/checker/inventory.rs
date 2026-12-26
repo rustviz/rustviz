@@ -304,6 +304,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)});
+        if let Some(cover)=c.cover {row["cover"]=json!(cover);}
         if c.instruction!=c.place {
             row["instruction"]=json!(t.vars[c.instruction].key.source());
         }

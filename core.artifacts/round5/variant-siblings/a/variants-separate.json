@@ -1,0 +1,5006 @@
+{
+ "stats": {
+  "programs": 72,
+  "wrong": 48,
+  "correct": 24,
+  "refused missing": 24,
+  "refused verb": 24,
+  "refused owner": 24,
+  "refused bullet": 24,
+  "refused exit": 24
+ },
+ "cases": {
+  "arm_2_different_0": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_2_different_1": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_2_empty_0": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_2_empty_1": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_2_same_0": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "arm_2_same_1": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "arm_3_different_0": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_3_different_1": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_3_empty_0": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_3_empty_1": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_3_same_0": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "arm_3_same_1": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "arm_4_different_0": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_4_different_1": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_4_empty_0": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_4_empty_1": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_4_same_0": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "arm_4_same_1": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "if_2_different_0": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      9,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_2_different_1": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      9,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_2_empty_0": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_2_empty_1": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_2_same_0": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "if_2_same_1": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "if_3_different_0": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      10,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      11,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_3_different_1": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      10,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      11,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_3_empty_0": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_3_empty_1": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_3_same_0": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "if_3_same_1": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "if_4_different_0": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      11,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      13,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_4_different_1": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      11,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      13,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_4_empty_0": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_4_empty_1": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_4_same_0": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "if_4_same_1": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "let_2_different_0": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_2_different_1": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_2_empty_0": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_2_empty_1": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_2_same_0": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "let_2_same_1": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "let_3_different_0": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_3_different_1": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_3_empty_0": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_3_empty_1": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_3_same_0": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "let_3_same_1": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      13,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "let_4_different_0": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_4_different_1": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_4_empty_0": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_4_empty_1": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_4_same_0": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "let_4_same_1": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      16,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      18,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "match_2_different_0": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_2_different_1": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_2_empty_0": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_2_empty_1": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L10:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_2_same_0": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "match_2_same_1": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L10:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 3
+      },
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "match_3_different_0": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      15,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      16,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_3_different_1": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      15,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      16,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_3_empty_0": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_3_empty_1": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L11:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_3_same_0": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      16,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "match_3_same_1": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      15,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      16,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L11:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 4
+      },
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "match_4_different_0": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      18,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      19,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      20,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_4_different_1": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      18,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      19,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      20,
+      "std::vec::Vec<u8>",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ],
+    [
+     "Vec<u8>",
+     false
+    ]
+   ],
+   "seen": [],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_4_empty_0": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_4_empty_1": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L12:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_4_same_0": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      18,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      19,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      20,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  },
+  "match_4_same_1": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      17,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [
+     [
+      18,
+      "std::string::String",
+      [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ],
+    "2": [
+     [
+      19,
+      "std::string::String",
+      [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "3": [
+     [
+      20,
+      "std::string::String",
+      [
+       {
+        "downcast": 3
+       },
+       {
+        "field": 2
+       }
+      ]
+     ]
+    ]
+   },
+   "expected": [
+    [
+     "String",
+     true
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L12:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 5
+      },
+      {
+       "Cleanup": 6
+      },
+      {
+       "Cleanup": 7
+      },
+      {
+       "Cleanup": 8
+      },
+      {
+       "Cleanup": 9
+      }
+     ],
+     "may": false,
+     "noun": "String",
+     "certain": true,
+     "bullets": [
+      {
+       "text": "v goes out of scope. The String it owns is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ]
+    }
+   ],
+   "issues": []
+  }
+ }
+}

@@ -1,0 +1,14 @@
+{
+ "stats": {
+  "programs": 72,
+  "wrong": 24,
+  "correct": 48,
+  "refused missing": 48,
+  "refused verb": 48,
+  "refused owner": 48,
+  "refused bullet": 48,
+  "refused exit": 48,
+  "refused notch": 48,
+  "refused triangle": 48
+ }
+}

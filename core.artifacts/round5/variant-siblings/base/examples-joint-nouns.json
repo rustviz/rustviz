@@ -1,0 +1,81 @@
+{
+ "stats": {
+  "leaves": 57,
+  "fixed": 18,
+  "conditional": 5,
+  "parts fixed": 1,
+  "member fixed": 1
+ },
+ "cases": {
+  "pieces": [
+   {
+    "body": 25,
+    "mid": "the_temporary_(K,_String)@L40:dot:acquire+owner_go_out_of_scope",
+    "i": 1,
+    "act": {
+     "noun": "(K, String)",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "the temporary (K, String)"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 2,
+     "projection": [
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [],
+    "claim": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "(K, String)",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "the temporary (K, String)"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "the temporary (K, String)"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

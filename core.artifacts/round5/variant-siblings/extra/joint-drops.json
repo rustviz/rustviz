@@ -1,0 +1,3575 @@
+{
+ "stats": {
+  "groups": 34,
+  "members": 51,
+  "multiple": 15,
+  "with conditional member": 23,
+  "hidden members": 13,
+  "affected groups": 6,
+  "all hidden": 5,
+  "empty path possible": 5
+ },
+ "pages": {
+  "groups": 12,
+  "members": 12,
+  "with conditional member": 8,
+  "multiple": 5,
+  "hidden members": 2,
+  "affected groups": 2,
+  "all hidden": 2,
+  "empty path possible": 2
+ },
+ "cases": {
+  "body_selection": [
+   {
+    "body": "guarded_result",
+    "node": 58,
+    "jump": null,
+    "point": [
+     18,
+     3
+    ],
+    "ids": [
+     4
+    ],
+    "hidden": [],
+    "blocks": [
+     22
+    ],
+    "places": [
+     {
+      "local": 13,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "22": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      22
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "x@L46:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 13,
+            "projection": []
+           },
+           "text": "x",
+           "var": "x"
+          }
+         }
+        },
+        "when": "On each pass"
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "String"
+         }
+        },
+        "when": "On each pass"
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Result",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 13,
+              "projection": []
+             },
+             "text": "x",
+             "var": "x"
+            }
+           }
+          },
+          "when": "On each pass"
+         }
+        }
+       ],
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Conditional",
+             "noun": "String",
+             "of": {
+              "place": {
+               "local": 13,
+               "projection": [
+                {
+                 "downcast": 1
+                },
+                {
+                 "field": 0
+                }
+               ]
+              },
+              "text": "the value inside Err",
+              "var": "x"
+             }
+            }
+           }
+          },
+          "when": "On each pass"
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "heading": "On each pass",
+        "text": "x goes out of scope.",
+        "pieces": [
+         1
+        ]
+       },
+       {
+        "heading": "On each pass",
+        "text": "If it still owns a String, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ],
+  "box_branch_field": [
+   {
+    "body": "run",
+    "node": 35,
+    "jump": null,
+    "point": [
+     11,
+     1
+    ],
+    "ids": [
+     4,
+     5
+    ],
+    "hidden": [],
+    "blocks": [
+     17,
+     18
+    ],
+    "places": [
+     {
+      "local": 3,
+      "projection": [
+       "deref",
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 3,
+      "projection": [
+       "deref",
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "17": "std::string::String",
+     "18": "std::string::String"
+    },
+    "counts": [
+     1,
+     2
+    ],
+    "ways": [
+     [
+      17
+     ],
+     [
+      18,
+      17
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@L10:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 3,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "OldDropped": {
+          "conditional": false,
+          "noun": "String",
+          "of": {
+           "place": {
+            "local": 3,
+            "projection": [
+             "deref",
+             {
+              "field": 1
+             }
+            ]
+           },
+           "text": "t.b",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Box",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 3,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        5,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Box",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 3,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        5,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "named": true,
+             "noun": "String",
+             "of": {
+              "place": {
+               "local": 3,
+               "projection": [
+                "deref",
+                {
+                 "field": 1
+                }
+               ]
+              },
+              "text": "t.b",
+              "var": "t"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       },
+       {
+        "text": "The String that t.b owned is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ],
+  "conditional_part_drop": [
+   {
+    "body": "run",
+    "node": 31,
+    "jump": null,
+    "point": [
+     9,
+     1
+    ],
+    "ids": [
+     2,
+     3
+    ],
+    "hidden": [],
+    "blocks": [
+     7,
+     14
+    ],
+    "places": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "14": "std::string::String",
+     "7": "std::string::String"
+    },
+    "counts": [
+     1,
+     2
+    ],
+    "ways": [
+     [
+      7
+     ],
+     [
+      7,
+      14
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@L7:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "tuple",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 2,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "tuple",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 2,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   }
+  ],
+  "guard_keeps_the_only_payload": [
+   {
+    "body": "size",
+    "node": 6,
+    "jump": null,
+    "point": [
+     9,
+     0
+    ],
+    "ids": [
+     0
+    ],
+    "hidden": [],
+    "blocks": [
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "12": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "o@L8:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "o",
+           "var": "o"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "o",
+             "var": "o"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "o goes out of scope. If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ],
+  "intact_drop_fields": [
+   {
+    "body": "field",
+    "node": 38,
+    "jump": 29,
+    "point": [
+     14,
+     0
+    ],
+    "ids": [
+     4
+    ],
+    "hidden": [],
+    "blocks": [
+     15
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "15": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      15
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "p@L6:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "p",
+           "var": "p"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Pair",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "p",
+             "var": "p"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "p goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "capture::{closure#0}",
+    "node": 24,
+    "jump": 23,
+    "point": [
+     7,
+     3
+    ],
+    "ids": [
+     2,
+     3
+    ],
+    "hidden": [],
+    "blocks": [
+     11,
+     14
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::option::Option<std::string::String>",
+     "14": "std::string::String"
+    },
+    "counts": [
+     0,
+     1,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      11
+     ],
+     [
+      14
+     ],
+     [
+      14,
+      11
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "u@b8_p1@L15:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 0
+                }
+               ]
+              },
+              "text": "u",
+              "var": "u"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "The Option it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     },
+     {
+      "mid": "fresh@b8_p1@L15:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Conditional",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 2
+                }
+               ]
+              },
+              "text": "fresh",
+              "var": "fresh"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "two_parts::{closure#0}",
+    "node": 30,
+    "jump": 29,
+    "point": [
+     7,
+     3
+    ],
+    "ids": [
+     3,
+     4
+    ],
+    "hidden": [],
+    "blocks": [
+     12,
+     20
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "12": "std::option::Option<(std::string::String, std::string::String)>",
+     "20": "std::string::String"
+    },
+    "counts": [
+     0,
+     1,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      12
+     ],
+     [
+      20
+     ],
+     [
+      20,
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "u@b10_p3@L26:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 0
+                }
+               ]
+              },
+              "text": "u",
+              "var": "u"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "The Option it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     },
+     {
+      "mid": "replacement@b10_p2@L26:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Conditional",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 2
+                }
+               ]
+              },
+              "text": "replacement",
+              "var": "replacement"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "separate::{closure#0}",
+    "node": 33,
+    "jump": 32,
+    "point": [
+     13,
+     3
+    ],
+    "ids": [
+     0
+    ],
+    "hidden": [],
+    "blocks": [
+     15
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "15": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      15
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "item@b12_p1@L40:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 1
+                }
+               ]
+              },
+              "text": "item",
+              "var": "item"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "The Option it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "nested::{closure#0}",
+    "node": 20,
+    "jump": 19,
+    "point": [
+     7,
+     3
+    ],
+    "ids": [
+     2,
+     3
+    ],
+    "hidden": [],
+    "blocks": [
+     16,
+     21
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "16": "std::option::Option<std::option::Option<std::string::String>>",
+     "21": "std::string::String"
+    },
+    "counts": [
+     0,
+     1,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      16
+     ],
+     [
+      21
+     ],
+     [
+      21,
+      16
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "u@b14_p5@L51:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 0
+                }
+               ]
+              },
+              "text": "u",
+              "var": "u"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "The Option it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     },
+     {
+      "mid": "fresh@b14_p3@L51:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Conditional",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 2
+                }
+               ]
+              },
+              "text": "fresh",
+              "var": "fresh"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "variants::{closure#0}",
+    "node": 24,
+    "jump": 23,
+    "point": [
+     7,
+     3
+    ],
+    "ids": [
+     3,
+     4
+    ],
+    "hidden": [],
+    "blocks": [
+     15,
+     21
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "types": {
+     "21": "E",
+     "15": "E"
+    },
+    "counts": [
+     0,
+     1,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      15
+     ],
+     [
+      21
+     ],
+     [
+      21,
+      15
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "u@b26_p7@L63:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "E"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "noun": "E",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 0
+                }
+               ]
+              },
+              "text": "u",
+              "var": "u"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "The E it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     },
+     {
+      "mid": "fresh@b26_p5@L63:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "E"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Conditional",
+             "noun": "E",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 2
+                }
+               ]
+              },
+              "text": "fresh",
+              "var": "fresh"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "If it still owns an E, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "restored::{closure#0}",
+    "node": 12,
+    "jump": null,
+    "point": [
+     9,
+     0
+    ],
+    "ids": [
+     0,
+     1
+    ],
+    "hidden": [],
+    "blocks": [
+     8,
+     11
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "8": "std::option::Option<std::string::String>",
+     "11": "std::string::String"
+    },
+    "counts": [
+     0,
+     1,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      8
+     ],
+     [
+      11
+     ],
+     [
+      11,
+      8
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "item@b28_p3@L76:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 0
+                }
+               ]
+              },
+              "text": "item",
+              "var": "item"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "The Option it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     },
+     {
+      "mid": "fresh@b28_p7@L76:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Conditional",
+             "noun": "Option",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 1
+                }
+               ]
+              },
+              "text": "fresh",
+              "var": "fresh"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "mixed",
+    "node": 41,
+    "jump": null,
+    "point": [
+     16,
+     0
+    ],
+    "ids": [
+     10,
+     11,
+     12
+    ],
+    "hidden": [
+     10,
+     11,
+     12
+    ],
+    "blocks": [
+     30,
+     32,
+     33
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "32": "std::string::String",
+     "33": "E",
+     "30": "std::string::String"
+    },
+    "counts": [
+     0,
+     1,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      30
+     ],
+     [
+      32,
+      30
+     ],
+     [
+      33
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "item@b30_p5@L95:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "item",
+           "var": "item"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        10,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "item",
+             "var": "item"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        11,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "item",
+             "var": "item"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        12,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "item",
+             "var": "item"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "item goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "guarded",
+    "node": 34,
+    "jump": null,
+    "point": [
+     13,
+     0
+    ],
+    "ids": [
+     7,
+     8,
+     9
+    ],
+    "hidden": [
+     7,
+     8,
+     9
+    ],
+    "blocks": [
+     29,
+     31,
+     32
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "32": "E",
+     "29": "std::string::String",
+     "31": "std::string::String"
+    },
+    "counts": [
+     0,
+     1,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      29
+     ],
+     [
+      31,
+      29
+     ],
+     [
+      32
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "item@b31_p6@L102:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "item",
+           "var": "item"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        7,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Result",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "item",
+             "var": "item"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        8,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Result",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "item",
+             "var": "item"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        9,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Result",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "item",
+             "var": "item"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "item goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": false
+   }
+  ],
+  "mixed_move_lines": [
+   {
+    "body": "different",
+    "node": 35,
+    "jump": null,
+    "point": [
+     7,
+     3
+    ],
+    "ids": [
+     0
+    ],
+    "hidden": [],
+    "blocks": [
+     10
+    ],
+    "places": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "10": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      10
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@b3_p0@L9:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "OldDropped": {
+          "conditional": true,
+          "noun": "String",
+          "of": {
+           "place": {
+            "local": 2,
+            "projection": [
+             {
+              "field": 1
+             },
+             {
+              "field": 0
+             }
+            ]
+           },
+           "text": "t.1.0",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "tuple",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 2,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Conditional",
+             "named": true,
+             "noun": "String",
+             "of": {
+              "place": {
+               "local": 2,
+               "projection": [
+                {
+                 "field": 1
+                },
+                {
+                 "field": 0
+                }
+               ]
+              },
+              "text": "t.1.0",
+              "var": "t"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       },
+       {
+        "text": "If t.1.0 still owns a String, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ],
+  "nested_drop_choices": [
+   {
+    "body": "named",
+    "node": 8,
+    "jump": null,
+    "point": [
+     7,
+     0
+    ],
+    "ids": [
+     0,
+     1
+    ],
+    "hidden": [
+     0,
+     1
+    ],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String",
+     "12": "E"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      11
+     ],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "f@b11_p0@L11:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "f",
+           "var": "f"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "f goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "shared",
+    "node": 8,
+    "jump": null,
+    "point": [
+     7,
+     0
+    ],
+    "ids": [
+     0
+    ],
+    "hidden": [],
+    "blocks": [
+     11
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      11
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "f@b12_p1@L14:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "f",
+           "var": "f"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "f goes out of scope. If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "generic",
+    "node": 9,
+    "jump": null,
+    "point": [
+     10,
+     0
+    ],
+    "ids": [
+     0
+    ],
+    "hidden": [],
+    "blocks": [
+     13
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "13": "T"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      13
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "f@b13_p2@L21:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "f",
+           "var": "f"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "f goes out of scope. If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "fallible",
+    "node": 8,
+    "jump": null,
+    "point": [
+     7,
+     0
+    ],
+    "ids": [
+     1
+    ],
+    "hidden": [],
+    "blocks": [
+     11
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      11
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "f@b15_p3@L24:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "f",
+           "var": "f"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Result"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Result",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "f goes out of scope. If it still owns a Result, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "inner_only",
+    "node": 8,
+    "jump": null,
+    "point": [
+     7,
+     0
+    ],
+    "ids": [
+     0,
+     1
+    ],
+    "hidden": [
+     0,
+     1
+    ],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String",
+     "12": "std::result::Result<(std::string::String, std::string::String), std::string::String>"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      11
+     ],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "f@b16_p4@L27:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "f",
+           "var": "f"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "f goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "field",
+    "node": 12,
+    "jump": null,
+    "point": [
+     6,
+     0
+    ],
+    "ids": [
+     0,
+     1
+    ],
+    "hidden": [
+     1
+    ],
+    "blocks": [
+     7,
+     10
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "10": "std::string::String",
+     "7": "std::string::String"
+    },
+    "counts": [
+     1,
+     2
+    ],
+    "ways": [
+     [
+      7
+     ],
+     [
+      10,
+      7
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "f@b25_p6@L59:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "f",
+           "var": "f"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "OldDropped": {
+          "conditional": false,
+          "noun": "String",
+          "of": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 1
+             }
+            ]
+           },
+           "text": "f.other",
+           "var": "f"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Bag",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Bag",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "named": true,
+             "noun": "String",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 1
+                }
+               ]
+              },
+              "text": "f.other",
+              "var": "f"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "f goes out of scope.",
+        "pieces": [
+         1
+        ]
+       },
+       {
+        "text": "The String that f.other owned is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "coded",
+    "node": 8,
+    "jump": null,
+    "point": [
+     7,
+     0
+    ],
+    "ids": [
+     0,
+     1
+    ],
+    "hidden": [
+     0,
+     1
+    ],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String",
+     "12": "Code<(std::string::String, std::string::String)>"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      11
+     ],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "f@b39_p7@L64:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "f",
+           "var": "f"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "f",
+             "var": "f"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "f goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "alias",
+    "node": 27,
+    "jump": null,
+    "point": [
+     13,
+     0
+    ],
+    "ids": [
+     2
+    ],
+    "hidden": [],
+    "blocks": [
+     16
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "16": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      16
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "slot@b40_p4@L68:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "slot",
+           "var": "slot"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "Option"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Option",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "slot",
+             "var": "slot"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "slot goes out of scope. If it still owns an Option, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ],
+  "nested_guard_bindings": [
+   {
+    "body": "main",
+    "node": 89,
+    "jump": null,
+    "point": [
+     51,
+     0
+    ],
+    "ids": [
+     6,
+     7
+    ],
+    "hidden": [],
+    "blocks": [
+     35,
+     36
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ]
+     }
+    ],
+    "types": {
+     "35": "std::string::String",
+     "36": "std::string::String"
+    },
+    "counts": [
+     0,
+     2
+    ],
+    "ways": [
+     [],
+     [
+      36,
+      35
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "a@L11:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "array"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        6,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "a",
+             "var": "a"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        7,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "a",
+             "var": "a"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "a goes out of scope. If it still owns an array, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ]
+ }
+}

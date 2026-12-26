@@ -1,0 +1,920 @@
+{
+ "stats": {
+  "leaves": 389,
+  "fixed": 195,
+  "conditional": 40,
+  "parts conditional": 9,
+  "member conditional": 8,
+  "parts fixed": 3,
+  "member fixed": 2
+ },
+ "cases": {
+  "guard_keeps_the_only_payload": [
+   {
+    "body": 3,
+    "mid": "o@L8:dot:owner_go_out_of_scope",
+    "i": 0,
+    "act": {
+     "noun": "Option",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "o",
+      "var": "o"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "o",
+         "var": "o"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "Option"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "intact_drop_fields": [
+   {
+    "body": 29,
+    "mid": "item@b29_p4@L86:dot:owner_go_out_of_scope",
+    "i": 9,
+    "act": {
+     "noun": "E",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "item",
+      "var": "item"
+     }
+    },
+    "member": false,
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "tests": [],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "item",
+         "var": "item"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 29,
+    "mid": "item@b29_p4@L86:dot:owner_go_out_of_scope",
+    "i": 10,
+    "act": {
+     "noun": "E",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "item",
+      "var": "item"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      0,
+      [
+       0
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "item",
+         "var": "item"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "nested_drop_choices": [
+   {
+    "body": 3,
+    "mid": "the_temporary_Option<Option<(String,_String)>>@L5:dot:owner_go_out_of_scope",
+    "i": 7,
+    "act": {
+     "noun": "Option<Option<(String, String)>>",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "the temporary Option<Option<(String, String)>>"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 7,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 7,
+       "projection": [
+        {
+         "downcast": 1
+        },
+        {
+         "field": 0
+        }
+       ]
+      },
+      1,
+      [
+       1
+      ]
+     ],
+     [
+      {
+       "local": 7,
+       "projection": []
+      },
+      1,
+      [
+       1
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "the temporary Option<Option<(String, String)>>"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "Option<Option<(String, String)>>"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 12,
+    "mid": "f@b12_p1@L14:dot:owner_go_out_of_scope",
+    "i": 0,
+    "act": {
+     "noun": "Option",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "f",
+      "var": "f"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "downcast": 1
+        },
+        {
+         "field": 0
+        }
+       ]
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ],
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "f",
+         "var": "f"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "Option"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 13,
+    "mid": "f@b13_p2@L21:dot:owner_go_out_of_scope",
+    "i": 0,
+    "act": {
+     "noun": "Option",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "f",
+      "var": "f"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "downcast": 1
+        },
+        {
+         "field": 0
+        }
+       ]
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ],
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "f",
+         "var": "f"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "Option"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 15,
+    "mid": "f@b15_p3@L24:dot:owner_go_out_of_scope",
+    "i": 0,
+    "act": {
+     "noun": "Result",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "f",
+      "var": "f"
+     }
+    },
+    "member": false,
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "tests": [],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "f",
+         "var": "f"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "Result"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 15,
+    "mid": "f@b15_p3@L24:dot:owner_go_out_of_scope",
+    "i": 1,
+    "act": {
+     "noun": "Result",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "f",
+      "var": "f"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 0
+      },
+      {
+       "field": 0
+      },
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "downcast": 0
+        },
+        {
+         "field": 0
+        }
+       ]
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ],
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      0,
+      [
+       0,
+       1
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "f",
+         "var": "f"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "Result"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 20,
+    "mid": "f@b20_p5@L49:dot:owner_go_out_of_scope",
+    "i": 2,
+    "act": {
+     "noun": "Option",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "f",
+      "var": "f"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "downcast": 1
+        },
+        {
+         "field": 0
+        }
+       ]
+      },
+      1,
+      [
+       1
+      ]
+     ],
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      1,
+      [
+       1
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "f",
+         "var": "f"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 40,
+    "mid": "slot@b40_p4@L68:dot:owner_go_out_of_scope",
+    "i": 2,
+    "act": {
+     "noun": "Option",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "slot",
+      "var": "slot"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": [
+        {
+         "downcast": 1
+        },
+        {
+         "field": 0
+        }
+       ]
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ],
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      1,
+      [
+       0,
+       1
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "slot",
+         "var": "slot"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "Option"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "nested_guard_bindings": [
+   {
+    "body": 3,
+    "mid": "a@L11:dot:owner_go_out_of_scope",
+    "i": 6,
+    "act": {
+     "noun": "array",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "constant_index": {
+        "from_end": false,
+        "min_length": 2,
+        "offset": 0
+       }
+      }
+     ]
+    },
+    "tests": [],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "array"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 3,
+    "mid": "a@L11:dot:owner_go_out_of_scope",
+    "i": 7,
+    "act": {
+     "noun": "array",
+     "part": null,
+     "then": "IfPresent",
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "constant_index": {
+        "from_end": false,
+        "min_length": 2,
+        "offset": 1
+       }
+      }
+     ]
+    },
+    "tests": [],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "DroppedIfThere": {
+        "noun": "array"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

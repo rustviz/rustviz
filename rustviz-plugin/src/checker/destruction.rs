@@ -330,6 +330,9 @@ pub(crate) struct DropSite {
     /// The drop is certain if this payload exists. It is the existence
     /// of the payload that is still conditional on a discriminant test.
     pub guarded: bool,
+    /// Each of the surviving variants contributes at most one
+    /// member. Some variants can have no action at all.
+    pub cover:Option<TagCoverage>,
     discriminant: Option<rustviz_words::Fork>,
     /// Each tested prefix of this place, its required variant and
     /// every tag arriving on the way into this cleanup.
@@ -374,6 +377,25 @@ impl Destruction {
         }
         Some(slot)
     }
+}
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize)]
+pub(crate) enum TagCoverage { SomeTags, AllTags }
+
+/// The move state of a field within a variant says nothing about
+/// which variant is active. To count these parts together, require
+/// a single varying discriminant and a distinct tag per part.
+fn variant_members(parts:&[DropSite])->Option<TagCoverage> {
+    let mut tags=BTreeSet::new();
+    let mut choice=None;
+    for c in parts.iter().filter(|c|c.member) {
+        if !c.guarded || c.intact.is_some() {return None}
+        let mut tests=c.tested.iter().filter(|(_,_,set)|set.len()>1);
+        let (s,tag,set)=tests.next()?;
+        if tests.next().is_some() || !tags.insert(*tag) {return None}
+        if choice.replace((s,set)).is_some_and(|old|old!=(s,set)) {return None}
+    }
+    Some(if *choice?.1==tags {TagCoverage::AllTags} else {TagCoverage::SomeTags})
 }
 
 impl DropSite {
@@ -499,7 +521,10 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                     Frequency::Never
                 } else if missing || selected==Frequency::Sometimes {Frequency::Sometimes}
                 else {Frequency::Always};
-                let guarded=!drop.replaced && !alternatives && frequency==Frequency::Sometimes &&
+                // The ladder can contain a whole-enum branch for tags
+                // excluded on this particular exit. The field branches
+                // still have their own proofs from the discriminant.
+                let guarded=!drop.replaced && !tested.is_empty() && frequency==Frequency::Sometimes &&
                     present && !missing && selected==Frequency::Sometimes;
                 let mut lost=Vec::new();
                 if frequency==Frequency::Never && !drop.replaced && selected!=Frequency::Never &&
@@ -512,7 +537,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                 }
                 let contents=if frequency==Frequency::Never {None} else {payloads.remove(&s)};
                 effects.push(DropSite {at:n,place:s,instruction,jump,inputs:inputs.clone(),frequency,lost,contents,
-                    variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,intact:None,in_parts:false});
+                    variants:variants.cloned(),guarded,cover:None,discriminant,tested,owner:None,member:false,intact:None,in_parts:false});
             };
             if drop.blocks.is_empty() {record(drop.place,drop.place,drop.frequency);}
             // A destructor normally covers its own contents. Opening
@@ -584,7 +609,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                 else if whole {Frequency::Always}
                 else {Frequency::Sometimes};
             let mut fields=BTreeSet::new();
-            for part in parts {
+            for part in parts.iter_mut() {
                 part.in_parts=in_parts;
                 part.owner=Some((root,total));
                 if !in_parts || part.place==root || opened.contains(&part.place) || part.frequency==Frequency::Never {continue;}
@@ -597,6 +622,9 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                     s!=root && vars[s].key.projection.iter().all(|p|matches!(p,Part::Field(_))) &&
                     incoming(s).all(Value::whole));
                 part.member=fields.insert(part.member_value().0);
+            }
+            if let Some(cover)=variant_members(parts) {
+                for c in parts.iter_mut().filter(|c|c.member) {c.cover=Some(cover);}
             }
         }
     }
@@ -756,6 +784,22 @@ impl Table {
             ids.retain(|&id|!self.vars[self.cleanup[id].member_value().0].named_field());
             let Some(&id)=ids.first() else {continue};
             let first=&self.cleanup[id];
+            if let Some(cover)=first.cover {
+                // Count even the members with separate columns in
+                // the proof. Only the complete set can name the one
+                // surviving type. Order alternatives by declaration.
+                let selected=|i:usize|self.cleanup[i].tested.iter().find(|(_,_,tags)|tags.len()>1).unwrap();
+                if cover!=TagCoverage::AllTags || ids.len()!=selected(id).2.len() {continue}
+                ids.sort_by_key(|&i|selected(i).1);
+                let mut types=vec![];
+                for &i in &ids {
+                    let name=&self.vars[self.cleanup[i].place].ty.spelling;
+                    if !types.contains(name) {types.push(name.clone());}
+                }
+                let noun=rustviz_words::DropTypes(rustviz_words::NonEmpty::collect(types).unwrap());
+                for i in ids {joint.insert(i,Effect::Dropped {noun:noun.clone()});}
+                continue
+            }
             let single=if ids.len()==1 {
                 if total!=1 && first.member_value().1!=Frequency::Always {continue}
                 self.one_remaining(first)
@@ -774,7 +818,7 @@ impl Table {
                 let Ok(Outcome::InParts(Some(rate)))=c.outcome else {continue};
                 let then=match rate {
                     Rate::Conditional(f) if !single=>Effect::IfPresent(f),
-                    _=>Effect::Dropped {noun:self.vars[c.member_value().0].ty.spelling.clone()},
+                    _=>Effect::Dropped {noun:self.vars[c.member_value().0].ty.spelling.clone().into()},
                 };
                 joint.insert(id,then);
             }

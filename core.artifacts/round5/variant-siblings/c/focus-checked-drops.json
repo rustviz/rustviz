@@ -1,0 +1,86 @@
+{
+ "stats": {
+  "occurrences": 25,
+  "compulsory instructions": 8,
+  "compulsory partial": 4,
+  "linked partial": 2,
+  "replayed": 1,
+  "claim error": 1,
+  "joint": 0,
+  "normal still complete": 0,
+  "allocation": 1,
+  "fields": 1,
+  "field Conditional partial": 1
+ },
+ "cases": {
+  "array": {
+   "records": [
+    {
+     "body": 25,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "v@L6:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "array"
+        }
+       }
+      },
+      "text": [
+       "v goes out of scope. If it still owns an array, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    }
+   ],
+   "fields": []
+  }
+ }
+}

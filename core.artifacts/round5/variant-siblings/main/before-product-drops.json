@@ -1,0 +1,6530 @@
+{
+ "stats": {
+  "normal drops": 13766,
+  "duration": 183,
+  "right holder": 183,
+  "refused holder": 183,
+  "replacement": 17,
+  "products": 2,
+  "entrances": 2,
+  "fields": 2,
+  "refused deleted": 2,
+  "refused instruction": 2,
+  "refused field": 2,
+  "refused frequency": 2,
+  "refused claim": 2
+ },
+ "products": {
+  "manually_drop_maybe_moved_1147": [
+   {
+    "body": 20,
+    "name": "md_field_maybe_moved",
+    "bb": 7,
+    "at": [
+     8,
+     1
+    ],
+    "operand": {
+     "local": 2,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         3,
+         4,
+         7,
+         8
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "instruction": {
+       "local": 2,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 7,
+      "at": [
+       8,
+       1
+      ],
+      "said": [
+       "u@L89:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": []
+   },
+   {
+    "body": 21,
+    "name": "plain_field_maybe_moved",
+    "bb": 7,
+    "at": [
+     8,
+     1
+    ],
+    "operand": {
+     "local": 2,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         3,
+         4,
+         7,
+         8
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "instruction": {
+       "local": 2,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 7,
+      "at": [
+       8,
+       1
+      ],
+      "said": [
+       "v@L96:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": []
+   }
+  ]
+ },
+ "durations": {
+  "aggregate_iterator_controls_agg7": [
+   {
+    "mid": "first@L22:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 35,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 24,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "first",
+      "var": "first"
+     }
+    },
+    "body": 16,
+    "sites": [
+     143
+    ],
+    "subjects": [
+     {
+      "local": 35,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "second@L19:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 10,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 21,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "second",
+      "var": "second"
+     }
+    },
+    "body": 16,
+    "sites": [
+     60
+    ],
+    "subjects": [
+     {
+      "local": 10,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "second@L25:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 59,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 27,
+     "loan": 11,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "second",
+      "var": "second"
+     }
+    },
+    "body": 16,
+    "sites": [
+     226
+    ],
+    "subjects": [
+     {
+      "local": 59,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "third@L19:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 10,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 21,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "third",
+      "var": "third"
+     }
+    },
+    "body": 16,
+    "sites": [
+     60
+    ],
+    "subjects": [
+     {
+      "local": 10,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "approx_method_chain_687": [
+   {
+    "mid": "cell@L15:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 29,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Vec<i32>>"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 21,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 4,
+    "sites": [
+     93
+    ],
+    "subjects": [
+     {
+      "local": 29,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "approx_runtime_borrow_685": [
+   {
+    "mid": "cell@L12:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 12,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 10,
+    "sites": [
+     16
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "cell@L13:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 10,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 10,
+    "sites": [
+     32
+    ],
+    "subjects": [
+     {
+      "local": 10,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "l@L17:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 23,
+       "projection": []
+      },
+      "text": "the temporary RwLockReadGuard<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 17,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 19,
+       "projection": []
+      },
+      "text": "l",
+      "var": "l"
+     }
+    },
+    "body": 10,
+    "sites": [
+     76
+    ],
+    "subjects": [
+     {
+      "local": 23,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "l@L18:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 29,
+       "projection": []
+      },
+      "text": "the temporary RwLockWriteGuard<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 18,
+     "loan": 8,
+     "what": {
+      "place": {
+       "local": 19,
+       "projection": []
+      },
+      "text": "l",
+      "var": "l"
+     }
+    },
+    "body": 10,
+    "sites": [
+     98
+    ],
+    "subjects": [
+     {
+      "local": 29,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "m@L15:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 15,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     }
+    },
+    "body": 10,
+    "sites": [
+     54
+    ],
+    "subjects": [
+     {
+      "local": 15,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "arm_join_boundaries_1966": [
+   {
+    "mid": "trace@b12_p0@L41:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 11,
+       "projection": []
+      },
+      "text": "_guard",
+      "var": "_guard"
+     },
+     "how": "Mutable",
+     "line": 43,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "trace",
+      "var": "trace"
+     }
+    },
+    "body": 12,
+    "sites": [
+     50
+    ],
+    "subjects": [
+     {
+      "local": 11,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "trace@b14_p1@L63:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 9,
+       "projection": []
+      },
+      "text": "_guard",
+      "var": "_guard"
+     },
+     "how": "Mutable",
+     "line": 65,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "trace",
+      "var": "trace"
+     }
+    },
+    "body": 14,
+    "sites": [
+     35
+    ],
+    "subjects": [
+     {
+      "local": 9,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "trace@b15_p2@L79:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 9,
+       "projection": []
+      },
+      "text": "_guard",
+      "var": "_guard"
+     },
+     "how": "Mutable",
+     "line": 80,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "trace",
+      "var": "trace"
+     }
+    },
+    "body": 15,
+    "sites": [
+     22
+    ],
+    "subjects": [
+     {
+      "local": 9,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "value@b9_p0@L14:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "_guard",
+      "var": "_guard"
+     },
+     "how": "Mutable",
+     "line": 15,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "value",
+      "var": "value"
+     }
+    },
+    "body": 9,
+    "sites": [
+     21
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "assign_branch_struct_fields_1483": [
+   {
+    "mid": "a@b10_p1@L45:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h2",
+      "var": "h2"
+     },
+     "how": "Shared",
+     "line": 52,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 10,
+    "sites": [
+     69
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b21_p3@L90:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "k",
+      "var": "k"
+     },
+     "how": "Shared",
+     "line": 99,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 21,
+    "sites": [
+     118
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b9_p0@L25:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 37,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     161
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b10_p1@L48:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h2",
+      "var": "h2"
+     },
+     "how": "Shared",
+     "line": 52,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 10,
+    "sites": [
+     69
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b21_p3@L86:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "k",
+      "var": "k"
+     },
+     "how": "Shared",
+     "line": 97,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 21,
+    "sites": [
+     66
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b21_p3@L94:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "k",
+      "var": "k"
+     },
+     "how": "Shared",
+     "line": 99,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 21,
+    "sites": [
+     118
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b9_p0@L22:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 30,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 9,
+    "sites": [
+     85
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b9_p0@L28:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 37,
+     "loan": 8,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 9,
+    "sites": [
+     161
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "bkfix3_review": [
+   {
+    "mid": "m@L33:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 58,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 33,
+     "loan": 13,
+     "what": {
+      "place": {
+       "local": 55,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     }
+    },
+    "body": 10,
+    "sites": [
+     187
+    ],
+    "subjects": [
+     {
+      "local": 58,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "other@L31:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 50,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 31,
+     "loan": 11,
+     "what": {
+      "place": {
+       "local": 37,
+       "projection": []
+      },
+      "text": "other",
+      "var": "other"
+     }
+    },
+    "body": 10,
+    "sites": [
+     164
+    ],
+    "subjects": [
+     {
+      "local": 50,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "r@b10_p0@L26:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 23,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Vec<usize>>"
+     },
+     "how": "Shared",
+     "line": 26,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 15,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    },
+    "body": 10,
+    "sites": [
+     73
+    ],
+    "subjects": [
+     {
+      "local": 23,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "r@b10_p0@L27:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 29,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Vec<usize>>"
+     },
+     "how": "Shared",
+     "line": 27,
+     "loan": 5,
+     "what": {
+      "place": {
+       "local": 15,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    },
+    "body": 10,
+    "sites": [
+     102
+    ],
+    "subjects": [
+     {
+      "local": 29,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "shared@L30:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 43,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 30,
+     "loan": 9,
+     "what": {
+      "place": {
+       "local": 35,
+       "projection": []
+      },
+      "text": "shared",
+      "var": "shared"
+     }
+    },
+    "body": 10,
+    "sites": [
+     139
+    ],
+    "subjects": [
+     {
+      "local": 43,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "book__c15_07_refcell_borrow_mut": [
+   {
+    "mid": "c@L5:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 9,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Vec<i32>>"
+     },
+     "how": "Shared",
+     "line": 5,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     29
+    ],
+    "subjects": [
+     {
+      "local": 9,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "c@L6:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 20,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Vec<i32>>"
+     },
+     "how": "Shared",
+     "line": 6,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     82
+    ],
+    "subjects": [
+     {
+      "local": 20,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "book__c15_08_rc_refcell": [
+   {
+    "mid": "value@L7:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 8,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 7,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "value",
+      "var": "value"
+     }
+    },
+    "body": 5,
+    "sites": [
+     33
+    ],
+    "subjects": [
+     {
+      "local": 8,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "book__x05_refcell_deref_assign": [
+   {
+    "mid": "c@L5:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 5,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     16
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "boxed_closure_borrow_1104": [
+   {
+    "mid": "s@b12_p0@L28:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 32,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "s",
+      "var": "s"
+     }
+    },
+    "body": 12,
+    "sites": [
+     68
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "self.n@b10_p0@L20:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 23,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref",
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "self.n",
+      "var": "self"
+     }
+    },
+    "body": 10,
+    "sites": [
+     29
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "u@b16_p0@L45:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "k",
+      "var": "k"
+     },
+     "how": "Shared",
+     "line": 49,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "u",
+      "var": "u"
+     }
+    },
+    "body": 16,
+    "sites": [
+     66
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "v@L53:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     },
+     "how": "Shared",
+     "line": 57,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "body": 18,
+    "sites": [
+     33
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "boxed_closure_drop_1107": [
+   {
+    "mid": "u@L20:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "n",
+      "var": "n"
+     },
+     "how": "Shared",
+     "line": 24,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "u",
+      "var": "u"
+     }
+    },
+    "body": 8,
+    "sites": [
+     31
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "v@L12:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "body": 6,
+    "sites": [
+     33
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "break_join_boundaries_1966": [
+   {
+    "mid": "text@b9_p0@L16:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 10,
+       "projection": []
+      },
+      "text": "_guard",
+      "var": "_guard"
+     },
+     "how": "Mutable",
+     "line": 17,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "text",
+      "var": "text"
+     }
+    },
+    "body": 9,
+    "sites": [
+     22
+    ],
+    "subjects": [
+     {
+      "local": 10,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "crfix3_scope_end_refcell_arms": [
+   {
+    "mid": "c@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 24,
+       "projection": []
+      },
+      "text": "g\u2082",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 9,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     128
+    ],
+    "subjects": [
+     {
+      "local": 24,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "c@L14:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 52,
+       "projection": []
+      },
+      "text": "g\u2083",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     212
+    ],
+    "subjects": [
+     {
+      "local": 52,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "c@L8:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 10,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     118
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "d__shapes_07_default_method": [
+   {
+    "mid": "circle@L31:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 14,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 34,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "circle",
+      "var": "circle"
+     }
+    },
+    "body": 16,
+    "sites": [
+     70
+    ],
+    "subjects": [
+     {
+      "local": 14,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "drop_reads_replaced_reference": [
+   {
+    "mid": "first@L14:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "first",
+      "var": "first"
+     }
+    },
+    "body": 8,
+    "sites": [
+     22
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "second@L15:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 17,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "second",
+      "var": "second"
+     }
+    },
+    "body": 8,
+    "sites": [
+     66
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "edition2024__dead_else_review_1873": [
+   {
+    "mid": "at_entry@L58:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "the temporary G<'_>"
+     },
+     "how": "Mutable",
+     "line": 60,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "at_entry",
+      "var": "at_entry"
+     }
+    },
+    "body": 13,
+    "sites": [
+     15
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "edition2024__progen_1906_completed_cleanup": [
+   {
+    "mid": "s@L13:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "the temporary Guard<'_>"
+     },
+     "how": "Mutable",
+     "line": 14,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "s",
+      "var": "s"
+     }
+    },
+    "body": 11,
+    "sites": [
+     13
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "for_element_move_forms": [
+   {
+    "mid": "drained@L18:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 61,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Mutable",
+     "line": 20,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 52,
+       "projection": []
+      },
+      "text": "drained",
+      "var": "drained"
+     }
+    },
+    "body": 4,
+    "sites": [
+     239
+    ],
+    "subjects": [
+     {
+      "local": 61,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "for_moved_mut_binding_1511": [
+   {
+    "mid": "a@L30:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 9,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Mutable",
+     "line": 32,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 8,
+    "sites": [
+     47
+    ],
+    "subjects": [
+     {
+      "local": 9,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@L30:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 9,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Mutable",
+     "line": 32,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 8,
+    "sites": [
+     47
+    ],
+    "subjects": [
+     {
+      "local": 9,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "holder_drop_resource": [
+   {
+    "mid": "b@b3_p0@L5:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 10,
+       "projection": []
+      },
+      "text": "f",
+      "var": "f"
+     },
+     "how": "Shared",
+     "line": 9,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 3,
+    "sites": [
+     148
+    ],
+    "subjects": [
+     {
+      "local": 10,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "inline__brief_conditions_a_refmut_can_update_the_borrowed_cells_contents": [
+   {
+    "mid": "cell@L7:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 13,
+       "projection": []
+      },
+      "text": "view",
+      "var": "view"
+     },
+     "how": "Shared",
+     "line": 9,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 4,
+    "sites": [
+     95
+    ],
+    "subjects": [
+     {
+      "local": 13,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "inline__brief_conditions_borrowed_referent_still_accepts_refcell_borrow_mut": [
+   {
+    "mid": "c@L4:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, String>"
+     },
+     "how": "Shared",
+     "line": 4,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what c points to",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     18
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "inline__brief_conditions_refcell_can_lend_its_vec_while_r_borrows_the_cell": [
+   {
+    "mid": "c@L3:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Vec<i32>>"
+     },
+     "how": "Shared",
+     "line": 5,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     35
+    ],
+    "subjects": [
+     {
+      "local": 12,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "c@L4:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Vec<i32>>"
+     },
+     "how": "Shared",
+     "line": 4,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     18
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "inline__brief_conditions_refcell_guard_does_not_ban_interior_changes_staticall": [
+   {
+    "mid": "cell@L8:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 16,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, String>"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 9,
+    "sites": [
+     49
+    ],
+    "subjects": [
+     {
+      "local": 16,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "inline__corpus_std_lock_types_draw_the_same_on_every_host": [
+   {
+    "mid": "names@L14:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 13,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, String>"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "names",
+      "var": "names"
+     }
+    },
+    "body": 10,
+    "sites": [
+     42
+    ],
+    "subjects": [
+     {
+      "local": 13,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "inline__tooltip_pass_path_for_with_continue": [
+   {
+    "mid": "v@L4:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Mutable",
+     "line": 10,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "body": 3,
+    "sites": [
+     67
+    ],
+    "subjects": [
+     {
+      "local": 12,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "inline__write_order_a_value_chosen_by_an_if_arrives_where_the_assignment_ends": [
+   {
+    "mid": "a@b10_p1@L19:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 21,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 10,
+    "sites": [
+     22
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b9_p0@L8:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     36
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b10_p1@L21:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 23,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 10,
+    "sites": [
+     40
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b9_p0@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 9,
+    "sites": [
+     53
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "d@L13:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "d",
+      "var": "d"
+     }
+    },
+    "body": 9,
+    "sites": [
+     53
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "interior_mut_calls": [
+   {
+    "mid": "cell@L13:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 9,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 9,
+    "sites": [
+     39
+    ],
+    "subjects": [
+     {
+      "local": 12,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "interior_mut_lend": [
+   {
+    "mid": "m@L20:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 21,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 24,
+     "loan": 5,
+     "what": {
+      "place": {
+       "local": 20,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     }
+    },
+    "body": 8,
+    "sites": [
+     80
+    ],
+    "subjects": [
+     {
+      "local": 21,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "r@L14:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 10,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, String>"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    },
+    "body": 8,
+    "sites": [
+     36
+    ],
+    "subjects": [
+     {
+      "local": 10,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "shared@L17:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 16,
+       "projection": []
+      },
+      "text": "n",
+      "var": "n"
+     },
+     "how": "Shared",
+     "line": 24,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 14,
+       "projection": []
+      },
+      "text": "shared",
+      "var": "shared"
+     }
+    },
+    "body": 8,
+    "sites": [
+     83
+    ],
+    "subjects": [
+     {
+      "local": 16,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "interior_mut_opaque": [
+   {
+    "mid": "s@b4_p0@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "fns",
+      "var": "fns"
+     },
+     "how": "Shared",
+     "line": 19,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "s",
+      "var": "s"
+     }
+    },
+    "body": 4,
+    "sites": [
+     204
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "interior_mut_user_borrow_mut": [
+   {
+    "mid": "cell@L20:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 20,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 10,
+    "sites": [
+     16
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "known_bugs__1676_unread_holder_overwrite": [
+   {
+    "mid": "first@L22:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 24,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "first",
+      "var": "first"
+     }
+    },
+    "body": 12,
+    "sites": [
+     60
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "next@L24:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 26,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "next",
+      "var": "next"
+     }
+    },
+    "body": 12,
+    "sites": [
+     104
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "known_bugs__1677_drop_holder_rhs": [
+   {
+    "mid": "a@L13:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 19,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L16:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 19,
+     "loan": 5,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 17,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 9,
+    "sites": [
+     46
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "new@b15_p1@L43:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 50,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "new",
+      "var": "new"
+     }
+    },
+    "body": 15,
+    "sites": [
+     121
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "new@b15_p1@L46:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 50,
+     "loan": 7,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "new",
+      "var": "new"
+     }
+    },
+    "body": 15,
+    "sites": [
+     121
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "new@b16_p2@L59:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 62,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "new",
+      "var": "new"
+     }
+    },
+    "body": 16,
+    "sites": [
+     75
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "new@b17_p3@L71:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 74,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "new",
+      "var": "new"
+     }
+    },
+    "body": 17,
+    "sites": [
+     66
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "new@b23_p4@L84:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "p",
+      "var": "p"
+     },
+     "how": "Shared",
+     "line": 89,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "new",
+      "var": "new"
+     }
+    },
+    "body": 23,
+    "sites": [
+     83
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "new@b23_p4@L86:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "p",
+      "var": "p"
+     },
+     "how": "Shared",
+     "line": 89,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "new",
+      "var": "new"
+     }
+    },
+    "body": 23,
+    "sites": [
+     83
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "old@b15_p1@L41:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 47,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "old",
+      "var": "old"
+     }
+    },
+    "body": 15,
+    "sites": [
+     40
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "old@b16_p2@L57:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 60,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "old",
+      "var": "old"
+     }
+    },
+    "body": 16,
+    "sites": [
+     29
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "old@b17_p3@L69:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 72,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "old",
+      "var": "old"
+     }
+    },
+    "body": 17,
+    "sites": [
+     22
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "old@b23_p4@L82:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "p",
+      "var": "p"
+     },
+     "how": "Shared",
+     "line": 89,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "old",
+      "var": "old"
+     }
+    },
+    "body": 23,
+    "sites": [
+     83
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__async_question_never_run": [
+   {
+    "mid": "left@b8_p0@L8:dot:borrow+owner_go_out_of_scope+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 14,
+       "projection": []
+      },
+      "text": "the temporary impl Future<Output = Result<i32, ParseIntError>>"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "left",
+      "var": "left"
+     }
+    },
+    "body": 8,
+    "sites": [
+     67
+    ],
+    "subjects": [
+     {
+      "local": 14,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "right@L10:dot:borrow+owner_go_out_of_scope+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 45,
+       "projection": []
+      },
+      "text": "the temporary impl Future<Output = Result<i32, ParseIntError>>\u2082"
+     },
+     "how": "Shared",
+     "line": 10,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "right",
+      "var": "right"
+     }
+    },
+    "body": 8,
+    "sites": [
+     177
+    ],
+    "subjects": [
+     {
+      "local": 45,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__iter_boxed_by_direction": [
+   {
+    "mid": "steps@L5:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 28,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 11,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "steps",
+      "var": "steps"
+     }
+    },
+    "body": 3,
+    "sites": [
+     131
+    ],
+    "subjects": [
+     {
+      "local": 28,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "steps@L7:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 28,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 11,
+     "loan": 9,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "steps",
+      "var": "steps"
+     }
+    },
+    "body": 3,
+    "sites": [
+     131
+    ],
+    "subjects": [
+     {
+      "local": 28,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__iter_drain_first_two": [
+   {
+    "mid": "deck@L6:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 14,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Mutable",
+     "line": 8,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "deck",
+      "var": "deck"
+     }
+    },
+    "body": 3,
+    "sites": [
+     81
+    ],
+    "subjects": [
+     {
+      "local": 14,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__iter_drain_loop_moves": [
+   {
+    "mid": "inbox@L4:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 13,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Mutable",
+     "line": 10,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "inbox",
+      "var": "inbox"
+     }
+    },
+    "body": 3,
+    "sites": [
+     70
+    ],
+    "subjects": [
+     {
+      "local": 13,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__mutex_guard_in_block": [
+   {
+    "mid": "total@L6:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "guard",
+      "var": "guard"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "total",
+      "var": "total"
+     }
+    },
+    "body": 4,
+    "sites": [
+     23
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__mutex_statement_temporary": [
+   {
+    "mid": "jobs@L11:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 42,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, Vec<String>>\u2083"
+     },
+     "how": "Shared",
+     "line": 11,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "jobs",
+      "var": "jobs"
+     }
+    },
+    "body": 4,
+    "sites": [
+     143
+    ],
+    "subjects": [
+     {
+      "local": 42,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "jobs@L5:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 11,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, Vec<String>>"
+     },
+     "how": "Shared",
+     "line": 5,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "jobs",
+      "var": "jobs"
+     }
+    },
+    "body": 4,
+    "sites": [
+     43
+    ],
+    "subjects": [
+     {
+      "local": 11,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "jobs@L6:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 19,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, Vec<String>>\u2082"
+     },
+     "how": "Shared",
+     "line": 6,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "jobs",
+      "var": "jobs"
+     }
+    },
+    "body": 4,
+    "sites": [
+     66
+    ],
+    "subjects": [
+     {
+      "local": 19,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__mutex_try_lock": [
+   {
+    "mid": "store@b5_p1@L15:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "list",
+      "var": "list"
+     },
+     "how": "Shared",
+     "line": 17,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "store",
+      "var": "store"
+     }
+    },
+    "body": 5,
+    "sites": [
+     72
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__rc_refcell_account": [
+   {
+    "mid": "account@L15:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 50,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 7,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "account",
+      "var": "account"
+     }
+    },
+    "body": 5,
+    "sites": [
+     194
+    ],
+    "subjects": [
+     {
+      "local": 50,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__rc_weak_parent": [
+   {
+    "mid": "child.parent@L15:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Weak<String>>"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "child.parent",
+      "var": "child"
+     }
+    },
+    "body": 10,
+    "sites": [
+     41
+    ],
+    "subjects": [
+     {
+      "local": 12,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "child.parent@L16:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 18,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Weak<String>>"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "child.parent",
+      "var": "child"
+     }
+    },
+    "body": 10,
+    "sites": [
+     61
+    ],
+    "subjects": [
+     {
+      "local": 18,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__refcell_drop_guard": [
+   {
+    "mid": "balance@L11:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 20,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 11,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "balance",
+      "var": "balance"
+     }
+    },
+    "body": 4,
+    "sites": [
+     67
+    ],
+    "subjects": [
+     {
+      "local": 20,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__refcell_guard_in_condition_nested": [
+   {
+    "mid": "words@L14:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 51,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Vec<String>>"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "words",
+      "var": "words"
+     }
+    },
+    "body": 4,
+    "sites": [
+     191
+    ],
+    "subjects": [
+     {
+      "local": 51,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__refcell_into_inner": [
+   {
+    "mid": "log@b4_p0@L4:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Vec<String>>"
+     },
+     "how": "Shared",
+     "line": 4,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "log",
+      "var": "log"
+     }
+    },
+    "body": 4,
+    "sites": [
+     18
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "log@b5_p1@L13:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Vec<String>>"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "log",
+      "var": "log"
+     }
+    },
+    "body": 5,
+    "sites": [
+     24
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__refcell_match_on_borrow": [
+   {
+    "mid": "queue@L10:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 39,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Vec<i32>>\u2082"
+     },
+     "how": "Shared",
+     "line": 10,
+     "loan": 5,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "queue",
+      "var": "queue"
+     }
+    },
+    "body": 4,
+    "sites": [
+     128
+    ],
+    "subjects": [
+     {
+      "local": 39,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "queue@L5:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Vec<i32>>"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "queue",
+      "var": "queue"
+     }
+    },
+    "body": 4,
+    "sites": [
+     80
+    ],
+    "subjects": [
+     {
+      "local": 12,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "queue@L9:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 33,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, Vec<i32>>"
+     },
+     "how": "Shared",
+     "line": 9,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "queue",
+      "var": "queue"
+     }
+    },
+    "body": 4,
+    "sites": [
+     108
+    ],
+    "subjects": [
+     {
+      "local": 33,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__refcell_swap_through_guards": [
+   {
+    "mid": "left@L13:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 46,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, String>"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 13,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "left",
+      "var": "left"
+     }
+    },
+    "body": 4,
+    "sites": [
+     177
+    ],
+    "subjects": [
+     {
+      "local": 46,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "right@L13:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 49,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, String>\u2082"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 15,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "right",
+      "var": "right"
+     }
+    },
+    "body": 4,
+    "sites": [
+     175
+    ],
+    "subjects": [
+     {
+      "local": 49,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__rwlock_read_in_block": [
+   {
+    "mid": "speed@L10:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 11,
+       "projection": []
+      },
+      "text": "change",
+      "var": "change"
+     },
+     "how": "Shared",
+     "line": 12,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "speed",
+      "var": "speed"
+     }
+    },
+    "body": 4,
+    "sites": [
+     63
+    ],
+    "subjects": [
+     {
+      "local": 11,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "speed@L13:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 21,
+       "projection": []
+      },
+      "text": "the temporary RwLockReadGuard<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "speed",
+      "var": "speed"
+     }
+    },
+    "body": 4,
+    "sites": [
+     96
+    ],
+    "subjects": [
+     {
+      "local": 21,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "speed@L6:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "now",
+      "var": "now"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "speed",
+      "var": "speed"
+     }
+    },
+    "body": 4,
+    "sites": [
+     23
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__rwlock_read_then_write": [
+   {
+    "mid": "settings@L10:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 16,
+       "projection": []
+      },
+      "text": "theme\u2082",
+      "var": "theme"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "settings",
+      "var": "settings"
+     }
+    },
+    "body": 4,
+    "sites": [
+     127
+    ],
+    "subjects": [
+     {
+      "local": 16,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "settings@L14:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 34,
+       "projection": []
+      },
+      "text": "the temporary RwLockReadGuard<'_, String>"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 8,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "settings",
+      "var": "settings"
+     }
+    },
+    "body": 4,
+    "sites": [
+     130
+    ],
+    "subjects": [
+     {
+      "local": 34,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "settings@L6:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "theme",
+      "var": "theme"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "settings",
+      "var": "settings"
+     }
+    },
+    "body": 4,
+    "sites": [
+     36
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__rwlock_write_in_loop": [
+   {
+    "mid": "names@L13:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 39,
+       "projection": []
+      },
+      "text": "the temporary RwLockReadGuard<'_, Vec<String>>"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "names",
+      "var": "names"
+     }
+    },
+    "body": 4,
+    "sites": [
+     157
+    ],
+    "subjects": [
+     {
+      "local": 39,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__threads_arc_mutex": [
+   {
+    "mid": "counter@L18:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 44,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 18,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "counter",
+      "var": "counter"
+     }
+    },
+    "body": 7,
+    "sites": [
+     178
+    ],
+    "subjects": [
+     {
+      "local": 44,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "counter\u2082@b8_p1@L10:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "num",
+      "var": "num"
+     },
+     "how": "Shared",
+     "line": 12,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "text": "counter\u2082",
+      "var": "counter"
+     }
+    },
+    "body": 8,
+    "sites": [
+     25
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__threads_arc_try_unwrap": [
+   {
+    "mid": "returned@L12:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 16,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, Vec<&str>>"
+     },
+     "how": "Shared",
+     "line": 12,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 9,
+       "projection": []
+      },
+      "text": "returned",
+      "var": "returned"
+     }
+    },
+    "body": 7,
+    "sites": [
+     62
+    ],
+    "subjects": [
+     {
+      "local": 16,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "worker_log@b8_p1@L8:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "the temporary MutexGuard<'_, Vec<&str>>"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "text": "worker_log",
+      "var": "worker_log"
+     }
+    },
+    "body": 8,
+    "sites": [
+     23
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "learner__threads_rwlock_config": [
+   {
+    "mid": "config@L12:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 10,
+       "projection": []
+      },
+      "text": "mode\u2082",
+      "var": "mode"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "config",
+      "var": "config"
+     }
+    },
+    "body": 7,
+    "sites": [
+     59
+    ],
+    "subjects": [
+     {
+      "local": 10,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "config@L16:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 24,
+       "projection": []
+      },
+      "text": "last",
+      "var": "last"
+     },
+     "how": "Shared",
+     "line": 18,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "config",
+      "var": "config"
+     }
+    },
+    "body": 7,
+    "sites": [
+     125
+    ],
+    "subjects": [
+     {
+      "local": 24,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "reader@b8_p1@L8:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "mode",
+      "var": "mode"
+     },
+     "how": "Shared",
+     "line": 10,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "text": "reader",
+      "var": "reader"
+     }
+    },
+    "body": 8,
+    "sites": [
+     60
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "literal_holds_refs_1433": [
+   {
+    "mid": "e@L14:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 50,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 10,
+     "what": {
+      "place": {
+       "local": 43,
+       "projection": []
+      },
+      "text": "e",
+      "var": "e"
+     }
+    },
+    "body": 3,
+    "sites": [
+     188
+    ],
+    "subjects": [
+     {
+      "local": 50,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "e@L23:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 116,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 25,
+     "loan": 25,
+     "what": {
+      "place": {
+       "local": 43,
+       "projection": []
+      },
+      "text": "e",
+      "var": "e"
+     }
+    },
+    "body": 3,
+    "sites": [
+     421
+    ],
+    "subjects": [
+     {
+      "local": 116,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "f@L20:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 101,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Mutable",
+     "line": 22,
+     "loan": 21,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "f",
+      "var": "f"
+     }
+    },
+    "body": 3,
+    "sites": [
+     351
+    ],
+    "subjects": [
+     {
+      "local": 101,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "g@L14:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 50,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 11,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     }
+    },
+    "body": 3,
+    "sites": [
+     188
+    ],
+    "subjects": [
+     {
+      "local": 50,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "g@L23:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 116,
+       "projection": []
+      },
+      "text": "the loop"
+     },
+     "how": "Shared",
+     "line": 25,
+     "loan": 26,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     }
+    },
+    "body": 3,
+    "sites": [
+     421
+    ],
+    "subjects": [
+     {
+      "local": 116,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "no_crash__list_shared_owners": [
+   {
+    "mid": "node@L11:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Node>"
+     },
+     "how": "Shared",
+     "line": 11,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 8,
+       "projection": []
+      },
+      "text": "node",
+      "var": "node"
+     }
+    },
+    "body": 8,
+    "sites": [
+     50
+    ],
+    "subjects": [
+     {
+      "local": 12,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "node@L12:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 21,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Node>\u2082"
+     },
+     "how": "Shared",
+     "line": 12,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 8,
+       "projection": []
+      },
+      "text": "node",
+      "var": "node"
+     }
+    },
+    "body": 8,
+    "sites": [
+     78
+    ],
+    "subjects": [
+     {
+      "local": 21,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "p4_arm_review": [
+   {
+    "mid": "x@b18_p4@L33:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "held",
+      "var": "held"
+     },
+     "how": "Shared",
+     "line": 34,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "x",
+      "var": "x"
+     }
+    },
+    "body": 18,
+    "sites": [
+     17
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "p4_indexed_review": [
+   {
+    "mid": "a@b32_p4@L105:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "shelf",
+      "var": "shelf"
+     },
+     "how": "Shared",
+     "line": 113,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 32,
+    "sites": [
+     84
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "p4_note_anchors": [
+   {
+    "mid": "cell@L16:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 11,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 17,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 5,
+    "sites": [
+     32
+    ],
+    "subjects": [
+     {
+      "local": 11,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "p4_note_review": [
+   {
+    "mid": "job@L57:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "fut",
+      "var": "fut"
+     },
+     "how": "Shared",
+     "line": 59,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "job",
+      "var": "job"
+     }
+    },
+    "body": 19,
+    "sites": [
+     8
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "shared@L47:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "guard",
+      "var": "guard"
+     },
+     "how": "Shared",
+     "line": 49,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "shared",
+      "var": "shared"
+     }
+    },
+    "body": 12,
+    "sites": [
+     28
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rc_inside": [
+   {
+    "mid": "c@L27:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 94,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, Rc<i32>>"
+     },
+     "how": "Shared",
+     "line": 27,
+     "loan": 23,
+     "what": {
+      "place": {
+       "local": 31,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 14,
+    "sites": [
+     365
+    ],
+    "subjects": [
+     {
+      "local": 94,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rc_refcell_deref_assign": [
+   {
+    "mid": "value@L7:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 8,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 7,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "value",
+      "var": "value"
+     }
+    },
+    "body": 5,
+    "sites": [
+     33
+    ],
+    "subjects": [
+     {
+      "local": 8,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "refcell_deref_assign_move": [
+   {
+    "mid": "cell@L6:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, String>"
+     },
+     "how": "Shared",
+     "line": 6,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 4,
+    "sites": [
+     25
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "refcell_deref_assign_op": [
+   {
+    "mid": "c@L5:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 5,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "c",
+      "var": "c"
+     }
+    },
+    "body": 4,
+    "sites": [
+     16
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1916_drop_holder_field": [
+   {
+    "mid": "a@L10:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 13,
+    "sites": [
+     91
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L12:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 13,
+    "sites": [
+     91
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@L8:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 13,
+    "sites": [
+     48
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1916_drop_holder_merge": [
+   {
+    "mid": "a@L10:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 12,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     44
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L12:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     94
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1916_drop_holder_one_line": [
+   {
+    "mid": "a@L8:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 9,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     47
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L9:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 11,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     107
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1916_drop_holder_short_circuit": [
+   {
+    "mid": "a@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     95
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L13:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 5,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     95
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1916_drop_holder_short_circuit_release": [
+   {
+    "mid": "a@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     101
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L7:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 12,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     40
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L9:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     101
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1921_drop_holder_join": [
+   {
+    "mid": "a@L17:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 19,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     121
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1921_drop_holder_overwrite": [
+   {
+    "mid": "a@b10_p0@L15:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 20,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 10,
+    "sites": [
+     124
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b10_p0@L15:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 20,
+     "loan": 4,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 10,
+    "sites": [
+     124
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b10_p0@L17:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 20,
+     "loan": 9,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 10,
+    "sites": [
+     124
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b10_p0@L17:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 20,
+     "loan": 10,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 10,
+    "sites": [
+     124
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b17_p1@L36:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 41,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 17,
+    "sites": [
+     97
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@b17_p1@L38:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 41,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 17,
+    "sites": [
+     97
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_1921_drop_holder_short_circuit": [
+   {
+    "mid": "b@b10_p1@L22:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 26,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 10,
+    "sites": [
+     98
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b11_p2@L31:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 38,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 11,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@b9_p0@L10:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 14,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 9,
+    "sites": [
+     95
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "e@L32:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 8,
+       "projection": []
+      },
+      "text": "k",
+      "var": "k"
+     },
+     "how": "Shared",
+     "line": 38,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "e",
+      "var": "e"
+     }
+    },
+    "body": 11,
+    "sites": [
+     87
+    ],
+    "subjects": [
+     {
+      "local": 8,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_call_holder_review": [
+   {
+    "mid": "left@b45_p2@L93:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "the temporary ReplaceOnDrop<'_, '_>"
+     },
+     "how": "Mutable",
+     "line": 93,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "left",
+      "var": "left"
+     }
+    },
+    "body": 45,
+    "sites": [
+     29
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1635_transitive_outlives": [
+   {
+    "mid": "a@L6:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 7,
+    "sites": [
+     48
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1677_drop_holder_reassign_if": [
+   {
+    "mid": "a@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 17,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L14:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 17,
+     "loan": 5,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@L9:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 9,
+    "sites": [
+     46
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1734_boxed_closure_captures_deref_of_ref": [
+   {
+    "mid": "other@L7:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     },
+     "how": "Shared",
+     "line": 9,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "other",
+      "var": "other"
+     }
+    },
+    "body": 6,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "s@L5:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     },
+     "how": "Shared",
+     "line": 9,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "s",
+      "var": "s"
+     }
+    },
+    "body": 6,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1734_boxed_closure_captures_deref_of_ref_b": [
+   {
+    "mid": "p.b@b9_p0@L5:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "m",
+      "var": "m"
+     },
+     "how": "Shared",
+     "line": 8,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "p.b",
+      "var": "p"
+     }
+    },
+    "body": 9,
+    "sites": [
+     65
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1778_drop_holder_moved_in_rhs": [
+   {
+    "mid": "a@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     104
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L13:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 6,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     104
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1783_reassign_drop_before_move_in": [
+   {
+    "mid": "a@L12:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 5,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "a@L9:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 15,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 9,
+    "sites": [
+     89
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "b@L7:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     }
+    },
+    "body": 9,
+    "sites": [
+     46
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1790_boxed_fresh_value_b": [
+   {
+    "mid": "a@L5:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "b",
+      "var": "b"
+     },
+     "how": "Shared",
+     "line": 7,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 7,
+    "sites": [
+     48
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "shapes__cxrt1_f4_guard_reference": [
+   {
+    "mid": "cell@L9:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 8,
+       "projection": []
+      },
+      "text": "the temporary RefMut<'_, (String, String)>"
+     },
+     "how": "Shared",
+     "line": 9,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 7,
+    "sites": [
+     26
+    ],
+    "subjects": [
+     {
+      "local": 8,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "shapes__cxrt1_p28_ref_map": [
+   {
+    "mid": "cell@L10:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 16,
+       "projection": []
+      },
+      "text": "writable",
+      "var": "writable"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 6,
+    "sites": [
+     83
+    ],
+    "subjects": [
+     {
+      "local": 16,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "shapes__v13_s12_refcell_guard_scopes": [
+   {
+    "mid": "cell@L11:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 12,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     },
+     "how": "Shared",
+     "line": 13,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 4,
+    "sites": [
+     94
+    ],
+    "subjects": [
+     {
+      "local": 12,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "cell@L8:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     },
+     "how": "Shared",
+     "line": 10,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "cell",
+      "var": "cell"
+     }
+    },
+    "body": 4,
+    "sites": [
+     34
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "shapes__v13_s13_rc_refcell_two_owners": [
+   {
+    "mid": "shared@L16:dot:borrow+return",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 19,
+       "projection": []
+      },
+      "text": "the temporary Ref<'_, i32>"
+     },
+     "how": "Shared",
+     "line": 16,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "shared",
+      "var": "shared"
+     }
+    },
+    "body": 6,
+    "sites": [
+     83
+    ],
+    "subjects": [
+     {
+      "local": 19,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "stored_borrow_derived_holder_1015": [
+   {
+    "mid": "g@L100:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 8,
+       "projection": []
+      },
+      "text": "dg",
+      "var": "dg"
+     },
+     "how": "Shared",
+     "line": 105,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     }
+    },
+    "body": 19,
+    "sites": [
+     145
+    ],
+    "subjects": [
+     {
+      "local": 8,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "stored_borrow_holder_clone_1003": [
+   {
+    "mid": "g@L95:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "d",
+      "var": "d"
+     },
+     "how": "Shared",
+     "line": 99,
+     "loan": 2,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "g",
+      "var": "g"
+     }
+    },
+    "body": 15,
+    "sites": [
+     97
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "straight_display_windows_1966": [
+   {
+    "mid": "trace@L142:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 6,
+       "projection": []
+      },
+      "text": "the temporary (Guard<'_>, i32)"
+     },
+     "how": "Shared",
+     "line": 146,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "trace",
+      "var": "trace"
+     }
+    },
+    "body": 33,
+    "sites": [
+     44
+    ],
+    "subjects": [
+     {
+      "local": 6,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "trace@L144:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 11,
+       "projection": []
+      },
+      "text": "the temporary (Guard<'_>, i32)\u2082"
+     },
+     "how": "Shared",
+     "line": 146,
+     "loan": 3,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "trace",
+      "var": "trace"
+     }
+    },
+    "body": 33,
+    "sites": [
+     42
+    ],
+    "subjects": [
+     {
+      "local": 11,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "struct_literal_ref_unused_1310": [
+   {
+    "mid": "n3@L32:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 36,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "n3",
+      "var": "n3"
+     }
+    },
+    "body": 13,
+    "sites": [
+     58
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   }
+  ]
+ }
+}

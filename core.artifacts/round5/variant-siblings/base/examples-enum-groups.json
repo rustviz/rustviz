@@ -1,0 +1,329 @@
+{
+ "stats": {
+  "effects": 67,
+  "entrances": 53,
+  "tested": 2,
+  "with tag": 2,
+  "whole": 2,
+  "selected": 1,
+  "whole instruction": 2,
+  "selected with whole": 1
+ },
+ "cases": {
+  "variant": [
+   {
+    "body": 15,
+    "at": 11,
+    "jump": null,
+    "group": [
+     [
+      0,
+      {
+       "at": 11,
+       "blocks": [
+        8
+       ],
+       "destructor": false,
+       "frequency": "Sometimes",
+       "guarded": false,
+       "in_parts": false,
+       "inputs": [
+        [
+         {
+          "Before": 11
+         },
+         {
+          "absent": false,
+          "ever": true,
+          "partial": true,
+          "present": true,
+          "stored": true
+         }
+        ]
+       ],
+       "jump": null,
+       "ladder": "Always",
+       "member": false,
+       "moves": [],
+       "original": "Sometimes",
+       "owner": [
+        {
+         "local": 1,
+         "projection": []
+        },
+        "Sometimes"
+       ],
+       "owner_inputs": [
+        {
+         "absent": false,
+         "ever": true,
+         "partial": true,
+         "present": true,
+         "stored": true
+        }
+       ],
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "replaced": false,
+       "variants": [
+        0,
+        1,
+        2
+       ],
+       "whole": {
+        "local": 1,
+        "projection": []
+       }
+      },
+      []
+     ],
+     [
+      1,
+      {
+       "at": 11,
+       "blocks": [
+        7
+       ],
+       "destructor": false,
+       "frequency": "Sometimes",
+       "guarded": false,
+       "in_parts": false,
+       "inputs": [
+        [
+         {
+          "Before": 11
+         },
+         {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+         }
+        ]
+       ],
+       "jump": null,
+       "ladder": "Always",
+       "member": false,
+       "moves": [],
+       "original": "Sometimes",
+       "owner": [
+        {
+         "local": 1,
+         "projection": []
+        },
+        "Sometimes"
+       ],
+       "owner_inputs": [
+        {
+         "absent": false,
+         "ever": true,
+         "partial": true,
+         "present": true,
+         "stored": true
+        }
+       ],
+       "place": {
+        "local": 1,
+        "projection": [
+         {
+          "downcast": 0
+         },
+         {
+          "field": 1
+         }
+        ]
+       },
+       "replaced": false,
+       "variants": [
+        0,
+        1,
+        2
+       ],
+       "whole": {
+        "local": 1,
+        "projection": []
+       }
+      },
+      [
+       [
+        {
+         "local": 1,
+         "projection": []
+        },
+        0,
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     ]
+    ],
+    "kind": "whole",
+    "members": [],
+    "choice": [
+     1
+    ],
+    "owner": true
+   },
+   {
+    "body": 16,
+    "at": 4,
+    "jump": 3,
+    "group": [
+     [
+      0,
+      {
+       "at": 4,
+       "blocks": [
+        8
+       ],
+       "destructor": false,
+       "frequency": "Sometimes",
+       "guarded": false,
+       "in_parts": false,
+       "inputs": [
+        [
+         {
+          "Along": 4
+         },
+         {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+         }
+        ]
+       ],
+       "jump": 3,
+       "ladder": "Always",
+       "member": false,
+       "moves": [],
+       "original": "Always",
+       "owner": [
+        {
+         "local": 1,
+         "projection": []
+        },
+        "Always"
+       ],
+       "owner_inputs": [
+        {
+         "absent": false,
+         "ever": true,
+         "partial": false,
+         "present": true,
+         "stored": true
+        }
+       ],
+       "place": {
+        "local": 1,
+        "projection": []
+       },
+       "replaced": false,
+       "variants": [
+        0,
+        1
+       ],
+       "whole": {
+        "local": 1,
+        "projection": []
+       }
+      },
+      []
+     ],
+     [
+      1,
+      {
+       "at": 4,
+       "blocks": [
+        7
+       ],
+       "destructor": false,
+       "frequency": "Never",
+       "guarded": false,
+       "in_parts": false,
+       "inputs": [
+        [
+         {
+          "Along": 4
+         },
+         {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+         }
+        ]
+       ],
+       "jump": 3,
+       "ladder": "Always",
+       "member": false,
+       "moves": [],
+       "original": "Never",
+       "owner": [
+        {
+         "local": 1,
+         "projection": []
+        },
+        "Always"
+       ],
+       "owner_inputs": [
+        {
+         "absent": false,
+         "ever": true,
+         "partial": false,
+         "present": true,
+         "stored": true
+        }
+       ],
+       "place": {
+        "local": 1,
+        "projection": [
+         {
+          "downcast": 2
+         },
+         {
+          "field": 1
+         }
+        ]
+       },
+       "replaced": false,
+       "variants": [
+        0,
+        1
+       ],
+       "whole": {
+        "local": 1,
+        "projection": []
+       }
+      },
+      [
+       [
+        {
+         "local": 1,
+         "projection": []
+        },
+        2,
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     ]
+    ],
+    "kind": "whole",
+    "members": [],
+    "choice": [],
+    "owner": true
+   }
+  ]
+ }
+}

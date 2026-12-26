@@ -96,7 +96,7 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::Destruction(d) => match d {
             Destruction::Old {of,noun,frequency} | Destruction::Part {of,noun,frequency,named:true} =>
                 Claim::OldDropped {of,noun,conditional:matches!(frequency,Frequency::Conditional(_))},
-            Destruction::Part {noun,frequency:Frequency::Always,..} => Claim::ItsDropped {noun},
+            Destruction::Part {noun,frequency:Frequency::Always,..} => Claim::ItsDropped {noun:noun.into()},
             Destruction::Part {noun,frequency:Frequency::Conditional(_),..} => Claim::DroppedIfThere {noun},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},

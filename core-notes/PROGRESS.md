@@ -8464,3 +8464,7 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T07:35:29Z f1b6bf2675096bc83076765d7ed0e2366073f951 Keep arrowheads at full size and reserve space beside crowded calls
 2026-12-26T07:46:35Z 129/c #186.131 product drops done. Two main dots and 33 example dots. 170 deliberate errors rejected on 34 fields. 1060 insertions, 411 active tests. New valid pick, known do not draw at enum cleanup, working on that and #189.
 2026-12-26T07:46:35Z Follow one product drop to its surviving fields and the loans they hold
+2026-12-26T07:46:35Z 7eefce91f3c51a4b10f534d4718d03336f0d71fa Follow one product drop to its surviving fields and the loans they hold
+2026-12-26T08:10:22Z 131c nested enum field cases 48/72 undrawn to 72/72 drawn, V5 0, validating individual types and joint guarantees against tags and rendered triangles. Incoming #190 read.
+2026-12-26T08:18:07Z 131/c enum sibling drop proof and mixed triangles 72/72 checked. V5 145/16 (+3/+4 shared dot moved vs dropped). Starting #189 143.
+2026-12-26T08:18:07Z Count the surviving variants at each scope exit

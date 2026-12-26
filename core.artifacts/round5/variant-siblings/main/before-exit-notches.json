@@ -1,0 +1,15 @@
+{
+ "stats": {
+  "dots": 31170,
+  "leave": 30407,
+  "old": 792,
+  "distinct exits": 307,
+  "uniform": 232,
+  "uniform when": 200,
+  "some certain": 75,
+  "some certain when": 60,
+  "uniform together": 32,
+  "both": 29,
+  "some certain together": 15
+ }
+}

@@ -1,0 +1,117 @@
+{
+ "stats": {
+  "normal drops": 288,
+  "duration": 3,
+  "right holder": 3,
+  "refused holder": 3
+ },
+ "products": {},
+ "durations": {
+  "reference_rebindings": [
+   {
+    "mid": "a@b26_p8@L65:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "h",
+      "var": "h"
+     },
+     "how": "Shared",
+     "line": 68,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "a",
+      "var": "a"
+     }
+    },
+    "body": 26,
+    "sites": [
+     37
+    ],
+    "subjects": [
+     {
+      "local": 2,
+      "projection": []
+     }
+    ]
+   }
+  ],
+  "ways_into_an_exit": [
+   {
+    "mid": "value@b11_p1@L23:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "text": "_guard",
+      "var": "_guard"
+     },
+     "how": "Mutable",
+     "line": 24,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "value",
+      "var": "value"
+     }
+    },
+    "body": 11,
+    "sites": [
+     14
+    ],
+    "subjects": [
+     {
+      "local": 5,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "value@b12_p2@L33:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 7,
+       "projection": []
+      },
+      "text": "_guard",
+      "var": "_guard"
+     },
+     "how": "Mutable",
+     "line": 34,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "value",
+      "var": "value"
+     }
+    },
+    "body": 12,
+    "sites": [
+     18
+    ],
+    "subjects": [
+     {
+      "local": 7,
+      "projection": []
+     }
+    ]
+   }
+  ]
+ }
+}

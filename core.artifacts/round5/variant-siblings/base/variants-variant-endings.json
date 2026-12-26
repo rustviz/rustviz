@@ -1,0 +1,1497 @@
+{
+ "stats": {
+  "programs": 72,
+  "undrawn": 48,
+  "wrong": 24
+ },
+ "cases": {
+  "arm_2_empty_0": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "arm_2_empty_1": {
+   "at": [
+    7,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_3_empty_0": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "arm_3_empty_1": {
+   "at": [
+    9,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "arm_4_empty_0": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        5
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "arm_4_empty_1": {
+   "at": [
+    11,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L9:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_2_empty_0": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "if_2_empty_1": {
+   "at": [
+    6,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      8,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_3_empty_0": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "if_3_empty_1": {
+   "at": [
+    8,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      9,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "if_4_empty_0": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "if_4_empty_1": {
+   "at": [
+    10,
+    2
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L6:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_2_empty_0": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "let_2_empty_1": {
+   "at": [
+    7,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_3_empty_0": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "let_3_empty_1": {
+   "at": [
+    9,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      11,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "let_4_empty_0": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "let_4_empty_1": {
+   "at": [
+    11,
+    4
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L7:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_2_empty_0": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        6
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "match_2_empty_1": {
+   "at": [
+    8,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      10,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L10:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_3_empty_0": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        7
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "match_3_empty_1": {
+   "at": [
+    11,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      12,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L11:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  },
+  "match_4_empty_0": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L1:dot:move+owner_go_out_of_scope+parameter+test",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        8
+       ]
+      }
+     ],
+     "notch": "true",
+     "triangles": [
+      "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency",
+    "notch",
+    "triangle"
+   ]
+  },
+  "match_4_empty_1": {
+   "at": [
+    14,
+    0
+   ],
+   "answers": {
+    "0": [
+     [
+      14,
+      "std::string::String",
+      [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     ]
+    ],
+    "1": [],
+    "2": [],
+    "3": []
+   },
+   "expected": [
+    [
+     "String",
+     false
+    ]
+   ],
+   "seen": [
+    {
+     "mid": "v@L12:dot:owner_go_out_of_scope",
+     "causes": [
+      {
+       "Cleanup": 2
+      },
+      {
+       "Cleanup": 3
+      }
+     ],
+     "may": false,
+     "noun": "Choice",
+     "certain": false,
+     "bullets": [
+      {
+       "text": "v goes out of scope. If it still owns a Choice, that is dropped here.",
+       "pieces": [
+        1
+       ]
+      }
+     ],
+     "notch": "maybe",
+     "triangles": [
+      "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+     ]
+    }
+   ],
+   "issues": [
+    "identity or frequency"
+   ]
+  }
+ }
+}

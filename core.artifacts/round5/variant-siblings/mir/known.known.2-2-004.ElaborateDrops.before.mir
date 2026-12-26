@@ -1,0 +1,92 @@
+// MIR for `known` before ElaborateDrops
+
+fn known(_1: Item) -> () {
+    debug v => _1;
+    let mut _0: ();
+    let mut _2: isize;
+    let _3: Key;
+    let mut _4: Key;
+    let _5: Key;
+    let mut _6: Key;
+    let _7: Key;
+    let mut _8: Key;
+    let mut _9: !;
+    scope 1 {
+        debug k => _3;
+    }
+    scope 2 {
+        debug k => _5;
+    }
+    scope 3 {
+        debug k => _7;
+    }
+
+    bb0: {
+        PlaceMention(_1);
+        _2 = discriminant(_1);
+        switchInt(move _2) -> [0: bb4, 2: bb3, 4: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        _0 = const ();
+        drop(_1) -> [return: bb9, unwind continue];
+    }
+
+    bb2: {
+        StorageLive(_7);
+        _7 = move ((_1 as E).0: Key);
+        StorageLive(_8);
+        _8 = move _7;
+        _0 = std::mem::drop::<Key>(move _8) -> [return: bb7, unwind: bb10];
+    }
+
+    bb3: {
+        StorageLive(_5);
+        _5 = move ((_1 as C).0: Key);
+        StorageLive(_6);
+        _6 = move _5;
+        _0 = std::mem::drop::<Key>(move _6) -> [return: bb6, unwind: bb10];
+    }
+
+    bb4: {
+        StorageLive(_3);
+        _3 = move ((_1 as A).0: Key);
+        StorageLive(_4);
+        _4 = move _3;
+        _0 = std::mem::drop::<Key>(move _4) -> [return: bb5, unwind: bb10];
+    }
+
+    bb5: {
+        StorageDead(_4);
+        StorageDead(_3);
+        goto -> bb8;
+    }
+
+    bb6: {
+        StorageDead(_6);
+        StorageDead(_5);
+        goto -> bb8;
+    }
+
+    bb7: {
+        StorageDead(_8);
+        StorageDead(_7);
+        goto -> bb8;
+    }
+
+    bb8: {
+        drop(_1) -> [return: bb9, unwind continue];
+    }
+
+    bb9: {
+        return;
+    }
+
+    bb10 (cleanup): {
+        drop(_1) -> [return: bb11, unwind terminate(cleanup)];
+    }
+
+    bb11 (cleanup): {
+        resume;
+    }
+}

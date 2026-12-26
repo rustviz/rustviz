@@ -1,0 +1,16 @@
+{
+ "stats": {
+  "programs": 72,
+  "correct": 72,
+  "refused separate conditional statements": 24,
+  "refused missing": 72,
+  "refused verb": 72,
+  "refused owner": 72,
+  "refused another type": 72,
+  "refused one missing": 24,
+  "refused bullet": 72,
+  "refused exit": 72,
+  "refused notch": 72,
+  "refused triangle": 72
+ }
+}

@@ -12,7 +12,9 @@ pub(super) fn conditional_part(t:&Table,key:Key,column:Slot,possible:bool)->Opti
     let c=&t.cleanup[i];
     let (member,rate)=c.member_value();
     // A field with its own name can state its own condition here.
-    (member!=column && !t.vars[member].named_field() &&
+    // A discriminant can also prove the owner has at most one
+    // remaining field of this type. The name of the type suffices.
+    (member!=column && !t.vars[member].named_field() && c.cover.is_none() &&
         (possible || rate==Frequency::Sometimes)).then_some(Reason::ConditionalPart)
 }
 

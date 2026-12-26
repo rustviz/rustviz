@@ -1,0 +1,623 @@
+{
+ "stats": {
+  "groups": 3,
+  "members": 8,
+  "multiple": 3,
+  "with conditional member": 3,
+  "hidden members": 1,
+  "affected groups": 1
+ },
+ "pages": {
+  "groups": 3,
+  "members": 3,
+  "multiple": 3,
+  "with conditional member": 3,
+  "hidden members": 1,
+  "affected groups": 1
+ },
+ "cases": {
+  "known": [
+   {
+    "body": "known",
+    "node": 33,
+    "jump": null,
+    "point": [
+     11,
+     0
+    ],
+    "ids": [
+     5,
+     6,
+     7
+    ],
+    "hidden": [],
+    "blocks": [
+     14,
+     15,
+     16
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 4
+       },
+       {
+        "field": 2
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "16": "std::string::String",
+     "14": "std::string::String",
+     "15": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      14
+     ],
+     [
+      15
+     ],
+     [
+      16
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@L10:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "String"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        5,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Item",
+            "part": null,
+            "then": {
+             "Dropped": {
+              "noun": "String"
+             }
+            },
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        6,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Item",
+            "part": null,
+            "then": {
+             "Dropped": {
+              "noun": "String"
+             }
+            },
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        7,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Item",
+            "part": null,
+            "then": {
+             "Dropped": {
+              "noun": "String"
+             }
+            },
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope. The String it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ],
+  "mixed_parts": [
+   {
+    "body": "mixed_parts",
+    "node": 11,
+    "jump": null,
+    "point": [
+     5,
+     0
+    ],
+    "ids": [
+     0,
+     1,
+     2
+    ],
+    "hidden": [
+     2
+    ],
+    "blocks": [
+     8,
+     9,
+     10
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "8": "std::string::String",
+     "9": "std::string::String",
+     "10": "Item"
+    },
+    "counts": [
+     2
+    ],
+    "ways": [
+     [
+      9,
+      8
+     ],
+     [
+      10,
+      8
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@L5:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "OldDropped": {
+          "conditional": false,
+          "noun": "String",
+          "of": {
+           "place": {
+            "local": 1,
+            "projection": [
+             {
+              "field": 1
+             }
+            ]
+           },
+           "text": "v.1",
+           "var": "v"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "tuple",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "tuple",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "tuple",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "named": true,
+             "noun": "String",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "field": 1
+                }
+               ]
+              },
+              "text": "v.1",
+              "var": "v"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope.",
+        "pieces": [
+         1
+        ]
+       },
+       {
+        "text": "The String that v.1 owned is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": false
+   }
+  ],
+  "pick": [
+   {
+    "body": "pick",
+    "node": 22,
+    "jump": null,
+    "point": [
+     7,
+     4
+    ],
+    "ids": [
+     4,
+     5
+    ],
+    "hidden": [],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String",
+     "12": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      11
+     ],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@L6:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "String"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Item",
+            "part": null,
+            "then": {
+             "Dropped": {
+              "noun": "String"
+             }
+            },
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        5,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "Item",
+            "part": null,
+            "then": {
+             "Dropped": {
+              "noun": "String"
+             }
+            },
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope. The String it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   }
+  ]
+ }
+}

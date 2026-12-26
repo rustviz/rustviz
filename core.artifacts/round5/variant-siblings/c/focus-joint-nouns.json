@@ -1,0 +1,470 @@
+{
+ "stats": {
+  "leaves": 25,
+  "conditional": 3,
+  "fixed": 19,
+  "parts fixed": 7,
+  "member fixed": 5
+ },
+ "cases": {
+  "known": [
+   {
+    "body": 25,
+    "mid": "v@L10:dot:owner_go_out_of_scope",
+    "i": 4,
+    "act": {
+     "noun": "Item",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "member": false,
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "tests": [],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "v",
+         "var": "v"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 25,
+    "mid": "v@L10:dot:owner_go_out_of_scope",
+    "i": 5,
+    "act": {
+     "noun": "Item",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 4
+      },
+      {
+       "field": 2
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      4,
+      [
+       0,
+       2,
+       4
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "v",
+         "var": "v"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 25,
+    "mid": "v@L10:dot:owner_go_out_of_scope",
+    "i": 6,
+    "act": {
+     "noun": "Item",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 2
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      2,
+      [
+       0,
+       2,
+       4
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "v",
+         "var": "v"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 25,
+    "mid": "v@L10:dot:owner_go_out_of_scope",
+    "i": 7,
+    "act": {
+     "noun": "Item",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      0,
+      [
+       0,
+       2,
+       4
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "v",
+         "var": "v"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "pick": [
+   {
+    "body": 25,
+    "mid": "v@L6:dot:owner_go_out_of_scope",
+    "i": 3,
+    "act": {
+     "noun": "Item",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "member": false,
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "tests": [],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "v",
+         "var": "v"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 25,
+    "mid": "v@L6:dot:owner_go_out_of_scope",
+    "i": 4,
+    "act": {
+     "noun": "Item",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 2
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      2,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "v",
+         "var": "v"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "body": 25,
+    "mid": "v@L6:dot:owner_go_out_of_scope",
+    "i": 5,
+    "act": {
+     "noun": "Item",
+     "part": null,
+     "then": {
+      "Dropped": {
+       "noun": "String"
+      }
+     },
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "text": "v",
+      "var": "v"
+     }
+    },
+    "member": true,
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 0
+      },
+      {
+       "field": 1
+      }
+     ]
+    },
+    "tests": [
+     [
+      {
+       "local": 1,
+       "projection": []
+      },
+      0,
+      [
+       0,
+       2
+      ]
+     ]
+    ],
+    "claim": [
+     {
+      "claim": {
+       "OutOfScope": {
+        "what": {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "v",
+         "var": "v"
+        }
+       }
+      }
+     },
+     {
+      "claim": {
+       "ItsDropped": {
+        "noun": "String"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

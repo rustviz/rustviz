@@ -5573,3 +5573,40 @@ fn a_duration_names_the_surviving_field_that_carries_this_loan() {
         });
     }
 }
+
+#[test]
+fn moving_either_key_leaves_one_string_on_the_same_exit() {
+    use crate::drawing::{project,graph_lines::lines::Falls};
+    for (name,count) in [("pick",2),("known",3),("types",2),("partial",1),("same_row",1)] {
+        in_body("rare/enum_sibling_drops",name,move |t| {
+            let v=var(t,"v");
+            let whole=!matches!(name,"partial"|"same_row");
+            let coverage=if whole {TagCoverage::AllTags} else {TagCoverage::SomeTags};
+            let parts=t.cleanup.iter().filter(|c|c.member).collect::<Vec<_>>();
+            assert_eq!(parts.len(),count);
+            let at=parts[0].at;
+            for c in parts {
+                assert_eq!(c.at,at);
+                assert_eq!(c.cover,Some(coverage));
+                let Ok(Outcome::InParts(Some(rustviz_words::Frequency::Conditional(proof))))=c.outcome
+                    else {panic!("{c:?}")};
+                assert_ne!(proof.along[0],proof.along[1]);
+            }
+            let drawing=project(t).draw(t).unwrap();
+            let column=drawing.columns.iter().find(|c|c.slot==v).unwrap();
+            let last=column.dots.iter().find(|m|m.causes.iter().any(|r|r.at==at)).unwrap();
+            let words=last.text().words();
+            match name {
+                "pick"|"known"=>assert_eq!(words,"v goes out of scope. The String it owns is dropped here."),
+                "types"=>assert_eq!(words,"v goes out of scope. The String or Vec<u8> it owns is dropped here."),
+                "same_row"=>{
+                    assert!(words.contains("The Either it owns is dropped here."),"{words}");
+                    assert!(words.contains("If it still owns a String, that is dropped here."),"{words}");
+                }
+                _=>assert_eq!(words,"v goes out of scope. If it still owns a String, that is dropped here."),
+            }
+            let dot=column.drawn.dots.iter().find(|m|m.row==t.source.last).unwrap();
+            assert_eq!(dot.falls,if whole {Falls::Always} else {Falls::Sometimes});
+        });
+    }
+}

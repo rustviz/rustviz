@@ -158,6 +158,8 @@ The original [comparison of cleanup instructions](core.artifacts/round5/cleanup/
 
 [Surviving fields](core.artifacts/round5/product/README.md) have their own drop outcomes even when rustc leaves one instruction for a struct or tuple. The borrow duration now follows the loan into its field. Two main dots changed, 64 compulsory instructions still give conditional statements, down from 66. The reverse drawing count stayed at 12,989. On the short examples 35 of 41 normal drops now have an explanation, up from 20. All 1,060 inserted uses gave the expected answer after correcting the probes. There were 411 active library passes.
 
+[Variant siblings](core.artifacts/round5/variant-siblings/README.md) now draw in all 72 controlled cases. Previously 48 failed to draw and 24 named the whole enum after a partial move. Rustc checked 234 inserted uses. The independent comparison checked each possible tag, the stated type, the guarantee and the painted triangle. It rejected 624 deliberate errors. All 412 active library tests passed. Main and extra reader findings rose by three and four to 145 and 16. The seven new discrepancies are mixed exits on one dot. There is a move on one way and a drop on another, reflected in the hollow triangle. The words still state both as certain.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

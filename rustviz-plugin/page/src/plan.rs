@@ -247,25 +247,34 @@ impl Mark {
     pub fn drops(&self, spur:bool) -> (l::Falls,l::Falls) {
         use l::Falls;
         use rustviz_words::{Destruction,Event,Frequency,ScopeDrop};
-        let mut main=Falls::Never;
-        let mut exit=Falls::Never;
+        // Within one exit any guaranteed effect suffices. Across
+        // different exits it must hold on each of them. A bare end
+        // of storage says nothing about dropping the value.
+        let mut exits=[BTreeMap::new(),BTreeMap::new()];
+        let mut replacement=Falls::Never;
         for r in self.explained() {
             let Fact::Event {what,may,when}=&r.data else {continue};
-            let (conditional,leaves)=match what {
-                Event::Leaves {then:ScopeDrop::Dropped{..},..}=>(false,true),
-                Event::Leaves {then:ScopeDrop::IfPresent(_),..}=>(true,true),
-                Event::Destruction(Destruction::Part{frequency,..})=>(matches!(frequency,Frequency::Conditional(_)),true),
-                Event::Destruction(Destruction::Old{frequency,..})=>(matches!(frequency,Frequency::Conditional(_)),false),
+            let rate=|conditional:bool|if may.possible() || conditional {Falls::Sometimes} else {Falls::Always};
+            let notch=match what {
+                Event::Leaves {then:ScopeDrop::Dropped{..},..}=>rate(false),
+                Event::Leaves {then:ScopeDrop::IfPresent(_),..}=>Falls::Sometimes,
+                Event::Leaves {then:ScopeDrop::Moved{..}|ScopeDrop::Partial{..},..}=>Falls::Never,
+                Event::Destruction(Destruction::Part{frequency,..})=>rate(matches!(frequency,Frequency::Conditional(_))),
+                Event::Destruction(Destruction::Old{frequency,..})=>{
+                    replacement=replacement.max(rate(matches!(frequency,Frequency::Conditional(_))));
+                    continue;
+                }
                 _=>continue,
             };
-            let notch=if may.possible() || conditional {Falls::Sometimes} else {Falls::Always};
-            if spur && leaves && r.jump.is_some() && when.is_some() {
-                exit=exit.max(notch);
-            } else {
-                main=main.max(notch);
-            }
+            let tick=spur && r.jump.is_some() && when.is_some();
+            let effect=exits[tick as usize].entry(r.jump).or_insert(Falls::Never);
+            *effect=notch.max(*effect);
         }
-        (main,exit)
+        let [main,tick]=exits.map(|group| {
+            let best=group.values().max().copied().unwrap_or_default();
+            if group.values().any(|&effect|effect!=best) {Falls::Sometimes} else {best}
+        });
+        (main.max(replacement),tick)
     }
     pub fn written<'a>(marks:impl Iterator<Item=&'a Self>) -> Vec<&'a Reason> {
         // Keep the evidence in its original order. Read independent
@@ -291,7 +300,7 @@ impl Mark {
                     (lo, 0, Reverse(lo)),
                 Event::End { .. } | Event::Transfer(Passage::Back { .. }) => (hi, 1, Reverse(lo)),
                 Event::Leaves { .. } => (hi, 2, Reverse(lo)),
-                Event::Destruction(Destruction::Part { named:true, .. }) => (hi, 3, Reverse(lo)),
+                Event::Destruction(Destruction::Part { .. }) => (hi, 3, Reverse(lo)),
                 _ => (hi, 0, Reverse(lo)),
             }
         });

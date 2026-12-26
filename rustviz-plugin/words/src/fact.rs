@@ -250,12 +250,26 @@ impl ScopedName {
     }
 }
 
+/// A single surviving value can have a different type on each
+/// alternative. This slot accepts only a nonempty set of Rust types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropTypes(pub NonEmpty<TypeName>);
+
+impl From<TypeName> for DropTypes {
+    fn from(t:TypeName)->Self {Self(NonEmpty::one(t))}
+}
+impl Serialize for DropTypes {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        s.serialize_str(&self.label())
+    }
+}
+
 /// A consequence belongs to the scope end that justifies it. Its
 /// condition and certainty can only come from that same event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScopeDrop {
     None,
-    Dropped { noun:TypeName },
+    Dropped { noun:DropTypes },
     IfPresent(Fork),
     Moved { lines:NonEmpty<Row> },
     /// No drop on this way. At least one of the moves consumed
@@ -266,7 +280,7 @@ pub enum ScopeDrop {
 impl Serialize for ScopeDrop {
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
         #[derive(Serialize)]
-        enum Effect<'a> {None,Dropped{noun:&'a TypeName},IfPresent,Moved{lines:&'a NonEmpty<Row>},Partial{lines:&'a NonEmpty<Row>}}
+        enum Effect<'a> {None,Dropped{noun:&'a DropTypes},IfPresent,Moved{lines:&'a NonEmpty<Row>},Partial{lines:&'a NonEmpty<Row>}}
         match self {
             Self::None=>Effect::None,
             Self::IfPresent(_)=>Effect::IfPresent,

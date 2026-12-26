@@ -179,7 +179,7 @@ pub enum Claim {
                  #[serde(skip_serializing_if="no")] reborrow: bool },
     BorrowEnds { #[serde(flatten)] cause: Ending, #[serde(flatten)] loans: Loans },
     OutOfScope { what: crate::ScopedName },
-    ItsDropped { noun: TypeName },
+    ItsDropped { noun: crate::DropTypes },
     DroppedIfThere { noun:TypeName },
     ItMovedOut { noun:TypeName, lines: Vec<Row> },
     OldDropped { of: Name, noun:TypeName, conditional: bool },
@@ -227,6 +227,12 @@ fn list<T: std::fmt::Display>(items: &[T], word: &str) -> String {
         [] => panic!("a list of names or lines must have at least one member"),
         [a] => a.to_string(),
         [rest @ .., last] => format!("{} {word} {last}", rest.iter().map(T::to_string).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+impl crate::DropTypes {
+    pub(crate) fn label(&self)->String {
+        list(&self.0.as_slice().iter().map(TypeName::label).collect::<Vec<_>>(),"or")
     }
 }
 
@@ -515,7 +521,7 @@ mod tests {
         let text = vec![
             maybe(Claim::BorrowEnds {cause:Ending::Sometimes,loans:Loan::of_a_test("form.name", How::Shared).into()}),
             maybe(Claim::OutOfScope { what:crate::ScopedName::sample(n("x")) }),
-            maybe(Claim::ItsDropped { noun: crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }),
+            maybe(Claim::ItsDropped { noun: crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())).into() }),
         ];
         assert_eq!(print(&text), "The immutable borrow of form.name may end here. x may go out of scope here. If it does, the String it owns is dropped.");
         assert_eq!(print(&[]), "");
@@ -589,7 +595,7 @@ mod coverage {
             ChangesThrough { what:name(), noun:noun(), through:"r".into() },
             BorrowEnds { cause:Ending::Every, loans:loan().into() },
             BorrowEnds { cause:Ending::Sometimes, loans:loan().into() },
-            OutOfScope { what:crate::ScopedName::sample(name()) }, ItsDropped { noun:noun() }, DroppedIfThere {noun:noun()},
+            OutOfScope { what:crate::ScopedName::sample(name()) }, ItsDropped { noun:noun().into() }, DroppedIfThere {noun:noun()},
             ItMovedOut { noun:noun(),lines:vec![crate::printed(4),crate::printed(6)] }, NotMut { what:name() },
             Reserved { by:By::Call(Callee::written("push",0..4).unwrap()), loan:Loan::of_a_test("v",How::Mutable) },
             Guard { what:name(),read_only:false }, Guard {what:name(),read_only:true}, RawPointer { what:"p".into(), to:name() },
@@ -692,7 +698,7 @@ mod coverage {
 
     #[test]
     fn source_is_opaque_and_one_condition_covers_several_facts() {
-        let mut text: Text = vec![Claim::OutOfScope { what:crate::ScopedName::sample("line".into()) }.into(),Claim::ItsDropped { noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }.into()];
+        let mut text: Text = vec![Claim::OutOfScope { what:crate::ScopedName::sample("line".into()) }.into(),Claim::ItsDropped { noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())).into() }.into()];
         for s in &mut text { s.when = Some(Case::Early); }
         assert_eq!(print(&text),"When ? returns early, line goes out of scope; the String it owns is dropped here.");
         let s = Claim::Moves { what:"v[{s}]".into(), to:To::Place("w[{x}]".into()) };

@@ -371,7 +371,7 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:Option<ScopeDro
         Event::Destruction(Disposal::Old {of:name(t,s),noun:noun(value),frequency})
     } else {
         let then=match frequency {
-            Some(Rate::Always)=>ScopeDrop::Dropped {noun:noun(v)},
+            Some(Rate::Always)=>ScopeDrop::Dropped {noun:noun(v).into()},
             Some(Rate::Conditional(f))=>ScopeDrop::IfPresent(f),
             None=>{
                 let (value,lost)=c.contents_of(s).map_or((s,&c.lost),|v|(v.slot,&v.moved));
@@ -523,7 +523,7 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
         let then=match &field.fate {
             FieldFate::Scope=>ScopeDrop::None,
             FieldFate::Moved(m)=>ScopeDrop::Moved {lines:NonEmpty::collect(rows(t,m)).unwrap()},
-            FieldFate::Drop(Rate::Always)=>ScopeDrop::Dropped {noun:term.clone()},
+            FieldFate::Drop(Rate::Always)=>ScopeDrop::Dropped {noun:term.clone().into()},
             FieldFate::Drop(Rate::Conditional(f))=>ScopeDrop::IfPresent(*f),
         };
         e.event(t,Event::Leaves {what:t.scope_name(c.subject().0).unwrap(),part:Some(name(t,s)),

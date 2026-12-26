@@ -1,0 +1,279 @@
+{
+ "stats": {
+  "fields": 48,
+  "field Scope absent": 23,
+  "occurrences": 92,
+  "compulsory instructions": 57,
+  "compulsory partial": 19,
+  "field Scope whole": 10,
+  "whole without field drop": 1,
+  "field Scope mixed": 5,
+  "linked partial": 4,
+  "replayed": 3,
+  "claim error": 2,
+  "joint": 0,
+  "normal still complete": 0,
+  "field moved absent": 3,
+  "field Scope partial": 4,
+  "field Always whole": 1,
+  "allocation": 1,
+  "field Conditional partial": 1,
+  "field Conditional mixed": 1
+ },
+ "cases": {
+  "boxes": {
+   "records": [
+    {
+     "body": 11,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "p@b11_p2@L5:dot:owner_go_out_of_scope+parameter",
+      "j": 2,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "Box"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a Box, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        4
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        3,
+        4
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        4
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        3,
+        4
+       ]
+      ]
+     ],
+     "errors": []
+    },
+    {
+     "body": 12,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "p@b12_p3@L8:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "Box"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a Box, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    }
+   ],
+   "fields": [
+    [
+     10,
+     1,
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 7
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref",
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   ]
+  },
+  "inside": {
+   "records": [
+    {
+     "body": 32,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "v@b32_p6@L32:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "array"
+        }
+       }
+      },
+      "text": [
+       "v goes out of scope. If it still owns an array, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    }
+   ],
+   "fields": []
+  }
+ }
+}

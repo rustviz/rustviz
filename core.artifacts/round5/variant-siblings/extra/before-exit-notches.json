@@ -1,0 +1,922 @@
+{
+ "stats": {
+  "dots": 652,
+  "leave": 635,
+  "old": 17,
+  "distinct exits": 16,
+  "some certain": 15,
+  "some certain together": 13,
+  "some certain when": 2,
+  "uniform": 1,
+  "uniform when": 1
+ },
+ "cases": {
+  "body_selection": [
+   {
+    "mid": "text@L11:dot:owner_go_out_of_scope",
+    "b": 12,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      103,
+      [
+       [
+        {
+         "Access": {
+          "at": 110,
+          "index": 0
+         }
+        },
+        [
+         272,
+         280
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 8
+        },
+        [
+         272,
+         280
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "t\u2082@L41:dot:owner_go_out_of_scope",
+    "b": 15,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      66,
+      [
+       [
+        {
+         "Access": {
+          "at": 74,
+          "index": 0
+         }
+        },
+        [
+         905,
+         913
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         905,
+         913
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   }
+  ],
+  "guard_exit_selection": [
+   {
+    "mid": "candidate@L7:dot:owner_go_out_of_scope",
+    "b": 3,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      49,
+      [
+       [
+        {
+         "Access": {
+          "at": 50,
+          "index": 0
+         }
+        },
+        [
+         293,
+         301
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         293,
+         301
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<String>@b4_p0@L17:dot:owner_go_out_of_scope",
+    "b": 4,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      60,
+      [
+       [
+        {
+         "Access": {
+          "at": 63,
+          "index": 0
+         }
+        },
+        [
+         569,
+         577
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         569,
+         577
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<String>@b5_p1@L27:dot:owner_go_out_of_scope",
+    "b": 5,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      48,
+      [
+       [
+        {
+         "Access": {
+          "at": 49,
+          "index": 0
+         }
+        },
+        [
+         821,
+         835
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         821,
+         835
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<Result<String,_String>>@L37:dot:owner_go_out_of_scope",
+    "b": 6,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      18,
+      [
+       [
+        {
+         "Access": {
+          "at": 37,
+          "index": 0
+         }
+        },
+        [
+         1099,
+         1107
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 2
+        },
+        [
+         1099,
+         1107
+        ],
+        null,
+        2
+       ],
+       [
+        {
+         "Cleanup": 3
+        },
+        [
+         1099,
+         1107
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<String>@b7_p2@L47:dot:owner_go_out_of_scope",
+    "b": 7,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      45,
+      [
+       [
+        {
+         "Access": {
+          "at": 46,
+          "index": 0
+         }
+        },
+        [
+         1302,
+         1310
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         1302,
+         1310
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<String>@b8_p3@L56:dot:owner_go_out_of_scope",
+    "b": 8,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      45,
+      [
+       [
+        {
+         "Access": {
+          "at": 46,
+          "index": 0
+         }
+        },
+        [
+         1507,
+         1515
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         1507,
+         1515
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<String>@b9_p4@L63:dot:acquire+move+no_drop+owner_go_out_of_scope+test+use",
+    "b": 9,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      12,
+      [
+       [
+        {
+         "Access": {
+          "at": 25,
+          "index": 0
+         }
+        },
+        [
+         1722,
+         1732
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      46,
+      [
+       [
+        {
+         "Access": {
+          "at": 25,
+          "index": 0
+         }
+        },
+        [
+         1678,
+         1691
+        ],
+        null,
+        0
+       ],
+       [
+        {
+         "Cleanup": 1
+        },
+        [
+         1678,
+         1691
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      48,
+      [
+       [
+        {
+         "Access": {
+          "at": 49,
+          "index": 0
+         }
+        },
+        [
+         1704,
+         1712
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         1704,
+         1712
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<String>@b10_p5@L69:dot:move+no_drop+owner_go_out_of_scope+use",
+    "b": 10,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      22,
+      [
+       [
+        {
+         "Access": {
+          "at": 35,
+          "index": 0
+         }
+        },
+        [
+         1884,
+         1895
+        ],
+        null,
+        2
+       ],
+       [
+        {
+         "Cleanup": 1
+        },
+        [
+         1884,
+         1895
+        ],
+        null,
+        2
+       ]
+      ]
+     ],
+     [
+      58,
+      [
+       [
+        {
+         "Access": {
+          "at": 61,
+          "index": 0
+         }
+        },
+        [
+         1919,
+         1935
+        ],
+        null,
+        0
+       ],
+       [
+        {
+         "Cleanup": 6
+        },
+        [
+         1919,
+         1935
+        ],
+        null,
+        0
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Option<String>@b10_p5@L70:dot:owner_go_out_of_scope",
+    "b": 10,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      60,
+      [
+       [
+        {
+         "Access": {
+          "at": 63,
+          "index": 0
+         }
+        },
+        [
+         1960,
+         1968
+        ],
+        null,
+        0
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Cleanup": 7
+        },
+        [
+         1960,
+         1968
+        ],
+        null,
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   }
+  ],
+  "receiver_before_argument": [
+   {
+    "mid": "the_temporary_closure@L5:dot:acquire+move+owner_go_out_of_scope",
+    "b": 3,
+    "why": "some certain",
+    "tick": true,
+    "exits": [
+     [
+      null,
+      [
+       [
+        {
+         "Access": {
+          "at": 30,
+          "index": 0
+         }
+        },
+        [
+         227,
+         228
+        ],
+        "When ? succeeds",
+        0
+       ]
+      ]
+     ],
+     [
+      27,
+      [
+       [
+        {
+         "Access": {
+          "at": 44,
+          "index": 0
+         }
+        },
+        [
+         223,
+         227
+        ],
+        "When ? returns early",
+        2
+       ],
+       [
+        {
+         "Cleanup": 1
+        },
+        [
+         223,
+         227
+        ],
+        "When ? returns early",
+        2
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   }
+  ],
+  "return_amid_elements": [
+   {
+    "mid": "the_temporary_String@L6:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "b": 3,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      13,
+      [
+       [
+        {
+         "Access": {
+          "at": 18,
+          "index": 0
+         }
+        },
+        [
+         315,
+         326
+        ],
+        null,
+        2
+       ],
+       [
+        {
+         "Cleanup": 0
+        },
+        [
+         315,
+         326
+        ],
+        null,
+        2
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Access": {
+          "at": 31,
+          "index": 0
+         }
+        },
+        [
+         351,
+         352
+        ],
+        null,
+        0
+       ],
+       [
+        {
+         "Cleanup": 4
+        },
+        [
+         351,
+         352
+        ],
+        null,
+        0
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   },
+   {
+    "mid": "the_temporary_Box<MaybeUninit<[String;_2]>>@L6:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "b": 3,
+    "why": "some certain",
+    "tick": false,
+    "exits": [
+     [
+      13,
+      [
+       [
+        {
+         "Access": {
+          "at": 23,
+          "index": 0
+         }
+        },
+        [
+         315,
+         326
+        ],
+        null,
+        2
+       ],
+       [
+        {
+         "Cleanup": 1
+        },
+        [
+         315,
+         326
+        ],
+        null,
+        2
+       ]
+      ]
+     ],
+     [
+      null,
+      [
+       [
+        {
+         "Access": {
+          "at": 35,
+          "index": 0
+         }
+        },
+        [
+         351,
+         352
+        ],
+        null,
+        0
+       ],
+       [
+        {
+         "Cleanup": 5
+        },
+        [
+         351,
+         352
+        ],
+        null,
+        0
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Always"
+   }
+  ],
+  "two_ways_out": [
+   {
+    "mid": "a@L24:dot:duplicate+owner_go_out_of_scope",
+    "b": 8,
+    "why": "uniform",
+    "tick": true,
+    "exits": [
+     [
+      25,
+      [
+       [
+        {
+         "Scope": [
+          48,
+          1
+         ]
+        },
+        [
+         649,
+         651
+        ],
+        "When ? returns early",
+        0
+       ]
+      ]
+     ],
+     [
+      45,
+      [
+       [
+        {
+         "Scope": [
+          48,
+          1
+         ]
+        },
+        [
+         653,
+         655
+        ],
+        "When ? returns early",
+        0
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Never"
+   },
+   {
+    "mid": "b@L24:dot:move+no_drop+owner_go_out_of_scope",
+    "b": 8,
+    "why": "some certain",
+    "tick": true,
+    "exits": [
+     [
+      25,
+      [
+       [
+        {
+         "Scope": [
+          48,
+          2
+         ]
+        },
+        [
+         649,
+         651
+        ],
+        "When ? returns early",
+        2
+       ],
+       [
+        {
+         "Cleanup": 1
+        },
+        [
+         649,
+         651
+        ],
+        "When ? returns early",
+        2
+       ]
+      ]
+     ],
+     [
+      45,
+      [
+       [
+        {
+         "Scope": [
+          48,
+          2
+         ]
+        },
+        [
+         653,
+         655
+        ],
+        "When ? returns early",
+        0
+       ],
+       [
+        {
+         "Cleanup": 2
+        },
+        [
+         653,
+         655
+        ],
+        "When ? returns early",
+        0
+       ]
+      ]
+     ]
+    ],
+    "old": [],
+    "falls": "Never"
+   }
+  ]
+ }
+}

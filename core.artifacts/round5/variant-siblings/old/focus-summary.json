@@ -1,0 +1,22 @@
+{
+  "counts": {
+    "5.states": 3,
+    "arrow": 21,
+    "branch_line": 1,
+    "branch_line.no-claim": 1,
+    "dot": 35,
+    "fn": 7,
+    "header": 15,
+    "line": 22,
+    "line.no-claim": 2
+  },
+  "problems": {
+    "known": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `known` (internal error at Drop(UnprovedDrop { point: 33, jump: None, place: 16 })). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+    "pick": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `pick` (internal error at Drop(UnprovedDrop { point: 22, jump: None, place: 11 })). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."
+  },
+  "programs": 8,
+  "statuses": {
+    "compiler": 2,
+    "ok": 6
+  }
+}

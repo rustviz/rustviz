@@ -1,0 +1,178 @@
+// WARNING: This output format is intended for human consumers only
+// and is subject to change without notice. Knock yourself out.
+// HINT: See also -Z dump-mir for MIR at specific points during compilation.
+fn pick(_1: Item) -> () {
+    debug v => _1;
+    let mut _0: ();
+    let mut _2: isize;
+    let _3: ();
+    let mut _4: isize;
+    let mut _5: isize;
+    let mut _6: isize;
+    scope 1 {
+        debug k => const Key;
+    }
+
+    bb0: {
+        _2 = discriminant(_1);
+        switchInt(move _2) -> [0: bb2, 2: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        _4 = discriminant(_1);
+        switchInt(move _4) -> [0: bb6, 2: bb7, otherwise: bb8];
+    }
+
+    bb2: {
+        _3 = std::mem::drop::<Key>(const Key) -> [return: bb3, unwind: bb15];
+    }
+
+    bb3: {
+        _5 = discriminant(_1);
+        switchInt(move _5) -> [0: bb9, 2: bb10, otherwise: bb11];
+    }
+
+    bb4: {
+        return;
+    }
+
+    bb5 (cleanup): {
+        resume;
+    }
+
+    bb6: {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb4, unwind continue];
+    }
+
+    bb7: {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb4, unwind continue];
+    }
+
+    bb8: {
+        drop(_1) -> [return: bb4, unwind continue];
+    }
+
+    bb9: {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb4, unwind continue];
+    }
+
+    bb10: {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb4, unwind continue];
+    }
+
+    bb11: {
+        drop(_1) -> [return: bb4, unwind continue];
+    }
+
+    bb12 (cleanup): {
+        drop(((_1 as A).1: std::string::String)) -> [return: bb5, unwind terminate(cleanup)];
+    }
+
+    bb13 (cleanup): {
+        drop(((_1 as C).1: std::string::String)) -> [return: bb5, unwind terminate(cleanup)];
+    }
+
+    bb14 (cleanup): {
+        drop(_1) -> [return: bb5, unwind terminate(cleanup)];
+    }
+
+    bb15 (cleanup): {
+        _6 = discriminant(_1);
+        switchInt(move _6) -> [0: bb12, 2: bb13, otherwise: bb14];
+    }
+}
+
+fn Item::A(_1: Key, _2: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::A(move _1, move _2);
+        return;
+    }
+}
+
+// MIR FOR CTFE
+fn Item::A(_1: Key, _2: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::A(move _1, move _2);
+        return;
+    }
+}
+
+fn Item::B(_1: usize) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::B(move _1);
+        return;
+    }
+}
+
+// MIR FOR CTFE
+fn Item::B(_1: usize) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::B(move _1);
+        return;
+    }
+}
+
+fn Item::C(_1: Key, _2: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::C(move _1, move _2);
+        return;
+    }
+}
+
+// MIR FOR CTFE
+fn Item::C(_1: Key, _2: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::C(move _1, move _2);
+        return;
+    }
+}
+
+fn Item::D(_1: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::D(move _1);
+        return;
+    }
+}
+
+// MIR FOR CTFE
+fn Item::D(_1: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::D(move _1);
+        return;
+    }
+}
+
+fn Item::E(_1: Key, _2: Key, _3: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::E(move _1, move _2, move _3);
+        return;
+    }
+}
+
+// MIR FOR CTFE
+fn Item::E(_1: Key, _2: Key, _3: String) -> Item {
+    let mut _0: Item;
+
+    bb0: {
+        _0 = Item::E(move _1, move _2, move _3);
+        return;
+    }
+}

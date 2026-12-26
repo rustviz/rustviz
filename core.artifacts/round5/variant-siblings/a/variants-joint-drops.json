@@ -1,0 +1,12 @@
+{
+ "stats": {
+  "groups": 72,
+  "members": 168,
+  "multiple": 48,
+  "with conditional member": 72,
+  "hidden members": 72,
+  "affected groups": 24,
+  "all hidden": 24,
+  "empty path possible": 24
+ }
+}

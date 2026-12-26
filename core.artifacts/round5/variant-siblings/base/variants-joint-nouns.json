@@ -1,0 +1,9 @@
+{
+ "stats": {
+  "leaves": 96,
+  "fixed": 48,
+  "conditional": 48,
+  "parts conditional": 48,
+  "member conditional": 24
+ }
+}

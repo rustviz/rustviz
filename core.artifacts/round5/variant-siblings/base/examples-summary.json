@@ -1,0 +1,21 @@
+{
+  "counts": {
+    "5.states": 1,
+    "arrow": 108,
+    "call": 3,
+    "closure_frame": 1,
+    "dot": 226,
+    "fn": 48,
+    "header": 105,
+    "header.no-claim": 2,
+    "line": 120
+  },
+  "problems": {
+    "inside": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `pick` (internal error at Drop(UnprovedDrop { point: 22, jump: None, place: 11 })). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."
+  },
+  "programs": 5,
+  "statuses": {
+    "compiler": 1,
+    "ok": 4
+  }
+}
