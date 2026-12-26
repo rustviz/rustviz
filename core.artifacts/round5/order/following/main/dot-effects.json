@@ -1,0 +1,30 @@
+{
+ "cases": [],
+ "counts": {
+  "end causes": 2370,
+  "end dots": 1876,
+  "entry restrictions": 5,
+  "exit causes": 2409,
+  "following causes": 459,
+  "following sentences": 423,
+  "same exit place and piece": 861,
+  "several causes": 34,
+  "several ends": 4
+ },
+ "inputs": 145,
+ "pages": {
+  "end causes": 145,
+  "end dots": 145,
+  "entry restrictions": 5,
+  "exit causes": 141,
+  "following causes": 145,
+  "following sentences": 145,
+  "same exit place and piece": 125,
+  "several causes": 15,
+  "several ends": 3
+ },
+ "plants": {
+  "rejected": 427,
+  "trials": 427
+ }
+}

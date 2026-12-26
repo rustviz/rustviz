@@ -167,7 +167,9 @@ impl Caption {
                     b.inputs.iter().any(|i|e.inputs.contains(i))) {
                     prior.text.push(' ');
                     prior.text.push_str(&text);
-                    for &i in &e.inputs {if !prior.inputs.contains(&i) {prior.inputs.push(i);}}
+                    // Each earlier prerequisite already has a bullet
+                    // with its own piece. Do not attribute the last
+                    // release to any of those earlier pieces.
                     continue;
                 }
             }
@@ -255,7 +257,6 @@ impl Sentence {
 #[derive(Default)]
 struct Group {
     facts:Vec<Statement>,
-    limits:Vec<(usize,Explanation)>,
 }
 impl Explanation {
     fn of(sentence:Sentence,index:usize,consequence:bool)->Self {
@@ -300,25 +301,43 @@ impl Group {
         self.facts.len()-1
     }
 
-    fn add(&mut self,sentence:Sentence,limit:Option<&Lending>,index:usize) {
-        let mut i=0;
-        for s in subjects(sentence) {i=self.record(s,index);}
-        if let Some(limit)=limit {
-            for next in subjects(Sentence::from(borrowed(limit.clone()))) {
-                if let Some((at,e))=self.limits.iter_mut().find(|(_,e)|e.sentence==next) {
-                    *at=(*at).max(i);
-                    e.include(index);
-                } else {self.limits.push((i,Explanation::of(next,index,true)));}
-            }
+    fn add(&mut self,sentence:Sentence,index:usize) {
+        for s in subjects(sentence) {self.record(s,index);}
+    }
+}
+
+/// The restriction on the following gap is a consequence of every
+/// release which supplies it, including those on different pieces.
+#[derive(Default)]
+struct Following(Vec<Explanation>);
+
+impl Following {
+    fn add(&mut self,limit:&Lending,index:usize) {
+        for next in subjects(Sentence::from(borrowed(limit.clone()))) {
+            if let Some(e)=self.0.iter_mut().find(|e|e.sentence==next) {
+                e.include(index);
+            } else {self.0.push(Explanation::of(next,index,true));}
         }
     }
 
-    fn ordered(mut self)->Vec<Statement> {
-        self.limits.sort_by_key(|(i,_)|*i);
-        for (i,first) in self.limits.into_iter().rev() {
-            self.facts.insert(i+1,Statement { first, outcome:None });
+    fn caption(self,mut order:Vec<(usize,Statement)>)->Caption {
+        if !self.0.is_empty() {
+            // Each input has a known position after grouping. A release
+            // that names several places finishes at its last subject.
+            let mut position=std::collections::BTreeMap::new();
+            for (i,(_,s)) in order.iter().enumerate() {
+                for &input in &s.first.inputs {position.insert(input,i);}
+            }
+            let mut after=self.0.into_iter().map(|e|{
+                let last=e.inputs.iter().map(|key|position[key]).max().unwrap();
+                (last,e)
+            }).collect::<Vec<_>>();
+            after.sort_by_key(|&(last,_)|last);
+            for (last,first) in after.into_iter().rev() {
+                order.insert(last+1,(0,Statement {first,outcome:None}));
+            }
         }
-        self.facts
+        Caption(order.into_iter().flat_map(|(_,s)|std::iter::once(s.first).chain(s.outcome)).collect())
     }
 }
 
@@ -352,6 +371,7 @@ pub fn with_steps<'a, A: Clone + 'a, P: Eq>(
     facts: impl Iterator<Item=(P, &'a Fact<A>, Option<&'a Lending>,usize)>
 ) -> Caption {
     let mut groups = Vec::<(P, usize, Group)>::new();
+    let mut following=Following::default();
     // A loan ends once on a row, whatever pieces of it take part.
     let facts = facts.enumerate().filter_map(|(i,(piece,fact,limit,n))|Some((i,piece,fact,limit,n,say(fact)?)));
     for (index, piece, fact, limit, n, sentence) in facts {
@@ -368,19 +388,19 @@ pub fn with_steps<'a, A: Clone + 'a, P: Eq>(
                 outcome:Some(Explanation::of(then,index,true)),
             });
         } else {
-            group.add(sentence,limit,index);
+            group.add(sentence,index);
+            if let Some(limit)=limit {following.add(limit,index);}
             if let Fact::State(Stretch::Here(State::Moved{also,may,whole,until_new,..}))=fact {
                 for parts in also {
-                    group.add(parts.claim(*may,whole.clone(),*until_new).into(),limit,index);
+                    group.add(parts.claim(*may,whole.clone(),*until_new).into(),index);
                 }
             }
         }
     }
     let mut ordered = Vec::<(usize,Statement)>::new();
-    let mut previous = None;
     for (_, n, group) in groups {
         let mut here = Vec::<Statement>::new();
-        for item in group.ordered() {
+        for item in group.facts {
             if let Some(s) = here.iter_mut().find(|s| s.same_wording(&item)) {
                 s.merge(item);
             } else {
@@ -391,17 +411,17 @@ pub fn with_steps<'a, A: Clone + 'a, P: Eq>(
             // Alternative ends with a shared continuing restriction
             // are one statement. Distinct issues of a loan can have
             // the same words but an intervening action separates them.
+            let last=ordered.len();
             if let Some((_,(_,s))) = ordered.iter_mut().enumerate().find(|(i,(step,s))|
-                *step==n && (s.same_claims(&item) || (Some(*i)==previous && item.first.sentence.may
+                *step==n && (s.same_claims(&item) || (*i+1==last && item.first.sentence.may
                     && s.same_wording(&item)))) {
                 s.merge(item);
             } else {
-                if !item.first.consequence { previous = Some(ordered.len()); }
                 ordered.push((n,item));
             }
         }
     }
-    Caption(ordered.into_iter().flat_map(|(_,s)|std::iter::once(s.first).chain(s.outcome)).collect())
+    following.caption(ordered)
 }
 
 #[cfg(test)]

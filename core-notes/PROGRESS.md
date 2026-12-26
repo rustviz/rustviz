@@ -8376,3 +8376,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T23:53:35Z 89f90483cecc2d57eaf9d3787f7547626a68bbba Record the exact reasons behind each dot sentence and measure order against both rustc graphs
 2026-12-26T00:04:51Z Measured every dot action pair, #151 order in progress after 89f90483c. Two controls 21→0 reversed by steps and 80 compiler checks match. Larger suite still shows alternatives, early releases and merged drops. No new head yet.
 2026-12-26T00:15:18Z Explain dot actions in visit order and keep successive moves and replacements distinct
+2026-12-26T00:15:19Z 37c75150bc89fe18aec94f8c665f06099696f644 Explain dot actions in visit order and keep successive moves and replacements distinct
+2026-12-26T00:20:05Z State a continuing restriction after every release it depends on

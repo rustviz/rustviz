@@ -1,0 +1,24 @@
+{
+ "cases": [],
+ "counts": {
+  "end causes": 16,
+  "end dots": 12,
+  "exit causes": 70,
+  "following causes": 6,
+  "following sentences": 6,
+  "same exit place and piece": 27
+ },
+ "inputs": 3,
+ "pages": {
+  "end causes": 3,
+  "end dots": 3,
+  "exit causes": 3,
+  "following causes": 3,
+  "following sentences": 3,
+  "same exit place and piece": 3
+ },
+ "plants": {
+  "rejected": 6,
+  "trials": 6
+ }
+}

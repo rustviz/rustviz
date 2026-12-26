@@ -843,6 +843,23 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn the_continuing_restriction_follows_all_its_releases() {
+    let tip = explanation("repoint_review", "s@b23_p2@L109:dot:");
+    let items = tip["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[1]["text"], "The immutable borrow of s ends here.");
+    assert_eq!(items[1]["pieces"], serde_json::json!([2]));
+    assert_eq!(items[2]["text"], "r borrows s immutably.");
+    assert_eq!(items[3]["pieces"], serde_json::json!([4]));
+    assert!(items[3]["text"].as_str().unwrap().starts_with(
+        "r isn’t used after this, so the immutable borrow of s ends here. s is borrowed immutably by held."));
+    let both = actions("ctor_literals_768", "s@L41:dot:");
+    assert_eq!(both.len(), 2);
+    assert!(!both[0].contains("by d and p"));
+    assert!(both[1].contains("by d and p"));
+  }
+
+  #[test]
   fn a_common_heading_does_not_pull_a_later_exit_before_a_use() {
     let tip = explanation("aggregate_iterator_controls_agg7", "k@L13:dot:");
     assert_eq!(tip["pieces"], serde_json::json!([[[13,9,10]], [[13,23,46]], [[13,48,49]]]));
