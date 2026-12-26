@@ -168,11 +168,20 @@ fn multi_reader_hidden_temp_fans_out_to_all_destinations() {
     with("learner/slices_pattern_ends_smallest", |t| {
         let pic = crate::drawing::project(t).draw(t).unwrap();
         let names = pic.columns.iter().position(|c| c.slot == var(t, "names")).unwrap();
+        let expected = "names is borrowed mutably by first and last.";
+        let lender_dot = pic.columns[names].dots.iter()
+            .find(|d| d.text().words() == expected)
+            .expect("lender dot should tell the single loan once with both holders");
+        assert!(lender_dot.text().duplicate_loan_starts().is_empty());
         for target in ["first", "last"] {
             let dst = pic.columns.iter().position(|c| c.slot == var(t, target)).unwrap();
-            assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == names)
+            let arrow = pic.arrows.iter().find(|a| matches!(a.from, End::Dot(c, _) if c == names)
                 && matches!(a.to, End::Dot(c, _) if c == dst)
-                && matches!(a.what, What::Lend { mutable: true })), "missing borrow arrow names->{target}");
+                && matches!(a.what, What::Lend { mutable: true }))
+                .unwrap_or_else(|| panic!("missing borrow arrow names->{target}"));
+            assert_eq!(arrow.mark.text().words(), expected);
+            assert!(pic.columns[dst].dots.iter().any(|d| d.text().words() == expected),
+                "holder dot {target} should tell the same single loan");
         }
     });
     with("book/c5_12_dbg_macro", |t| {
@@ -185,9 +194,14 @@ fn multi_reader_hidden_temp_fans_out_to_all_destinations() {
         let pic = crate::drawing::project(t).draw(t).unwrap();
         let b = pic.columns.iter().position(|c| c.slot == var(t, "b")).unwrap();
         let r = pic.columns.iter().position(|c| c.slot == var(t, "r")).unwrap();
-        assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == b)
+        let expected = "b is borrowed immutably by dbg! and r.";
+        assert!(pic.columns[b].dots.iter().any(|d| d.text().words() == expected));
+        let arrow = pic.arrows.iter().find(|a| matches!(a.from, End::Dot(c, _) if c == b)
             && matches!(a.to, End::Dot(c, _) if c == r)
-            && matches!(a.what, What::Lend { mutable: false })));
+            && matches!(a.what, What::Lend { mutable: false }))
+            .expect("missing borrow arrow b->r");
+        assert_eq!(arrow.mark.text().words(), expected);
+        assert!(pic.columns[r].dots.iter().any(|d| d.text().words() == expected));
     });
     // Mutually exclusive match arms do not co-occur on one execution path, so
     // the match head must not claim all arms' mutable borrows simultaneously.

@@ -147,6 +147,7 @@ impl Loan {
     }
     pub fn what(&self) -> &Name { &self.what }
     pub fn how(&self) -> How { self.how }
+    pub fn number(&self) -> Option<usize> { self.number }
     #[cfg(test)]
     fn of_a_test(what: &str, how: How) -> Self { Self::record(what.into(), how, Some(0)) }
 

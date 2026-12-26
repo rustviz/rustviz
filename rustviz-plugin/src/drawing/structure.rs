@@ -91,6 +91,10 @@ impl Audit {
             }
             if d.dots.len()!=col.dots.len() {self.flag(t,"3.orphan-dot",&v.label);}
             for (dot,m) in d.dots.iter().zip(&col.dots) {
+                let dup_loans = m.text().duplicate_loan_starts();
+                if !dup_loans.is_empty() {
+                    self.flag(t,"2.duplicate-loan-start",(&v.label,dot.row,dup_loans));
+                }
                 if dot.marks.is_empty() || m.causes.is_empty() || m.text().is_empty()
                     || m.causes.iter().any(|r|match (r.fact,&r.data) {
                         (Key::Line(..)|Key::Header(_)|Key::Strand{..},_)=>true,
@@ -269,6 +273,10 @@ impl Audit {
                 } else if seen {self.flag(t,"2.duplicate",r.fact);}
             }
             if a.mark.causes.is_empty() { self.flag(t,"2.orphan",a.at); }
+            let dup_loans = a.mark.text().duplicate_loan_starts();
+            if !dup_loans.is_empty() {
+                self.flag(t,"2.duplicate-loan-start",(a.at,dup_loans));
+            }
         }
         for missing in expected_returns {self.flag(t,"1.missing-return-visit",missing);}
         let hidden:BTreeSet<_>=p.hidden.entries.iter().map(|(_,e)|e.fact)

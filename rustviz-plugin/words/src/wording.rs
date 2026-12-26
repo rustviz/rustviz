@@ -73,6 +73,10 @@ wordings! {
     12 MayBorrowed "{s} may be borrowed immutably|mutably."
     12 Reborrowed "{place} is reborrowed immutably|mutably."
     12 MayReborrowed "{place} may be reborrowed immutably|mutably."
+    12 BorrowedBy "{s} is borrowed immutably|mutably by {r}."
+    12 MayBorrowedBy "{s} may be borrowed immutably|mutably by {r}."
+    12 ReborrowedBy "{place} is reborrowed immutably|mutably by {r}."
+    12 MayReborrowedBy "{place} may be reborrowed immutably|mutably by {r}."
     13 Last "{r} isn't used after this, so the immutable|mutable borrow of {s} ends here."
     13 Unused "{r} isn't used on this branch, so the immutable|mutable borrow of {s} ends here."
     13 End "The immutable|mutable borrow of {s} ends here."
@@ -120,6 +124,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),93);
+    assert_eq!(actual.len(),97);
     assert_eq!(kind,24);
 }

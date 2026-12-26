@@ -68,6 +68,68 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
     (by,Duration::Borrow {then,reborrow:!b.through.is_empty() || t.vars[b.place].behind_source_ref})
 }
 
+fn combine_by(items: Vec<By>) -> By {
+    let mut distinct = Vec::new();
+    for by in items {
+        if !distinct.contains(&by) { distinct.push(by); }
+    }
+    if distinct.len() <= 1 {
+        return distinct.pop().unwrap_or(By::ThisLine);
+    }
+    let mut keepers = Vec::new();
+    for by in &distinct {
+        match by {
+            By::Holder(k) => if !keepers.contains(k) { keepers.push(k.clone()); },
+            By::Holders(ks) => for k in ks.as_slice() {
+                if !keepers.contains(k) { keepers.push(k.clone()); }
+            },
+            By::Call(f) => {
+                let k = Keeper(f.clone().into());
+                if !keepers.contains(&k) { keepers.push(k); }
+            }
+            By::Closure(c) | By::AsyncBlock(c) => {
+                let k = Keeper(c.clone());
+                if !keepers.contains(&k) { keepers.push(k); }
+            }
+            By::ForLoop => {
+                let k = Keeper("the loop".into());
+                if !keepers.contains(&k) { keepers.push(k); }
+            }
+            By::ThisLine => {}
+        }
+    }
+    match keepers.len() {
+        0 => By::ThisLine,
+        1 => distinct.into_iter().find(|b| !matches!(b, By::ThisLine)).unwrap_or(By::ThisLine),
+        _ => By::Holders(NonEmpty::collect(keepers).unwrap()),
+    }
+}
+
+fn loan_transfer(t: &Table, i: Input, b: &Borrow) -> (By, Duration, Vec<Tip>) {
+    let n = i.at;
+    let routes = &t.routes.paths[&i];
+    let mut bys = Vec::with_capacity(routes.len());
+    let mut tips = Vec::with_capacity(routes.len());
+    let mut duration = None;
+    for r in routes {
+        let (by, dur) = borrow(t, b, r);
+        let at = if r.to == Sink::Read { Tip::Column(b.into, n) } else { destination(t, r).at };
+        bys.push(by);
+        if !tips.contains(&at) { tips.push(at); }
+        if duration.is_none() { duration = Some(dur); }
+    }
+    // Keep any call tip first so the dot's serialized Passage::Lend matches its call sign's key.
+    tips.sort_by_key(|tip| !matches!(tip, Tip::Call(_)));
+    let by = combine_by(bys);
+    let reborrow = !b.through.is_empty() || t.vars[b.place].behind_source_ref;
+    let duration = if matches!(by, By::Holders(_)) {
+        Duration::Borrow { then: Then::Made, reborrow }
+    } else {
+        duration.unwrap_or(Duration::Borrow { then: Then::Made, reborrow })
+    };
+    (by, duration, tips)
+}
+
 pub(super) fn route_tip(t:&Table,r:&Route) -> Tip {
     terminal(t,r.to,r.via.last().unwrap().at)
 }
@@ -87,11 +149,11 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
         Operation::Borrow => {
             let id=step.loan.expect("MIR Ref without its origin");
             let (b,loan)=t.delivered(id);
-            for r in routes {
-                let (by,duration)=borrow(t,b,r);
-                let at=if r.to==Sink::Read { Tip::Column(b.into,n) } else { destination(t,r).at };
+            let (by,duration,mut tips)=loan_transfer(t,i,b);
+            if let Some(first)=tips.first().copied() {
+                let also=tips.split_off(1);
                 e.event(t,Event::Transfer(Passage::Lend {
-                    from:Located::new(from,loan.clone()),to:Located::new(at,by),duration,
+                    from:Located::new(from,loan),to:Located::new(first,by),also,duration,
                 }));
             }
         }
@@ -152,7 +214,12 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
                 let id=t.steps[n].loan.unwrap();
                 let b=&t.borrows[id];
                 if let Some(loan)=t.loan(id) {
-                    return Receipt::Borrow {what,loan,reborrow:t.vars[b.place].behind_source_ref};
+                    let by=t.steps[n].uses.iter().enumerate()
+                        .find(|(_,u)| u.op==Operation::Borrow)
+                        .map(|(index,_)| loan_transfer(t,Input { at:n, index },b).0)
+                        .filter(|by| matches!(by,By::Holders(_)))
+                        .unwrap_or(By::Holder(Keeper(what)));
+                    return Receipt::Borrow {by,loan,reborrow:t.vars[b.place].behind_source_ref};
                 }
             }
             Supplier::Call(n)=>{

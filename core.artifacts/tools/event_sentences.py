@@ -47,7 +47,7 @@ def event(x, may):
         if t == 'Moved':
             return 'Moves', dict(what=y['from'],to={'Place': y['what']})
         if t == 'Borrow':
-            by = {'Holder': y['what']}
+            by = y['by'] if 'by' in y else {'Holder': y['what']}
             return 'BorrowMade', dict(y['loan'], by=by, then='Made',
                     **({'reborrow': True} if y['reborrow'] else {}))
         return {'Into': 'GetsNew', 'Caller': 'CallerGetsThis', 'Temporary': 'ResultIsTemporary'}[t], y
