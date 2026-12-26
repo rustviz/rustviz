@@ -1,0 +1,22 @@
+   Compiling rustviz-lib v2.1.1 (/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-lib)
+    Finished `test` profile [unoptimized] target(s) in 2.83s
+     Running tests/drawing.rs (target/debug/deps/drawing-3212fa9920a7f9b5)
+
+running 1 test
+test a_call_sign_keeps_its_space_among_shared_pattern_arrows ... FAILED
+
+failures:
+
+---- a_call_sign_keeps_its_space_among_shared_pattern_arrows stdout ----
+
+thread 'a_call_sign_keeps_its_space_among_shared_pattern_arrows' (291) panicked at rustviz-lib/tests/drawing.rs:62:9:
+arrow-too-close-to-mark [Found { mark: "a>y@L8:arrow:move", message: "too close to sign x>drop@L8:fn:move (shaft=2.4, head=10.1)" }, Found { mark: "a>y@L8:arrow:move#3", message: "too close to sign x>drop@L8:fn:move (shaft=1.5, head=10.1)" }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_call_sign_keeps_its_space_among_shared_pattern_arrows
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 3.04s
+
+error: test failed, to rerun pass `-p rustviz-lib --test drawing`

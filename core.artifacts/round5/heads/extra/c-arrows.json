@@ -1,0 +1,188 @@
+{
+  "inputs": 76,
+  "checked": 76,
+  "arrows": 959,
+  "hops": 22,
+  "totals": {
+    "id-wrong": [
+      0,
+      0
+    ],
+    "same-head": [
+      0,
+      0
+    ],
+    "colour-missing": [
+      0,
+      0
+    ],
+    "colour-fixed": [
+      0,
+      0
+    ],
+    "size-negative": [
+      0,
+      0
+    ],
+    "texts-withheld": [
+      0,
+      0
+    ],
+    "inner-name": [
+      0,
+      0
+    ],
+    "mark-unlisted": [
+      0,
+      0
+    ],
+    "mark-omitted": [
+      0,
+      0
+    ],
+    "state-misdrawn": [
+      111,
+      20
+    ],
+    "wrong-height": [
+      0,
+      0
+    ],
+    "row-misnumbered": [
+      0,
+      0
+    ],
+    "arrow-elsewhere": [
+      0,
+      0
+    ],
+    "unknown-shape": [
+      0,
+      0
+    ],
+    "line-loose": [
+      47,
+      25
+    ],
+    "fork-without-dot": [
+      78,
+      20
+    ],
+    "lines-on-one-another": [
+      0,
+      0
+    ],
+    "dots-on-one-spot": [
+      0,
+      0
+    ],
+    "tick-loose": [
+      0,
+      0
+    ],
+    "bracket-loose": [
+      2,
+      1
+    ],
+    "pointer-misses": [
+      427,
+      41
+    ],
+    "off-the-page": [
+      0,
+      0
+    ],
+    "arrow-end-loose": [
+      0,
+      0
+    ],
+    "arrow-through-dot": [
+      0,
+      0
+    ],
+    "arrow-over-sign": [
+      2,
+      1
+    ],
+    "arrow-along-line": [
+      1,
+      1
+    ],
+    "arrow-steep-at-dot": [
+      1,
+      1
+    ],
+    "arrow-in-later-row": [
+      0,
+      0
+    ],
+    "arrows-on-one-shaft": [
+      0,
+      0
+    ],
+    "arrows-too-close": [
+      2,
+      2
+    ],
+    "arrow-heads-overlap": [
+      1,
+      1
+    ],
+    "arrow-too-close-to-mark": [
+      2,
+      1
+    ],
+    "arrow-bend-on-shaft": [
+      3,
+      2
+    ],
+    "arrow-over-head": [
+      3,
+      2
+    ],
+    "arrow-backtracks": [
+      15,
+      6
+    ],
+    "arrow-short-end-piece": [
+      0,
+      0
+    ],
+    "arrow-tour": [
+      0,
+      0
+    ],
+    "arrows-read-as-one": [
+      0,
+      0
+    ],
+    "tick-in-the-way": [
+      0,
+      0
+    ],
+    "sign-covered": [
+      0,
+      0
+    ],
+    "names-overlap": [
+      0,
+      0
+    ],
+    "move-unsaid": [
+      0,
+      0
+    ],
+    "borrow-unsaid": [
+      0,
+      0
+    ],
+    "mark-without-text": [
+      463,
+      47
+    ]
+  },
+  "damage_pages": 0,
+  "standard_damages": 46,
+  "trials": {},
+  "misses": []
+}

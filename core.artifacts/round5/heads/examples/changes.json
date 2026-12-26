@@ -1,0 +1,246 @@
+{
+ "heads": {
+  "before": 173,
+  "after": 173,
+  "added": [],
+  "removed": [],
+  "damage": 0,
+  "not_caught": 0
+ },
+ "room": {
+  "before": 173,
+  "after": 169,
+  "added": [
+   [
+    "paths",
+    "line-loose",
+    "a@b6_p2@L14-16:branch_line:full_privilege_gray",
+    "starts at (100.0, 635.0)"
+   ],
+   [
+    "paths",
+    "line-loose",
+    "b@b6_p3@L14-16:branch_line:full_privilege_gray",
+    "starts at (195.0, 635.0)"
+   ],
+   [
+    "paths",
+    "fork-without-dot",
+    "b@b6_p3@L15-18:line:full_privilege_gray",
+    "2 lines meet at (195.0, 755.0)"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "a@b6_p2@L17-18:branch_line:full_privilege",
+    "found along [], drawn along [(125.0, 725.0), (125.0, 745.0), (100.0, 755.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "b@b6_p3@L17-18:branch_line:full_privilege_uninit",
+    "found along [], drawn along [(220.0, 725.0), (220.0, 745.0), (195.0, 755.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L15-16:line:partial_privilege",
+    "found along [], drawn along [(290.0, 665.0), (290.0, 695.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L17-18:line:partial_privilege",
+    "found along [], drawn along [(290.0, 725.0), (290.0, 755.0)]"
+   ]
+  ],
+  "removed": [
+   [
+    "paths",
+    "line-loose",
+    "a@b6_p2@L14-16:branch_line:full_privilege_gray",
+    "starts at (70.0, 725.0)"
+   ],
+   [
+    "paths",
+    "line-loose",
+    "b@b6_p3@L14-16:branch_line:full_privilege_gray",
+    "starts at (165.0, 725.0)"
+   ],
+   [
+    "paths",
+    "fork-without-dot",
+    "b@b6_p3@L15-18:line:full_privilege_gray",
+    "2 lines meet at (165.0, 845.0)"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "a@b6_p2@L17-18:branch_line:full_privilege",
+    "found along [], drawn along [(95.0, 815.0), (95.0, 835.0), (70.0, 845.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "b@b6_p3@L17-18:branch_line:full_privilege_uninit",
+    "found along [], drawn along [(190.0, 815.0), (190.0, 835.0), (165.0, 845.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L15-16:line:partial_privilege",
+    "found along [], drawn along [(260.0, 755.0), (260.0, 785.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L17-18:line:partial_privilege",
+    "found along [], drawn along [(260.0, 815.0), (260.0, 845.0)]"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "a@b4_p1>a@b4_p1@L6:arrow:move",
+    "shaft within 2.7 px of String::new>a@b4_p1@L6:arrow:move's head"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "a@b4_p1>a@b4_p1@L6:arrow:move#2",
+    "shaft within 2.0 px of b@b4_p1>a@b4_p1@L6:arrow:move's head"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "a@b9_p5>a@b9_p5@L30:arrow:move",
+    "shaft within 2.7 px of String::new>a@b9_p5@L30:arrow:move's head"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "b@b4_p1>a@b4_p1@L6:arrow:move",
+    "head within 0.6 px of a@b4_p1>a@b4_p1@L6:arrow:move#2's head"
+   ]
+  ],
+  "damage": 0,
+  "not_caught": 0
+ },
+ "both": {
+  "before": 173,
+  "after": 169,
+  "added": [
+   [
+    "paths",
+    "line-loose",
+    "a@b6_p2@L14-16:branch_line:full_privilege_gray",
+    "starts at (100.0, 635.0)"
+   ],
+   [
+    "paths",
+    "line-loose",
+    "b@b6_p3@L14-16:branch_line:full_privilege_gray",
+    "starts at (195.0, 635.0)"
+   ],
+   [
+    "paths",
+    "fork-without-dot",
+    "b@b6_p3@L15-18:line:full_privilege_gray",
+    "2 lines meet at (195.0, 755.0)"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "a@b6_p2@L17-18:branch_line:full_privilege",
+    "found along [], drawn along [(125.0, 725.0), (125.0, 745.0), (100.0, 755.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "b@b6_p3@L17-18:branch_line:full_privilege_uninit",
+    "found along [], drawn along [(220.0, 725.0), (220.0, 745.0), (195.0, 755.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L15-16:line:partial_privilege",
+    "found along [], drawn along [(290.0, 665.0), (290.0, 695.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L17-18:line:partial_privilege",
+    "found along [], drawn along [(290.0, 725.0), (290.0, 755.0)]"
+   ]
+  ],
+  "removed": [
+   [
+    "paths",
+    "line-loose",
+    "a@b6_p2@L14-16:branch_line:full_privilege_gray",
+    "starts at (70.0, 725.0)"
+   ],
+   [
+    "paths",
+    "line-loose",
+    "b@b6_p3@L14-16:branch_line:full_privilege_gray",
+    "starts at (165.0, 725.0)"
+   ],
+   [
+    "paths",
+    "fork-without-dot",
+    "b@b6_p3@L15-18:line:full_privilege_gray",
+    "2 lines meet at (165.0, 845.0)"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "a@b6_p2@L17-18:branch_line:full_privilege",
+    "found along [], drawn along [(95.0, 815.0), (95.0, 835.0), (70.0, 845.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "b@b6_p3@L17-18:branch_line:full_privilege_uninit",
+    "found along [], drawn along [(190.0, 815.0), (190.0, 835.0), (165.0, 845.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L15-16:line:partial_privilege",
+    "found along [], drawn along [(260.0, 755.0), (260.0, 785.0)]"
+   ],
+   [
+    "paths",
+    "pointer-misses",
+    "c@b6_p3@L17-18:line:partial_privilege",
+    "found along [], drawn along [(260.0, 815.0), (260.0, 845.0)]"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "a@b4_p1>a@b4_p1@L6:arrow:move",
+    "shaft within 2.7 px of String::new>a@b4_p1@L6:arrow:move's head"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "a@b4_p1>a@b4_p1@L6:arrow:move#2",
+    "shaft within 2.0 px of b@b4_p1>a@b4_p1@L6:arrow:move's head"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "a@b9_p5>a@b9_p5@L30:arrow:move",
+    "shaft within 2.7 px of String::new>a@b9_p5@L30:arrow:move's head"
+   ],
+   [
+    "paths",
+    "arrow-over-head",
+    "b@b4_p1>a@b4_p1@L6:arrow:move",
+    "head within 0.6 px of a@b4_p1>a@b4_p1@L6:arrow:move#2's head"
+   ]
+  ],
+  "damage": 0,
+  "not_caught": 0
+ }
+}

@@ -1,0 +1,1 @@
+nested_guard_bindings {"id":"x>drop@L8:arrow:move","details":{"pieces":[[[8,66,67]]],"items":[{"text":"x moves into drop.","pieces":[1]}]},"ranges":[[[8,"x",79,79]]],"n":1,"text":"x moves into drop.","visible":[["x@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope+use",5],["a>x@L8:arrow:move#4",1],["x>drop@L8:arrow:move",160]],"box":[867,269,895.75,281],"size":[1062,6550]}

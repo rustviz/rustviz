@@ -1,0 +1,28 @@
+{
+ "stats": {
+  "dot ends": 59602,
+  "none": 4496,
+  "one": 27814,
+  "one from several": 120,
+  "one from unique": 6478,
+  "one to several": 117,
+  "one to unique": 21099,
+  "rejected heads": 96408,
+  "rejected shifts": 118726,
+  "rejected wrong dot": 53697,
+  "self": 32,
+  "self different": 3,
+  "self from unique": 32,
+  "self same": 29,
+  "self to unique": 32,
+  "sized": 48204,
+  "space 5.0": 4578,
+  "space 5.25": 54987,
+  "space 8.25": 37,
+  "two": 15862,
+  "two from several": 1,
+  "two from unique": 15861,
+  "two to several": 1,
+  "two to unique": 15861
+ }
+}

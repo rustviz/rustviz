@@ -1,0 +1,1112 @@
+{
+ "heads": {
+  "before": 1156,
+  "after": 1158,
+  "added": [
+   [
+    "nested_guard_bindings",
+    "arrow-over-sign",
+    "a>y@L8:arrow:move",
+    "over x>drop@L8:fn:move"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-over-sign",
+    "a>y@L8:arrow:move#3",
+    "over x>drop@L8:fn:move"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move",
+    "too close to sign x>drop@L8:fn:move (shaft=0.0, head=0.0)"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move#3",
+    "too close to sign x>drop@L8:fn:move (shaft=0.0, head=0.0)"
+   ]
+  ],
+  "removed": [
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move",
+    "too close to sign x>drop@L8:fn:move (shaft=2.4, head=10.1)"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move#3",
+    "too close to sign x>drop@L8:fn:move (shaft=1.5, head=10.1)"
+   ]
+  ],
+  "damage": 0,
+  "not_caught": 0
+ },
+ "room": {
+  "before": 1158,
+  "after": 1152,
+  "added": [
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "a>x@b3_p0@L6:arrow:static_die",
+    "bend at (191.3, 283.0) lies on b>x@b3_p0@L6:arrow:static_die"
+   ],
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "x@b3_p0>a@L4:arrow:static_borrow",
+    "bend at (316.2, 175.2) lies on x@b3_p0>a@L4:arrow:static_borrow#2"
+   ],
+   [
+    "match_arm_release",
+    "line-loose",
+    "the_temporary_closure@L6-13:line:full_privilege",
+    "starts at (732.0, 245.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "2 lines part at (925.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L17-22:line:full_privilege_gray",
+    "2 lines meet at (925.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "2 lines part at (732.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L17-22:line:full_privilege_gray",
+    "2 lines meet at (732.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L13-14:line:full_privilege",
+    "found along [], drawn along [(1090.0, 455.0), (1090.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L16-17:line:full_privilege",
+    "found along [], drawn along [(1090.0, 545.0), (1090.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L17-18:line:full_privilege",
+    "found along [], drawn along [(1090.0, 575.0), (1090.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L21-22:line:full_privilege",
+    "found along [], drawn along [(1090.0, 695.0), (1090.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L22-23:line:full_privilege",
+    "found along [], drawn along [(1090.0, 725.0), (1090.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "cl3@L25-26:line:full_privilege",
+    "found along [], drawn along [(472.0, 935.0), (472.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L13-14:line:partial_privilege",
+    "found along [], drawn along [(855.0, 455.0), (855.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L16-17:line:partial_privilege",
+    "found along [], drawn along [(855.0, 545.0), (855.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L17-18:line:partial_privilege",
+    "found along [], drawn along [(855.0, 575.0), (855.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L21-22:line:partial_privilege",
+    "found along [], drawn along [(855.0, 695.0), (855.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L22-23:line:partial_privilege",
+    "found along [], drawn along [(855.0, 725.0), (855.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "hd4@L21-22:line:partial_privilege",
+    "found along [], drawn along [(1320.0, 695.0), (1320.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L25-26:line:full_privilege_uninit",
+    "found along [], drawn along [(332.0, 935.0), (332.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L6-24:line:full_privilege_uninit",
+    "found along [], drawn along [(332.0, 245.0), (332.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(1020.0, 455.0), (1020.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(1020.0, 545.0), (1020.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L17-18:line:full_privilege",
+    "found along [], drawn along [(1020.0, 575.0), (1020.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L21-22:line:full_privilege",
+    "found along [], drawn along [(1020.0, 695.0), (1020.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(1020.0, 725.0), (1020.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L25-26:line:full_privilege",
+    "found along [], drawn along [(402.0, 935.0), (402.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L6-24:line:full_privilege",
+    "found along [], drawn along [(402.0, 245.0), (402.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(925.0, 455.0), (925.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(925.0, 545.0), (925.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(950.0, 695.0), (950.0, 715.0), (925.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(925.0, 725.0), (925.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "found along [], drawn along [(732.0, 455.0), (732.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L16-17:line:full_privilege",
+    "found along [], drawn along [(732.0, 545.0), (732.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(757.0, 695.0), (757.0, 715.0), (732.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L22-23:line:full_privilege",
+    "found along [], drawn along [(732.0, 725.0), (732.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "arrow-steep-at-dot",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "leaves flag@b7_p0@L6:dot:borrow+return at 11.7\u00b0 to flag@b7_p0@L6-24:line:partial_privilege"
+   ],
+   [
+    "match_arm_release",
+    "arrows-too-close",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "19 px within 6.1 px of p@b7_p0>cl3@L6:arrow:move"
+   ],
+   [
+    "nested_guard_bindings",
+    "fork-without-dot",
+    "a@L8-10:branch_line:full_privilege_gray",
+    "2 lines meet at (70.0, 455.0)"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L8-9:line:partial_privilege",
+    "found along [], drawn along [(70.0, 275.0), (70.0, 425.0)]"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L9-10:line:partial_privilege",
+    "found along [], drawn along [(70.0, 425.0), (70.0, 455.0)]"
+   ]
+  ],
+  "removed": [
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "b>y@b3_p0@L6:arrow:static_die",
+    "bend at (342.7, 283.0) lies on b>x@b3_p0@L6:arrow:static_die"
+   ],
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "x@b3_p0>a@L4:arrow:static_borrow",
+    "bend at (286.2, 175.2) lies on x@b3_p0>a@L4:arrow:static_borrow#2"
+   ],
+   [
+    "adjacent_captures",
+    "arrow-backtracks",
+    "b>y@b3_p0@L6:arrow:static_die",
+    "reverses X (opposite-side arrival)"
+   ],
+   [
+    "match_arm_release",
+    "line-loose",
+    "the_temporary_closure@L6-13:line:full_privilege",
+    "starts at (702.0, 245.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "2 lines part at (895.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L17-22:line:full_privilege_gray",
+    "2 lines meet at (895.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "2 lines part at (702.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L17-22:line:full_privilege_gray",
+    "2 lines meet at (702.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L13-14:line:full_privilege",
+    "found along [], drawn along [(1060.0, 455.0), (1060.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L16-17:line:full_privilege",
+    "found along [], drawn along [(1060.0, 545.0), (1060.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L17-18:line:full_privilege",
+    "found along [], drawn along [(1060.0, 575.0), (1060.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L21-22:line:full_privilege",
+    "found along [], drawn along [(1060.0, 695.0), (1060.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L22-23:line:full_privilege",
+    "found along [], drawn along [(1060.0, 725.0), (1060.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "cl3@L25-26:line:full_privilege",
+    "found along [], drawn along [(442.0, 935.0), (442.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L13-14:line:partial_privilege",
+    "found along [], drawn along [(825.0, 455.0), (825.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L16-17:line:partial_privilege",
+    "found along [], drawn along [(825.0, 545.0), (825.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L17-18:line:partial_privilege",
+    "found along [], drawn along [(825.0, 575.0), (825.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L21-22:line:partial_privilege",
+    "found along [], drawn along [(825.0, 695.0), (825.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L22-23:line:partial_privilege",
+    "found along [], drawn along [(825.0, 725.0), (825.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "hd4@L21-22:line:partial_privilege",
+    "found along [], drawn along [(1290.0, 695.0), (1290.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L25-26:line:full_privilege_uninit",
+    "found along [], drawn along [(302.0, 935.0), (302.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L6-24:line:full_privilege_uninit",
+    "found along [], drawn along [(302.0, 245.0), (302.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(990.0, 455.0), (990.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(990.0, 545.0), (990.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L17-18:line:full_privilege",
+    "found along [], drawn along [(990.0, 575.0), (990.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L21-22:line:full_privilege",
+    "found along [], drawn along [(990.0, 695.0), (990.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(990.0, 725.0), (990.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L25-26:line:full_privilege",
+    "found along [], drawn along [(372.0, 935.0), (372.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L6-24:line:full_privilege",
+    "found along [], drawn along [(372.0, 245.0), (372.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(895.0, 455.0), (895.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(895.0, 545.0), (895.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(920.0, 695.0), (920.0, 715.0), (895.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(895.0, 725.0), (895.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "found along [], drawn along [(702.0, 455.0), (702.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L16-17:line:full_privilege",
+    "found along [], drawn along [(702.0, 545.0), (702.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(727.0, 695.0), (727.0, 715.0), (702.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L22-23:line:full_privilege",
+    "found along [], drawn along [(702.0, 725.0), (702.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "arrow-steep-at-dot",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "leaves flag@b7_p0@L6:dot:borrow+return at 10.3\u00b0 to flag@b7_p0@L6-24:line:partial_privilege"
+   ],
+   [
+    "match_arm_release",
+    "arrows-too-close",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "110 px within 0.1 px of p@b7_p0>cl3@L6:arrow:move"
+   ],
+   [
+    "match_arm_release",
+    "arrow-bend-on-shaft",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "crosses p@b7_p0>cl3@L6:arrow:move at shallow 10.3\u00b0"
+   ],
+   [
+    "nested_guard_bindings",
+    "fork-without-dot",
+    "a@L8-10:branch_line:full_privilege_gray",
+    "2 lines meet at (70.0, 485.0)"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L8-9:line:partial_privilege",
+    "found along [], drawn along [(70.0, 275.0), (70.0, 455.0)]"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L9-10:line:partial_privilege",
+    "found along [], drawn along [(70.0, 455.0), (70.0, 485.0)]"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-over-sign",
+    "a>y@L8:arrow:move",
+    "over x>drop@L8:fn:move"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-over-sign",
+    "a>y@L8:arrow:move#3",
+    "over x>drop@L8:fn:move"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move",
+    "too close to sign x>drop@L8:fn:move (shaft=0.0, head=0.0)"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move#3",
+    "too close to sign x>drop@L8:fn:move (shaft=0.0, head=0.0)"
+   ]
+  ],
+  "damage": 0,
+  "not_caught": 0
+ },
+ "both": {
+  "before": 1156,
+  "after": 1152,
+  "added": [
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "a>x@b3_p0@L6:arrow:static_die",
+    "bend at (191.3, 283.0) lies on b>x@b3_p0@L6:arrow:static_die"
+   ],
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "x@b3_p0>a@L4:arrow:static_borrow",
+    "bend at (316.2, 175.2) lies on x@b3_p0>a@L4:arrow:static_borrow#2"
+   ],
+   [
+    "match_arm_release",
+    "line-loose",
+    "the_temporary_closure@L6-13:line:full_privilege",
+    "starts at (732.0, 245.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "2 lines part at (925.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L17-22:line:full_privilege_gray",
+    "2 lines meet at (925.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "2 lines part at (732.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L17-22:line:full_privilege_gray",
+    "2 lines meet at (732.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L13-14:line:full_privilege",
+    "found along [], drawn along [(1090.0, 455.0), (1090.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L16-17:line:full_privilege",
+    "found along [], drawn along [(1090.0, 545.0), (1090.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L17-18:line:full_privilege",
+    "found along [], drawn along [(1090.0, 575.0), (1090.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L21-22:line:full_privilege",
+    "found along [], drawn along [(1090.0, 695.0), (1090.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L22-23:line:full_privilege",
+    "found along [], drawn along [(1090.0, 725.0), (1090.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "cl3@L25-26:line:full_privilege",
+    "found along [], drawn along [(472.0, 935.0), (472.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L13-14:line:partial_privilege",
+    "found along [], drawn along [(855.0, 455.0), (855.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L16-17:line:partial_privilege",
+    "found along [], drawn along [(855.0, 545.0), (855.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L17-18:line:partial_privilege",
+    "found along [], drawn along [(855.0, 575.0), (855.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L21-22:line:partial_privilege",
+    "found along [], drawn along [(855.0, 695.0), (855.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L22-23:line:partial_privilege",
+    "found along [], drawn along [(855.0, 725.0), (855.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "hd4@L21-22:line:partial_privilege",
+    "found along [], drawn along [(1320.0, 695.0), (1320.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L25-26:line:full_privilege_uninit",
+    "found along [], drawn along [(332.0, 935.0), (332.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L6-24:line:full_privilege_uninit",
+    "found along [], drawn along [(332.0, 245.0), (332.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(1020.0, 455.0), (1020.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(1020.0, 545.0), (1020.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L17-18:line:full_privilege",
+    "found along [], drawn along [(1020.0, 575.0), (1020.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L21-22:line:full_privilege",
+    "found along [], drawn along [(1020.0, 695.0), (1020.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(1020.0, 725.0), (1020.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L25-26:line:full_privilege",
+    "found along [], drawn along [(402.0, 935.0), (402.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L6-24:line:full_privilege",
+    "found along [], drawn along [(402.0, 245.0), (402.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(925.0, 455.0), (925.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(925.0, 545.0), (925.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(950.0, 695.0), (950.0, 715.0), (925.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(925.0, 725.0), (925.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "found along [], drawn along [(732.0, 455.0), (732.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L16-17:line:full_privilege",
+    "found along [], drawn along [(732.0, 545.0), (732.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(757.0, 695.0), (757.0, 715.0), (732.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L22-23:line:full_privilege",
+    "found along [], drawn along [(732.0, 725.0), (732.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "arrow-steep-at-dot",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "leaves flag@b7_p0@L6:dot:borrow+return at 11.7\u00b0 to flag@b7_p0@L6-24:line:partial_privilege"
+   ],
+   [
+    "match_arm_release",
+    "arrows-too-close",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "19 px within 6.1 px of p@b7_p0>cl3@L6:arrow:move"
+   ],
+   [
+    "nested_guard_bindings",
+    "fork-without-dot",
+    "a@L8-10:branch_line:full_privilege_gray",
+    "2 lines meet at (70.0, 455.0)"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L8-9:line:partial_privilege",
+    "found along [], drawn along [(70.0, 275.0), (70.0, 425.0)]"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L9-10:line:partial_privilege",
+    "found along [], drawn along [(70.0, 425.0), (70.0, 455.0)]"
+   ]
+  ],
+  "removed": [
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "b>y@b3_p0@L6:arrow:static_die",
+    "bend at (342.7, 283.0) lies on b>x@b3_p0@L6:arrow:static_die"
+   ],
+   [
+    "adjacent_captures",
+    "arrow-bend-on-shaft",
+    "x@b3_p0>a@L4:arrow:static_borrow",
+    "bend at (286.2, 175.2) lies on x@b3_p0>a@L4:arrow:static_borrow#2"
+   ],
+   [
+    "adjacent_captures",
+    "arrow-backtracks",
+    "b>y@b3_p0@L6:arrow:static_die",
+    "reverses X (opposite-side arrival)"
+   ],
+   [
+    "match_arm_release",
+    "line-loose",
+    "the_temporary_closure@L6-13:line:full_privilege",
+    "starts at (702.0, 245.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "2 lines part at (895.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "q2@b8_p1@L17-22:line:full_privilege_gray",
+    "2 lines meet at (895.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "2 lines part at (702.0, 455.0)"
+   ],
+   [
+    "match_arm_release",
+    "fork-without-dot",
+    "the_temporary_closure@L17-22:line:full_privilege_gray",
+    "2 lines meet at (702.0, 725.0)"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L13-14:line:full_privilege",
+    "found along [], drawn along [(1060.0, 455.0), (1060.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L16-17:line:full_privilege",
+    "found along [], drawn along [(1060.0, 545.0), (1060.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L17-18:line:full_privilege",
+    "found along [], drawn along [(1060.0, 575.0), (1060.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L21-22:line:full_privilege",
+    "found along [], drawn along [(1060.0, 695.0), (1060.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "bv3@L22-23:line:full_privilege",
+    "found along [], drawn along [(1060.0, 725.0), (1060.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "cl3@L25-26:line:full_privilege",
+    "found along [], drawn along [(442.0, 935.0), (442.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L13-14:line:partial_privilege",
+    "found along [], drawn along [(825.0, 455.0), (825.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L16-17:line:partial_privilege",
+    "found along [], drawn along [(825.0, 545.0), (825.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L17-18:line:partial_privilege",
+    "found along [], drawn along [(825.0, 575.0), (825.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L21-22:line:partial_privilege",
+    "found along [], drawn along [(825.0, 695.0), (825.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "flag@b8_p1@L22-23:line:partial_privilege",
+    "found along [], drawn along [(825.0, 725.0), (825.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "hd4@L21-22:line:partial_privilege",
+    "found along [], drawn along [(1290.0, 695.0), (1290.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L25-26:line:full_privilege_uninit",
+    "found along [], drawn along [(302.0, 935.0), (302.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b7_p0@L6-24:line:full_privilege_uninit",
+    "found along [], drawn along [(302.0, 245.0), (302.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(990.0, 455.0), (990.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(990.0, 545.0), (990.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L17-18:line:full_privilege",
+    "found along [], drawn along [(990.0, 575.0), (990.0, 605.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L21-22:line:full_privilege",
+    "found along [], drawn along [(990.0, 695.0), (990.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "p@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(990.0, 725.0), (990.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L25-26:line:full_privilege",
+    "found along [], drawn along [(372.0, 935.0), (372.0, 965.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b7_p0@L6-24:line:full_privilege",
+    "found along [], drawn along [(372.0, 245.0), (372.0, 785.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L13-14:line:full_privilege",
+    "found along [], drawn along [(895.0, 455.0), (895.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L16-17:line:full_privilege",
+    "found along [], drawn along [(895.0, 545.0), (895.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(920.0, 695.0), (920.0, 715.0), (895.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "q2@b8_p1@L22-23:line:full_privilege",
+    "found along [], drawn along [(895.0, 725.0), (895.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L13-14:line:full_privilege",
+    "found along [], drawn along [(702.0, 455.0), (702.0, 485.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L16-17:line:full_privilege",
+    "found along [], drawn along [(702.0, 545.0), (702.0, 575.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L21-22:branch_line:full_privilege",
+    "found along [], drawn along [(727.0, 695.0), (727.0, 715.0), (702.0, 725.0)]"
+   ],
+   [
+    "match_arm_release",
+    "pointer-misses",
+    "the_temporary_closure@L22-23:line:full_privilege",
+    "found along [], drawn along [(702.0, 725.0), (702.0, 755.0)]"
+   ],
+   [
+    "match_arm_release",
+    "arrow-steep-at-dot",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "leaves flag@b7_p0@L6:dot:borrow+return at 10.3\u00b0 to flag@b7_p0@L6-24:line:partial_privilege"
+   ],
+   [
+    "match_arm_release",
+    "arrows-too-close",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "110 px within 0.1 px of p@b7_p0>cl3@L6:arrow:move"
+   ],
+   [
+    "match_arm_release",
+    "arrow-bend-on-shaft",
+    "flag@b7_p0>cl3@L6:arrow:static_borrow",
+    "crosses p@b7_p0>cl3@L6:arrow:move at shallow 10.3\u00b0"
+   ],
+   [
+    "nested_guard_bindings",
+    "fork-without-dot",
+    "a@L8-10:branch_line:full_privilege_gray",
+    "2 lines meet at (70.0, 485.0)"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L8-9:line:partial_privilege",
+    "found along [], drawn along [(70.0, 275.0), (70.0, 455.0)]"
+   ],
+   [
+    "nested_guard_bindings",
+    "pointer-misses",
+    "a@L9-10:line:partial_privilege",
+    "found along [], drawn along [(70.0, 455.0), (70.0, 485.0)]"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move",
+    "too close to sign x>drop@L8:fn:move (shaft=2.4, head=10.1)"
+   ],
+   [
+    "nested_guard_bindings",
+    "arrow-too-close-to-mark",
+    "a>y@L8:arrow:move#3",
+    "too close to sign x>drop@L8:fn:move (shaft=1.5, head=10.1)"
+   ]
+  ],
+  "damage": 0,
+  "not_caught": 0
+ }
+}

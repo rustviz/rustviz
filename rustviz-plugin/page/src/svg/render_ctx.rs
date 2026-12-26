@@ -26,7 +26,7 @@ pub(crate) struct RenderCtx {
     /// The finished page's marks (`rv_attrs::finalize`).
     pub(crate) marks: super::rv_attrs::Marks,
     /// Horizontal gap widenings requested by pass-1 routing when no corridor was free.
-    pub(crate) extra_col_gaps: BTreeMap<i64, i64>,
+    pub(crate) extra_col_gaps: BTreeMap<u64, i64>,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).
     pub(crate) arrows: ArrowPass,
 }

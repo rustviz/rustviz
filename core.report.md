@@ -154,6 +154,8 @@ The original [comparison of cleanup instructions](core.artifacts/round5/cleanup/
 
 [Arrow positions](core.artifacts/round5/arrow-dots/README.md) now distinguish two dots on the same column. Three misplaced arrows on two main pages and two in the examples now span the correct rows. All 582,151 main marks kept the same meaning. The 44 drawing rules still report 49,514 main issues, down one. All 7,200 damage trials were caught. A stricter measure of 49,347 arrowheads found two short ones.
 
+[Arrowheads and space for calls](core.artifacts/round5/heads/README.md) correct both short heads. All 49,347 have the expected width and depth. The 44 rules stayed at 49,514 main and went from 1,156 to 1,158 to 1,152 extra. One remaining bend conflict moved to another arrow. Thirteen main panels changed, with some columns moving up to 90 pixels. The 409 active library tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

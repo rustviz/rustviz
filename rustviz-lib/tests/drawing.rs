@@ -50,3 +50,15 @@ fn a_field_can_move_between_two_dots_in_the_same_column() {
         }
     }
 }
+
+#[test]
+fn a_call_sign_keeps_its_space_among_shared_pattern_arrows() {
+    let p = page::Program::of("rare/nested_guard_bindings").unwrap();
+    assert_eq!(p.page.arrows.len(), 12);
+    assert!(p.page.signs.iter().any(|s| s.said.id.starts_with("x>drop@")));
+    for name in ["arrow-over-sign", "arrow-too-close-to-mark", "arrow-end-loose"] {
+        let rule = arrows::RULES.iter().find(|r| r.name == name).unwrap();
+        let problems = (rule.look)(&p);
+        assert!(problems.is_empty(), "{name} {problems:?}");
+    }
+}

@@ -275,9 +275,11 @@ impl Route {
             if l_last < spec.gap + MIN_END_PIECE { extra_fault += 10; }
             if spec.tail_pullback > 0.0 && l_first < spec.tail_pullback + MIN_END_PIECE { extra_fault += 10; }
         }
-        if pull > 0.0 { p[0] = towards(tail, p[1], pull); }
+        // On a straight shaft the first corner also sets the direction
+        // of the head. Measure it before clipping either end.
         let base = towards(end, p[n - 2], gap);
         let (cos, sin) = ((end.0 - p[n - 2].0) / l_last, (end.1 - p[n - 2].1) / l_last);
+        if pull > 0.0 { p[0] = towards(tail, p[1], pull); }
         p[n - 1] = base;
         let head = [(base.0 + 6.0 * sin, base.1 - 6.0 * cos), (base.0 + 12.75 * cos, base.1 + 12.75 * sin), (base.0 - 6.0 * sin, base.1 + 6.0 * cos)];
         let pieces: Vec<(P, P)> = p.windows(2).map(|w| (w[0], w[1])).collect();
@@ -2332,6 +2334,22 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side]) -> Laid {
             best_cost = cost2;
         }
     }
+    // A call may need horizontal room even when every column
+    // arrow fitted. Widen the gap facing the obstructed sign.
+    if !scene.settled {
+        for s in beside {
+            if !best_fs.contains(&s.key) { continue; }
+            let Some(sign) = best_laid.logos.get(&s.key) else { continue };
+            let col = if sign.x < s.dot.0 {
+                Some(s.dot.0)
+            } else {
+                scene.col_xs.iter().copied().filter(|x| *x > s.dot.0 + 1.0).min_by(f64::total_cmp)
+            };
+            if let Some(x) = col {
+                best_laid.extra_col_gap.insert(x.round() as i64, 30);
+            }
+        }
+    }
     debug_assert_eq!(best_laid.routes.len(), between.len());
     debug_assert_eq!(best_laid.caller_routes.len() + best_laid.logos.len(), beside.len());
     best_laid
@@ -2695,6 +2713,23 @@ mod tests {
     use super::*;
 
     fn arr(n: usize, tail: P, head: P) -> Between { Between { key: (n, 0), tail, head, tail_is_dot: true, head_gap: 18.0 } }
+
+    #[test]
+    fn shortening_the_start_of_a_straight_shaft_keeps_the_size_of_the_head() {
+        let start = (180., 125.);
+        for end in [(65., 125.), (208., 125.), (211., 157.)] {
+            for (pull, gap) in [(5.25, 18.), (5., 12.75)] {
+                let spec = VerifySpec { gap, tail_pullback: pull, tail_dot: start, head_dot: end,
+                    allow_below_row: None, check_ceiling: true, allow_hops: false, tail_is_sign: false };
+                let (route, _) = Route::score_shaft(&[start, end], &Obstacles::default(), spec, None);
+                let [a, tip, b] = route.head();
+                let base = route.pieces().last().unwrap().1;
+                assert!((dist(a, b) - 12.).abs() < 1e-8);
+                assert!((dist(base, tip) - 12.75).abs() < 1e-8);
+                assert!((dist(tip, end) - (gap - 12.75)).abs() < 1e-8);
+            }
+        }
+    }
 
     #[test]
     fn shared_departures_keep_every_arrow_in_both_directions() {

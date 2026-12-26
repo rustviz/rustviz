@@ -8457,3 +8457,7 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T07:03:18Z Use the departure dot to qualify a transfer on a shared row
 2026-12-26T07:03:18Z db219df56f39e3b57910f193f4a7244f120515e9 Use the departure dot to qualify a transfer on a shared row
 2026-12-26T07:18:06Z Carry the two dot positions through both arrow layout passes
+2026-12-26T07:18:07Z 6f8382efc91f4b8b6646e4fe12a8724891c9a061 Carry the two dot positions through both arrow layout passes
+2026-12-26T07:24:54Z 130/d measured 49,347 arrowheads. Two corrected. Inspecting residual collisions. #186 partial product drop trial compiled 1060 checks, work saved under 129/working.
+2026-12-26T07:35:29Z Arrow sizes and call space, verified 409 tests, 4706 + 76 + 4 pages. Reader unchanged 142/12/56. Returning to #186 partial drops.
+2026-12-26T07:35:29Z Keep arrowheads at full size and reserve space beside crowded calls

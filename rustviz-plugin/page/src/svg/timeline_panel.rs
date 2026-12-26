@@ -687,7 +687,7 @@ fn compute_column_layout<'a>(
     visualization_data: &'a mut VisualizationData,
     structs_info: &'a mut StructsInfo,
     bodies: &[single::SingleBody],
-    extra_col_gaps: &BTreeMap<i64, i64>,
+    extra_col_gaps: &BTreeMap<u64, i64>,
 ) -> (BTreeMap< u64, TimelineColumnData>, i32) {
     let mut resource_owners_layout = BTreeMap::new();
     // One complete caller arrow for each expression or call result,
@@ -835,7 +835,7 @@ fn compute_column_layout<'a>(
                     x = prev_x + needed;
                 }
             }
-            if let Some(&add) = extra_col_gaps.get(&x) { x += add; }
+            if let Some(&add) = extra_col_gaps.get(hash) { x += add; }
             prev_label = Some((x, label_half));
             let label_x = x;
 
@@ -1177,7 +1177,13 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     ctx.arrows.clear();
     let rows = vd.svg_rows();
     let (extra, col_gaps) = dots.lay_out(false, &ctx.code);
-    ctx.extra_col_gaps = col_gaps;
+    // A second pass uses the shifted column centres. Keep a gap
+    // that made the routes fit, even if no further change is needed.
+    for (&hash, col) in &layout {
+        if let Some(&amount) = col_gaps.get(&col.x_val) {
+            ctx.extra_col_gaps.insert(hash, amount);
+        }
+    }
     extra.into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect()
 }
 

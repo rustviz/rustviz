@@ -1,0 +1,1686 @@
+{
+ "heads": {
+  "before": 49514,
+  "after": 49514,
+  "added": [],
+  "removed": [],
+  "damage": 7200,
+  "not_caught": 0
+ },
+ "room": {
+  "before": 49514,
+  "after": 49514,
+  "added": [
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "gate@L92-93:line:partial_privilege",
+    "found along [], drawn along [(236.0, 3095.0), (236.0, 3125.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L83-84:line:partial_privilege",
+    "found along [], drawn along [(236.0, 2795.0), (236.0, 2825.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L84-85:line:partial_privilege",
+    "found along [], drawn along [(236.0, 2825.0), (236.0, 2855.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L85-86:line:revoked_privilege",
+    "found along [], drawn along [(236.0, 2855.0), (236.0, 2885.0)]"
+   ],
+   [
+    "assign_branch_keeps_ref_1430",
+    "arrow-bend-on-shaft",
+    "b>best@L17:arrow:static_borrow",
+    "bend at (314.2, 565.2) lies on best>a@L17:arrow:static_die"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "line-loose",
+    "h@b13_p1@L40-41:line:partial_privilege",
+    "ends at (419.0, 1295.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L13-15:branch_line:full_privilege_gray",
+    "2 lines part at (120.0, 425.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L15-17:line:full_privilege_gray",
+    "2 lines meet at (120.0, 545.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "line-loose",
+    "s2@b7_p0@L11-13:branch_line:full_privilege_gray",
+    "starts at (195.0, 365.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b7_p0@L12-15:line:full_privilege_gray",
+    "2 lines meet at (195.0, 485.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b8_p1@L23-25:branch_line:full_privilege_gray",
+    "2 lines part at (195.0, 725.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L12-13:line:partial_privilege",
+    "found along [], drawn along [(290.0, 395.0), (290.0, 425.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L14-15:line:partial_privilege",
+    "found along [], drawn along [(290.0, 455.0), (290.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L23-24:line:partial_privilege",
+    "found along [], drawn along [(290.0, 725.0), (290.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L24-25:line:partial_privilege",
+    "found along [], drawn along [(290.0, 755.0), (290.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L25-26:line:partial_privilege",
+    "found along [], drawn along [(290.0, 785.0), (290.0, 815.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b7_p0@L14-15:branch_line:partial_privilege",
+    "found along [], drawn along [(220.0, 455.0), (220.0, 475.0), (195.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L23-24:line:full_privilege",
+    "found along [], drawn along [(195.0, 725.0), (195.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L24-25:line:revoked_privilege",
+    "found along [], drawn along [(195.0, 755.0), (195.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L25-26:line:revoked_privilege",
+    "found along [], drawn along [(195.0, 785.0), (195.0, 815.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "2 lines part at (273.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "3 lines meet at (273.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L5-6:line:partial_privilege",
+    "2 lines part at (393.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L6-9:line:full_privilege_gray",
+    "2 lines meet at (393.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L5-6:line:partial_privilege",
+    "found along [], drawn along [(273.0, 185.0), (273.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(298.0, 245.0), (298.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(298.0, 275.0), (298.0, 295.0), (273.0, 305.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L5-6:line:partial_privilege",
+    "found along [], drawn along [(393.0, 185.0), (393.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(418.0, 245.0), (418.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(418.0, 275.0), (418.0, 295.0), (393.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L2-3:line:partial_privilege",
+    "found along [], drawn along [(410.0, 95.0), (410.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(410.0, 125.0), (410.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L2-3:line:partial_privilege",
+    "found along [], drawn along [(310.0, 95.0), (310.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(310.0, 125.0), (310.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(580.0, 515.0), (580.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(580.0, 485.0), (580.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(310.0, 515.0), (310.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L9-10:line:partial_privilege",
+    "found along [], drawn along [(310.0, 485.0), (310.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(510.0, 515.0), (510.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(510.0, 485.0), (510.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(410.0, 515.0), (410.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L9-10:line:partial_privilege",
+    "found along [], drawn along [(410.0, 485.0), (410.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L23-24:line:partial_privilege",
+    "found along [], drawn along [(310.0, 935.0), (310.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(310.0, 965.0), (310.0, 1055.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L23-24:line:partial_privilege",
+    "found along [], drawn along [(410.0, 935.0), (410.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(410.0, 965.0), (410.0, 1055.0)]"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "line-loose",
+    "q@L8-9:branch_line:partial_privilege",
+    "starts at (445.0, 305.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "fork-without-dot",
+    "q@L6-10:line:full_privilege_gray",
+    "2 lines part at (445.0, 215.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "arrow-too-close-to-mark",
+    "r>s@L9:arrow:static_die",
+    "too close to dot a@L8:dot:return (shaft=6.0, head=155.5)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "b@L5-7:branch_line:full_privilege_gray",
+    "starts at (195.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "c@L5-7:branch_line:full_privilege_gray",
+    "starts at (290.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "t@L10-13:branch_line:full_privilege_gray",
+    "starts at (385.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L10-13:line:partial_privilege",
+    "2 lines part at (195.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L13-17:line:full_privilege_gray",
+    "2 lines meet at (195.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L6-9:line:full_privilege_gray",
+    "2 lines meet at (195.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L10-13:line:partial_privilege",
+    "2 lines part at (290.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L13-17:line:full_privilege_gray",
+    "2 lines meet at (290.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L6-9:line:full_privilege_gray",
+    "2 lines meet at (290.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "t@L13-17:line:full_privilege_gray",
+    "2 lines meet at (385.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "b@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(220.0, 275.0), (220.0, 295.0), (195.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "c@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(315.0, 275.0), (315.0, 295.0), (290.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L6-7:line:partial_privilege",
+    "found along [], drawn along [(620.0, 215.0), (620.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L8-9:line:partial_privilege",
+    "found along [], drawn along [(620.0, 275.0), (620.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L6-7:line:partial_privilege",
+    "found along [], drawn along [(550.0, 215.0), (550.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L8-9:line:partial_privilege",
+    "found along [], drawn along [(550.0, 275.0), (550.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L6-7:line:partial_privilege",
+    "found along [], drawn along [(480.0, 215.0), (480.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L8-9:line:partial_privilege",
+    "found along [], drawn along [(480.0, 275.0), (480.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L6-7:line:partial_privilege",
+    "found along [], drawn along [(385.0, 215.0), (385.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L8-9:line:partial_privilege",
+    "found along [], drawn along [(385.0, 275.0), (385.0, 305.0)]"
+   ]
+  ],
+  "removed": [
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "gate@L92-93:line:partial_privilege",
+    "found along [], drawn along [(206.0, 3095.0), (206.0, 3125.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L83-84:line:partial_privilege",
+    "found along [], drawn along [(206.0, 2795.0), (206.0, 2825.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L84-85:line:partial_privilege",
+    "found along [], drawn along [(206.0, 2825.0), (206.0, 2855.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L85-86:line:revoked_privilege",
+    "found along [], drawn along [(206.0, 2855.0), (206.0, 2885.0)]"
+   ],
+   [
+    "assign_branch_keeps_ref_1430",
+    "arrow-bend-on-shaft",
+    "b>best@L17:arrow:static_borrow",
+    "bend at (284.2, 565.2) lies on best>a@L17:arrow:static_die"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "line-loose",
+    "h@b13_p1@L40-41:line:partial_privilege",
+    "ends at (389.0, 1295.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L13-15:branch_line:full_privilege_gray",
+    "2 lines part at (90.0, 425.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L15-17:line:full_privilege_gray",
+    "2 lines meet at (90.0, 545.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "line-loose",
+    "s2@b7_p0@L11-13:branch_line:full_privilege_gray",
+    "starts at (165.0, 365.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b7_p0@L12-15:line:full_privilege_gray",
+    "2 lines meet at (165.0, 485.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b8_p1@L23-25:branch_line:full_privilege_gray",
+    "2 lines part at (165.0, 725.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L12-13:line:partial_privilege",
+    "found along [], drawn along [(260.0, 395.0), (260.0, 425.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L14-15:line:partial_privilege",
+    "found along [], drawn along [(260.0, 455.0), (260.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L23-24:line:partial_privilege",
+    "found along [], drawn along [(260.0, 725.0), (260.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L24-25:line:partial_privilege",
+    "found along [], drawn along [(260.0, 755.0), (260.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L25-26:line:partial_privilege",
+    "found along [], drawn along [(260.0, 785.0), (260.0, 815.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b7_p0@L14-15:branch_line:partial_privilege",
+    "found along [], drawn along [(190.0, 455.0), (190.0, 475.0), (165.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L23-24:line:full_privilege",
+    "found along [], drawn along [(165.0, 725.0), (165.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L24-25:line:revoked_privilege",
+    "found along [], drawn along [(165.0, 755.0), (165.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L25-26:line:revoked_privilege",
+    "found along [], drawn along [(165.0, 785.0), (165.0, 815.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "2 lines part at (243.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "3 lines meet at (243.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L5-6:line:partial_privilege",
+    "2 lines part at (363.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L6-9:line:full_privilege_gray",
+    "2 lines meet at (363.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L5-6:line:partial_privilege",
+    "found along [], drawn along [(243.0, 185.0), (243.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(268.0, 245.0), (268.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(268.0, 275.0), (268.0, 295.0), (243.0, 305.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L5-6:line:partial_privilege",
+    "found along [], drawn along [(363.0, 185.0), (363.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(388.0, 245.0), (388.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(388.0, 275.0), (388.0, 295.0), (363.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L2-3:line:partial_privilege",
+    "found along [], drawn along [(350.0, 95.0), (350.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(350.0, 125.0), (350.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L2-3:line:partial_privilege",
+    "found along [], drawn along [(280.0, 95.0), (280.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(280.0, 125.0), (280.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(490.0, 515.0), (490.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(490.0, 485.0), (490.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(280.0, 515.0), (280.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L9-10:line:partial_privilege",
+    "found along [], drawn along [(280.0, 485.0), (280.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(420.0, 515.0), (420.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(420.0, 485.0), (420.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(350.0, 515.0), (350.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L9-10:line:partial_privilege",
+    "found along [], drawn along [(350.0, 485.0), (350.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L23-24:line:partial_privilege",
+    "found along [], drawn along [(280.0, 935.0), (280.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(280.0, 965.0), (280.0, 1055.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L23-24:line:partial_privilege",
+    "found along [], drawn along [(350.0, 935.0), (350.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(350.0, 965.0), (350.0, 1055.0)]"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "line-loose",
+    "q@L8-9:branch_line:partial_privilege",
+    "starts at (415.0, 305.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "fork-without-dot",
+    "q@L6-10:line:full_privilege_gray",
+    "2 lines part at (415.0, 215.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "arrow-too-close-to-mark",
+    "r>s@L9:arrow:static_die",
+    "too close to dot a@L8:dot:return (shaft=6.0, head=125.8)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "b@L5-7:branch_line:full_privilege_gray",
+    "starts at (165.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "c@L5-7:branch_line:full_privilege_gray",
+    "starts at (260.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "t@L10-13:branch_line:full_privilege_gray",
+    "starts at (355.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L10-13:line:partial_privilege",
+    "2 lines part at (165.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L13-17:line:full_privilege_gray",
+    "2 lines meet at (165.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L6-9:line:full_privilege_gray",
+    "2 lines meet at (165.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L10-13:line:partial_privilege",
+    "2 lines part at (260.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L13-17:line:full_privilege_gray",
+    "2 lines meet at (260.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L6-9:line:full_privilege_gray",
+    "2 lines meet at (260.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "t@L13-17:line:full_privilege_gray",
+    "2 lines meet at (355.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "b@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(190.0, 275.0), (190.0, 295.0), (165.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "c@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(285.0, 275.0), (285.0, 295.0), (260.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L6-7:line:partial_privilege",
+    "found along [], drawn along [(590.0, 215.0), (590.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L8-9:line:partial_privilege",
+    "found along [], drawn along [(590.0, 275.0), (590.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L6-7:line:partial_privilege",
+    "found along [], drawn along [(520.0, 215.0), (520.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L8-9:line:partial_privilege",
+    "found along [], drawn along [(520.0, 275.0), (520.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L6-7:line:partial_privilege",
+    "found along [], drawn along [(450.0, 215.0), (450.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L8-9:line:partial_privilege",
+    "found along [], drawn along [(450.0, 275.0), (450.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L6-7:line:partial_privilege",
+    "found along [], drawn along [(355.0, 215.0), (355.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L8-9:line:partial_privilege",
+    "found along [], drawn along [(355.0, 275.0), (355.0, 305.0)]"
+   ]
+  ],
+  "damage": 7200,
+  "not_caught": 0
+ },
+ "both": {
+  "before": 49514,
+  "after": 49514,
+  "added": [
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "gate@L92-93:line:partial_privilege",
+    "found along [], drawn along [(236.0, 3095.0), (236.0, 3125.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L83-84:line:partial_privilege",
+    "found along [], drawn along [(236.0, 2795.0), (236.0, 2825.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L84-85:line:partial_privilege",
+    "found along [], drawn along [(236.0, 2825.0), (236.0, 2855.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L85-86:line:revoked_privilege",
+    "found along [], drawn along [(236.0, 2855.0), (236.0, 2885.0)]"
+   ],
+   [
+    "assign_branch_keeps_ref_1430",
+    "arrow-bend-on-shaft",
+    "b>best@L17:arrow:static_borrow",
+    "bend at (314.2, 565.2) lies on best>a@L17:arrow:static_die"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "line-loose",
+    "h@b13_p1@L40-41:line:partial_privilege",
+    "ends at (419.0, 1295.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L13-15:branch_line:full_privilege_gray",
+    "2 lines part at (120.0, 425.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L15-17:line:full_privilege_gray",
+    "2 lines meet at (120.0, 545.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "line-loose",
+    "s2@b7_p0@L11-13:branch_line:full_privilege_gray",
+    "starts at (195.0, 365.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b7_p0@L12-15:line:full_privilege_gray",
+    "2 lines meet at (195.0, 485.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b8_p1@L23-25:branch_line:full_privilege_gray",
+    "2 lines part at (195.0, 725.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L12-13:line:partial_privilege",
+    "found along [], drawn along [(290.0, 395.0), (290.0, 425.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L14-15:line:partial_privilege",
+    "found along [], drawn along [(290.0, 455.0), (290.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L23-24:line:partial_privilege",
+    "found along [], drawn along [(290.0, 725.0), (290.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L24-25:line:partial_privilege",
+    "found along [], drawn along [(290.0, 755.0), (290.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L25-26:line:partial_privilege",
+    "found along [], drawn along [(290.0, 785.0), (290.0, 815.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b7_p0@L14-15:branch_line:partial_privilege",
+    "found along [], drawn along [(220.0, 455.0), (220.0, 475.0), (195.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L23-24:line:full_privilege",
+    "found along [], drawn along [(195.0, 725.0), (195.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L24-25:line:revoked_privilege",
+    "found along [], drawn along [(195.0, 755.0), (195.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L25-26:line:revoked_privilege",
+    "found along [], drawn along [(195.0, 785.0), (195.0, 815.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "2 lines part at (273.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "3 lines meet at (273.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L5-6:line:partial_privilege",
+    "2 lines part at (393.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L6-9:line:full_privilege_gray",
+    "2 lines meet at (393.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L5-6:line:partial_privilege",
+    "found along [], drawn along [(273.0, 185.0), (273.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(298.0, 245.0), (298.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(298.0, 275.0), (298.0, 295.0), (273.0, 305.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L5-6:line:partial_privilege",
+    "found along [], drawn along [(393.0, 185.0), (393.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(418.0, 245.0), (418.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(418.0, 275.0), (418.0, 295.0), (393.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L2-3:line:partial_privilege",
+    "found along [], drawn along [(410.0, 95.0), (410.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(410.0, 125.0), (410.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L2-3:line:partial_privilege",
+    "found along [], drawn along [(310.0, 95.0), (310.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(310.0, 125.0), (310.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(580.0, 515.0), (580.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(580.0, 485.0), (580.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(310.0, 515.0), (310.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L9-10:line:partial_privilege",
+    "found along [], drawn along [(310.0, 485.0), (310.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(510.0, 515.0), (510.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(510.0, 485.0), (510.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(410.0, 515.0), (410.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L9-10:line:partial_privilege",
+    "found along [], drawn along [(410.0, 485.0), (410.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L23-24:line:partial_privilege",
+    "found along [], drawn along [(310.0, 935.0), (310.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(310.0, 965.0), (310.0, 1055.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L23-24:line:partial_privilege",
+    "found along [], drawn along [(410.0, 935.0), (410.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(410.0, 965.0), (410.0, 1055.0)]"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "line-loose",
+    "q@L8-9:branch_line:partial_privilege",
+    "starts at (445.0, 305.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "fork-without-dot",
+    "q@L6-10:line:full_privilege_gray",
+    "2 lines part at (445.0, 215.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "arrow-too-close-to-mark",
+    "r>s@L9:arrow:static_die",
+    "too close to dot a@L8:dot:return (shaft=6.0, head=155.5)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "b@L5-7:branch_line:full_privilege_gray",
+    "starts at (195.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "c@L5-7:branch_line:full_privilege_gray",
+    "starts at (290.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "t@L10-13:branch_line:full_privilege_gray",
+    "starts at (385.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L10-13:line:partial_privilege",
+    "2 lines part at (195.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L13-17:line:full_privilege_gray",
+    "2 lines meet at (195.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L6-9:line:full_privilege_gray",
+    "2 lines meet at (195.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L10-13:line:partial_privilege",
+    "2 lines part at (290.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L13-17:line:full_privilege_gray",
+    "2 lines meet at (290.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L6-9:line:full_privilege_gray",
+    "2 lines meet at (290.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "t@L13-17:line:full_privilege_gray",
+    "2 lines meet at (385.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "b@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(220.0, 275.0), (220.0, 295.0), (195.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "c@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(315.0, 275.0), (315.0, 295.0), (290.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L6-7:line:partial_privilege",
+    "found along [], drawn along [(620.0, 215.0), (620.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L8-9:line:partial_privilege",
+    "found along [], drawn along [(620.0, 275.0), (620.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L6-7:line:partial_privilege",
+    "found along [], drawn along [(550.0, 215.0), (550.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L8-9:line:partial_privilege",
+    "found along [], drawn along [(550.0, 275.0), (550.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L6-7:line:partial_privilege",
+    "found along [], drawn along [(480.0, 215.0), (480.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L8-9:line:partial_privilege",
+    "found along [], drawn along [(480.0, 275.0), (480.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L6-7:line:partial_privilege",
+    "found along [], drawn along [(385.0, 215.0), (385.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L8-9:line:partial_privilege",
+    "found along [], drawn along [(385.0, 275.0), (385.0, 305.0)]"
+   ]
+  ],
+  "removed": [
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "gate@L92-93:line:partial_privilege",
+    "found along [], drawn along [(206.0, 3095.0), (206.0, 3125.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L83-84:line:partial_privilege",
+    "found along [], drawn along [(206.0, 2795.0), (206.0, 2825.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L84-85:line:partial_privilege",
+    "found along [], drawn along [(206.0, 2825.0), (206.0, 2855.0)]"
+   ],
+   [
+    "aggregate_operand_loans_1657",
+    "pointer-misses",
+    "r@b24_p2@L85-86:line:revoked_privilege",
+    "found along [], drawn along [(206.0, 2855.0), (206.0, 2885.0)]"
+   ],
+   [
+    "assign_branch_keeps_ref_1430",
+    "arrow-bend-on-shaft",
+    "b>best@L17:arrow:static_borrow",
+    "bend at (284.2, 565.2) lies on best>a@L17:arrow:static_die"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "line-loose",
+    "h@b13_p1@L40-41:line:partial_privilege",
+    "ends at (389.0, 1295.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L13-15:branch_line:full_privilege_gray",
+    "2 lines part at (90.0, 425.0)"
+   ],
+   [
+    "edition2024__fork_edge_places_1884",
+    "fork-without-dot",
+    "s@b9_p0@L15-17:line:full_privilege_gray",
+    "2 lines meet at (90.0, 545.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "line-loose",
+    "s2@b7_p0@L11-13:branch_line:full_privilege_gray",
+    "starts at (165.0, 365.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b7_p0@L12-15:line:full_privilege_gray",
+    "2 lines meet at (165.0, 485.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "fork-without-dot",
+    "s2@b8_p1@L23-25:branch_line:full_privilege_gray",
+    "2 lines part at (165.0, 725.0)"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L12-13:line:partial_privilege",
+    "found along [], drawn along [(260.0, 395.0), (260.0, 425.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "c@L14-15:line:partial_privilege",
+    "found along [], drawn along [(260.0, 455.0), (260.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L23-24:line:partial_privilege",
+    "found along [], drawn along [(260.0, 725.0), (260.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L24-25:line:partial_privilege",
+    "found along [], drawn along [(260.0, 755.0), (260.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "n@L25-26:line:partial_privilege",
+    "found along [], drawn along [(260.0, 785.0), (260.0, 815.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b7_p0@L14-15:branch_line:partial_privilege",
+    "found along [], drawn along [(190.0, 455.0), (190.0, 475.0), (165.0, 485.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L23-24:line:full_privilege",
+    "found along [], drawn along [(165.0, 725.0), (165.0, 755.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L24-25:line:revoked_privilege",
+    "found along [], drawn along [(165.0, 755.0), (165.0, 785.0)]"
+   ],
+   [
+    "field_two_lenders_arms_1354",
+    "pointer-misses",
+    "s2@b8_p1@L25-26:line:revoked_privilege",
+    "found along [], drawn along [(165.0, 785.0), (165.0, 815.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "2 lines part at (243.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "name@L5-9:branch_line:full_privilege_gray",
+    "3 lines meet at (243.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L5-6:line:partial_privilege",
+    "2 lines part at (363.0, 185.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "fork-without-dot",
+    "points@L6-9:line:full_privilege_gray",
+    "2 lines meet at (363.0, 305.0)"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L5-6:line:partial_privilege",
+    "found along [], drawn along [(243.0, 185.0), (243.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(268.0, 245.0), (268.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "name@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(268.0, 275.0), (268.0, 295.0), (243.0, 305.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L5-6:line:partial_privilege",
+    "found along [], drawn along [(363.0, 185.0), (363.0, 215.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L7-8:branch_line:partial_privilege",
+    "found along [], drawn along [(388.0, 245.0), (388.0, 275.0)]"
+   ],
+   [
+    "learner__match_best_so_far",
+    "pointer-misses",
+    "points@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(388.0, 275.0), (388.0, 295.0), (363.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L2-3:line:partial_privilege",
+    "found along [], drawn along [(350.0, 95.0), (350.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.1@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(350.0, 125.0), (350.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L2-3:line:partial_privilege",
+    "found along [], drawn along [(280.0, 95.0), (280.0, 125.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b3_p0.3@L3-4:line:full_privilege_uninit",
+    "found along [], drawn along [(280.0, 125.0), (280.0, 305.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(490.0, 515.0), (490.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(490.0, 485.0), (490.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(280.0, 515.0), (280.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.1@L9-10:line:partial_privilege",
+    "found along [], drawn along [(280.0, 485.0), (280.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(420.0, 515.0), (420.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2.0@L9-10:line:partial_privilege",
+    "found along [], drawn along [(420.0, 485.0), (420.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L10-11:line:full_privilege_uninit",
+    "found along [], drawn along [(350.0, 515.0), (350.0, 575.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b4_p1.2@L9-10:line:partial_privilege",
+    "found along [], drawn along [(350.0, 485.0), (350.0, 515.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L23-24:line:partial_privilege",
+    "found along [], drawn along [(280.0, 935.0), (280.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.1@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(280.0, 965.0), (280.0, 1055.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L23-24:line:partial_privilege",
+    "found along [], drawn along [(350.0, 935.0), (350.0, 965.0)]"
+   ],
+   [
+    "or_pattern_join_review",
+    "pointer-misses",
+    "t@b6_p2.2@L24-25:line:full_privilege_uninit",
+    "found along [], drawn along [(350.0, 965.0), (350.0, 1055.0)]"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "line-loose",
+    "q@L8-9:branch_line:partial_privilege",
+    "starts at (415.0, 305.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "fork-without-dot",
+    "q@L6-10:line:full_privilege_gray",
+    "2 lines part at (415.0, 215.0)"
+   ],
+   [
+    "rv3_issues__1560_three_returns_into_arm_dot",
+    "arrow-too-close-to-mark",
+    "r>s@L9:arrow:static_die",
+    "too close to dot a@L8:dot:return (shaft=6.0, head=125.8)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "b@L5-7:branch_line:full_privilege_gray",
+    "starts at (165.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "c@L5-7:branch_line:full_privilege_gray",
+    "starts at (260.0, 185.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "line-loose",
+    "t@L10-13:branch_line:full_privilege_gray",
+    "starts at (355.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L10-13:line:partial_privilege",
+    "2 lines part at (165.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L13-17:line:full_privilege_gray",
+    "2 lines meet at (165.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "b@L6-9:line:full_privilege_gray",
+    "2 lines meet at (165.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L10-13:line:partial_privilege",
+    "2 lines part at (260.0, 335.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L13-17:line:full_privilege_gray",
+    "2 lines meet at (260.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "c@L6-9:line:full_privilege_gray",
+    "2 lines meet at (260.0, 305.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "fork-without-dot",
+    "t@L13-17:line:full_privilege_gray",
+    "2 lines meet at (355.0, 605.0)"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "b@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(190.0, 275.0), (190.0, 295.0), (165.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "c@L8-9:branch_line:partial_privilege",
+    "found along [], drawn along [(285.0, 275.0), (285.0, 295.0), (260.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L6-7:line:partial_privilege",
+    "found along [], drawn along [(590.0, 215.0), (590.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "change@L8-9:line:partial_privilege",
+    "found along [], drawn along [(590.0, 275.0), (590.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L6-7:line:partial_privilege",
+    "found along [], drawn along [(520.0, 215.0), (520.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "inner@L8-9:line:partial_privilege",
+    "found along [], drawn along [(520.0, 275.0), (520.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L6-7:line:partial_privilege",
+    "found along [], drawn along [(450.0, 215.0), (450.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "outer@L8-9:line:partial_privilege",
+    "found along [], drawn along [(450.0, 275.0), (450.0, 305.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L6-7:line:partial_privilege",
+    "found along [], drawn along [(355.0, 215.0), (355.0, 245.0)]"
+   ],
+   [
+    "vfix14a2_nc7_else_branch_lenders",
+    "pointer-misses",
+    "t@L8-9:line:partial_privilege",
+    "found along [], drawn along [(355.0, 275.0), (355.0, 305.0)]"
+   ]
+  ],
+  "damage": 7200,
+  "not_caught": 0
+ }
+}

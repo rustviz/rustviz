@@ -1,0 +1,238 @@
+{
+ "stats": {
+  "dot ends": 1172,
+  "none": 90,
+  "one": 566,
+  "one from several": 3,
+  "one from unique": 170,
+  "one to several": 2,
+  "one to unique": 391,
+  "rejected heads": 1918,
+  "rejected shifts": 2334,
+  "rejected wrong dot": 1053,
+  "sized": 959,
+  "space 5.0": 132,
+  "space 5.25": 1040,
+  "two": 303,
+  "two from unique": 303,
+  "two to unique": 303
+ },
+ "cases": {
+  "borrowed_opaque_callable": [
+   {
+    "id": "caller>limit@b3_p0@L4:arrow:init_ref_param",
+    "category": "one",
+    "to": {
+     "point": [
+      141.25,
+      155.0
+     ],
+     "wanted": [
+      [
+       3,
+       0,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "limit@b3_p0@L4:dot:parameter",
+       [
+        136.0,
+        155.0
+       ],
+       5.25
+      ],
+      [
+       "limit@b3_p0@L5:dot:duplicate",
+       [
+        136.0,
+        185.0
+       ],
+       30.46
+      ]
+     ],
+     "matched": [
+      [
+       "limit@b3_p0@L4:dot:parameter",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "limit@b3_p0>caller@L5:arrow:copy",
+    "category": "one",
+    "from": {
+     "point": [
+      130.75,
+      185.0
+     ],
+     "wanted": [
+      [
+       3,
+       0,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "limit@b3_p0@L4:dot:parameter",
+       [
+        136.0,
+        155.0
+       ],
+       30.46
+      ],
+      [
+       "limit@b3_p0@L5:dot:duplicate",
+       [
+        136.0,
+        185.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "limit@b3_p0@L5:dot:duplicate",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   }
+  ],
+  "raw_fields": [
+   {
+    "id": "the@b5_p0.r#type>caller@L4:arrow:move",
+    "category": "one",
+    "from": {
+     "point": [
+      192.25,
+      155.0
+     ],
+     "wanted": [
+      [
+       5,
+       0,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "the@b5_p0.r#type@L3:dot:acquire+parameter",
+       [
+        187.0,
+        125.0
+       ],
+       30.46
+      ],
+      [
+       "the@b5_p0.r#type@L4:dot:move",
+       [
+        187.0,
+        155.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "the@b5_p0.r#type@L4:dot:move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   }
+  ],
+  "unused_reference_argument": [
+   {
+    "id": "caller>x@b3_p0@L4:arrow:init_ref_param",
+    "category": "one",
+    "to": {
+     "point": [
+      95.25,
+      155.0
+     ],
+     "wanted": [
+      [
+       3,
+       0,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "x@b3_p0@L4:dot:parameter",
+       [
+        90.0,
+        155.0
+       ],
+       5.25
+      ],
+      [
+       "x@b3_p0@L5:dot:duplicate",
+       [
+        90.0,
+        185.0
+       ],
+       30.46
+      ]
+     ],
+     "matched": [
+      [
+       "x@b3_p0@L4:dot:parameter",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "x@b3_p0>caller@L5:arrow:copy",
+    "category": "one",
+    "from": {
+     "point": [
+      84.75,
+      185.0
+     ],
+     "wanted": [
+      [
+       3,
+       0,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "x@b3_p0@L4:dot:parameter",
+       [
+        90.0,
+        155.0
+       ],
+       30.46
+      ],
+      [
+       "x@b3_p0@L5:dot:duplicate",
+       [
+        90.0,
+        185.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "x@b3_p0@L5:dot:duplicate",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   }
+  ]
+ }
+}

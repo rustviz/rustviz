@@ -1,0 +1,2364 @@
+{
+ "stats": {
+  "dot ends": 249,
+  "none": 1,
+  "one": 117,
+  "one from unique": 30,
+  "one to unique": 87,
+  "rejected heads": 368,
+  "rejected shifts": 498,
+  "rejected wrong dot": 249,
+  "self": 37,
+  "self different": 2,
+  "self from unique": 37,
+  "self same": 35,
+  "self to unique": 37,
+  "sized": 184,
+  "space 5.0": 6,
+  "space 5.25": 243,
+  "two": 29,
+  "two from unique": 29,
+  "two to unique": 29
+ },
+ "cases": {
+  "more": [
+   {
+    "id": "y@b5_p2>y@b5_p2@L10:arrow:copy",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      397.34787137637477
+     ],
+     "wanted": [
+      [
+       5,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b5_p2@L10:dot:acquire+duplicate",
+       [
+        210.0,
+        395.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b5_p2@L10:dot:acquire+duplicate",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      392.65212862362523
+     ],
+     "wanted": [
+      [
+       5,
+       9,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b5_p2@L10:dot:acquire+duplicate",
+       [
+        210.0,
+        395.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b5_p2@L10:dot:acquire+duplicate",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b8_p4>y@b8_p4@L18:arrow:mutable_borrow",
+    "category": "self",
+    "from": {
+     "point": [
+      254.69574275274957,
+      697.3478713763748
+     ],
+     "wanted": [
+      [
+       8,
+       7,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b8_p4@L18:dot:acquire+borrow+return",
+       [
+        250.0,
+        695.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b8_p4@L18:dot:acquire+borrow+return",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      254.69574275274957,
+      692.6521286236252
+     ],
+     "wanted": [
+      [
+       8,
+       15,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b8_p4@L18:dot:acquire+borrow+return",
+       [
+        250.0,
+        695.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b8_p4@L18:dot:acquire+borrow+return",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b12_p7>y@b12_p7@L31:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      1177.3478713763748
+     ],
+     "wanted": [
+      [
+       12,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b12_p7@L31:dot:acquire+drop+move",
+       [
+        210.0,
+        1175.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b12_p7@L31:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      1172.6521286236252
+     ],
+     "wanted": [
+      [
+       12,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b12_p7@L31:dot:acquire+drop+move",
+       [
+        210.0,
+        1175.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b12_p7@L31:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b12_p7>y@b12_p7@L32:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      205.30425724725043,
+      1207.3478713763748
+     ],
+     "wanted": [
+      [
+       12,
+       14,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b12_p7@L32:dot:acquire+move",
+       [
+        210.0,
+        1205.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b12_p7@L32:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      205.30425724725046,
+      1202.6521286236252
+     ],
+     "wanted": [
+      [
+       12,
+       16,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b12_p7@L32:dot:acquire+move",
+       [
+        210.0,
+        1205.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b12_p7@L32:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b13_p8>y@b13_p8@L36:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      135.30425724725043,
+      1357.3478713763748
+     ],
+     "wanted": [
+      [
+       13,
+       6,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b13_p8@L36:dot:acquire+move",
+       [
+        140.0,
+        1355.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b13_p8@L36:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      135.30425724725046,
+      1352.6521286236252
+     ],
+     "wanted": [
+      [
+       13,
+       36,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b13_p8@L36:dot:acquire+move",
+       [
+        140.0,
+        1355.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b13_p8@L36:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "z>z@L36:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      1357.3478713763748
+     ],
+     "wanted": [
+      [
+       13,
+       8,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "z@L36:dot:acquire+move",
+       [
+        210.0,
+        1355.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "z@L36:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      1352.6521286236252
+     ],
+     "wanted": [
+      [
+       13,
+       42,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "z@L36:dot:acquire+move",
+       [
+        210.0,
+        1355.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "z@L36:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b3_p0.0>y@b3_p0.0@L2:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      284.69574275274954,
+      97.34787137637478
+     ],
+     "wanted": [
+      [
+       3,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b3_p0.0@L2:dot:acquire+drop+move",
+       [
+        280.0,
+        95.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b3_p0.0@L2:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      284.6957427527496,
+      92.65212862362523
+     ],
+     "wanted": [
+      [
+       3,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b3_p0.0@L2:dot:acquire+drop+move",
+       [
+        280.0,
+        95.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b3_p0.0@L2:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b4_p1.0>y@b4_p1.0@L6:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      284.69574275274954,
+      247.34787137637477
+     ],
+     "wanted": [
+      [
+       4,
+       6,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b4_p1.0@L6:dot:acquire+drop+move",
+       [
+        280.0,
+        245.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b4_p1.0@L6:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      284.6957427527496,
+      242.6521286236252
+     ],
+     "wanted": [
+      [
+       4,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b4_p1.0@L6:dot:acquire+drop+move",
+       [
+        280.0,
+        245.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b4_p1.0@L6:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   }
+  ],
+  "own": [
+   {
+    "id": "y@b3_p0>y@b3_p0@L2:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      97.34787137637478
+     ],
+     "wanted": [
+      [
+       3,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b3_p0@L2:dot:acquire+drop+move",
+       [
+        210.0,
+        95.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b3_p0@L2:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      92.65212862362523
+     ],
+     "wanted": [
+      [
+       3,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b3_p0@L2:dot:acquire+drop+move",
+       [
+        210.0,
+        95.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b3_p0@L2:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b4_p1>y@b4_p1@L7:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      230.12549737285238,
+      276.94980105085904
+     ],
+     "wanted": [
+      [
+       4,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b4_p1@L7:dot:move",
+       [
+        235.0,
+        275.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b4_p1@L7:dot:move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      230.12549737285238,
+      363.05019894914096
+     ],
+     "wanted": [
+      [
+       4,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b4_p1@L10:dot:acquire+drop",
+       [
+        235.0,
+        365.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b4_p1@L10:dot:acquire+drop",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b5_p2>y@b5_p2@L14:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      517.3478713763748
+     ],
+     "wanted": [
+      [
+       5,
+       6,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b5_p2@L14:dot:acquire+drop+move",
+       [
+        210.0,
+        515.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b5_p2@L14:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      512.6521286236252
+     ],
+     "wanted": [
+      [
+       5,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b5_p2@L14:dot:acquire+drop+move",
+       [
+        210.0,
+        515.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b5_p2@L14:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b6_p3>y@b6_p3@L18:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      667.3478713763748
+     ],
+     "wanted": [
+      [
+       6,
+       9,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b6_p3@L18:dot:acquire+drop+move",
+       [
+        210.0,
+        665.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b6_p3@L18:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      662.6521286236252
+     ],
+     "wanted": [
+      [
+       6,
+       11,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b6_p3@L18:dot:acquire+drop+move",
+       [
+        210.0,
+        665.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b6_p3@L18:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b7_p4>y@b7_p4@L22:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      144.69574275274957,
+      847.3478713763748
+     ],
+     "wanted": [
+      [
+       7,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       [
+        140.0,
+        845.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      144.69574275274954,
+      842.6521286236252
+     ],
+     "wanted": [
+      [
+       7,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       [
+        140.0,
+        845.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b7_p4>y@b7_p4@L22:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      135.30425724725043,
+      847.3478713763748
+     ],
+     "wanted": [
+      [
+       7,
+       6,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       [
+        140.0,
+        845.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      135.30425724725046,
+      842.6521286236252
+     ],
+     "wanted": [
+      [
+       7,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       [
+        140.0,
+        845.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b7_p4@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b8_p5>y@b8_p5@L26:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      74.69574275274955,
+      997.3478713763748
+     ],
+     "wanted": [
+      [
+       8,
+       1,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       [
+        70.0,
+        995.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      74.69574275274955,
+      992.6521286236252
+     ],
+     "wanted": [
+      [
+       8,
+       3,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       [
+        70.0,
+        995.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b8_p5>y@b8_p5@L26:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      65.30425724725045,
+      997.3478713763748
+     ],
+     "wanted": [
+      [
+       8,
+       7,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       [
+        70.0,
+        995.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      65.30425724725045,
+      992.6521286236252
+     ],
+     "wanted": [
+      [
+       8,
+       9,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       [
+        70.0,
+        995.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b8_p5@L26:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b9_p6>y@b9_p6@L30:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      206.76548572058053,
+      1149.1352650914098
+     ],
+     "wanted": [
+      [
+       9,
+       7,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       [
+        210.0,
+        1145.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      206.28768939877062,
+      1148.7123106012295
+     ],
+     "wanted": [
+      [
+       9,
+       16,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       [
+        210.0,
+        1145.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b9_p6>y@b9_p6@L30:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      1147.3478713763748
+     ],
+     "wanted": [
+      [
+       9,
+       14,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       [
+        210.0,
+        1145.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      1142.6521286236252
+     ],
+     "wanted": [
+      [
+       9,
+       16,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       [
+        210.0,
+        1145.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b9_p6@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b10_p7>y@b10_p7@L34:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      206.76548572058053,
+      1299.1352650914098
+     ],
+     "wanted": [
+      [
+       10,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       [
+        210.0,
+        1295.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      206.28768939877062,
+      1298.7123106012295
+     ],
+     "wanted": [
+      [
+       10,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       [
+        210.0,
+        1295.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b10_p7>y@b10_p7@L34:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      1297.3478713763748
+     ],
+     "wanted": [
+      [
+       10,
+       14,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       [
+        210.0,
+        1295.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      1292.6521286236252
+     ],
+     "wanted": [
+      [
+       10,
+       16,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       [
+        210.0,
+        1295.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b10_p7@L34:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b11_p8>y@b11_p8@L38:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      206.76548572058053,
+      1449.1352650914098
+     ],
+     "wanted": [
+      [
+       11,
+       5,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       [
+        210.0,
+        1445.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      206.28768939877062,
+      1448.7123106012295
+     ],
+     "wanted": [
+      [
+       11,
+       9,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       [
+        210.0,
+        1445.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "y@b11_p8>y@b11_p8@L38:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      1447.3478713763748
+     ],
+     "wanted": [
+      [
+       11,
+       14,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       [
+        210.0,
+        1445.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      1442.6521286236252
+     ],
+     "wanted": [
+      [
+       11,
+       16,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       [
+        210.0,
+        1445.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "y@b11_p8@L38:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   }
+  ],
+  "paths": [
+   {
+    "id": "a@b3_p0>a@b3_p0@L2:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      95.30425724725045,
+      97.34787137637478
+     ],
+     "wanted": [
+      [
+       3,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b3_p0@L2:dot:acquire+drop+move",
+       [
+        100.0,
+        95.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b3_p0@L2:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      95.30425724725045,
+      92.65212862362523
+     ],
+     "wanted": [
+      [
+       3,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b3_p0@L2:dot:acquire+drop+move",
+       [
+        100.0,
+        95.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b3_p0@L2:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b4_p1>a@b4_p1@L6:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      97.01164761114089,
+      249.31650900612985
+     ],
+     "wanted": [
+      [
+       4,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       [
+        100.0,
+        245.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      103.71231060122938,
+      241.28768939877062
+     ],
+     "wanted": [
+      [
+       4,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       [
+        100.0,
+        245.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b4_p1>a@b4_p1@L6:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      95.30425724725045,
+      247.34787137637477
+     ],
+     "wanted": [
+      [
+       4,
+       17,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       [
+        100.0,
+        245.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      95.30425724725045,
+      242.6521286236252
+     ],
+     "wanted": [
+      [
+       4,
+       22,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       [
+        100.0,
+        245.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b4_p1@L6:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b6_p2>a@b6_p2@L15:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      95.1254973728524,
+      666.949801050859
+     ],
+     "wanted": [
+      [
+       6,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b6_p2@L15:dot:move",
+       [
+        100.0,
+        665.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b6_p2@L15:dot:move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      95.12549737285238,
+      753.050198949141
+     ],
+     "wanted": [
+      [
+       6,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b6_p2@L18:dot:acquire+drop",
+       [
+        100.0,
+        755.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b6_p2@L18:dot:acquire+drop",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b7_p3>a@b7_p3@L22:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      104.69574275274955,
+      907.3478713763748
+     ],
+     "wanted": [
+      [
+       7,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       [
+        100.0,
+        905.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      104.69574275274955,
+      902.6521286236252
+     ],
+     "wanted": [
+      [
+       7,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       [
+        100.0,
+        905.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b7_p3>a@b7_p3@L22:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      95.30425724725045,
+      907.3478713763748
+     ],
+     "wanted": [
+      [
+       7,
+       6,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       [
+        100.0,
+        905.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      95.30425724725045,
+      902.6521286236252
+     ],
+     "wanted": [
+      [
+       7,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       [
+        100.0,
+        905.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b7_p3@L22:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b8_p4>a@b8_p4@L26:arrow:copy",
+    "category": "self",
+    "from": {
+     "point": [
+      104.69574275274955,
+      1057.3478713763748
+     ],
+     "wanted": [
+      [
+       8,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b8_p4@L26:dot:acquire+duplicate",
+       [
+        100.0,
+        1055.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b8_p4@L26:dot:acquire+duplicate",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      104.69574275274955,
+      1052.6521286236252
+     ],
+     "wanted": [
+      [
+       8,
+       9,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b8_p4@L26:dot:acquire+duplicate",
+       [
+        100.0,
+        1055.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b8_p4@L26:dot:acquire+duplicate",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b9_p5>a@b9_p5@L30:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      95.30425724725045,
+      1207.3478713763748
+     ],
+     "wanted": [
+      [
+       9,
+       11,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       [
+        100.0,
+        1205.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      95.30425724725045,
+      1202.6521286236252
+     ],
+     "wanted": [
+      [
+       9,
+       13,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       [
+        100.0,
+        1205.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "a@b9_p5>a@b9_p5@L30:arrow:move#2",
+    "category": "self",
+    "from": {
+     "point": [
+      103.23451427941946,
+      1209.1352650914098
+     ],
+     "wanted": [
+      [
+       9,
+       17,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       [
+        100.0,
+        1205.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      103.71231060122938,
+      1201.2876893987705
+     ],
+     "wanted": [
+      [
+       9,
+       13,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       [
+        100.0,
+        1205.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "a@b9_p5@L30:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "p.0>p.0@L10:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      195.30425724725043,
+      487.34787137637477
+     ],
+     "wanted": [
+      [
+       5,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p.0@L10:dot:acquire+drop+move",
+       [
+        200.0,
+        485.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p.0@L10:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      195.30425724725046,
+      482.65212862362523
+     ],
+     "wanted": [
+      [
+       5,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p.0@L10:dot:acquire+drop+move",
+       [
+        200.0,
+        485.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p.0@L10:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   }
+  ],
+  "structures": [
+   {
+    "id": "p@b6_p0.b>p@b6_p0.b@L3:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      144.69574275274957,
+      127.34787137637478
+     ],
+     "wanted": [
+      [
+       6,
+       8,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b6_p0.b@L3:dot:acquire+drop+move",
+       [
+        140.0,
+        125.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b6_p0.b@L3:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      144.69574275274954,
+      122.65212862362523
+     ],
+     "wanted": [
+      [
+       6,
+       14,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b6_p0.b@L3:dot:acquire+drop+move",
+       [
+        140.0,
+        125.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b6_p0.b@L3:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "p@b7_p1.b>p@b7_p1.b@L7:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      144.69574275274957,
+      277.34787137637477
+     ],
+     "wanted": [
+      [
+       7,
+       8,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b7_p1.b@L7:dot:acquire+drop+move",
+       [
+        140.0,
+        275.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b7_p1.b@L7:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      144.69574275274954,
+      272.65212862362523
+     ],
+     "wanted": [
+      [
+       7,
+       18,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b7_p1.b@L7:dot:acquire+drop+move",
+       [
+        140.0,
+        275.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b7_p1.b@L7:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "p@b7_p1.a>p@b7_p1.a@L7:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      214.69574275274957,
+      277.34787137637477
+     ],
+     "wanted": [
+      [
+       7,
+       10,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b7_p1.a@L7:dot:acquire+drop+move",
+       [
+        210.0,
+        275.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b7_p1.a@L7:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      214.69574275274954,
+      272.65212862362523
+     ],
+     "wanted": [
+      [
+       7,
+       18,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b7_p1.a@L7:dot:acquire+drop+move",
+       [
+        210.0,
+        275.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b7_p1.a@L7:dot:acquire+drop+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "p@b8_p2.b>p@b8_p2.b@L11:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      144.69574275274957,
+      427.34787137637477
+     ],
+     "wanted": [
+      [
+       8,
+       3,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b8_p2.b@L11:dot:acquire+move",
+       [
+        140.0,
+        425.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b8_p2.b@L11:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      144.69574275274954,
+      422.65212862362523
+     ],
+     "wanted": [
+      [
+       8,
+       7,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b8_p2.b@L11:dot:acquire+move",
+       [
+        140.0,
+        425.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b8_p2.b@L11:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   },
+   {
+    "id": "p@b9_p3.b>p@b9_p3.b@L15:arrow:move",
+    "category": "self",
+    "from": {
+     "point": [
+      144.69574275274957,
+      577.3478713763748
+     ],
+     "wanted": [
+      [
+       9,
+       4,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b9_p3.b@L15:dot:acquire+move",
+       [
+        140.0,
+        575.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b9_p3.b@L15:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "to": {
+     "point": [
+      144.69574275274954,
+      572.6521286236252
+     ],
+     "wanted": [
+      [
+       9,
+       11,
+       null
+      ]
+     ],
+     "dots": [
+      [
+       "p@b9_p3.b@L15:dot:acquire+move",
+       [
+        140.0,
+        575.0
+       ],
+       5.25
+      ]
+     ],
+     "matched": [
+      [
+       "p@b9_p3.b@L15:dot:acquire+move",
+       5.25
+      ]
+     ]
+    },
+    "errors": []
+   }
+  ]
+ }
+}
