@@ -1,0 +1,362 @@
+    Finished `test` profile [unoptimized] target(s) in 0.10s
+     Running tests/rv3_issues.rs (target/debug/deps/rv3_issues-90b2b8a3e1962703)
+
+running 56 tests
+test common::facts::unit::conditional_drop_is_not_unconditional_drops ... ok
+test common::facts::unit::deref_and_element_names_stay_distinct_from_owner ... ok
+test common::facts::unit::holds_mut_ref_requires_both_passing_mutable_and_not_mut ... ok
+test an_unwind_drop_cannot_order_with_a_normal_transfer ... ok
+test common::facts::unit::part_drop_attributes_to_part_column_not_whole ... ok
+test an_edge_to_the_join_brace_is_distinct_from_the_statement_after_it ... ok
+test a_two_phase_kind_spelling_or_record_does_not_prove_a_phase ... ok
+test common::geometry::unit::clearance_includes_the_dot_stroke ... ok
+test common::geometry::unit::clearance_includes_the_stroke_miter ... ok
+test common::geometry::unit::crossing_clearance_uses_both_svg_arc_radii ... ok
+test common::geometry::unit::columns_start_and_end_at_dots_or_joints ... ok
+test common::geometry::unit::a_head_along_a_column_is_caught ... ok
+test common::geometry::unit::a_path_changes_lane_once_its_line_is_drawn ... ok
+test common::geometry::unit::a_fork_or_join_with_no_dot_is_caught ... ok
+test common::geometry::unit::a_column_drawn_past_a_fork_is_caught ... ok
+test exact_drops_rejects_a_drop_the_order_does_not_name ... ok
+test common::oracle::unit::item_names_are_collected ... ok
+test common::geometry::unit::arrows_along_one_stretch_are_caught ... ok
+test common::geometry::unit::outside_figure_includes_the_painted_shaft_and_joins ... ok
+test explicit_probes_refuse_programs_with_glob_imports ... ok
+test exit_and_summary_on_one_row_are_one_destructor ... ok
+test known_crash_verdicts ... ok
+test common::oracle::unit::raw_identifiers_are_the_same_name ... ok
+test issue_assertions_cite_their_evidence ... ok
+test missing_producer_cause_is_not_proved_by_the_expectation ... ok
+test common::oracle::unit::or_pattern_binds_once ... ok
+test common::geometry::unit::two_effects_on_one_shaft_are_caught ... ok
+test common::geometry::unit::one_return_on_two_lines_along_one_track_is_caught ... ok
+test inventory_dump_reads_new_format_and_rejects_empty ... ok
+test common::geometry::unit::arrows_end_to_end_are_caught ... ok
+test common::geometry::unit::hidden_marks_and_stray_arrows_are_caught ... ok
+test common::oracle::unit::statement_boundaries ... ok
+test rv3_issue_cases_gen ... ok
+test common::geometry::unit::arrow_dipping_into_later_statement_row_is_caught ... ok
+test rv3_harness_adapter ... ok
+test scope_marks_dropped_only_when_columns_stay_apart ... ok
+test common::geometry::unit::shafts_through_dots_are_caught ... ok
+test spike_order_needs_path_evidence ... ok
+test common::geometry::unit::gutter_clearance_belongs_to_the_endpoint ... ok
+test transfer_routes_require_a_unique_endpoint ... ok
+test spike_two_phase_kind_alone_does_not_prove_exclusivity ... ok
+test v1_early_exit_arm_cannot_prove_an_order ... ok
+test v3_exit_events_are_complete_so_a_summary_cannot_veto_absence ... ok
+test rv3_harness_loan_checks_skip_untracked ... ok
+test common::geometry::unit::heads_and_logos_on_other_arrows_are_caught ... ok
+test common::oracle::unit::no_points_where_inserting_is_unsound ... ok
+test common::geometry::unit::event_row_pin_requires_the_event_and_all_straights_on_row ... ok
+test shared_drop_summary_does_not_duplicate_an_exit_drop ... ok
+test explicit_probe_must_name_the_body_it_is_in ... ok
+test rv3_harness_catches_wrong_facts ... ok
+test rv3_issue_case_freshness_accepts_crlf ... ok
+test rv3_harness_holds_checks ... ok
+test explicit_probes_measure_nested_locals_and_skip_unreachable_uses ... ok
+test rv3_issue_cases_well_formed ... ok
+test rv3_issues_page_marks ... ok
+test rv3_issue_cases_against_facts ... FAILED
+
+failures:
+
+---- rv3_issue_cases_against_facts stdout ----
+pass 1489_arrow_along_leg_else_if_repoint (#1489, C38, xfail -)
+pass 1542_two_loans_into_one_dot (#1542, C38, xfail -)
+pass 1560_three_returns_into_arm_dot (#1560, C38, xfail -)
+pass 1566_ref_copy_end_later_arm (#1566, C01, xfail -)
+pass 1567_match_reborrow_param_end (#1567, C03, xfail -)
+pass 1567_match_reborrow_param_end_b (#1567, C03, xfail -)
+pass 1569_nested_return_other_arm (#1569, C01, xfail -)
+pass 1569_nested_return_other_arm_b (#1569, C01, xfail -)
+pass 1572_oneline_else_end_order (#1572, C28, xfail -)
+pass 1572_oneline_if_end_order_b (#1572, C28, xfail -)
+pass 1574_iflet_nested_if (#1574, C01, xfail -)
+pass 1575_dead_first_loan_mut_in_if (#1575, C05, xfail -)
+pass 1576_field_repoint_one_arm_read_other (#1576, C07, xfail -)
+pass 1578_match_scrutinee_repoint_arm (#1578, C05, xfail -)
+pass 1580_repoint_else_if_dead_old (#1580, C05, xfail -)
+pass 1580_repoint_else_if_dead_old_b (#1580, C05, xfail -)
+pass 1581_letelse_in_arm_two_refs (#1581, C04, xfail -)
+pass 1581_letelse_ref_mut_then_if (#1581, C04, xfail -)
+pass 1582_maybe_held_second_if_moves (#1582, C10, xfail -)
+pass 1582_maybe_held_second_if_moves_b (#1582, C10, xfail -)
+pass 1584_maybe_held_two_returning_ifs (#1584, C10, xfail -)
+pass 1585_unused_ref_binding_nested_return (#1585, C02, xfail -)
+pass 1585_unused_ref_binding_nested_return_b (#1585, C02, xfail -)
+pass 1586_repoint_after_if_cond_read (#1586, C05, xfail -)
+pass 1587_loop_then_two_ifs (#1587, C09, xfail -)
+pass 1588_field_repoint_two_lender_branch (#1588, C07, xfail -)
+pass 1589_copied_ref_repoint_read_other_arm (#1589, C05, xfail -)
+pass 1589_copied_ref_repoint_read_other_arm_b (#1589, C05, xfail -)
+pass 1590_box_rebox_in_arm (#1590, C11, xfail -)
+pass 1592_match_arm_binding_repoint (#1592, C05, xfail -)
+pass 1594_letelse_binding_row (#1594, C29, xfail -)
+pass 1595_struct_moved_in_arm (#1595, C14, xfail -)
+pass 1595_struct_moved_in_arm_b (#1595, C14, xfail -)
+pass 1595_struct_moved_in_arm_c (#1595, C14, xfail -)
+pass 1596_borrow_in_arm_outer_mut_dead (#1596, C04, xfail -)
+pass 1597_letchain_call_read_order (#1597, C28, xfail -)
+pass 1598_else_if_let_implicit_else (#1598, C08, xfail -)
+pass 1598_else_if_let_implicit_else_b (#1598, C08, xfail -)
+pass 1601_box_contents_leg (#1601, C11, xfail -)
+pass 1604_field_repoint_two_lender_straight (#1604, C07, xfail -)
+pass 1606_two_bindings_one_arm_dot (#1606, C38, xfail -)
+pass 1609_else_if_bool_no_else (#1609, C46, xfail -)
+pass 1609_else_if_bool_no_else_b (#1609, C46, xfail -)
+pass 1613_struct_ref_field_param_last_use (#1613, C34, xfail -)
+pass 1613_struct_ref_field_param_last_use_b (#1613, C34, xfail -)
+pass 1614_struct_moved_every_nested_arm (#1614, C34, xfail -)
+pass 1617_return_in_loop_before_push (#1617, C21, xfail -)
+pass 1618_repoint_rhs_reads_old (#1618, C05, xfail -)
+pass 1620_same_var_assign_oneline (#1620, C30, xfail -)
+pass 1621_two_phase_push_len (#1621, C27, xfail -)
+pass 1621_two_phase_push_len_b (#1621, C27, xfail -)
+pass 1622_run_move_closure_returns_capture (#1622, C26, xfail -)
+pass 1623_call_fnonce_param_tail (#1623, C26, xfail -)
+pass 1624_mut_ref_passed_reads_only (#1624, C40, xfail -)
+pass 1625_repoint_with_live_reborrow (#1625, C05, xfail -)
+pass 1626_let_else_repoint_return (#1626, C05, xfail -)
+pass 1627_closure_unique_capture_of_mut_ref (#1627, C25, xfail -)
+pass 1630_promoted_ok_in_if_arm (#1630, C36, xfail -)
+pass 1632_extend_array_of_field_ref (#1632, C17, xfail -)
+pass 1633_mut_ref_coerced_shared_array (#1633, C20, xfail -)
+pass 1634_unwrap_or_else_closure_ref (#1634, C23, xfail -)
+pass 1635_transitive_outlives (#1635, C23, xfail -)
+pass 1636_struct_update_same_variable (#1636, C43, xfail -)
+pass 1637_drop_holder_return (#1637, C33, xfail -)
+pass 1638_match_mut_ref_of_ref_var (#1638, C44, xfail -)
+pass 1638_match_mut_ref_of_ref_var_b (#1638, C44, xfail -)
+pass 1639_try_box_deref (#1639, C11, xfail -)
+pass 1640_for_collect_copied_head_borrow (#1640, C24, xfail -)
+pass 1641_struct_mut_borrowed_mutref_field (#1641, C17, xfail -)
+pass 1642_box_write_both_arms (#1642, C12, xfail -)
+pass 1642_box_write_both_arms_string_b (#1642, C12, xfail -)
+pass 1643_join_then_return_then_reassign (#1643, C09, xfail -)
+pass 1643_join_then_return_then_reassign_b (#1643, C09, xfail -)
+pass 1647_loop_back_edge (#1647, C01, xfail -)
+pass 1648_match_reborrow_inner_if_reads (#1648, C03, xfail -)
+pass 1649_or_pattern_ref_then_mut_use (#1649, C02, xfail -)
+pass 1650_lender_in_outer_arm (#1650, C01, xfail -)
+pass 1652_push_copied_ref (#1652, C21, xfail -)
+pass 1653_or_pattern_unreachable_alt (#1653, C16, xfail -)
+pass 1657_mut_ref_coerced_into_some_tuple (#1657, C20, xfail -)
+pass 1658_repoint_both_arms_dead_old (#1658, C05, xfail -)
+pass 1659_map_identity_closure (#1659, C23, xfail -)
+pass 1659_map_ignoring_closure_b (#1659, C23, xfail -)
+pass 1660_try_after_returning_assign (#1660, C09, xfail -)
+pass 1662_arms_mixed_kinds_one_lender (#1662, C18, xfail -)
+pass 1662_cond_tuple_element_lenders (#1662, C18, xfail -)
+pass 1663_holder_in_holder_mut_loan (#1663, C19, xfail -)
+pass 1664_mut_ref_var_stored_via_binding (#1664, C18, xfail -)
+pass 1665_branch_downgrade_in_some (#1665, C21, xfail -)
+pass 1666_struct_last_field_moved_in_every_arm (#1666, C15, xfail -)
+pass 1666_struct_last_field_moved_in_every_arm_b (#1666, C15, xfail -)
+pass 1668_repoint_read_oneline (#1668, C28, xfail -)
+pass 1669_oneline_in_arm_end_order (#1669, C28, xfail -)
+pass 1670_field_reassigned_in_one_arm (#1670, C14, xfail -)
+pass 1671_field_borrow_parent_restricted (#1671, C17, xfail -)
+pass 1672_struct_mut_borrowed_written_in_arms (#1672, C17, xfail -)
+pass 1673_box_field_move (#1673, C14, xfail -)
+pass 1673_box_field_move_b (#1673, C14, xfail -)
+pass 1674_destructure_assign_in_arm (#1674, C14, xfail -)
+pass 1674_field_moved_in_loop_if (#1674, C14, xfail -)
+pass 1674_or_pattern_if_let (#1674, C14, xfail -)
+pass 1674_tuple_scrutinee_moves_whole (#1674, C14, xfail -)
+pass 1675_repoint_in_arm (#1675, C05, xfail -)
+pass 1676_holder_overwritten_unread (#1676, C32, xfail -)
+pass 1677_drop_holder_reassign_if (#1677, C33, xfail -)
+pass 1678_closure_shared_capture_read_before_call (#1678, C25, xfail -)
+pass 1678_closure_shared_capture_read_before_call_b (#1678, C25, xfail -)
+pass 1679_iter_mut_store (#1679, C21, xfail -)
+pass 1680_holder_copy_else_if (#1680, C34, xfail -)
+pass 1681_same_name_e_block_then_for (#1681, C45, xfail -)
+pass 1682_vec_macro_elem_with_format (#1682, C35, xfail -)
+pass 1683_iflet_nested_move (#1683, C01, xfail -)
+pass 1684_copied_ref_nested_repoint_reads (#1684, C05, xfail -)
+pass 1685_labeled_break_skips_assign (#1685, C13, xfail -)
+pass 1686_a_while_borrow_then_move_in_else (#1686, C48, xfail -)
+pass 1686_b_break_outer_box_deref_loan (#1686, C48, xfail -)
+pass 1686_c_let_else_unused_index_borrow (#1686, C48, xfail -)
+pass 1686_d_match_arm_unused_deref_borrow (#1686, C48, xfail -)
+pass 1686_e_nested_let_chains_body (#1686, C48, xfail -)
+pass 1686_f_labeled_block_in_iflet_else (#1686, C48, xfail -)
+pass 1687_mut_elem_reborrowed_returned_tuple (#1687, C20, xfail -)
+pass 1688_field_mut_ref_coerced_shared_array (#1688, C20, xfail -)
+pass 1689_extend_field_receiver (#1689, C18, xfail -)
+pass 1689_extend_mixed_fields (#1689, C18, xfail -)
+pass 1689_extend_mixed_tuple (#1689, C18, xfail -)
+pass 1689_extend_ref_field (#1689, C18, xfail -)
+pass 1690_by_value_receiver_lifetime (#1690, C22, xfail -)
+pass 1691_move_and_named_closure (#1691, C23, xfail -)
+pass 1692_for_collect_through_shared_ref (#1692, C24, xfail -)
+pass 1692_for_collect_through_shared_ref_b (#1692, C24, xfail -)
+pass 1692_for_collect_two_fields_self (#1692, C24, xfail -)
+pass 1692_for_collect_two_loans_one_place (#1692, C24, xfail -)
+pass 1693_returned_first_mut (#1693, C01, xfail -)
+pass 1694_nested_iflet_other_ref_still_borrows (#1694, C04, xfail -)
+pass 1695_mut_read_then_oneline_if (#1695, C28, xfail -)
+pass 1699_try_box_deref_copy_b (#1699, C11, xfail -)
+pass 1699_try_box_deref_early_drop (#1699, C11, xfail -)
+pass 1700_promoted_named_const (#1700, C36, xfail -)
+pass 1701_move_ref_into_closure_arg (#1701, C26, xfail -)
+pass 1702_fnmut_closure_takes_capture (#1702, C26, xfail -)
+pass 1703_local_fnonce_fresh_result (#1703, C26, xfail -)
+pass 1704_fnonce_field_and_arg_reassign (#1704, C26, xfail -)
+pass 1705_copy_assign_twice (#1705, C30, xfail -)
+pass 1706_reborrow_stored_in_holder (#1706, C40, xfail -)
+pass 1708_field_repoint_other_ref_borrows_lender (#1708, C07, xfail -)
+pass 1709_field_repoint_same_line_use (#1709, C07, xfail -)
+pass 1710_borrow_join_uncorrelated (#1710, C09, xfail -)
+pass 1711_struct_array_elem_and_box_content_moved (#1711, C15, xfail -)
+pass 1712_two_letelse_one_line (#1712, C29, xfail -)
+pass 1713_block_end_after_letelse (#1713, C29, xfail -)
+pass 1714_while_chain_overwrite_order (#1714, C28, xfail -)
+pass 1715_nested_call_downgrade_push (#1715, C18, xfail -)
+pass 1716_closure_unique_capture_of_struct (#1716, C25, xfail -)
+pass 1717_two_phase_alias_read (#1717, C27, xfail -)
+pass 1717_two_phase_multiline_remove (#1717, C27, xfail -)
+pass 1718_field_two_writes_one_line (#1718, C07, xfail -)
+pass 1719_copied_ref_read_via_ref_to_it (#1719, C05, xfail -)
+pass 1720_borrow_in_arm_else_one_line (#1720, C04, xfail -)
+pass 1721_downgrade_lender_text (#1721, C19, xfail -)
+pass 1722_repoint_arm_read_other_then_reassign (#1722, C05, xfail -)
+pass 1723_five_calls_one_line (#1723, C30, xfail -)
+pass 1724_try_in_if_cond_assign_in_body (#1724, C31, xfail -)
+pass 1725_try_box_contents_moved (#1725, C11, xfail -)
+pass 1726_try_block_scope_end (#1726, C13, xfail -)
+pass 1727_for_in_mut_iter (#1727, C24, xfail -)
+pass 1728_struct_inner_fields_moved_one_per_path (#1728, C15, xfail -)
+pass 1730_fnonce_field_partly_moved (#1730, C26, xfail -)
+pass 1732_choose_id_two_lenders (#1732, C18, xfail -)
+pass 1732_extend_mixed_tuple (#1732, C18, xfail -)
+pass 1732_receiver_store_two_args (#1732, C18, xfail -)
+pass 1732_ref_to_one_of_two_holders (#1732, C18, xfail -)
+pass 1733_extend_kept_loans (#1733, C22, xfail -)
+pass 1734_boxed_closure_captures_deref_of_ref (#1734, C25, xfail -)
+pass 1734_boxed_closure_captures_deref_of_ref_b (#1734, C25, xfail -)
+pass 1735_deref_deref_write (#1735, C12, xfail -)
+pass 1736_two_try_one_assignment (#1736, C31, xfail -)
+pass 1737_join_after_return_box_contents (#1737, C11, xfail -)
+pass 1738_join_drop_timing (#1738, C09, xfail -)
+pass 1738_join_drop_timing_b (#1738, C09, xfail -)
+pass 1739_repoint_both_nested_arms_mut (#1739, C05, xfail -)
+pass 1740_repoint_arm_uses_lender_first (#1740, C05, xfail -)
+pass 1741_cond_last_use_then_repoint_all_paths (#1741, C05, xfail -)
+pass 1742_copy_chain_over_four (#1742, C19, xfail -)
+pass 1742_copy_chain_over_four_b (#1742, C19, xfail -)
+pass 1742_copy_chain_over_four_c (#1742, C19, xfail -)
+pass 1743_return_if_rebox (#1743, C11, xfail -)
+pass 1744_vec_macro_nested_vec (#1744, C35, xfail -)
+pass 1745_drop_of_temp_vec (#1745, C37, xfail -)
+pass 1747_holder_overwritten_if (#1747, C32, xfail -)
+pass 1747_holder_overwritten_loop (#1747, C32, xfail -)
+pass 1748_field_through_temp_ref (#1748, C17, xfail -)
+pass 1750_if_arms_mixed_kinds (#1750, C18, xfail -)
+pass 1751_ref_moved_one_arm_read_other (#1751, C08, xfail -)
+pass 1752_several_writes_one_line (#1752, C06, xfail -)
+pass 1753_join_after_all_arms_init (#1753, C09, xfail -)
+pass 1755_labeled_both_arms_break (#1755, C13, xfail -)
+pass 1756_setter_two_destinations (#1756, C21, xfail -)
+pass 1757_setter_through_slot (#1757, C21, xfail -)
+pass 1758_closure_two_field_captures (#1758, C25, xfail -)
+pass 1759_closure_copied_out_of_scope (#1759, C25, xfail -)
+pass 1759_closure_moved_in_one_arm (#1759, C25, xfail -)
+pass 1760_try_in_push_str_arg (#1760, C27, xfail -)
+pass 1761_field_assign_then_whole_then_try (#1761, C31, xfail -)
+pass 1762_ref_valued_field_borrows (#1762, C17, xfail -)
+pass 1763_box_field_reinit_one_arm (#1763, C14, xfail -)
+pass 1763_box_in_field_move (#1763, C14, xfail -)
+pass 1764_moved_mut_ref_holder (#1764, C17, xfail -)
+pass 1765_two_phase_multiline_insert (#1765, C27, xfail -)
+pass 1766_overwrite_sibling_field_same_row (#1766, C32, xfail -)
+pass 1767_letelse_col_before_after (#1767, C29, xfail -)
+pass 1767_letelse_temp_b (#1767, C29, xfail -)
+pass 1768_or_pattern_ref_nested_return (#1768, C02, xfail -)
+pass 1771_labeled_break_value_skips_assign (#1771, C13, xfail -)
+pass 1772_copied_out_of_old_holder (#1772, C32, xfail -)
+pass 1772_same_lender_twice_one_holder (#1772, C32, xfail -)
+pass 1773_fn_starts_on_previous_fn_end (#1773, C47, xfail -)
+pass 1774_vec_macro_diverging_element (#1774, C35, xfail -)
+pass 1775_setter_in_loop_read_above (#1775, C21, xfail -)
+pass 1776_indexed_setter_empty_slot (#1776, C21, xfail -)
+pass 1778_drop_holder_moved_in_rhs (#1778, C33, xfail -)
+FAIL 1779_vec_macro_loop_and_closure_elements (#1779, C35, xfail -)
+    [issue] unwind drop (definite) of call_s on row 8: got []
+    [issue] `move loop_s -> lv` on row 3: got row facts: move loop_s -> vec!(); move t₍8₎ -> format!(); move t₍7₎ -> format!(); move t₍5₎ -> vec!(); move t₍6₎ -> vec!(); move t₍9₎ -> vec!(); drop t₍9₎ [nothing_to_drop]; drop t₍6₎ [nothing_to_drop]; drop t₍5₎ [nothing_to_drop]; move t₍4₎ -> vec!(); drop t₍4₎ [nothing_to_drop]; move t₍3₎ -> vec!(); init lv; drop t₍3₎ [drops]; drop t₍6₎ [drops]; drop t₍7₎ [drops]; drop t₍5₎ [drops]; drop t₍4₎ [drops]
+pass 1781_user_string_from (#1781, C41, xfail -)
+pass 1782_iflet_brace_own_line (#1782, C01, xfail -)
+pass 1782_iflet_else_same_name_b (#1782, C01, xfail -)
+pass 1783_reassign_drop_before_move_in (#1783, C33, xfail -)
+pass 1784_try_before_loop_assign (#1784, C10, xfail -)
+pass 1785_mixed_row_else (#1785, C14, xfail -)
+pass 1786_guard_stores_borrow_false (#1786, C08, xfail -)
+pass 1787_box_emptied_return_if (#1787, C10, xfail -)
+pass 1789_loop_in_arm_then_assign (#1789, C09, xfail -)
+pass 1790_boxed_fresh_value_b (#1790, C22, xfail -)
+pass 1790_extend_nothing (#1790, C22, xfail -)
+pass 1790_filtered_b (#1790, C22, xfail -)
+pass 1791_short_circuit_assign (#1791, C09, xfail -)
+pass 1792_while_let_failed_pattern_temp (#1792, C37, xfail -)
+pass 1793_for_loop_iterator_temp (#1793, C37, xfail -)
+pass 1794_break_value_if_drops (#1794, C13, xfail -)
+pass 1795_two_failing_guards_assign (#1795, C39, xfail -)
+pass 1796_dead_loan_maybe_reassign (#1796, C06, xfail -)
+pass 1797_aggregate_arg (#1797, C22, xfail -)
+pass 1798_try_after_extended_cow_temp (#1798, C37, xfail -)
+pass 1799_if_let_guard_scrutinee_temp (#1799, C37, xfail -)
+pass 1801_else_if_no_final_else_join (#1801, C99, xfail -)
+pass 1801_else_if_no_final_else_join_b (#1801, C99, xfail -)
+pass 1802_letchain_mut_of_ref_local (#1802, C99, xfail -)
+pass 1803_letchain_bool_between_refs (#1803, C99, xfail -)
+pass 1804_arm_shadowed_by_wildcard (#1804, C99, xfail -)
+pass 1804_imaginary_else_assigns (#1804, C99, xfail -)
+pass 1804_imaginary_path_only_unassigned (#1804, C99, xfail -)
+pass 1804_or_pattern_irrefutable_first (#1804, C99, xfail -)
+pass 1804_or_pattern_sibling_bindings (#1804, C99, xfail -)
+pass 1804_rest_needs_no_drop_nested (#1804, C99, xfail -)
+pass 1804_rest_needs_no_drop_on_exits (#1804, C99, xfail -)
+pass 1804_runtime_moved_or_unassigned (#1804, C99, xfail -)
+pass 1805_guard_move_then_reassign (#1805, C99, xfail -)
+pass 1806_tail_temp_drop_timing (#1806, C99, xfail -)
+pass 1809_nested_box_move_out (#1809, C99, xfail -)
+pass 1810_deref_deref_mut_ref (#1810, C99, xfail -)
+pass 1811_irrefutable_while_let (#1811, C99, xfail -)
+pass 1812_same_name_blocks_arrays (#1812, C99, xfail -)
+pass 1813_same_name_blocks_boxes (#1813, C99, xfail -)
+pass 1814_drop_deref_box (#1814, C99, xfail -)
+pass 1815_option_mut_holder_none (#1815, C99, xfail -)
+pass 1816_letelse_receiver_temp (#1816, C99, xfail -)
+pass 1817_repoint_one_arm_then_read (#1817, C99, xfail -)
+pass 1818_box_field_payload_overwrite (#1818, C99, xfail -)
+pass 1823_branch_mixed_kinds (#1823, C99, xfail -)
+pass 1823_choose_mixed_kinds (#1823, C99, xfail -)
+pass 1823_explicit_reborrow_of_mut (#1823, C99, xfail -)
+pass 1823_tuple_store_shared_of_mut (#1823, C99, xfail -)
+pass 1845_guard_and_return_causes (#1845, C99, xfail -)
+pass 1845_nested_probe_points (#1845, C99, xfail -)
+pass 1847_join_copied_both_ways (#1847, C08, xfail -)
+pass 1847_join_repointed_b (#1847, C08, xfail -)
+pass 1865_match_arm_assignment (#1865, C05, xfail -)
+pass 1865_match_arm_head (#1865, C05, xfail -)
+
+275 of 276 issue tests pass
+  issue assertions: 1046 of 1048 hold
+  oracle assertions: 3978 of 3978 hold
+  (5026 assertions)
+  xfail -: 275 of 276 pass
+
+
+thread 'rv3_issue_cases_against_facts' (149) panicked at rustviz-lib/tests/rv3_issues.rs:2789:9:
+RV3 issue tests: unexpected results:
+  1779_vec_macro_loop_and_closure_elements
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rv3_issue_cases_against_facts
+
+test result: FAILED. 55 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.79s
+
+error: test failed, to rerun pass `-p rustviz-lib --test rv3_issues`

@@ -8403,3 +8403,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T02:01:25Z Follow Index and IndexMut to the selected field or binding for the move rule
 2026-12-26T02:01:25Z c4e680c02204944532675eb6ab63f10b10cf4d0b Follow Index and IndexMut to the selected field or binding for the move rule
 2026-12-26T02:13:42Z Match Unicode identifiers as rustc does while preserving their written ranges
+2026-12-26T02:13:43Z 23354ae625fe01ececf9702c1085c8aad012cf97 Match Unicode identifiers as rustc does while preserving their written ranges
+2026-12-26T02:16:01Z Require a unique route when the issue test reads a move or copy

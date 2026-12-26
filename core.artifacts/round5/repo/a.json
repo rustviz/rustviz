@@ -1,0 +1,547 @@
+{
+ "before": {
+  "suites": {
+   "async_code": [
+    31,
+    0,
+    0
+   ],
+   "bin_crate": [
+    7,
+    0,
+    0
+   ],
+   "book": [
+    29,
+    1,
+    0
+   ],
+   "borrow": [
+    37,
+    0,
+    0
+   ],
+   "drawing": [
+    31,
+    1,
+    0
+   ],
+   "drawing_routes": [
+    31,
+    1,
+    0
+   ],
+   "errors": [
+    3,
+    0,
+    0
+   ],
+   "fixture_facts": [
+    29,
+    1,
+    0
+   ],
+   "learner": [
+    29,
+    1,
+    0
+   ],
+   "no_crash": [
+    30,
+    1,
+    0
+   ],
+   "page_basics": [
+    62,
+    1,
+    0
+   ],
+   "pages": [
+    31,
+    1,
+    0
+   ],
+   "plugin_output": [
+    5,
+    0,
+    0
+   ],
+   "regressions": [
+    30,
+    1,
+    1
+   ],
+   "rv3_issues": [
+    55,
+    0,
+    0
+   ],
+   "shapes": [
+    30,
+    0,
+    0
+   ],
+   "toolchain_scaffold": [
+    1,
+    0,
+    1
+   ],
+   "user_macros": [
+    30,
+    1,
+    0
+   ]
+  },
+  "problems": {
+   "book": [
+    "x10_existing_question_mark: parse>n@L2:arrow must say Anything, it says []"
+   ],
+   "fixture_facts": [
+    "assign_branch_keeps_ref_1430:  says Copies(\"best\", \"\"), which is false: []",
+    "mut_ref_moved_into_result_1128:  must say Moves(\"r5\", \"k5\"), it says []",
+    "or_pattern_let_different_fields_reassign:  must say Drops(\"p.a\"), it says []",
+    "or_pattern_let_different_fields_reassign:  must say MayDrop(\"p.b\"), it says []",
+    "or_pattern_let_reassign_holds:  must say MayDrop(\"p.b\"), it says []",
+    "reassign_same_loan_1497_1517:  says Copies(\"r\", \"\"), which is false: []",
+    "reassign_same_loan_1497_1517:  says Copies(\"r2\", \"\"), which is false: []",
+    "skip_marker_let:  says Drops(\"q\"), which is false: []",
+    "struct_literal_moves_1143:  must say Moves(\"a5\", \"v5\"), it says []",
+    "struct_literal_moves_1143:  must say Moves(\"s20\", \"caller\"), it says []",
+    "struct_literal_moves_1173:  must say Moves(\"c\", \"ps\"), it says []",
+    "vec_macro_moves:  must say Moves(\"q\", \"caller\"), it says []",
+    "vec_macro_moves:  must say Moves(\"s\", \"v\"), it says []",
+    "vec_macro_moves:  must say Moves(\"t\", \"v\"), it says []"
+   ],
+   "learner": [
+    "box_cursor_append: cursor@L10:dot says Drops(\"*cursor\"), which is false: [\"The Option that what cursor points to owned is dropped here. What cursor points to is assigned an Option.\"]",
+    "box_walk_to_the_end: the figure must show Solid(\"stop.next\", 14, 16)",
+    "cow_match_in_loop: text@L12-13:line must say Gone(\"text\"), it says [\"\"]",
+    "cow_match_in_loop: text@L12-13:line must say NoUse(\"text\"), it says [\"\"]",
+    "enums_matches_before_move: the figure must show Unusable(\"order\", 13, 14)",
+    "enums_replace_through_self: self@L10:dot says Drops(\"*self\"), which is false: [\"The Light that what self points to owned is dropped here. What self points to is assigned a Light.\"]",
+    "enums_replace_through_self: self@L11:dot says Drops(\"*self\"), which is false: [\"The Light that what self points to owned is dropped here. What self points to is assigned a Light.\"]",
+    "iter_filter_map_keeps_bad: bad@L14-16:line must say NoUse(\"bad\"), it says [\"bad owns a Vec.\"]",
+    "iter_flat_map_teams: teams@L4-7:line must say Lent(\"teams\", Shared), it says [\"\", \"\", \"\"]",
+    "iter_peekable_runs: runs@L13-15:line must say NoUse(\"runs\"), it says [\"runs owns a Vec.\"]",
+    "iter_rev_take_collect: recent@L7-11:line must say NoUse(\"recent\"), it says [\"recent owns a Vec.\"]",
+    "iter_zip_by_hand: pairs@L12-15:line must say NoUse(\"pairs\"), it says [\"pairs owns a Zip.\"]",
+    "lifetimes_editor_holds_mut: editor.edits@L18-21:line must say NoUse(\"editor.edits\"), it says []",
+    "match_loop_last_arm_moves: text@L6-7:line must say Gone(\"text\"), it says [\"\"]",
+    "match_loop_last_arm_moves: text@L6-7:line must say NoUse(\"text\"), it says [\"\"]",
+    "match_mut_self_field_push_or_fill: the figure must show NoNotch(\"self.items\", 13)",
+    "match_mut_self_field_push_or_fill: the figure must show Solid(\"self.items\", 15, 16)",
+    "match_none_arm_fills_then_returns: title@L5:dot says Drops(\"title\"), which is false: [\"The Option that title owned is dropped here. title is assigned an Option.\"]",
+    "match_ref_mut_guard: the figure must show NoNotch(\"slot\", 10)",
+    "match_refill_when_none: slot@L5:dot says Drops(\"slot\"), which is false: [\"The Option that slot owned is dropped here. slot is assigned an Option.\"]",
+    "match_refill_when_none: the figure must show NoNotch(\"slot\", 5)",
+    "moves_nested_struct_field: home.street:name must say MoveType(\"home.street\"), it says [\"home.street can’t be moved out through home.\"]",
+    "option_get_or_insert_with: self@L10-11:line must say Lent(\"self.value\", Mutable), it says [\"\"]",
+    "question_own_error: value@L16:dot must say Ends(\"*value\", Shared), it says [\"trim reborrows what value points to immutably.\"]",
+    "question_wraps_parse_error: text@L10:dot must say Ends(\"*text\", Shared), it says [\"trim reborrows what text points to immutably.\"]",
+    "sets_intersection: both@L7-11:line must say NoUse(\"both\"), it says [\"both owns a Vec.\"]",
+    "slices_pattern_ends_or_else: the figure must show Arrow(\"queue\", \"last\", 4)",
+    "slices_pattern_ends_smallest: the figure must show Arrow(\"names\", \"last\", 3)",
+    "slices_pattern_swap_ends: the figure must show Arrow(\"names\", \"last\", 8)",
+    "strings_collect_words: words@L8-11:line must say NoUse(\"words\"), it says [\"words owns a Vec.\"]",
+    "strings_rest_after_comma: fields@L11-13:line must say NoUse(\"fields\"), it says [\"fields owns a Vec.\"]",
+    "vecs_clone_out_of_index: names@L6:dot must say Ends(\"*names\", Shared), it says [\"[] reborrows what names points to immutably.\"]",
+    "vecs_sort_counting_comparisons: comparisons@L7:dot must say Ends(\"comparisons\", Mutable), it says []",
+    "vecs_sort_counting_comparisons: words@L4-7:line must say Lent(\"words\", Mutable), it says [\"\"]"
+   ],
+   "no_crash": [
+    "macro_note_only_for_own_macros"
+   ],
+   "page_basics": [
+    "skipped_variables_are_not_coloured_in_the_code_panel"
+   ],
+   "regressions": [
+    "arm_local_lender_outer_holder_1498: vr@L12-13:line must say NoUse(\"vr\"), it says []",
+    "arm_local_lender_outer_holder_1498: vr@L46-47:line must say NoUse(\"vr\"), it says []",
+    "book/c5_04_struct_update: user1.active>user2.active@L14:arrow must say Anything, it says []",
+    "book/c5_04_struct_update: user1.username>user2.username@L14:arrow must say Anything, it says []",
+    "ctor_not_actor_873: n@L33:dot says Drops(\"n\"), which is false: [\"n goes out of scope. The Option it owns is dropped here.\"]",
+    "ctor_not_actor_873: the figure must show NoNotch(\"n\", 33)",
+    "element_copied_on: v>pair.0@L28:arrow must say Copies(\"v\", \"pair.0\"), it says []",
+    "element_copied_on: v>show@L26:arrow must say Copies(\"v\", \"show\"), it says []",
+    "rv3_issues/1779_vec_macro_loop_and_closure_elements: the figure must show Arrow(\"call_s\", \"cv\", 8)",
+    "rv3_issues/1779_vec_macro_loop_and_closure_elements: the figure must show Arrow(\"loop_s\", \"lv\", 3)"
+   ],
+   "rv3_issues": [
+    "1779_vec_macro_loop_and_closure_elements"
+   ],
+   "user_macros": [
+    "a_closure_a_user_macro_makes_has_a_note"
+   ]
+  },
+  "totals": {
+   "passed": 501,
+   "failed": 10,
+   "ignored": 2
+  },
+  "counts": {
+   "drawing": {
+    "all": [
+     "4455",
+     "47082",
+     "46831"
+    ],
+    "detail": {
+     "NEW arrow-along-line": 20,
+     "NEW arrow-backtracks": 259,
+     "NEW arrow-bend-on-shaft": 6,
+     "NEW arrow-over-head": 7,
+     "NEW arrow-steep-at-dot": 2,
+     "NEW arrow-through-dot": 2,
+     "NEW arrow-too-close-to-mark": 2,
+     "NEW arrows-too-close": 4,
+     "NEW bracket-loose": 673,
+     "NEW fork-without-dot": 5347,
+     "NEW line-loose": 4367,
+     "NEW mark-without-text": 16638,
+     "NEW pointer-misses": 15242,
+     "NEW same-head": 155,
+     "NEW state-misdrawn": 4058,
+     "GONE arrow-along-line": 27,
+     "GONE arrow-over-sign": 1,
+     "GONE arrow-through-dot": 2,
+     "GONE arrows-on-one-shaft": 4,
+     "NEW borrow-unsaid": 2,
+     "GONE borrow-unsaid": 1,
+     "GONE dots-on-one-spot": 1,
+     "GONE lines-on-one-another": 3,
+     "NEW move-unsaid": 2,
+     "GONE sign-covered": 5,
+     "GONE tick-in-the-way": 1
+    }
+   },
+   "drawing_routes": {
+    "all": [
+     "4455",
+     "22562",
+     "22521"
+    ],
+    "detail": {
+     "NEW arms-on-one-line": 53,
+     "NEW arrival-unsaid": 3,
+     "NEW dot-on-another-row": 8401,
+     "NEW dot-without-event": 1342,
+     "NEW event-without-dot": 3263,
+     "NEW goes-unsaid": 144,
+     "NEW gone-looks-alive": 1267,
+     "NEW partly-wrong": 189,
+     "NEW triangle-false": 72,
+     "NEW triangle-missing": 188,
+     "NEW value-looks-gone": 26,
+     "NEW value-not-drawn": 897,
+     "NEW way-broken": 2063,
+     "NEW way-impossible": 4562,
+     "GONE arms-on-one-line": 5,
+     "GONE dot-on-another-row": 3,
+     "GONE goes-unsaid": 1,
+     "GONE partly-wrong": 6,
+     "GONE triangle-missing": 7,
+     "GONE value-looks-gone": 2,
+     "GONE value-not-drawn": 10,
+     "GONE way-broken": 10,
+     "GONE way-impossible": 7
+    }
+   },
+   "pages": [
+    [
+     "1",
+     "0"
+    ]
+   ],
+   "rv3_issues": [
+    [
+     "275",
+     "276"
+    ]
+   ]
+  }
+ },
+ "after": {
+  "suites": {
+   "async_code": [
+    31,
+    0,
+    0
+   ],
+   "bin_crate": [
+    7,
+    0,
+    0
+   ],
+   "book": [
+    29,
+    1,
+    0
+   ],
+   "borrow": [
+    37,
+    0,
+    0
+   ],
+   "drawing": [
+    31,
+    1,
+    0
+   ],
+   "drawing_routes": [
+    31,
+    1,
+    0
+   ],
+   "errors": [
+    3,
+    0,
+    0
+   ],
+   "fixture_facts": [
+    29,
+    1,
+    0
+   ],
+   "learner": [
+    29,
+    1,
+    0
+   ],
+   "no_crash": [
+    31,
+    0,
+    0
+   ],
+   "page_basics": [
+    62,
+    1,
+    0
+   ],
+   "pages": [
+    31,
+    1,
+    0
+   ],
+   "plugin_output": [
+    5,
+    0,
+    0
+   ],
+   "regressions": [
+    30,
+    1,
+    1
+   ],
+   "render_budget": [
+    3,
+    0,
+    0
+   ],
+   "rv3_issues": [
+    54,
+    1,
+    0
+   ],
+   "shapes": [
+    30,
+    0,
+    0
+   ],
+   "toolchain_scaffold": [
+    1,
+    0,
+    1
+   ],
+   "user_macros": [
+    30,
+    1,
+    0
+   ]
+  },
+  "problems": {
+   "book": [
+    "x10_existing_question_mark: parse>n@L2:arrow must say Anything, it says []"
+   ],
+   "fixture_facts": [
+    "assign_branch_keeps_ref_1430:  says Copies(\"best\", \"\"), which is false: []",
+    "mut_ref_moved_into_result_1128:  must say Moves(\"r5\", \"k5\"), it says []",
+    "or_pattern_let_different_fields_reassign:  must say Drops(\"p.a\"), it says []",
+    "or_pattern_let_different_fields_reassign:  must say MayDrop(\"p.b\"), it says []",
+    "or_pattern_let_reassign_holds:  must say MayDrop(\"p.b\"), it says []",
+    "reassign_same_loan_1497_1517:  says Copies(\"r\", \"\"), which is false: []",
+    "reassign_same_loan_1497_1517:  says Copies(\"r2\", \"\"), which is false: []",
+    "skip_marker_let:  says Drops(\"q\"), which is false: []",
+    "struct_literal_moves_1143:  must say Moves(\"a5\", \"v5\"), it says []",
+    "struct_literal_moves_1143:  must say Moves(\"s20\", \"caller\"), it says []",
+    "struct_literal_moves_1173:  must say Moves(\"c\", \"ps\"), it says []",
+    "vec_macro_moves:  must say Moves(\"q\", \"caller\"), it says []",
+    "vec_macro_moves:  must say Moves(\"s\", \"v\"), it says []",
+    "vec_macro_moves:  must say Moves(\"t\", \"v\"), it says []"
+   ],
+   "learner": [
+    "box_cursor_append: cursor@L10:dot says Drops(\"*cursor\"), which is false: [\"The Option that what cursor points to owned is dropped here. What cursor points to is assigned an Option.\"]",
+    "box_walk_to_the_end: the figure must show Solid(\"stop.next\", 14, 16)",
+    "cow_match_in_loop: text@L12-13:line must say Gone(\"text\"), it says [\"\"]",
+    "cow_match_in_loop: text@L12-13:line must say NoUse(\"text\"), it says [\"\"]",
+    "enums_matches_before_move: the figure must show Unusable(\"order\", 13, 14)",
+    "enums_replace_through_self: self@L10:dot says Drops(\"*self\"), which is false: [\"The Light that what self points to owned is dropped here. What self points to is assigned a Light.\"]",
+    "enums_replace_through_self: self@L11:dot says Drops(\"*self\"), which is false: [\"The Light that what self points to owned is dropped here. What self points to is assigned a Light.\"]",
+    "iter_filter_map_keeps_bad: bad@L14-16:line must say NoUse(\"bad\"), it says [\"bad owns a Vec.\"]",
+    "iter_flat_map_teams: teams@L4-7:line must say Lent(\"teams\", Shared), it says [\"\", \"\", \"\"]",
+    "iter_peekable_runs: runs@L13-15:line must say NoUse(\"runs\"), it says [\"runs owns a Vec.\"]",
+    "iter_rev_take_collect: recent@L7-11:line must say NoUse(\"recent\"), it says [\"recent owns a Vec.\"]",
+    "iter_zip_by_hand: pairs@L12-15:line must say NoUse(\"pairs\"), it says [\"pairs owns a Zip.\"]",
+    "lifetimes_editor_holds_mut: editor.edits@L18-21:line must say NoUse(\"editor.edits\"), it says []",
+    "match_loop_last_arm_moves: text@L6-7:line must say Gone(\"text\"), it says [\"\"]",
+    "match_loop_last_arm_moves: text@L6-7:line must say NoUse(\"text\"), it says [\"\"]",
+    "match_mut_self_field_push_or_fill: the figure must show NoNotch(\"self.items\", 13)",
+    "match_mut_self_field_push_or_fill: the figure must show Solid(\"self.items\", 15, 16)",
+    "match_none_arm_fills_then_returns: title@L5:dot says Drops(\"title\"), which is false: [\"The Option that title owned is dropped here. title is assigned an Option.\"]",
+    "match_ref_mut_guard: the figure must show NoNotch(\"slot\", 10)",
+    "match_refill_when_none: slot@L5:dot says Drops(\"slot\"), which is false: [\"The Option that slot owned is dropped here. slot is assigned an Option.\"]",
+    "match_refill_when_none: the figure must show NoNotch(\"slot\", 5)",
+    "moves_nested_struct_field: home.street:name must say MoveType(\"home.street\"), it says [\"home.street can’t be moved out through home.\"]",
+    "option_get_or_insert_with: self@L10-11:line must say Lent(\"self.value\", Mutable), it says [\"\"]",
+    "question_own_error: value@L16:dot must say Ends(\"*value\", Shared), it says [\"trim reborrows what value points to immutably.\"]",
+    "question_wraps_parse_error: text@L10:dot must say Ends(\"*text\", Shared), it says [\"trim reborrows what text points to immutably.\"]",
+    "sets_intersection: both@L7-11:line must say NoUse(\"both\"), it says [\"both owns a Vec.\"]",
+    "slices_pattern_ends_or_else: the figure must show Arrow(\"queue\", \"last\", 4)",
+    "strings_collect_words: words@L8-11:line must say NoUse(\"words\"), it says [\"words owns a Vec.\"]",
+    "strings_rest_after_comma: fields@L11-13:line must say NoUse(\"fields\"), it says [\"fields owns a Vec.\"]",
+    "vecs_clone_out_of_index: names@L6:dot must say Ends(\"*names\", Shared), it says [\"[] reborrows what names points to immutably.\"]",
+    "vecs_sort_counting_comparisons: comparisons@L7:dot must say Ends(\"comparisons\", Mutable), it says []",
+    "vecs_sort_counting_comparisons: words@L4-7:line must say Lent(\"words\", Mutable), it says [\"\"]"
+   ],
+   "page_basics": [
+    "skipped_variables_are_not_coloured_in_the_code_panel"
+   ],
+   "regressions": [
+    "arm_local_lender_outer_holder_1498: vr@L12-13:line must say NoUse(\"vr\"), it says []",
+    "arm_local_lender_outer_holder_1498: vr@L46-47:line must say NoUse(\"vr\"), it says []",
+    "book/c5_04_struct_update: user1.active>user2.active@L14:arrow must say Anything, it says []",
+    "book/c5_04_struct_update: user1.username>user2.username@L14:arrow must say Anything, it says []",
+    "ctor_not_actor_873: n@L33:dot says Drops(\"n\"), which is false: [\"n goes out of scope. The Option it owns is dropped here.\"]",
+    "ctor_not_actor_873: the figure must show NoNotch(\"n\", 33)",
+    "element_copied_on: v>pair.0@L28:arrow must say Copies(\"v\", \"pair.0\"), it says []",
+    "element_copied_on: v>show@L26:arrow must say Copies(\"v\", \"show\"), it says []",
+    "rv3_issues/1779_vec_macro_loop_and_closure_elements: the figure must show Arrow(\"call_s\", \"cv\", 8)",
+    "rv3_issues/1779_vec_macro_loop_and_closure_elements: the figure must show Arrow(\"loop_s\", \"lv\", 3)"
+   ],
+   "rv3_issues": [
+    "1704_fnonce_field_and_arg_reassign",
+    "1705_copy_assign_twice",
+    "1779_vec_macro_loop_and_closure_elements"
+   ],
+   "user_macros": [
+    "a_closure_a_user_macro_makes_has_a_note"
+   ]
+  },
+  "totals": {
+   "passed": 504,
+   "failed": 10,
+   "ignored": 2
+  },
+  "counts": {
+   "drawing": {
+    "all": [
+     "4455",
+     "46668",
+     "46636"
+    ],
+    "detail": {
+     "NEW arrow-along-line": 20,
+     "NEW arrow-backtracks": 260,
+     "NEW arrow-bend-on-shaft": 6,
+     "NEW arrow-over-head": 7,
+     "NEW arrow-steep-at-dot": 2,
+     "NEW arrow-through-dot": 2,
+     "NEW arrow-too-close-to-mark": 2,
+     "NEW arrows-too-close": 4,
+     "NEW bracket-loose": 673,
+     "NEW fork-without-dot": 5347,
+     "NEW line-loose": 4367,
+     "NEW mark-without-text": 16588,
+     "NEW pointer-misses": 15251,
+     "NEW state-misdrawn": 4058,
+     "GONE arrow-along-line": 27,
+     "GONE arrow-over-sign": 1,
+     "GONE arrow-through-dot": 2,
+     "GONE arrows-on-one-shaft": 4,
+     "NEW borrow-unsaid": 2,
+     "GONE borrow-unsaid": 1,
+     "GONE dots-on-one-spot": 1,
+     "GONE lines-on-one-another": 3,
+     "LESS move-unsaid": 2,
+     "GONE sign-covered": 5,
+     "GONE tick-in-the-way": 1
+    }
+   },
+   "drawing_routes": {
+    "all": [
+     "4455",
+     "22561",
+     "22521"
+    ],
+    "detail": {
+     "NEW arms-on-one-line": 53,
+     "NEW arrival-unsaid": 2,
+     "NEW dot-on-another-row": 8401,
+     "NEW dot-without-event": 1342,
+     "NEW event-without-dot": 3263,
+     "NEW goes-unsaid": 144,
+     "NEW gone-looks-alive": 1270,
+     "NEW partly-wrong": 189,
+     "NEW triangle-false": 71,
+     "NEW triangle-missing": 188,
+     "NEW value-looks-gone": 26,
+     "NEW value-not-drawn": 896,
+     "NEW way-broken": 2064,
+     "NEW way-impossible": 4561,
+     "GONE arms-on-one-line": 5,
+     "GONE dot-on-another-row": 3,
+     "GONE goes-unsaid": 1,
+     "GONE partly-wrong": 6,
+     "GONE triangle-missing": 7,
+     "GONE value-looks-gone": 2,
+     "GONE value-not-drawn": 10,
+     "GONE way-broken": 10,
+     "GONE way-impossible": 7
+    }
+   },
+   "pages": [
+    [
+     "3899",
+     "0"
+    ]
+   ],
+   "rv3_issues": [
+    [
+     "273",
+     "276"
+    ]
+   ]
+  }
+ },
+ "changes": {
+  "learner": {
+   "gone": [
+    "slices_pattern_ends_smallest: the figure must show Arrow(\"names\", \"last\", 3)",
+    "slices_pattern_swap_ends: the figure must show Arrow(\"names\", \"last\", 8)"
+   ],
+   "new": []
+  },
+  "no_crash": {
+   "gone": [
+    "macro_note_only_for_own_macros"
+   ],
+   "new": []
+  },
+  "rv3_issues": {
+   "gone": [],
+   "new": [
+    "1704_fnonce_field_and_arg_reassign",
+    "1705_copy_assign_twice"
+   ]
+  }
+ }
+}

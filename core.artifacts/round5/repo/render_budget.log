@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized] target(s) in 0.18s
+     Running tests/render_budget.rs (target/debug/deps/render_budget-f1c59694d16e519e)
+
+running 3 tests
+test cpu_accounting_probe ... ok
+test short_term_contention ... ok
+
+running 1 test
+
+running 1 test
+test cpu_accounting_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.76s
+
+test cpu_accounting_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.76s
+
+test long_programs_render_within_budget ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.04s

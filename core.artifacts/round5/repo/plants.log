@@ -1,0 +1,9 @@
+1704_ g f {'at': 51, 'index': 1} wrong recipient [issue] on row 7, in order: ["move f", "move g -> f"]: got row facts in order: move f -> the call(); move g -> g; drop f [nothing_to_drop]; init f; init f; move t₍18₎ -> f; drop t₍18₎ [nothing_to_drop]; move t₍17₎ -> the call(); move t₍15₎ -> the call(); move t₍16₎ -> the call()
+1704_ g f {'at': 51, 'index': 1} none FAIL 1704_fnonce_field_and_arg_reassign: expected one move or copy route, got 0
+1704_ g f {'at': 51, 'index': 1} two FAIL 1704_fnonce_field_and_arg_reassign: expected one move or copy route, got 2
+1705_ n x {'at': 7, 'index': 1} wrong recipient [issue] on row 3, in order: ["init x", "copy n -> x", "copy n -> x"]: got row facts in order: init x; copy n -> n; init x; move t₍3₎ -> x; copy n -> x; init x; move t₍4₎ -> x
+1705_ n x {'at': 7, 'index': 1} none FAIL 1705_copy_assign_twice: expected one move or copy route, got 0
+1705_ n x {'at': 7, 'index': 1} two FAIL 1705_copy_assign_twice: expected one move or copy route, got 2
+1705_ n x {'at': 11, 'index': 1} wrong recipient [issue] on row 3, in order: ["init x", "copy n -> x", "copy n -> x"]: got row facts in order: init x; copy n -> x; init x; move t₍3₎ -> x; copy n -> n; init x; move t₍4₎ -> x
+1705_ n x {'at': 11, 'index': 1} none FAIL 1705_copy_assign_twice: expected one move or copy route, got 0
+1705_ n x {'at': 11, 'index': 1} two FAIL 1705_copy_assign_twice: expected one move or copy route, got 2

@@ -1,0 +1,1001 @@
+{
+ "records": [
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   3,
+   "t₍4₎",
+   "Move",
+   "Box::new()",
+   [
+    {
+     "at": 5,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   3,
+   "t₍3₎",
+   "Move",
+   "h.f",
+   [
+    {
+     "at": 6,
+     "index": 1
+    },
+    {
+     "at": 10,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   3,
+   "t₍2₎",
+   "Move",
+   "h.f",
+   [
+    {
+     "at": 10,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   4,
+   "h.f",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 16,
+     "index": 1
+    },
+    {
+     "at": 19,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   4,
+   "t₍6₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 19,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   4,
+   "t₍7₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 19,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   5,
+   "t₍10₎",
+   "Move",
+   "Box::new()",
+   [
+    {
+     "at": 27,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   5,
+   "t₍9₎",
+   "Move",
+   "g",
+   [
+    {
+     "at": 28,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   6,
+   "t₍13₎",
+   "Move",
+   "Box::new()",
+   [
+    {
+     "at": 38,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   6,
+   "t₍12₎",
+   "Move",
+   "f",
+   [
+    {
+     "at": 39,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   7,
+   "f",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 47,
+     "index": 1
+    },
+    {
+     "at": 58,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   7,
+   "g",
+   "Move",
+   "f",
+   [
+    {
+     "at": 51,
+     "index": 1
+    },
+    {
+     "at": 53,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   7,
+   "t₍18₎",
+   "Move",
+   "f",
+   [
+    {
+     "at": 53,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   7,
+   "t₍17₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 57,
+     "index": 1
+    },
+    {
+     "at": 58,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   7,
+   "t₍15₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 58,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   7,
+   "t₍16₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 58,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   8,
+   "f",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 65,
+     "index": 1
+    },
+    {
+     "at": 68,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   8,
+   "t₍20₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 68,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1704_fnonce_field_and_arg_reassign",
+   "main",
+   8,
+   "t₍21₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 68,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   3,
+   "n",
+   "Copy",
+   "x",
+   [
+    {
+     "at": 7,
+     "index": 1
+    },
+    {
+     "at": 8,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   3,
+   "t₍3₎",
+   "Move",
+   "x",
+   [
+    {
+     "at": 8,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   3,
+   "n",
+   "Copy",
+   "x",
+   [
+    {
+     "at": 11,
+     "index": 1
+    },
+    {
+     "at": 12,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   3,
+   "t₍4₎",
+   "Move",
+   "x",
+   [
+    {
+     "at": 12,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   4,
+   "t₍9₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 20,
+     "index": 1
+    },
+    {
+     "at": 26,
+     "index": 1
+    },
+    {
+     "at": 27,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   4,
+   "t₍12₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 27,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   4,
+   "t₍13₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 40,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   4,
+   "t₍15₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 40,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1705_copy_assign_twice",
+   "main",
+   4,
+   "t₍7₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 45,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "loop_s",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 8,
+     "index": 1
+    },
+    {
+     "at": 20,
+     "index": 1
+    },
+    {
+     "at": 27,
+     "index": 1
+    },
+    {
+     "at": 30,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "t₍8₎",
+   "Move",
+   "format!()",
+   [
+    {
+     "at": 13,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "t₍7₎",
+   "Move",
+   "format!()",
+   [
+    {
+     "at": 15,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "t₍5₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 20,
+     "index": 1
+    },
+    {
+     "at": 27,
+     "index": 1
+    },
+    {
+     "at": 30,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "t₍6₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 20,
+     "index": 2
+    },
+    {
+     "at": 27,
+     "index": 1
+    },
+    {
+     "at": 30,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "t₍9₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 20,
+     "index": 3
+    },
+    {
+     "at": 27,
+     "index": 1
+    },
+    {
+     "at": 30,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "t₍4₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 27,
+     "index": 1
+    },
+    {
+     "at": 30,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   3,
+   "t₍3₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 30,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   4,
+   "t₍17₎",
+   "Move",
+   "len()",
+   [
+    {
+     "at": 41,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   4,
+   "t₍15₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 44,
+     "index": 1
+    },
+    {
+     "at": 50,
+     "index": 1
+    },
+    {
+     "at": 51,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   4,
+   "t₍20₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 51,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   4,
+   "t₍21₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 64,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   4,
+   "t₍23₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 64,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "loop_element",
+   4,
+   "t₍13₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 69,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍7₎",
+   "Move",
+   "format!()",
+   [
+    {
+     "at": 11,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍6₎",
+   "Move",
+   "format!()",
+   [
+    {
+     "at": 13,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍9₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 21,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍11₎",
+   "Move",
+   "the call()",
+   [
+    {
+     "at": 21,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "call_s",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 25,
+     "index": 1
+    },
+    {
+     "at": 26,
+     "index": 3
+    },
+    {
+     "at": 33,
+     "index": 1
+    },
+    {
+     "at": 36,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍5₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 26,
+     "index": 1
+    },
+    {
+     "at": 33,
+     "index": 1
+    },
+    {
+     "at": 36,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍8₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 26,
+     "index": 2
+    },
+    {
+     "at": 33,
+     "index": 1
+    },
+    {
+     "at": 36,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍12₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 26,
+     "index": 3
+    },
+    {
+     "at": 33,
+     "index": 1
+    },
+    {
+     "at": 36,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍4₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 33,
+     "index": 1
+    },
+    {
+     "at": 36,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   8,
+   "t₍3₎",
+   "Move",
+   "vec!()",
+   [
+    {
+     "at": 36,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   11,
+   "t₍19₎",
+   "Move",
+   "len()",
+   [
+    {
+     "at": 47,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   11,
+   "t₍17₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 50,
+     "index": 1
+    },
+    {
+     "at": 56,
+     "index": 1
+    },
+    {
+     "at": 57,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   11,
+   "t₍22₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 57,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   11,
+   "t₍23₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 70,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   11,
+   "t₍25₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 70,
+     "index": 1
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element",
+   11,
+   "t₍15₎",
+   "Move",
+   "println!()",
+   [
+    {
+     "at": 75,
+     "index": 0
+    }
+   ]
+  ],
+  [
+   "1779_vec_macro_loop_and_closure_elements",
+   "closure_call_element::{closure#0}",
+   8,
+   "t₍4₎",
+   "Move",
+   "panic!()",
+   [
+    {
+     "at": 3,
+     "index": 0
+    }
+   ]
+  ]
+ ],
+ "stats": {
+  "Borrow single": 1877,
+  "Borrow to Call": 1477,
+  "Borrow to Caller": 18,
+  "Borrow to Component": 44,
+  "Borrow to Place": 331,
+  "Borrow to Value": 7,
+  "Copy single": 421,
+  "Copy to Call": 77,
+  "Copy to Caller": 21,
+  "Copy to Component": 4,
+  "Copy to Place": 81,
+  "Copy to Read": 216,
+  "Copy to Value": 22,
+  "Inspect single": 78,
+  "Inspect to Read": 72,
+  "Inspect to Value": 6,
+  "Move single": 3243,
+  "Move to Call": 1913,
+  "Move to Caller": 393,
+  "Move to Component": 282,
+  "Move to Place": 288,
+  "Move to Read": 355,
+  "Move to Value": 12,
+  "Read single": 6,
+  "Read to Call": 2,
+  "Read to Component": 1,
+  "Read to Read": 3,
+  "bodies": 380,
+  "forwarded": 562,
+  "list": 5625,
+  "named": 2328,
+  "pairs": 5625,
+  "programs": 276
+ }
+}

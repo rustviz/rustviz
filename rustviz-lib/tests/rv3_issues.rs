@@ -912,6 +912,19 @@ fn load_facts(v: &Value) -> Result<Vec<BodyF>, String> {
     Ok(out)
 }
 
+/// A Move or Copy has one route, even when a loan fed by the
+/// same statement reaches several places. Accept the earlier single
+/// record as well. An ambiguous transfer must not acquire an arbitrary
+/// endpoint by falling through to the scratch store.
+fn transfer_sink(routes: &Value) -> Result<&Value, String> {
+    let route = match routes.as_array().map(Vec::as_slice) {
+        None => routes,
+        Some([only]) => only,
+        Some(many) => return Err(format!("expected one move or copy route, got {}", many.len())),
+    };
+    route.get("to").filter(|v| !v.is_null()).ok_or_else(|| "move or copy route has no sink".into())
+}
+
 /// Read the checker's inventory dump (`RV3_FACTS=<file>`, `rustviz-plugin/src/checker/inventory.rs`).
 fn load_inventory(v: &Value) -> Result<Vec<BodyF>, String> {
     use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -1363,10 +1376,16 @@ fn load_inventory(v: &Value) -> Result<Vec<BodyF>, String> {
             let Some(key) = pair.get(0) else { continue };
             let Some(val) = pair.get(1) else { continue };
             let (Some(at), Some(idx)) = (key["at"].as_u64(), key["index"].as_u64()) else { continue };
-            let dest = if let Some(pl) = val["to"].get("Place").and_then(Value::as_u64) {
+            let input = steps.get(at as usize).and_then(|step| step["uses"].get(idx as usize))
+                .ok_or_else(|| format!("inventory route has no matching input at {at}/{idx}"))?;
+            if !matches!(input["op"].as_str(), Some("Move" | "Copy")) {
+                continue;
+            }
+            let sink = transfer_sink(val)?;
+            let dest = if let Some(pl) = sink.get("Place").and_then(Value::as_u64) {
                 let s = pl as usize;
                 if is_named_binder(s) { Some(slot_paths[s].clone()) } else { None }
-            } else if let Some(cp) = val["to"].get("Call").and_then(Value::as_u64) {
+            } else if let Some(cp) = sink.get("Call").and_then(Value::as_u64) {
                 steps.get(cp as usize).and_then(|st| st["call"].get("name")).and_then(Value::as_str).map(|n| format!("{n}()"))
             } else {
                 None
@@ -3243,6 +3262,20 @@ fn explicit_probes_measure_nested_locals_and_skip_unreachable_uses() {
     let dead = IssueProbe { func: "stopped".into(), row: 20, place: "s".into() };
     let states = derive_states(&src, &[], &[dead]).unwrap();
     assert!(!states.iter().any(|d| d.func == "stopped" && d.line == 20));
+}
+
+#[test]
+fn transfer_routes_require_a_unique_endpoint() {
+    use serde_json::json;
+    for sink in [json!({"Call": 8}), json!({"Place": 3}), json!("Read")] {
+        let route = json!({"to": sink});
+        assert_eq!(transfer_sink(&route).unwrap(), &sink);
+        assert_eq!(transfer_sink(&json!([route])).unwrap(), &sink);
+    }
+    for bad in [json!(null), json!([]), json!([{}]), json!([{"to": null}]),
+                json!([{"to": {"Call": 5}}, {"to": {"Place": 1}}])] {
+        assert!(transfer_sink(&bad).is_err(), "{bad}");
+    }
 }
 
 #[test]
