@@ -1,0 +1,13 @@
+# Measuring a rendered page
+
+Use the existing output of `core.artifacts/tools/pages.py --checks`. Make a directory with three subdirectories (symlinks work) named `main`, `rare` and `generated`. They hold 4,706, 73 and 4,510 successful drawings. Each subdirectory has `sources.json` and `pages/*.json.gz`. No example executable is needed or invoked. The runner reads the drawings and checks each name against its manifest. It opens no source paths from the manifest.
+
+Run from the repository root in the build allocation. For instance,
+
+```sh
+steve build --cpu 12 --mem 6 -- node core.artifacts/picture/run.mjs "$pages" "$out" keys
+```
+
+Pass one or more check names. For a smaller control set, use `RV_FOCUS=1` with a single `focus` subdirectory. Use `RV_BASE="$original"` with the `words` check for the original three directories. Use a fresh output directory per comparison. The runner writes the counts by set to `summary.json`, and every finding to `failures.jsonl`. A finding, a missed mutation or an unfinished page is an error.
+
+Each tab gets both real SVGs at their requested size, the shipping helpers and the browser's fonts. Viewports start at 800 by 600 CSS pixels and grow to fit each page. The default scale and device scale factor are 1. Use `RV_SCALE` for an additional scaled pass. A check can request evidence from the compiler records stored beside the SVGs. Mutations edit the live DOM and have to turn a passing observation into a failing one. They are undone immediately, before inspecting the next mark.

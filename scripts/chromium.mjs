@@ -46,8 +46,11 @@ export async function withBrowser(run, flags = []) {
         const {sessionId: s} = await call('Target.attachToTarget', {targetId, flatten: true});
         errors.set(s, []);
         await call('Runtime.enable', {}, s);
-        await call('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false}, s);
+        const resize = (width, height) => call('Emulation.setDeviceMetricsOverride',
+            {width, height, deviceScaleFactor: 1, mobile: false}, s);
+        await resize(width, height);
         const page = {
+            resize,
             errors: errors.get(s),
             evaluate: async expression => (await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}, s)).result.value,
             move: (x, y) => call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y}, s),
