@@ -112,6 +112,17 @@ pub(super) struct Tick {
     drops: Falls,
 }
 
+impl Tick {
+    fn spec(&self) -> super::arrow_layout::TickSpec {
+        let radius = match self.drops {
+            Falls::Never => 0.,
+            Falls::Always => 5.,
+            Falls::Sometimes => 6.,
+        };
+        super::arrow_layout::TickSpec { at: self.at, radius }
+    }
+}
+
 /// The row whose dots are at a y (`get_y_axis_pos`).
 fn row_at(y: i64) -> usize { ((y - get_y_axis_pos(0)) / LINE_SPACE) as usize }
 
@@ -261,7 +272,11 @@ fn draw_route(route: &super::arrow_layout::Route, rv: &str, from: &ResourceTy, o
     file_arrow(rendered, from, output, layout);
 }
 
-/// Draws every exit tick in a verified obstacle-free direction (`arrow_layout::pick_tick_dir`).
+/// Each tip shares the pointer of the dot at the root of its tick.
+type TickEnds = BTreeMap<(u64, i64, i64), String>;
+
+/// Route the strokes with the arrows, then include the tips in the
+/// corresponding dot groups so the same caption is reachable at both.
 fn paint_ticks(
     ticks: &[Tick],
     arrows: &[super::arrow_layout::PlacedArrow],
@@ -269,27 +284,31 @@ fn paint_ticks(
     brackets: &[Piece],
     strokes: &[&[Piece]],
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-) {
+) -> TickEnds {
+    let mut ends = TickEnds::new();
     for t in ticks {
         let (x, y) = t.at;
         let other_lines: Vec<Piece> = strokes.iter().flat_map(|s| s.iter().copied())
             .filter(|&(p, q)| (p.0 - x).hypot(p.1 - y) > 0.6 && (q.0 - x).hypot(q.1 - y) > 0.6)
             .collect();
         let drops = t.drops != Falls::Never;
-        let spec = super::arrow_layout::TickSpec { at: t.at, drops };
+        let spec = t.spec();
         let (dx, dy) = super::arrow_layout::pick_tick_dir(spec, arrows, signs, brackets, &other_lines);
         let hash = t.hash;
         let far = if drops { 10.0 } else { 11.0 };
         let (bx, by) = (-5.0 * dy, 5.0 * dx);
         let bar = if drops { String::new() } else { format!(" m {} {} l {} {}", -bx, -by, 2.0 * bx, 2.0 * by) };
-        let mut ink = format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {x} {y} l {} {}{bar}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n", dx * far, dy * far);
+        let ink = format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {x} {y} l {} {}{bar}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n", dx * far, dy * far);
         if let Some(said) = rv_attrs::drop_word(t.drops) {
             let (r, triangle) = triangle(t.drops, x + dx * 14.0, y + dy * 14.0);
-            ink.push_str(&format!("        <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"{said}\" style=\"pointer-events: none;\"><circle cx=\"{}\" cy=\"{}\" r=\"{r}\"/>{triangle}</g>\n", x + dx * 14.0, y + dy * 14.0));
+            // A notch at the end of a way and its dot answer for the
+            // same mark. Paint the two shapes in one pointer group.
+            ends.insert((hash,x as i64,y as i64),format!("        <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"{said}\"><circle cx=\"{}\" cy=\"{}\" r=\"{r}\"/>{triangle}</g>\n", x + dx * 14.0, y + dy * 14.0));
         }
         let entry = ensure_owner_entry(output, t.owner_key);
         if t.is_member { &mut entry.1 } else { &mut entry.0 }.timelines.push_str(&ink);
     }
+    ends
 }
 
 /// The triangle in a dot at which a value is dropped, and how large the dot is:
@@ -366,7 +385,7 @@ impl DotLayer {
         dot.events.push(ev);
     }
 
-    fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars, ctx: &RenderCtx) {
+    fn flush(self, exits: TickEnds, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars, ctx: &RenderCtx) {
         let DotLayer { dots, glyphs, glyph_at, incoming, outgoing, lanes, .. } = self;
         // (lfO, D63: not where an arrow also leaves the dot.)
         let incoming: BTreeSet<(u64, i64, i64)> = incoming.into_iter().filter(|&(_, x, y)| !outgoing.contains(&(x, y))).collect();
@@ -388,7 +407,8 @@ impl DotLayer {
         }
         let mut painted: BTreeMap<(i64, bool), String> = BTreeMap::new();
         for glyph in &glyphs {
-            painted.entry((glyph.owner_key, glyph.is_member)).or_default().push_str(&render_glyph(glyph, registry));
+            let exit = exits.get(&(glyph.hash, glyph.x, glyph.y)).map_or("", String::as_str);
+            painted.entry((glyph.owner_key, glyph.is_member)).or_default().push_str(&render_glyph(glyph, exit, registry));
         }
         for (key, svg) in icons {
             painted.entry(key).or_default().push_str(&svg);
@@ -432,11 +452,11 @@ fn render_call(call: &PendingDot, x: i64, y: i64, hit: &str, registry: &Handleba
 }
 
 /// A dot the model painter drew, with no call icon on it.
-fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
+fn render_glyph(glyph: &PaintedGlyph, exit: &str, registry: &Handlebars) -> String {
     let (hash, x, y, rv) = (glyph.hash, glyph.x, glyph.y, glyph.rv.clone());
-    if glyph.drop != Falls::Never {
+    if glyph.drop != Falls::Never || !exit.is_empty() {
         let (r, triangle) = triangle(glyph.drop, x as f64, y as f64);
-        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}\n        </g>\n")
+        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}{exit}\n        </g>\n")
     } else {
         registry.render("dot_template", &WithRv { data: &EventDotData { hash, dot_x: x, dot_y: y }, rv }).unwrap()
     }
@@ -1083,7 +1103,7 @@ pub(super) fn render_given_arrows(
     };
 
     let notched = glyphs.iter().filter(|g| g.drop != Falls::Never).map(|g| (g.x, g.y)).collect();
-    let tick_specs: Vec<_> = ticks.iter().map(|t| super::arrow_layout::TickSpec { at: t.at, drops: t.drops != Falls::Never }).collect();
+    let tick_specs: Vec<_> = ticks.iter().map(Tick::spec).collect();
     let headers = collect_headers(layout, vd);
     let col_xs: Vec<f64> = layout.values().map(|c| c.x_val as f64).collect();
     let mut dots = DotLayer { positions, notched, legs, branch_cols, cols, brackets, headers, ticks: tick_specs, col_xs,
@@ -1103,8 +1123,8 @@ pub(super) fn render_given_arrows(
         };
         all_signs.push(super::arrow_layout::SignObstacle::on_call(sx, sy));
     }
-    paint_ticks(&ticks, &dots.lanes.placed_arrows, &all_signs, &dots.brackets, &[&dots.legs, &dots.cols], output);
-    dots.flush(output, registry, ctx);
+    let exits = paint_ticks(&ticks, &dots.lanes.placed_arrows, &all_signs, &dots.brackets, &[&dots.legs, &dots.cols], output);
+    dots.flush(exits, output, registry, ctx);
     ctx.arrows.clear();
     (painted, width)
 }

@@ -107,7 +107,7 @@ impl SignObstacle {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TickSpec { pub at: P, pub drops: bool }
+pub(crate) struct TickSpec { pub at: P, pub radius: f64 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GutterItem { pub key: Key, pub logo_x: f64, pub row_y: f64, pub has_logo: bool }
@@ -863,6 +863,15 @@ fn build_verified_shaft(corners: &[P], obs: &Obstacles, spec: VerifySpec) -> Opt
 
 const TICK_DIRS: [(f64, f64); 8] = [(1.0, 0.0), (-1.0, 0.0), (0.8, 0.8), (-0.8, 0.8), (0.8, -0.8), (-0.8, -0.8), (0.0, 1.0), (0.0, -1.0)];
 
+/// Use the very same options during route selection and painting.
+/// A crowded dot can have arrows at every ordinary angle.
+fn directions() -> impl Iterator<Item=P> {
+    TICK_DIRS.iter().copied().chain((0..32).map(|i| {
+        let angle=std::f64::consts::TAU * (i as f64 / 32.);
+        (angle.cos(),angle.sin())
+    }))
+}
+
 fn tick_dir_clear(
     td: TickSpec,
     dir: (f64, f64),
@@ -873,10 +882,10 @@ fn tick_dir_clear(
     other_lines: &[(P, P)],
 ) -> bool {
     let (at, (dx, dy)) = (td.at, dir);
-    let len = if td.drops { 10.0 } else { 11.0 };
+    let len = if td.radius > 0. { 10.0 } else { 11.0 };
     let to = (at.0 + dx * len, at.1 + dy * len);
     let circle_c = (at.0 + dx * 14.0, at.1 + dy * 14.0);
-    let far_end = if td.drops { 19.0 } else { 15.0 };
+    let far_end = if td.radius > 0. { 14.0 + td.radius } else { 15.0 };
     let tip = (at.0 + dx * far_end, at.1 + dy * far_end);
     if tip.0 < 3.0 || tip.1 < 3.0 { return false; }
     let seg = (at, to);
@@ -885,10 +894,17 @@ fn tick_dir_clear(
         if a.bbox.right < at.0.min(tip.0) - 11.0 || a.bbox.left > at.0.max(tip.0) + 11.0
             || a.bbox.bottom < at.1.min(tip.1) - 11.0 || a.bbox.top > at.1.max(tip.1) + 11.0 { return true; }
         let uses = dist(a.tail_pt, at) < AT_DOT || dist(a.tip, at) < AT_DOT || dist(a.tail_dot, at) < 1.0 || dist(a.head_dot, at) < 1.0;
+        // The tick stops at ten units, the circle is centred at
+        // fourteen. Check each with its own width, including the
+        // larger outline used for a conditional drop.
+        if td.radius > 0.0 {
+            let extra = td.radius - 5.0;
+            if a.pieces.iter().any(|&s| off(circle_c, s) < SHAFT_DOT_MIN + extra)
+                || tri_pt_dist(a.head, circle_c) < HEAD_DOT_MIN + extra { return false; }
+        }
         if uses {
-            let (ns, nh) = if td.drops { (SHAFT_DOT_MIN, HEAD_DOT_MIN) } else { (SHAFT_TICK_MIN, HEAD_TICK_MIN) };
-            if a.pieces.iter().any(|&s| off(to, s) < ns || off(tip, s) < ns || (td.drops && off(circle_c, s) < ns)) { return false; }
-            if tri_pt_dist(a.head, to) < nh || tri_pt_dist(a.head, tip) < nh || (td.drops && tri_pt_dist(a.head, circle_c) < nh) { return false; }
+            if a.pieces.iter().any(|&s| off(to, s) < SHAFT_TICK_MIN)
+                || tri_pt_dist(a.head, to) < HEAD_TICK_MIN { return false; }
             let mid = (at.0 + dx * (far_end * 0.6), at.1 + dy * (far_end * 0.6));
             for &s in &a.pieces {
                 let near_s = dist(s.0, at) < AT_DOT + 1.0 || dist(s.1, at) < AT_DOT + 1.0;
@@ -898,14 +914,18 @@ fn tick_dir_clear(
                 }
             }
         } else {
-            if a.pieces.iter().any(|&s| seg_gap(seg, s) < SHAFT_TICK_MIN || (td.drops && (off(to, s) < SHAFT_DOT_MIN || off(circle_c, s) < SHAFT_DOT_MIN))) { return false; }
-            if tri_seg_dist(a.head, seg) < HEAD_TICK_MIN || (td.drops && (tri_pt_dist(a.head, to) < HEAD_DOT_MIN || tri_pt_dist(a.head, circle_c) < HEAD_DOT_MIN)) { return false; }
+            if a.pieces.iter().any(|&s| seg_gap(seg, s) < SHAFT_TICK_MIN) { return false; }
+            if tri_seg_dist(a.head, seg) < HEAD_TICK_MIN { return false; }
         }
         true
     };
     if extra.is_some_and(|e| !check_arr(e)) || arrows.iter().any(|a| !check_arr(a)) { return false; }
     if signs.iter().any(|g| (g.beside || dist(g.area.middle(), at) >= AT_DOT) && g.ink().off_seg(full) < 1.5) { return false; }
-    if brackets.iter().any(|&b| seg_gap(full, b) < 2.0) { return false; }
+    if brackets.iter().any(|&b| {
+        if off(at,b)<0.6 {
+            off(to, b) < 2.0 || td.radius > 0. && off(circle_c, b) < td.radius + 2.
+        } else {seg_gap(full,b)<2.0}
+    }) {return false;}
     if other_lines.iter().any(|&l| seg_gap(full, l) < 2.5) { return false; }
     true
 }
@@ -917,9 +937,35 @@ pub(crate) fn pick_tick_dir(
     brackets: &[(P, P)],
     other_lines: &[(P, P)],
 ) -> (f64, f64) {
-    TICK_DIRS.iter().copied()
-        .find(|&d| tick_dir_clear(td, d, arrows, None, signs, brackets, other_lines))
-        .unwrap_or((1.0, 0.0))
+    if let Some(dir)=directions().find(|&d|tick_dir_clear(td,d,arrows,None,signs,brackets,other_lines)) {
+        return dir;
+    }
+    // Even a minimum-fault arrow layout needs its exit. A fixed
+    // fallback direction can put it directly on a transfer head.
+    let room=|&(dx,dy):&P| {
+        let (x,y)=td.at;
+        let reach=if td.radius > 0. {14.} else {11.};
+        let end=(x+dx*reach,y+dy*reach);
+        let mut space=end.0.min(end.1)-7.;
+        for a in arrows {
+            space=space.min(tri_pt_dist(a.head,end)-HEAD_DOT_MIN);
+            for &s in &a.pieces {space=space.min(off(end,s)-SHAFT_DOT_MIN);}
+        }
+        for sign in signs {space=space.min(sign.ink().off_seg((end,end))-SIGN_DOT_MIN);}
+        for &s in brackets.iter().chain(other_lines) {space=space.min(off(end,s)-7.);}
+        space
+    };
+    directions().max_by(|a,b|room(a).total_cmp(&room(b))).unwrap()
+}
+
+#[test]
+fn an_exit_keeps_clear_of_a_head_on_a_crowded_dot() {
+    let tick=TickSpec {at:(60.,60.),radius:6.};
+    let arrow=PlacedArrow::from_fixed(vec![((82.,60.),(78.,60.))],
+        [(78.,66.),(65.25,60.),(78.,54.)],(82.,60.),tick.at);
+    let through=[((42.,60.),(60.,60.))];
+    let (dx,dy)=pick_tick_dir(tick,std::slice::from_ref(&arrow),&[],&[],&through);
+    assert!(tri_pt_dist(arrow.head,(60.+dx*14.,60.+dy*14.))>6.);
 }
 
 fn departure_clear(origin: P, seg: (P, P), other: &PlacedArrow) -> bool {
@@ -1214,7 +1260,7 @@ fn eval_route_faults(
                     && p.0.max(q.0) >= td.at.0 - 24.0 && p.0.min(q.0) <= td.at.0 + 24.0
                     && p.1.max(q.1) >= td.at.1 - 24.0 && p.1.min(q.1) <= td.at.1 + 24.0)
                 .collect();
-            if !TICK_DIRS.iter().any(|&dir| tick_dir_clear(td, dir, &obs.arrows, Some(ca), &obs.signs, &obs.brackets, &other_lines)) {
+            if !directions().any(|dir| tick_dir_clear(td, dir, &obs.arrows, Some(ca), &obs.signs, &obs.brackets, &other_lines)) {
                 if early_exit { return 1; }
                 cost += 25;
             }

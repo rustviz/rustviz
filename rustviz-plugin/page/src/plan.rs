@@ -230,7 +230,7 @@ impl Mark {
         let mut main=Falls::Never;
         let mut exit=Falls::Never;
         for r in self.explained() {
-            let Fact::Event {what,may,when}=&r.data else {continue};
+            let Fact::Event {what,may,..}=&r.data else {continue};
             let (conditional,leaves)=match what {
                 Event::Leaves {then:ScopeDrop::Dropped{..},..}=>(false,true),
                 Event::Leaves {then:ScopeDrop::IfPresent(_),..}=>(true,true),
@@ -239,7 +239,9 @@ impl Mark {
                 _=>continue,
             };
             let notch=if may.possible() || conditional {Falls::Sometimes} else {Falls::Always};
-            if spur && leaves && r.jump.is_some() && when.is_some() {
+            // A heading can describe an alternative. A plain jump
+            // needs none, and still ends on the departing path.
+            if spur && leaves && r.jump.is_some() {
                 exit=exit.max(notch);
             } else {
                 main=main.max(notch);
@@ -378,4 +380,29 @@ pub struct Body {
     pub closure_frame: Option<Frame>,
     pub calls: BTreeMap<Point, crate::data::Function>,
     pub rows: Vec<usize>,
+}
+
+#[test]
+fn a_departure_has_its_own_drop_even_without_a_case_heading() {
+    use l::Falls::{Always,Never};
+    use rustviz_words::{Event,Name,Place,ScopeDrop,ScopedName,TypeForm,TypeName};
+    let what = ScopedName::local(Name {
+        text: "s".into(), var: None, place: Some(Place { local: 1, projection: vec![] }),
+    }).unwrap();
+    let noun = TypeName::of(TypeForm::Tuple);
+    let mut m = Mark::default();
+    m.causes.push(Reason {
+        site: Evidence {
+            piece: None, entering: false, interval: None, sign: None, fact: Key::Scope(2,1),
+            at: 2, way: None, arms: vec![0], row: 3, jump: Some(1),
+        },
+        data: Fact::Event {
+            what: Event::Leaves { what, part: None, noun: noun.clone(), then: ScopeDrop::Dropped { noun } },
+            may: Default::default(), when: None,
+        },
+    });
+    assert_eq!(m.drops(true), (Never,Always));
+    assert_eq!(m.drops(false), (Always,Never));
+    m.causes[0].site.jump = None;
+    assert_eq!(m.drops(true), (Always,Never));
 }

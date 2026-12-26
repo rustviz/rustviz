@@ -60,13 +60,15 @@ fn edit(svg: &mut String, id: &str, how: impl Fn(&str) -> String) {
 
 fn cut(svg: &mut String, id: &str) { edit(svg, id, |_| String::new()) }
 
-/// The `n`th tick, and the triangle that may stand at its end.
-fn edit_tick(svg: &mut String, n: usize, triangle: bool, how: impl Fn(&str) -> String) {
+/// The nth tick, with its own triangle even when other ticks
+/// intervene between the stroke and the tip in the document.
+fn edit_tick(svg: &mut String, n: usize, end: Option<&super::read::Tick>, how: impl Fn(&str) -> String) {
     let range = {
         let doc = roxmltree::Document::parse(svg).expect("read before");
-        let ticks: Vec<_> = doc.descendants().filter(|n| n.attribute("class") == Some("tick")).map(|n| (n.has_tag_name("path"), n.range())).collect();
-        let at = ticks.iter().enumerate().filter(|(_, t)| t.0).nth(n).expect("a tick").0;
-        if triangle { ticks[at + 1..].iter().find(|t| !t.0).expect("a triangle").1.clone() } else { ticks[at].1.clone() }
+        match end {
+            Some(tick)=>doc.descendants().find(|&el|super::read::tick_end(tick,el)).expect("a triangle"),
+            None=>doc.descendants().filter(|el|el.has_tag_name("path") && el.attribute("class")==Some("tick")).nth(n).expect("a tick"),
+        }.range()
     };
     let new = how(&svg[range.clone()]);
     svg.replace_range(range, &new);
@@ -316,7 +318,7 @@ pub const DAMAGES: &[Damage] = &[
             .map(|(a, b)| hurt(move |r| shift(&mut r.timeline, &a.said.id, (b.first().0 - a.first().0, 0.0)))).collect()
     } },
     Damage { rule: "dots-on-one-spot", what: "a dot is drawn twice", hurt: |p| dots(p, |_| true, |r, d| copy(&mut r.timeline, &d.said.id, (0.0, 0.0))) },
-    Damage { rule: "tick-loose", what: "a tick is half a row too low", hurt: |p| (0..p.page.ticks.len()).map(|i| hurt(move |r| edit_tick(&mut r.timeline, i, false, |e| moved(e, (0.0, 15.0))))).collect() },
+    Damage { rule: "tick-loose", what: "a tick is half a row too low", hurt: |p| (0..p.page.ticks.len()).map(|i| hurt(move |r| edit_tick(&mut r.timeline, i, None, |e| moved(e, (0.0, 15.0))))).collect() },
     Damage { rule: "bracket-loose", what: "a bracket ends between two rows", hurt: |p| p.page.brackets.iter().map(|b| hurt(move |r| shift_bracket(&mut r.timeline, &b.said.id, (0.0, 15.0)))).collect() },
     Damage { rule: "pointer-misses", what: "a pointer path leaves out a leg at a join", hurt: |p| lines(p, |s| !s.inlets.is_empty() && !s.touch.is_empty(),
         |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| attribute(t, "points", |_| written(&s.points))))) },
@@ -470,7 +472,7 @@ pub const DAMAGES: &[Damage] = &[
         page.ticks.iter().enumerate().filter_map(|(i, t)| {
             let side = |x: f64| (x - t.from.0).signum();
             let used = page.arrows.iter().filter(|a| ends(a).iter().any(|e| far(*e, t.from) < AT_DOT)).any(|a| a.shaft.iter().any(|s| (s.0.1 - s.1.1).abs() < 0.1 && (s.0.1 - t.from.1).abs() < 0.1 && side((s.0.0 + s.1.0) / 2.0) != side(t.to.0)));
-            used.then(|| hurt(move |r| edit_tick(&mut r.timeline, i, false, |e| attribute(e, "d", |_| format!("M {} {} L {} {}", t.from.0, t.from.1, 2.0 * t.from.0 - t.to.0, t.to.1)))))
+            used.then(|| hurt(move |r| edit_tick(&mut r.timeline, i, None, |e| attribute(e, "d", |_| format!("M {} {} L {} {}", t.from.0, t.from.1, 2.0 * t.from.0 - t.to.0, t.to.1)))))
         }).collect()
     } },
     Damage { rule: "sign-covered", what: "a call sign beside a column is on its dot", hurt: |p| p.page.signs.iter().filter(|s| s.beside).filter_map(|s| Some((s, p.page.dots.iter().find(|d| d.said.line == s.said.line)?)))
@@ -503,7 +505,7 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "value-not-drawn", what: "a column is empty", hurt: |p| p.columns().filter(|(h, c, b)| owns(c, b) && c.places.iter().any(|x| b.is_named(x.local)) && p.lines(*h).iter().any(|(_, m)| m.shows == Some(Shows::Held) && m.rows.is_some_and(|r| r.1 > r.0 + 1)))
         .map(|(h, ..)| hurt(move |r| for s in p.page.dots.iter().map(|d| &d.said).chain(p.page.strokes.iter().map(|s| &s.said)).filter(|s| s.hash == h) { cut(&mut r.timeline, &s.id) })).collect() },
     Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle != Triangle::None && super::events::finds(p, t))
-        .map(|(i, _)| hurt(move |r| { edit_tick(&mut r.timeline, i, true, |_| String::new()); edit_tick(&mut r.timeline, i, false, |_| String::new()); })).collect() },
+        .map(|(i, tick)| hurt(move |r| { edit_tick(&mut r.timeline, i, Some(tick), |_| String::new()); edit_tick(&mut r.timeline, i, None, |_| String::new()); })).collect() },
     Damage { rule: "loop-line-short", what: "a line ends inside a loop whose next pass reads the value", hurt: |p| loop_reads(p).into_iter().map(|(hash, end)| hurt(move |r| {
         let on = |m: &super::list::Mark| m.rows.is_some_and(|x| (x.0..=x.1).contains(&end));
         for (s, _) in p.lines(hash).iter().filter(|(_, m)| on(m)) { cut(&mut r.timeline, &s.said.id); }

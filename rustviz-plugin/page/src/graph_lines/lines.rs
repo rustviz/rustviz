@@ -817,6 +817,46 @@ fn visits(u:&Unrolled, common:&Common, at:&dyn Fn(usize)->usize,
     rows
 }
 
+/// Two ways may both end on the same written row. Where one leaves
+/// the scope and another performs a different action, the latter still
+/// needs a dot free of the former's drop. Compare the visits before
+/// row contraction. A common argument followed by its cleanup needs
+/// no separate place.
+fn separate_end(
+    u: &Unrolled,
+    group: &[usize],
+    common: &Common,
+    c: &Column,
+    row: usize,
+    pins: &BTreeSet<(usize,Option<usize>)>,
+) -> bool {
+    let mut leaving = Vec::new();
+    let mut acting = Vec::new();
+    for &(i, jump) in pins {
+        let mark = &c.marks[i];
+        let places = match mark.what.as_str() {
+            "scope" | "drop" | "drop-if" | "never" if jump.is_some() => &mut leaving,
+            "scope" | "drop" | "drop-if" | "never" | "param" => continue,
+            _ => &mut acting,
+        };
+        places.extend(common.copies_of[mark.node].iter().copied()
+            .filter(|&m| group[m]==row && !u.copies.contains(&m) && u.nodes[m].1==jump));
+    }
+    let reaches = |from:usize, to:usize| {
+        let mut seen = BTreeSet::from([from]);
+        let mut work = vec![from];
+        while let Some(n) = work.pop() {
+            if n==to {return true;}
+            for &e in &u.out[n] {
+                let m = u.edges[e].1;
+                if !u.copies.contains(&m) && group[m]==row && seen.insert(m) {work.push(m);}
+            }
+        }
+        false
+    };
+    leaving.iter().any(|&a| acting.iter().any(|&b| !reaches(a,b) && !reaches(b,a)))
+}
+
 fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usize], c: &Column) -> Drawn {
     let (states,paths) = on_own_paths(g, u, common, c);
     let begins = beginnings(u, group, row, &states, c);
@@ -954,7 +994,8 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         }));
         let gone = ["move", "part"].iter().any(|w| what.contains(*w)) || c.needs_drop && what.contains("never");
         let leaves = gone || what.contains("drop") || what.contains("drop-if") || alone();
-        let spur = spurs.contains(&n) && leaves && !waits && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
+        let spur = spurs.contains(&n) && leaves && !waits && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to))
+            || separate_end(u, group, common, c, n, &pins);
         if !structure && !spur && what.iter().all(|w| w=="end") { continue; }
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !common.run.contains(&n);

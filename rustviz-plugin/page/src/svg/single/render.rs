@@ -37,7 +37,7 @@ pub(super) fn render_with(
     graph_page::ways_out(rs.bodies, &mut rs.own_marks, &place);
     if let Some(slot) = plan_out {
         let ticks = rs.painted.ticks.iter()
-            .map(|t| crate::svg::arrow_layout::TickSpec { at: t.at, drops: t.drops != Falls::Never })
+            .map(Tick::spec)
             .collect();
         rs.own_marks.sort_by_key(|m| m.row);
         *slot = Some(PlannedArrows {

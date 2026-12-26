@@ -104,7 +104,7 @@ pub enum Triangle { #[default] None, Hollow, Filled }
 
 /// The end of a way beside a line that goes on.
 #[derive(Clone, Debug)]
-pub struct Tick { pub hash: u64, pub from: Xy, pub to: Xy, pub triangle: Triangle }
+pub struct Tick { pub hash: u64, pub from: Xy, pub to: Xy, pub tip: Option<(Xy, f64)>, pub triangle: Triangle }
 
 #[derive(Clone, Debug)]
 pub struct Arrow {
@@ -360,6 +360,13 @@ impl Page {
             "dot" => {
                 let circles: Vec<Node> = if n.has_tag_name("circle") { vec![n] } else { children().filter(|c| c.has_tag_name("circle")).collect() };
                 let [c] = circles.as_slice() else { return None };
+                // A drop at the other end of this dot's tick shares
+                // its hover. It is still a separate painted triangle.
+                for tip in children().filter(|e| e.has_tag_name("g") && e.attribute("class")==Some("tick")) {
+                    // Keep reading the dot even if a fault moved
+                    // or duplicated its tip. Check them independently.
+                    if self.tick(tip).is_none() {self.unknown.push(shape(tip));}
+                }
                 self.dots.push(Dot { said, at: (number(*c, "cx"), number(*c, "cy")), triangle: triangle(n) });
             }
             "arrow" => {
@@ -421,17 +428,28 @@ impl Page {
         if n.has_tag_name("path") {
             let (lines, _) = path(n.attribute("d")?)?;
             let &(from, to) = lines.first()?;
-            self.ticks.push(Tick { hash, from, to, triangle: Triangle::None });
+            self.ticks.push(Tick { hash, from, to, tip: None, triangle: Triangle::None });
         } else {
             // The triangle at the end of a tick, drawn after it.
             let c = n.children().find(|c| c.has_tag_name("circle"))?;
             let at = (number(c, "cx"), number(c, "cy"));
             let t = self.ticks.iter_mut().filter(|t| t.hash == hash && t.triangle == Triangle::None).min_by(|a, b| far(a.to, at).total_cmp(&far(b.to, at)))?;
-            t.triangle = triangle(n);
-            if far(t.to, at) > 8.0 || t.triangle == Triangle::None { return None }
+            let drop = triangle(n);
+            if far(t.to, at) > 8.0 || drop == Triangle::None { return None }
+            t.tip = Some((at, number(c, "r")));
+            t.triangle = drop;
         }
         Some(())
     }
+}
+
+/// A stroke can precede all the dots of its column. Locate its
+/// particular end by geometry when planting a fault.
+pub(super) fn tick_end(tick:&Tick, n:Node) -> bool {
+    if !n.has_tag_name("g") || n.attribute("class")!=Some("tick")
+        || n.attribute("data-hash").and_then(|v|v.parse().ok())!=Some(tick.hash) {return false;}
+    n.children().find(|c|c.has_tag_name("circle")).is_some_and(|c|
+        tick.tip.is_some_and(|(p, _)| far(p, (number(c, "cx"), number(c, "cy"))) < 0.01))
 }
 
 fn parse_bracket_path(n: Node) -> Option<(u64, Vec<Xy>, bool)> {

@@ -1,5 +1,32 @@
 # What the reader sees
 
+## 04:50 UTC · 42 · A drop leaves by its own path
+
+A heading was required to put the triangle at the tip of an exit stroke. Ordinary jumps often have none. A second problem arose when both arms ended on one row. The renderer decided it needed a separate stroke only by looking at the paths that continued below the row. The old geometry check saw the tick and the two sentences checked out separately. It never asked which drop touched the tail of the move, or who answered when pointing at that drop.
+
+Use the jump of the scope end or component drop even without a heading. Before contracting the row, look for a departing action and a different action that cannot follow one another on that pass in either order. Give the departure its own end there too. A replacement still happens on the path that writes. Reserve a direction clear of the neighbouring heads. Give the tip the same pointer group as the dot. The caption, including the order of all its items, is unchanged.
+
+`exits` compares the paths of the actions in the dot using the compiler's arm groups, follows the SVG stroke to the painted triangle and hit-tests its centre. In the reduction, point 8 on arm 1 moves p.1. Points 4 and 6 on arm 0 leave by jump 3. The triangle now lies on that exit. See also `learner__methods_mut_call_before_condition` L11 for a field, `loop_break_several_locals` L11 for two separate locals needing exit strokes, `rv3_facts_review_1833` L194 for a borrow and `call_arg_before_try_1195` L14 for a temporary.
+
+| Picture | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Drop on the wrong end of an exit stroke | 309 (141) | 9 (4) | 936 (544) | 0 |
+| Of these, a move of that place on another arm | 8 (8) | 0 | 34 (34) | 0 |
+| Of these, other activity on another arm | 33 (25) | 2 (2) | 77 (65) | 0 |
+| No separate end beside a move | 48 (30) | 3 (2) | 259 (230) | 0 |
+| No separate end beside other activity | 1 (1) | 0 | 66 (66) | 0 |
+| Triangle at an exit tip without a hit | 401 (213) | 12 (4) | 461 (161) | 0 |
+
+13,779 / 236 / 26,722 checks of scope, replacement or a painted exit. Drops at the tips of exit strokes rose from 401 / 12 / 461 to 757 / 24 / 2,345. Caught erasing the departing stroke 85 / 5 / 404, putting its triangle back at the root 358 / 9 / 1,336 and disabling the tip's hover 358 / 9 / 1,336. No changed words.
+
+The geometry reader used to treat the end of the thin tick as the centre of the circle. The two are four units apart along the chosen direction. Measure both, including the actual radius. When an injected fault moves or duplicates an end, keep checking the rest of the dot. When removing a tip, find that particular one by hash and location. Some SVGs paint several ticks before any of their tips.
+
+The revised reader on the preceding pages gives the same drawing findings and catches all 7,200 + 1,119 sampled faults. After changing the layout it catches all 7,200 + 1,128. No extra empty positions or covered heads in Chromium. The edge of one head becomes visible on generated `c1242_triple_result_owned_let_else_guard_borrow` L11. On that crowded row the loan of val to x now has its return track above its start. Keep that example for 83.
+
+The number or order of possible mutations changed on four programs. Trying **every** position on those four caught 3,632 drawing faults and 244 route faults. No change in the route findings on any set. For drawing, 10 messages in main changed coordinates, no difference in rare. In generated 460 new and 478 removed by full message, 5 new and 23 removed by mark and rule. Four additions on the same crowded row (backtracking, short final leg, shaft near head and sign), one backtrack on `c1894_triple_drop_borrow_while_let_same_variant` L9. These are comparisons against the previous drawing, not a clean pass of the older suite. In particular all 16,206 / 427 / 54,361 of its pointer-path warnings concern silent strokes without an explanation.
+
+For integration with j9432's 3960630d8 keep its separate aggregation per target in `Mark::drops`. Use `spur && r.jump.is_some()` to decide the target. The heading can still distinguish cases **within** that target. A replacement keeps its separate treatment.
+
 ## 04:08 UTC · 60 · One path through a reference strand
 
 The main strokes separate the arms. The thin stroke beside them followed the outer envelope of the reference until the end of its use. A reassignment and a switch of arm could both change the hover without breaking the stroke. The previous checks matched each section to its own compiler sites and verified that the pointer regions tiled the outline. Neither checked a path through the sections. Even a single caption can stand for several successive intervals on incompatible arms. In `aggregate_hold_end_1941` the caption of `keep` spans L139–145, changing from point 35 in arm 0 to point 29 in arm 1 on L142. See also the change of named target in `branch_mut_lend_move_1132` L10 and the change from `s` to `other` in `branch_entrances` L29.
