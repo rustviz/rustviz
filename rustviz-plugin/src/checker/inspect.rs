@@ -116,7 +116,7 @@ fn source(tcx: TyCtxt<'_>, mut span: Span) -> Value {
 }
 
 #[derive(Default)]
-struct Operands<'tcx>(Vec<Operand<'tcx>>, BTreeSet<Local>);
+struct Operands<'tcx>(Vec<Operand<'tcx>>, BTreeSet<Local>, Vec<Place<'tcx>>);
 impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
     fn visit_operand(&mut self, op: &Operand<'tcx>, at: Location) {
         self.0.push(op.clone());
@@ -129,8 +129,43 @@ impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
         {
             self.1.insert(p.local);
         }
+        self.2.push(*p);
         self.super_place(p, ctx, at)
     }
+}
+
+/// Independent of the list of columns or the rules chosen for them.
+/// Include prefixes, because a field can be used only via dereference.
+fn targets<'tcx>(tcx:TyCtxt<'tcx>, body:&Body<'tcx>, places:Vec<Place<'tcx>>)->Value {
+    use ty::TypeVisitableExt;
+    let mut seen=std::collections::HashSet::new();
+    let mut results=Vec::new();
+    let copies=|t|tcx.type_is_copy_modulo_regions(body.typing_env(tcx),t);
+    let mut record=|p:Place<'tcx>| {
+        if !seen.insert(p) {return}
+        let ty=tcx.erase_and_anonymize_regions(p.ty(body,tcx).ty);
+        if ty.has_escaping_bound_vars() {return}
+        let target=match *ty.kind() {
+            ty::Ref(_,target,m)=>Some((if m.is_mut() {"mut"}else{"shared"},copies(target))),
+            _=>None,
+        };
+        let index=match *ty.peel_refs().kind() {
+            ty::Slice(x)=>Some(("slice",copies(x))),
+            ty::Array(x,_)=>Some(("array",copies(x))),
+            ty::Adt(d,args) if tcx.is_diagnostic_item(rustc_span::sym::Vec,d.did())=>
+                Some(("vec",copies(args.type_at(0)))),
+            _=>None,
+        };
+        if target.is_some() || index.is_some() {
+            results.push(json!([slot(p),target,index]));
+        }
+    };
+    for l in body.local_decls.indices() {record(Place::from(l));}
+    for p in places {
+        for (base,_) in p.iter_projections() {record(base.to_place(tcx));}
+        record(p);
+    }
+    Value::Array(results)
 }
 
 fn execution_edges(b: &Body<'_>, at: Location) -> Vec<Location> {
@@ -409,6 +444,9 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     // Additional typing evidence for the independent inventory. Keep
     // the occurrence order and identities in events unchanged. A local's
     // type alone cannot tell us what an intervening field dereferences.
+    let mut places=b.var_debug_info.iter().filter_map(|v|match v.value {
+        VarDebugInfoContents::Place(p)=>Some(p), _=>None,
+    }).collect::<Vec<_>>();
     let mut projected_refs = Vec::new();
     let mut const_refs = Vec::new();
     let mut array_coercions = Vec::new();
@@ -1212,6 +1250,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                     events.last_mut().unwrap()["unsize_ref"]=json!(true);
                 }
             }
+            places.extend(ops.2);
             for (i, operand) in ops.0.iter().enumerate() {
                 let Some(p) = operand.place() else { continue };
                 let k = match operand {
@@ -1613,6 +1652,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let mut record = json!({"runtime_graph":runtime_graph,"region_exits":expirations,"hidden_owner":hidden_owner,"cleanup_keeps":cleanup_keeps,"inferred":inferred,"indexed":indexed,"body":id.index.as_u32(),"name":tcx.def_path_str(id),"kind":format!("{:?}",tcx.def_kind(id)),
         "source":source(tcx,tcx.def_span(id)),"vars":vars,"sites":sites,"blocks":blocks,"loans":loans,"events":events,"runtime":lowered});
     record["move_data"]=move_data(b,&moves);
+    record["copy_targets"]=targets(tcx,b,places);
     if !distinct_types.is_empty() {
         record["move_data"]["canonical"]=json!(distinct_types);
     }
