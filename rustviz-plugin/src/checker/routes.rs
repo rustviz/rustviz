@@ -69,6 +69,9 @@ pub(crate) struct Routes {
     /// This operand leaves its place before a replacement that is
     /// committed or already installed by the time of delivery.
     pub previous:BTreeSet<Input>,
+    /// A direct copy of the reference back to its own unchanged
+    /// place. Its store accounts for the input as well.
+    pub retained:BTreeSet<Input>,
     /// A pending operand can survive a nested block in a later
     /// argument. Each resumption identifies its store and its gap.
     pub pending:BTreeMap<Point,Vec<Way>>,
@@ -577,13 +580,14 @@ fn previous_values(g:&Graph,vars:&[Variable],steps:&[Step],paths:&BTreeMap<Input
         if vars[op.slot].temporary() || !matches!(op.op,Operation::Copy|Operation::Move) {continue}
         let [r]=routes.as_slice() else {continue};
         let target=match r.to {
-            Sink::Place(dst)|Sink::Component {of:dst,..} if dst!=op.slot=>dst,
+            Sink::Place(dst)=>dst,
+            Sink::Component {of:dst,..} if dst!=op.slot=>dst,
             _=>continue,
         };
         let (first,last)=(input.at,r.via.last().unwrap().at);
         if rank[first]>=rank[last] {continue}
-        delayed.push((input,last,op.slot));
-        if !matches!(r.to,Sink::Place(_)) || vars[target].temporary() {continue}
+        delayed.push((input,last,op.slot,target==op.slot));
+        if target==op.slot || !matches!(r.to,Sink::Place(_)) || vars[target].temporary() {continue}
 
         // Where is a replacement on its way? The input must already
         // have occurred, and every continuation must reach the store.
@@ -614,12 +618,13 @@ fn previous_values(g:&Graph,vars:&[Variable],steps:&[Step],paths:&BTreeMap<Input
     }
 
     let mut previous=BTreeSet::new();
-    for (input,last,slot) in delayed {
+    for (input,last,slot,back) in delayed {
         let covers=|dst:Slot|vars[dst].key.contains(&vars[slot].key);
         let mut uncovered=false;
         g.visit([last],Direction::Backward,false,|q| {
             if q==input.at {uncovered=true;return false}
-            !uncovered && rank[q]>rank[input.at] && !steps[q].dest().is_some_and(covers)
+            // The delivery back to the source is not an intervening write.
+            !uncovered && rank[q]>rank[input.at] && (back && q==last || !steps[q].dest().is_some_and(covers))
                 && !pending.get(&q).is_some_and(|writes|writes.iter().copied().any(covers))
         });
         if !uncovered {previous.insert(input);}
@@ -813,5 +818,26 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         }
     }
     let previous=previous_values(g,vars,steps,&paths);
-    Routes { shared_again, previous, borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
+    let mut retained=BTreeSet::new();
+    for (&(at,s),sources) in &supplied {
+        let place=&vars[s].key;
+        if vars[s].ty.reference!=Some(How::Shared) ||
+            !place.projection.iter().all(|p|matches!(p,Part::Field(_))) {continue}
+        for &source in sources {
+            let Supplier::Operand(i)=source else {continue};
+            let read=steps[i.at].uses[i.index];
+            if read.slot!=s || read.op!=Operation::Copy || paths[&i].len()!=1 {continue}
+            // An operand can cross other instructions before its
+            // delivery. Even two identical places can then differ.
+            let mut same=true;
+            let mut delivered=false;
+            g.visit([i.at],Direction::Forward,true,|q| {
+                if q==at {delivered=true;return false}
+                if q!=i.at && steps[q].uses.iter().any(|u|vars[u.slot].key.contains(place)) {same=false;}
+                same
+            });
+            if same && delivered && !previous.contains(&i) {retained.insert(i);}
+        }
+    }
+    Routes { shared_again, retained, previous, borrowed_derefs, indexed, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
 }

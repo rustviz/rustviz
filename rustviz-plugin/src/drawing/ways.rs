@@ -576,6 +576,12 @@ impl Occurrences {
                     .map(|(_,fork)|fork));
             if let Some(&choice)=self.possible.get(&(r.site.fact,jump)).or(source) {
                 *may=rustviz_words::Certainty::Possible(choice);
+                // All arms can assign the same type even when only
+                // this arm copies the operand. Qualify the copy.
+                let copied=r.site.copied.filter(|i|!t.routes.retained.contains(i));
+                if let (Some(i),Event::Store(Receipt::Into{what:target,..}))=(copied,&*what) {
+                    *what=Event::Store(super::events::copied(t,i,target.clone()));
+                }
                 if let Event::Destruction(Destruction::Part{frequency,..})=what {
                     *frequency=rustviz_words::Frequency::Conditional(choice);
                 }

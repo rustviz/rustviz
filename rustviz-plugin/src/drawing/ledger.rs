@@ -54,7 +54,7 @@ fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
 
 pub(super) fn evidence(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Evidence {
     let (row,arms)=t.source.event(at,way);
-    Evidence {supplier:None,piece:written(t,fact,at),entering:false,sign:None,interval:None,fact,at,way,arms,row,jump:None}
+    Evidence {supplier:None,copied:None,piece:written(t,fact,at),entering:false,sign:None,interval:None,fact,at,way,arms,row,jump:None}
 }
 pub(super) fn crossing(t:&Table,fact:Key,way:Way) -> Evidence {
     let mut site = evidence(t, fact, t.graph.edges[way].to, Some(way));

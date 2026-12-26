@@ -130,6 +130,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [Two paths to the receiving dot](core.artifacts/round5/forks/README.md) support all 117 cases where an independent check questioned “may”. The branch evidence used to lead directly to both inputs in 92. There were 291 store and call receipts in the main set and 19 extra that used a path considered only for checking. Both counts went to zero. The wording still needs work on 21 where only the input is optional and the words state the type. All 391 active unit tests passed.
 
+[The receiving dot now names a possible copy](core.artifacts/round5/copies/README.md) in 28 places. Six shared references kept their value and lost a redundant arrow. The fixture suite's disputed expectations fell from 14 to 11, with learner at 32 and regressions at ten. Fourteen M1 cases still state only the type where the assignment is certain and the input varies. All 192 inserted uses agreed and 394 active unit tests passed. A raw comparison of an opaque cast still counts a difference between a printed type and its compiler ID. I checked both against the same compiler operand.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

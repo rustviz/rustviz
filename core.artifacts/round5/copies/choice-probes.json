@@ -1,0 +1,2258 @@
+[
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; let again=x; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    142,
+    151,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    142,
+    151,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; let _=r.len(); let again=x; let _=again.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {&b}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\nlet again=x; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    142,
+    151,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    142,
+    151,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\nlet _=r.len();\nlet again=x; let _=again.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {&b};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; let again=x; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    143,
+    152,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    143,
+    152,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; let _=r.len(); let again=x; let _=again.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if !test {&b} else {x}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\nlet again=x; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    143,
+    152,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    143,
+    152,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\nlet _=r.len();\nlet again=x; let _=again.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if !test {&b} else {x};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; let again=x; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; let _=r.len(); let again=x; let _=again.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=match flag {Some(_) => x, None => &b}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\nlet again=x; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\nlet _=r.len();\nlet again=x; let _=again.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=match flag {Some(_) => x, None => &b};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; let again=x; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    141,
+    150,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; let _=r.len(); let again=x; let _=again.len(); }",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let x=&a; let r=if test {x} else {x}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\nlet again=x; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    141,
+    150,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\nlet _=r.len();\nlet again=x; let _=again.len();\n}",
+  "inserted": "let again=x; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "x if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet x=&a;\nlet r=if test {x} else {x};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; let again=pair.0; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    157,
+    166,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    157,
+    166,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; let _=r.len(); let again=pair.0; let _=again.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {&b}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\nlet again=pair.0; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    157,
+    166,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    157,
+    166,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\nlet _=r.len();\nlet again=pair.0; let _=again.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {&b};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; let again=pair.0; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; let _=r.len(); let again=pair.0; let _=again.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if !test {&b} else {pair.0}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\nlet again=pair.0; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    158,
+    167,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\nlet _=r.len();\nlet again=pair.0; let _=again.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if !test {&b} else {pair.0};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; let again=pair.0; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    173,
+    182,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    173,
+    182,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; let _=r.len(); let again=pair.0; let _=again.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=match flag {Some(_) => pair.0, None => &b}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\nlet again=pair.0; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    173,
+    182,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    173,
+    182,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\nlet _=r.len();\nlet again=pair.0; let _=again.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=match flag {Some(_) => pair.0, None => &b};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; let again=pair.0; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    161,
+    170,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; let _=r.len(); let again=pair.0; let _=again.len(); }",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let pair=(&a, 1u8); let r=if test {pair.0} else {pair.0}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\nlet again=pair.0; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    161,
+    170,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\nlet _=r.len();\nlet again=pair.0; let _=again.len();\n}",
+  "inserted": "let again=pair.0; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "pair.0 if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet pair=(&a, 1u8);\nlet r=if test {pair.0} else {pair.0};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; let again=h.s; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    152,
+    161,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    152,
+    161,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; let _=r.len(); let again=h.s; let _=again.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {&b}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\nlet again=h.s; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    152,
+    161,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    152,
+    161,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\nlet _=r.len();\nlet again=h.s; let _=again.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {&b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {&b};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; let again=h.s; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    153,
+    162,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    153,
+    162,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; let _=r.len(); let again=h.s; let _=again.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if !test {&b} else {h.s}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\nlet again=h.s; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    153,
+    162,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    153,
+    162,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\nlet _=r.len();\nlet again=h.s; let _=again.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if !test {&b} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if !test {&b} else {h.s};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; let again=h.s; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    168,
+    177,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    168,
+    177,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; let _=r.len(); let again=h.s; let _=again.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=match flag {Some(_) => h.s, None => &b}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\nlet again=h.s; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    168,
+    177,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    168,
+    177,
+    "b.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\nlet _=r.len();\nlet again=h.s; let _=again.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s match flag {Some(_) => X, None => &b}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=match flag {Some(_) => h.s, None => &b};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; let again=h.s; let _=again.len(); let _=r.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; a.clear(); let _=r.len(); }",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    153,
+    162,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; b.clear(); let _=r.len(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; c.clear(); let _=r.len(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; let _=r.len(); let again=h.s; let _=again.len(); }",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; let _=r.len(); a.clear(); }",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; let _=r.len(); b.clear(); }",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": false,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String} fn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){ let h=Hold{s:&a}; let r=if test {h.s} else {h.s}; let _=r.len(); c.clear(); }",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\nlet again=h.s; let _=again.len();\nlet _=r.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\na.clear();\nlet _=r.len();\n}",
+  "inserted": "a.clear();",
+  "expected": "E0502",
+  "observed": [
+   [
+    "E0502",
+    "cannot borrow `a` as mutable because it is also borrowed as immutable",
+    153,
+    162,
+    "a.clear()"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\nb.clear();\nlet _=r.len();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 0,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\nc.clear();\nlet _=r.len();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\nlet _=r.len();\nlet again=h.s; let _=again.len();\n}",
+  "inserted": "let again=h.s; let _=again.len();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\nlet _=r.len();\na.clear();\n}",
+  "inserted": "a.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\nlet _=r.len();\nb.clear();\n}",
+  "inserted": "b.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "h.s if test {X} else {X}",
+  "tall": true,
+  "point": 1,
+  "source": "struct Hold<'a>{s:&'a String}\nfn f(test:bool,flag:Option<i32>,mut a:String,mut b:String,mut c:String){\nlet h=Hold{s:&a};\nlet r=if test {h.s} else {h.s};\nlet _=r.len();\nc.clear();\n}",
+  "inserted": "c.clear();",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

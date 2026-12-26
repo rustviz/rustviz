@@ -102,6 +102,10 @@ pub struct Evidence {
     /// stores a value from a scratch place.
     #[serde(skip_serializing_if="Option::is_none")]
     pub supplier: Option<Point>,
+    /// Named operand of a copy, even when the receiving dot
+    /// describes the assignment common to all of its inputs.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub copied: Option<Input>,
     pub piece:Option<Piece>,
     /// The transfer occurs on the edge into this written alternative.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -150,6 +154,9 @@ pub enum Omission {
     /// No column of its own and no conditional sentence for a
     /// part on its parent's dot.
     ConditionalPart,
+    /// The copy of a shared reference back into its own binding
+    /// is already recorded at the receiving dot.
+    SameReference,
     Desugared,
     Check,
     Temporary,

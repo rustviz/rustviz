@@ -205,6 +205,10 @@ fn passing(v:&Variable)->Passing {
     else {Passing::Move}
 }
 
+pub(super) fn copied(t:&Table,input:Input,what:Name)->Receipt {
+    Receipt::Copied {from:operand_name(t,input),what}
+}
+
 fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
     let v=&t.vars[s];
     let producer=match supply {
@@ -221,7 +225,7 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
             return Receipt::Moved {from:operand_name(t,input),what};
         }
         if op.op==Operation::Copy && t.routes.previous.contains(&input) {
-            return Receipt::Copied {from:operand_name(t,input),what};
+            return copied(t,input,what);
         }
     }
     if let Some(how)=v.ty.reference {
@@ -261,7 +265,11 @@ fn received(t:&Table,e:&mut Entry) {
         // A constant in the aggregate itself already has its field span.
         let at=match supply {
             Supplier::Call(n)|Supplier::Literal(n)=>n,
-            Supplier::Reference(i)|Supplier::Operand(i)|Supplier::Reborrow(i,_)=>i.at,
+            Supplier::Operand(i)=>{
+                if t.operand(i).op==Operation::Copy {site.copied=Some(i);}
+                i.at
+            }
+            Supplier::Reference(i)|Supplier::Reborrow(i,_)=>i.at,
             Supplier::InPlace=>e.at,
         };
         if at!=e.at {

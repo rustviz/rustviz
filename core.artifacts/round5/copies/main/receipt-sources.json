@@ -1,0 +1,82 @@
+{
+ "stats": {
+  "all Value": 13711,
+  "Value single": 12077,
+  "all Produced": 10926,
+  "all Borrow": 3734,
+  "Value named single": 1093,
+  "confirmed copy": 1170,
+  "all Copied": 30,
+  "Copied named alternatives": 26,
+  "Copied named alternatives possible": 26,
+  "named": 30,
+  "refused flag": 30,
+  "refused value": 30,
+  "refused claim": 30,
+  "refused caption": 30,
+  "all Reference": 1034,
+  "all Moved": 2453,
+  "Value alternatives": 493,
+  "Value named alternatives": 48,
+  "all StringLiteral": 151,
+  "Value alternatives possible": 26,
+  "retained": 6,
+  "Copied named single": 4,
+  "Copied named single possible": 2,
+  "review copy": 1
+ },
+ "errors": {
+  "no_crash__opaque_match": [
+   [
+    "n@L15:dot:acquire",
+    "projection",
+    [
+     4,
+     3
+    ],
+    [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "opaque_cast": "std::option::Option<(std::string::String, i32)>"
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "opaque_cast": "d0e41ad6cd66751bc716f208ac5e1f8d"
+        },
+        {
+         "downcast": 1
+        },
+        {
+         "field": 0
+        },
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "the field 1 of the value inside Some",
+      "var": "x"
+     }
+    ]
+   ]
+  ]
+ }
+}

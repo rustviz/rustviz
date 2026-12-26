@@ -1,0 +1,84 @@
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running tests/learner.rs (target/debug/deps/learner-9a68f225b8c41028)
+
+running 31 tests
+test common::facts::unit::conditional_drop_is_not_unconditional_drops ... ok
+test common::facts::unit::holds_mut_ref_requires_both_passing_mutable_and_not_mut ... ok
+test common::facts::unit::moving_through_a_shared_reference_depends_on_its_target ... ok
+test common::facts::unit::deref_and_element_names_stay_distinct_from_owner ... ok
+test common::facts::unit::part_drop_attributes_to_part_column_not_whole ... ok
+test common::geometry::unit::a_head_along_a_column_is_caught ... ok
+test common::geometry::unit::clearance_includes_the_dot_stroke ... ok
+test common::geometry::unit::a_path_changes_lane_once_its_line_is_drawn ... ok
+test common::geometry::unit::clearance_includes_the_stroke_miter ... ok
+test common::geometry::unit::crossing_clearance_uses_both_svg_arc_radii ... ok
+test common::geometry::unit::columns_start_and_end_at_dots_or_joints ... ok
+test common::geometry::unit::a_fork_or_join_with_no_dot_is_caught ... ok
+test common::geometry::unit::a_column_drawn_past_a_fork_is_caught ... ok
+test common::geometry::unit::outside_figure_includes_the_painted_shaft_and_joins ... ok
+test common::geometry::unit::hidden_marks_and_stray_arrows_are_caught ... ok
+test common::geometry::unit::one_return_on_two_lines_along_one_track_is_caught ... ok
+test common::geometry::unit::two_effects_on_one_shaft_are_caught ... ok
+test common::geometry::unit::arrows_along_one_stretch_are_caught ... ok
+test common::oracle::unit::item_names_are_collected ... ok
+test common::geometry::unit::arrow_dipping_into_later_statement_row_is_caught ... ok
+test common::oracle::unit::raw_identifiers_are_the_same_name ... ok
+test common::geometry::unit::arrows_end_to_end_are_caught ... ok
+test common::oracle::unit::or_pattern_binds_once ... ok
+test common::geometry::unit::shafts_through_dots_are_caught ... ok
+test common::oracle::unit::no_points_where_inserting_is_unsound ... ok
+test common::oracle::unit::statement_boundaries ... ok
+test common::geometry::unit::heads_and_logos_on_other_arrows_are_caught ... ok
+test common::geometry::unit::event_row_pin_requires_the_event_and_all_straights_on_row ... ok
+test common::geometry::unit::gutter_clearance_belongs_to_the_endpoint ... ok
+test learner_table_matches_the_folder ... ok
+test learner_corpus ... FAILED
+
+failures:
+
+---- learner_corpus stdout ----
+
+thread 'learner_corpus' (32958) panicked at rustviz-lib/tests/common/figures.rs:302:9:
+32 failure(s) in 819 programs:
+  box_cursor_append: cursor@L10:dot says Drops("*cursor"), which is false: ["The Option that what cursor points to owned is dropped here. What cursor points to is assigned an Option."]
+  box_walk_to_the_end: the figure must show Solid("stop.next", 14, 16)
+  cow_match_in_loop: text@L12-13:line must say Gone("text"), it says [""]
+  cow_match_in_loop: text@L12-13:line must say NoUse("text"), it says [""]
+  enums_matches_before_move: the figure must show Unusable("order", 13, 14)
+  enums_replace_through_self: self@L10:dot says Drops("*self"), which is false: ["The Light that what self points to owned is dropped here. What self points to is assigned a Light."]
+  enums_replace_through_self: self@L11:dot says Drops("*self"), which is false: ["The Light that what self points to owned is dropped here. What self points to is assigned a Light."]
+  iter_filter_map_keeps_bad: bad@L14-16:line must say NoUse("bad"), it says ["bad owns a Vec."]
+  iter_flat_map_teams: teams@L4-7:line must say Lent("teams", Shared), it says ["", "", ""]
+  iter_peekable_runs: runs@L13-15:line must say NoUse("runs"), it says ["runs owns a Vec."]
+  iter_rev_take_collect: recent@L7-11:line must say NoUse("recent"), it says ["recent owns a Vec."]
+  iter_zip_by_hand: pairs@L12-15:line must say NoUse("pairs"), it says ["pairs owns a Zip."]
+  lifetimes_editor_holds_mut: editor.edits@L18-21:line must say NoUse("editor.edits"), it says []
+  match_loop_last_arm_moves: text@L6-7:line must say Gone("text"), it says [""]
+  match_loop_last_arm_moves: text@L6-7:line must say NoUse("text"), it says [""]
+  match_mut_self_field_push_or_fill: the figure must show NoNotch("self.items", 13)
+  match_mut_self_field_push_or_fill: the figure must show Solid("self.items", 15, 16)
+  match_none_arm_fills_then_returns: title@L5:dot says Drops("title"), which is false: ["The Option that title owned is dropped here. title is assigned an Option."]
+  match_ref_mut_guard: the figure must show NoNotch("slot", 10)
+  match_refill_when_none: slot@L5:dot says Drops("slot"), which is false: ["The Option that slot owned is dropped here. slot is assigned an Option."]
+  match_refill_when_none: the figure must show NoNotch("slot", 5)
+  moves_nested_struct_field: home.street:name must say MoveType("home.street"), it says ["home.street can’t be moved out through home."]
+  option_get_or_insert_with: self@L10-11:line must say Lent("self.value", Mutable), it says [""]
+  question_own_error: value@L16:dot must say Ends("*value", Shared), it says ["trim reborrows what value points to immutably."]
+  question_wraps_parse_error: text@L10:dot must say Ends("*text", Shared), it says ["trim reborrows what text points to immutably."]
+  sets_intersection: both@L7-11:line must say NoUse("both"), it says ["both owns a Vec."]
+  slices_pattern_ends_or_else: the figure must show Arrow("queue", "last", 4)
+  strings_collect_words: words@L8-11:line must say NoUse("words"), it says ["words owns a Vec."]
+  strings_rest_after_comma: fields@L11-13:line must say NoUse("fields"), it says ["fields owns a Vec."]
+  vecs_clone_out_of_index: names@L6:dot must say Ends("*names", Shared), it says ["[] reborrows what names points to immutably."]
+  vecs_sort_counting_comparisons: comparisons@L7:dot must say Ends("comparisons", Mutable), it says []
+  vecs_sort_counting_comparisons: words@L4-7:line must say Lent("words", Mutable), it says [""]
+(RV_LEARNER_DUMP=<dir> writes what the plugin drew)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    learner_corpus
+
+test result: FAILED. 30 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.37s
+
+error: test failed, to rerun pass `-p rustviz-lib --test learner`

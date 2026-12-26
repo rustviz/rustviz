@@ -1,0 +1,1114 @@
+{
+ "stats": {
+  "all Copied": 8,
+  "Copied named alternatives": 8,
+  "Copied named alternatives possible": 8,
+  "confirmed copy": 35,
+  "named": 8,
+  "refused flag": 8,
+  "refused value": 8,
+  "refused claim": 8,
+  "refused caption": 8,
+  "all Borrow": 21,
+  "all Moved": 5,
+  "all Produced": 13,
+  "all Value": 51,
+  "Value single": 20,
+  "Value named single": 15,
+  "retained": 3,
+  "Value alternatives": 4,
+  "Value alternatives possible": 2,
+  "all StringLiteral": 2,
+  "all Reference": 1,
+  "Value named alternatives": 12
+ },
+ "errors": {},
+ "cases": {
+  "crossings": [
+   {
+    "mid": "r@b3_p0@L2:dot:acquire",
+    "origin": 4,
+    "to": 4,
+    "kind": "Copied",
+    "dest": "r",
+    "copy": [
+     "s"
+    ],
+    "other": [
+     [
+      7,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "r",
+         "var": "r"
+        },
+        "what": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     65,
+     66
+    ]
+   },
+   {
+    "mid": "r@b6_p2@L18:dot:acquire",
+    "origin": 4,
+    "to": 4,
+    "kind": "Copied",
+    "dest": "r",
+    "copy": [
+     "a"
+    ],
+    "other": [
+     [
+      7,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "r",
+         "var": "r"
+        },
+        "what": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "a",
+         "var": "a"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     403,
+     404
+    ]
+   }
+  ],
+  "retained": [
+   {
+    "mid": "r@b3_p0@L3:dot:acquire",
+    "origin": 4,
+    "to": 5,
+    "kind": "Value",
+    "dest": "r",
+    "copy": [],
+    "other": [],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "immutable reference",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "r",
+         "var": "r"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     57,
+     58
+    ]
+   },
+   {
+    "mid": "r@b4_p1@L8:dot:acquire",
+    "origin": 7,
+    "to": 15,
+    "kind": "Value",
+    "dest": "r",
+    "copy": [],
+    "other": [
+     [
+      10,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "immutable reference",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "r",
+         "var": "r"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     167,
+     168
+    ]
+   },
+   {
+    "mid": "r@b6_p2.0@L13:dot:acquire",
+    "origin": 10,
+    "to": 11,
+    "kind": "Value",
+    "dest": "r.0",
+    "copy": [],
+    "other": [],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "immutable reference",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 3,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "r.0",
+         "var": "r"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     284,
+     287
+    ]
+   }
+  ],
+  "selected": [
+   {
+    "mid": "r1@L9:dot:acquire",
+    "origin": 16,
+    "to": 16,
+    "kind": "Copied",
+    "dest": "r1",
+    "copy": [
+     "x1"
+    ],
+    "other": [
+     [
+      10,
+      "StringLiteral"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "r1",
+         "var": "r1"
+        },
+        "what": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "x1",
+         "var": "x1"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     423,
+     425
+    ]
+   },
+   {
+    "mid": "r2@L17:dot:acquire",
+    "origin": 28,
+    "to": 28,
+    "kind": "Copied",
+    "dest": "r2",
+    "copy": [
+     "x2"
+    ],
+    "other": [
+     [
+      22,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "r2",
+         "var": "r2"
+        },
+        "what": {
+         "place": {
+          "local": 8,
+          "projection": []
+         },
+         "text": "x2",
+         "var": "x2"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     623,
+     625
+    ]
+   },
+   {
+    "mid": "r4@L34:dot:acquire",
+    "origin": 49,
+    "to": 49,
+    "kind": "Copied",
+    "dest": "r4",
+    "copy": [
+     "x4"
+    ],
+    "other": [
+     [
+      26,
+      "Borrow"
+     ],
+     [
+      53,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "r4",
+         "var": "r4"
+        },
+        "what": {
+         "place": {
+          "local": 10,
+          "projection": []
+         },
+         "text": "x4",
+         "var": "x4"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     1085,
+     1087
+    ]
+   },
+   {
+    "mid": "r6@L48:dot:acquire",
+    "origin": 13,
+    "to": 13,
+    "kind": "Copied",
+    "dest": "r6",
+    "copy": [
+     "y6"
+    ],
+    "other": [
+     [
+      17,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "r6",
+         "var": "r6"
+        },
+        "what": {
+         "place": {
+          "local": 6,
+          "projection": []
+         },
+         "text": "y6",
+         "var": "y6"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     1458,
+     1460
+    ]
+   },
+   {
+    "mid": "r8@L65:dot:acquire",
+    "origin": 12,
+    "to": 12,
+    "kind": "Copied",
+    "dest": "r8",
+    "copy": [
+     "x8"
+    ],
+    "other": [
+     [
+      6,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "r8",
+         "var": "r8"
+        },
+        "what": {
+         "place": {
+          "local": 5,
+          "projection": []
+         },
+         "text": "x8",
+         "var": "x8"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     1806,
+     1808
+    ]
+   }
+  ],
+  "variants": [
+   {
+    "mid": "b@L3:dot:acquire",
+    "origin": 7,
+    "to": 7,
+    "kind": "Value",
+    "dest": "b",
+    "copy": [
+     "x"
+    ],
+    "other": [
+     [
+      9,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 5,
+          "projection": []
+         },
+         "text": "b",
+         "var": "b"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     95,
+     96
+    ]
+   },
+   {
+    "mid": "b@L3:dot:acquire",
+    "origin": 9,
+    "to": 9,
+    "kind": "Value",
+    "dest": "b",
+    "copy": [
+     "x"
+    ],
+    "other": [
+     [
+      7,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 5,
+          "projection": []
+         },
+         "text": "b",
+         "var": "b"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     106,
+     107
+    ]
+   },
+   {
+    "mid": "d@L4:dot:acquire",
+    "origin": 17,
+    "to": 17,
+    "kind": "Value",
+    "dest": "d",
+    "copy": [
+     "x"
+    ],
+    "other": [
+     [
+      19,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "d",
+         "var": "d"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     130,
+     131
+    ]
+   },
+   {
+    "mid": "d@L4:dot:acquire",
+    "origin": 19,
+    "to": 19,
+    "kind": "Value",
+    "dest": "d",
+    "copy": [
+     "y"
+    ],
+    "other": [
+     [
+      17,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "d",
+         "var": "d"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     141,
+     142
+    ]
+   },
+   {
+    "mid": "e@L5:dot:acquire",
+    "origin": 27,
+    "to": 27,
+    "kind": "Value",
+    "dest": "e",
+    "copy": [
+     "x"
+    ],
+    "other": [
+     [
+      29,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 9,
+          "projection": []
+         },
+         "text": "e",
+         "var": "e"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     165,
+     166
+    ]
+   },
+   {
+    "mid": "e@L5:dot:acquire",
+    "origin": 29,
+    "to": 29,
+    "kind": "Value",
+    "dest": "e",
+    "copy": [],
+    "other": [
+     [
+      27,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 9,
+          "projection": []
+         },
+         "text": "e",
+         "var": "e"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     176,
+     177
+    ]
+   },
+   {
+    "mid": "n@L10:dot:acquire",
+    "origin": 8,
+    "to": 9,
+    "kind": "Value",
+    "dest": "n",
+    "copy": [
+     "x"
+    ],
+    "other": [
+     [
+      14,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "n",
+         "var": "n"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     278,
+     279
+    ]
+   },
+   {
+    "mid": "n@L10:dot:acquire",
+    "origin": 14,
+    "to": 15,
+    "kind": "Value",
+    "dest": "n",
+    "copy": [
+     "y"
+    ],
+    "other": [
+     [
+      8,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 4,
+          "projection": []
+         },
+         "text": "n",
+         "var": "n"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     294,
+     295
+    ]
+   },
+   {
+    "mid": "s@b5_p0@L14:dot:acquire",
+    "origin": 4,
+    "to": 4,
+    "kind": "Copied",
+    "dest": "s",
+    "copy": [
+     "x"
+    ],
+    "other": [
+     [
+      18,
+      "Borrow"
+     ],
+     [
+      22,
+      "Borrow"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "CopiedTo": {
+        "into": false,
+        "to": {
+         "place": {
+          "local": 5,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        },
+        "what": {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     397,
+     398
+    ]
+   },
+   {
+    "mid": "x@b7_p3@L18:dot:acquire",
+    "origin": 4,
+    "to": 4,
+    "kind": "Value",
+    "dest": "x",
+    "copy": [
+     "pair.0"
+    ],
+    "other": [
+     [
+      6,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     516,
+     522
+    ]
+   },
+   {
+    "mid": "x@b7_p3@L18:dot:acquire",
+    "origin": 6,
+    "to": 6,
+    "kind": "Value",
+    "dest": "x",
+    "copy": [
+     "pair.1"
+    ],
+    "other": [
+     [
+      4,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     532,
+     538
+    ]
+   },
+   {
+    "mid": "selected@L22:dot:acquire",
+    "origin": 9,
+    "to": 9,
+    "kind": "Value",
+    "dest": "selected",
+    "copy": [],
+    "other": [
+     [
+      13,
+      "Produced"
+     ]
+    ],
+    "possible": true,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "Option",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "selected",
+         "var": "selected"
+        }
+       }
+      },
+      "may": true
+     }
+    ],
+    "piece": [
+     650,
+     654
+    ]
+   },
+   {
+    "mid": "r@b10_p0@L26:dot:acquire",
+    "origin": 4,
+    "to": 4,
+    "kind": "Value",
+    "dest": "r",
+    "copy": [
+     "a"
+    ],
+    "other": [
+     [
+      9,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "immutable reference",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "r",
+         "var": "r"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     748,
+     749
+    ]
+   },
+   {
+    "mid": "r@b10_p0@L26:dot:acquire",
+    "origin": 9,
+    "to": 9,
+    "kind": "Value",
+    "dest": "r",
+    "copy": [],
+    "other": [
+     [
+      4,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "immutable reference",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "r",
+         "var": "r"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     759,
+     761
+    ]
+   },
+   {
+    "mid": "t.0@L30:dot:acquire",
+    "origin": 5,
+    "to": 10,
+    "kind": "Value",
+    "dest": "t.0",
+    "copy": [
+     "x"
+    ],
+    "other": [
+     [
+      7,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 4,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "t.0",
+         "var": "t"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     831,
+     832
+    ]
+   },
+   {
+    "mid": "t.0@L30:dot:acquire",
+    "origin": 7,
+    "to": 10,
+    "kind": "Value",
+    "dest": "t.0",
+    "copy": [
+     "y"
+    ],
+    "other": [
+     [
+      5,
+      "Value"
+     ]
+    ],
+    "possible": false,
+    "claims": [
+     {
+      "claim": {
+       "GetsNew": {
+        "noun": "u32",
+        "supply": "Value",
+        "what": {
+         "place": {
+          "local": 4,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "t.0",
+         "var": "t"
+        }
+       }
+      }
+     }
+    ],
+    "piece": [
+     841,
+     842
+    ]
+   }
+  ]
+ }
+}

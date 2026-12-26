@@ -1,0 +1,12 @@
+{
+ "stats": {
+  "receipts": 32039,
+  "several": 2552,
+  "distinct": 895,
+  "distinct possible": 893,
+  "reborrows": 46,
+  "common": 121,
+  "common possible": 121,
+  "distinct certain": 2
+ }
+}

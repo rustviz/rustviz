@@ -1,0 +1,568 @@
+{
+ "stats": {
+  "all Value": 13739,
+  "Value single": 12075,
+  "all Produced": 10926,
+  "all Borrow": 3734,
+  "Value named single": 1097,
+  "confirmed copy": 1176,
+  "Value named alternatives": 78,
+  "Value named alternatives possible": 30,
+  "all Reference": 1034,
+  "all Moved": 2453,
+  "Value alternatives": 489,
+  "all StringLiteral": 151,
+  "Value alternatives possible": 22,
+  "Value named single possible": 2,
+  "review copy": 1,
+  "all Copied": 2,
+  "Copied named single": 2,
+  "named": 2,
+  "refused flag": 2,
+  "refused value": 2,
+  "refused claim": 2,
+  "refused caption": 2
+ },
+ "errors": {
+  "aggregate_hold_end_1941": [
+   [
+    "source@L172:dot:acquire",
+    "named",
+    [
+     "ra"
+    ],
+    13,
+    13,
+    true,
+    "Value",
+    [
+     "source may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "arm_binding_value_1327": [
+   [
+    "r1@L9:dot:acquire",
+    "named",
+    [
+     "x1"
+    ],
+    16,
+    16,
+    true,
+    "Value",
+    [
+     "r1 may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "r2@L17:dot:acquire",
+    "named",
+    [
+     "x2"
+    ],
+    28,
+    28,
+    true,
+    "Value",
+    [
+     "r2 may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "r4@L34:dot:acquire",
+    "named",
+    [
+     "x4"
+    ],
+    49,
+    49,
+    true,
+    "Value",
+    [
+     "r4 may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "r6@L48:dot:acquire",
+    "named",
+    [
+     "y6"
+    ],
+    13,
+    13,
+    true,
+    "Value",
+    [
+     "r6 may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "r8@L65:dot:acquire",
+    "named",
+    [
+     "x8"
+    ],
+    12,
+    12,
+    true,
+    "Value",
+    [
+     "r8 may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "arm_ref_binding_value_1327": [
+   [
+    "r1@L11:dot:acquire",
+    "named",
+    [
+     "x1"
+    ],
+    25,
+    25,
+    true,
+    "Value",
+    [
+     "r1 may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "r2@L19:dot:acquire",
+    "named",
+    [
+     "x2"
+    ],
+    23,
+    23,
+    true,
+    "Value",
+    [
+     "r2 may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "assign_branch_keeps_ref_1430": [
+   [
+    "best@L13:dot:acquire+borrow+duplicate+return",
+    "named",
+    [
+     "best"
+    ],
+    35,
+    38,
+    true,
+    "Value",
+    [
+     "best may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "best@L15:dot:acquire+duplicate+return",
+    "named",
+    [
+     "best"
+    ],
+    86,
+    89,
+    true,
+    "Value",
+    [
+     "best may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "best@L17:dot:acquire+duplicate+return",
+    "named",
+    [
+     "best"
+    ],
+    196,
+    157,
+    true,
+    "Value",
+    [
+     "best may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "branch_local_ref_value_1453": [
+   [
+    "y@L19:dot:acquire",
+    "named",
+    [
+     "r"
+    ],
+    43,
+    43,
+    true,
+    "Value",
+    [
+     "y may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "w@L29:dot:acquire",
+    "named",
+    [
+     "r1"
+    ],
+    80,
+    80,
+    true,
+    "Value",
+    [
+     "w may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "x@L62:dot:acquire",
+    "named",
+    [
+     "t"
+    ],
+    271,
+    285,
+    true,
+    "Value",
+    [
+     "x may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "edition2024__progen_1906_edge_holders": [
+   [
+    "r@L4:dot:acquire",
+    "named",
+    [
+     "a"
+    ],
+    4,
+    4,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "inline__geometry_routes_staged_exit_ref": [
+   [
+    "v@L5:dot:acquire",
+    "named",
+    [
+     "x"
+    ],
+    15,
+    15,
+    true,
+    "Value",
+    [
+     "v may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "inline__temporary_intervals_a_second_borrow_on_the_binding_must_keep_its_own_s": [
+   [
+    "r@b4_p1@L8:dot:acquire",
+    "named",
+    [
+     "y"
+    ],
+    14,
+    14,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "inline__temporary_intervals_an_arm_receipt_says_when_its_borrow_ends": [
+   [
+    "r@b3_p0@L2:dot:acquire",
+    "named",
+    [
+     "x"
+    ],
+    14,
+    14,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "r@b4_p1@L8:dot:acquire",
+    "named",
+    [
+     "y"
+    ],
+    33,
+    33,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "inline__temporary_intervals_another_test_in_the_selected_arm_can_skip_the_copy": [
+   [
+    "r@L5:dot:acquire",
+    "named",
+    [
+     "x"
+    ],
+    33,
+    33,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "last@L7:dot:acquire",
+    "named",
+    [
+     "y"
+    ],
+    81,
+    81,
+    true,
+    "Value",
+    [
+     "last may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "inline__temporary_intervals_copied_reference_outlives_the_binding_in_its_arm": [
+   [
+    "r@L5:dot:acquire",
+    "named",
+    [
+     "x"
+    ],
+    14,
+    14,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "inline__temporary_intervals_two_later_prints_need_a_more_precise_end_label": [
+   [
+    "r@L2:dot:acquire",
+    "named",
+    [
+     "x"
+    ],
+    14,
+    14,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ],
+   [
+    "s@L4:dot:acquire",
+    "named",
+    [
+     "y"
+    ],
+    71,
+    71,
+    true,
+    "Value",
+    [
+     "s may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "learner__enums_matches_filter": [
+   [
+    "r@L9:dot:acquire+owner_go_out_of_scope+test+use",
+    "named",
+    [
+     "the value inside Circle"
+    ],
+    91,
+    91,
+    true,
+    "Value",
+    [
+     "r may be assigned an f64."
+    ]
+   ]
+  ],
+  "learner__lets_block_value_borrow": [
+   [
+    "longest@L7:dot:acquire",
+    "named",
+    [
+     "first"
+    ],
+    51,
+    51,
+    true,
+    "Value",
+    [
+     "longest may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "learner__maps_get_or_default_ref": [
+   [
+    "best@L11:dot:acquire",
+    "named",
+    [
+     "score"
+    ],
+    61,
+    61,
+    true,
+    "Value",
+    [
+     "best may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "learner__match_ref_binding": [
+   [
+    "shown@L10:dot:acquire",
+    "named",
+    [
+     "nick"
+    ],
+    76,
+    76,
+    true,
+    "Value",
+    [
+     "shown may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "no_crash__opaque_match": [
+   [
+    "n@L15:dot:acquire",
+    "projection",
+    [
+     4,
+     3
+    ],
+    [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "opaque_cast": "std::option::Option<(std::string::String, i32)>"
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "opaque_cast": "d0e41ad6cd66751bc716f208ac5e1f8d"
+        },
+        {
+         "downcast": 1
+        },
+        {
+         "field": 0
+        },
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "the field 1 of the value inside Some",
+      "var": "x"
+     }
+    ]
+   ]
+  ],
+  "p4_owner_segments_review": [
+   [
+    "selected@L80:dot:acquire",
+    "named",
+    [
+     "shared"
+    ],
+    28,
+    28,
+    true,
+    "Value",
+    [
+     "selected may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "rv3_1935_field_alternatives": [
+   [
+    "q@L7:dot:acquire",
+    "named",
+    [
+     "r"
+    ],
+    4,
+    4,
+    true,
+    "Value",
+    [
+     "q may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "rv3_call_holder_review": [
+   [
+    "r@L54:dot:acquire+use",
+    "named",
+    [
+     "the value inside Right"
+    ],
+    100,
+    100,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ]
+  ],
+  "rv3_reference_lender_titles": [
+   [
+    "r@L16:dot:acquire+duplicate+return",
+    "named",
+    [
+     "r"
+    ],
+    51,
+    59,
+    true,
+    "Value",
+    [
+     "r may be assigned an immutable reference."
+    ]
+   ]
+  ]
+ }
+}

@@ -8426,3 +8426,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T04:11:03Z Name the previous target when replacing a reference ends its reborrow
 2026-12-26T04:11:03Z 9a513e33275f96814313e95bb91a50b164696ae6 Name the previous target when replacing a reference ends its reborrow
 2026-12-26T04:21:37Z Prove alternative deliveries along both ordinary arms of the written choice
+2026-12-26T04:21:37Z fd0c2dfddd2cacc01e07c8acd2a9ba585424d2c2 Prove alternative deliveries along both ordinary arms of the written choice
+2026-12-26T04:39:13Z 118/d 4705 + macro message and 74, 393 active unit tests, pictures seen. Six shared-reference self-arrows removed. 34 hovers changed. New copy check 30/30 named, one raw opaque type difference. Hub queue.
+2026-12-26T04:43:49Z Name the optional copy and keep the store of an unchanged reference

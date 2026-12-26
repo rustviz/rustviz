@@ -1,0 +1,10542 @@
+{
+ "stats": {
+  "certain Value": 13362,
+  "certain Produced": 9255,
+  "certain Borrow": 3365,
+  "possible Copied": 28,
+  "possible Reference": 32,
+  "M1c Reference": 21,
+  "M1c proved": 110,
+  "direct": 110,
+  "separate": 110,
+  "certain Moved": 2020,
+  "certain Reference": 706,
+  "possible StringLiteral": 19,
+  "possible Borrow": 345,
+  "possible Moved": 407,
+  "M1c Borrow": 5,
+  "possible Produced": 186,
+  "M1c Produced": 33,
+  "possible Value": 24,
+  "M1c Value": 14,
+  "possible Value with alternatives": 24,
+  "certain StringLiteral": 118,
+  "M1c StringLiteral": 10,
+  "M1c Moved": 27,
+  "certain Copied": 2
+ },
+ "reported": {
+  "aggregate_hold_end_1941": [
+   {
+    "mark": "source@L172:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "source may be assigned an immutable reference that borrows a and what ra points to.",
+    "step": [
+     4,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "ra may be copied into source."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       3
+      ],
+      "piece": [
+       3387,
+       3399
+      ],
+      "other": [
+       3,
+       0
+      ],
+      "other_piece": [
+       3375,
+       3377
+      ],
+      "words": "ra may be copied into source.",
+      "fork": 2,
+      "first": [
+       4
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       4,
+       3
+      ],
+      "piece": [
+       3387,
+       3399
+      ],
+      "other": [
+       3,
+       0
+      ],
+      "other_piece": [
+       3375,
+       3377
+      ],
+      "words": "ra may be copied into source.",
+      "fork": 2,
+      "first": [
+       4
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "arm_binding_value_1327": [
+   {
+    "mark": "r8@L65:dot:acquire",
+    "tag": "BorrowMade",
+    "kind": "Borrow",
+    "own": "r8 may reborrow what d8 points to immutably.",
+    "step": [
+     3,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "CallerBoundary",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "x8 may be copied into r8."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       1
+      ],
+      "piece": [
+       1830,
+       1832
+      ],
+      "other": [
+       2,
+       2
+      ],
+      "other_piece": [
+       1806,
+       1808
+      ],
+      "words": "x8 may be copied into r8.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1,
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "arm_value_after_early_exit_1501": [
+   {
+    "mark": "t3@L38:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into t3.",
+    "step": [
+     6,
+     0
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s3 may move into t3."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       0
+      ],
+      "piece": [
+       836,
+       849
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       812,
+       814
+      ],
+      "words": "s3 may move into t3.",
+      "fork": 1,
+      "first": [
+       6
+      ],
+      "second": [
+       2,
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       6,
+       0
+      ],
+      "piece": [
+       836,
+       849
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       812,
+       814
+      ],
+      "words": "s3 may move into t3.",
+      "fork": 1,
+      "first": [
+       6
+      ],
+      "second": [
+       2,
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "assign_branch_keeps_ref_1430": [
+   {
+    "mark": "best@L13:dot:acquire+borrow+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "best may be assigned an immutable reference.",
+    "step": [
+     7,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "best may borrow b immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       2
+      ],
+      "piece": [
+       671,
+       675
+      ],
+      "other": [
+       6,
+       3
+      ],
+      "other_piece": [
+       659,
+       661
+      ],
+      "words": "best may borrow b immutably.",
+      "fork": 5,
+      "first": [
+       7
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "best@L15:dot:acquire+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "best may be assigned an immutable reference.",
+    "step": [
+     13,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 24,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "best may borrow e immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       13,
+       0
+      ],
+      "piece": [
+       746,
+       750
+      ],
+      "other": [
+       15,
+       1
+      ],
+      "other_piece": [
+       737,
+       739
+      ],
+      "words": "best may borrow e immutably.",
+      "fork": 12,
+      "first": [
+       13
+      ],
+      "second": [
+       14,
+       15
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "best@L17:dot:acquire+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "best may be assigned an immutable reference.",
+    "step": [
+     25,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 40,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "best may borrow a immutably.",
+     "best may borrow b immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       25,
+       1
+      ],
+      "piece": [
+       847,
+       851
+      ],
+      "other": [
+       21,
+       2
+      ],
+      "other_piece": [
+       808,
+       810
+      ],
+      "words": "best may borrow a immutably.",
+      "fork": 20,
+      "first": [
+       22,
+       23,
+       25
+      ],
+      "second": [
+       21
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       25,
+       1
+      ],
+      "piece": [
+       847,
+       851
+      ],
+      "other": [
+       24,
+       2
+      ],
+      "other_piece": [
+       835,
+       837
+      ],
+      "words": "best may borrow b immutably.",
+      "fork": 23,
+      "first": [
+       25
+      ],
+      "second": [
+       24
+      ],
+      "direct": false,
+      "recorded": 20,
+      "along": [
+       22,
+       21
+      ]
+     }
+    ]
+   }
+  ],
+  "assign_branch_ref_arms_1393": [
+   {
+    "mark": "r@L16:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "r may be assigned an immutable reference that borrows v.",
+    "step": [
+     15,
+     6
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 28,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 29,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may reborrow what y points to immutably.",
+     "r may borrow b immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       15,
+       6
+      ],
+      "piece": [
+       591,
+       600
+      ],
+      "other": [
+       12,
+       4
+      ],
+      "other_piece": [
+       565,
+       566
+      ],
+      "words": "r may reborrow what y points to immutably.",
+      "fork": 11,
+      "first": [
+       13,
+       14,
+       15
+      ],
+      "second": [
+       12
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       15,
+       6
+      ],
+      "piece": [
+       591,
+       600
+      ],
+      "other": [
+       17,
+       2
+      ],
+      "other_piece": [
+       610,
+       612
+      ],
+      "words": "r may borrow b immutably.",
+      "fork": 14,
+      "first": [
+       15
+      ],
+      "second": [
+       17
+      ],
+      "direct": false,
+      "recorded": 11,
+      "along": [
+       13,
+       12
+      ]
+     },
+     {
+      "step": [
+       15,
+       6
+      ],
+      "piece": [
+       591,
+       600
+      ],
+      "other": [
+       12,
+       4
+      ],
+      "other_piece": [
+       565,
+       566
+      ],
+      "words": "r may reborrow what y points to immutably.",
+      "fork": 11,
+      "first": [
+       13,
+       14,
+       15
+      ],
+      "second": [
+       12
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       15,
+       6
+      ],
+      "piece": [
+       591,
+       600
+      ],
+      "other": [
+       17,
+       2
+      ],
+      "other_piece": [
+       610,
+       612
+      ],
+      "words": "r may borrow b immutably.",
+      "fork": 14,
+      "first": [
+       15
+      ],
+      "second": [
+       17
+      ],
+      "direct": false,
+      "recorded": 11,
+      "along": [
+       13,
+       12
+      ]
+     }
+    ]
+   }
+  ],
+  "branch_call_ref_if": [
+   {
+    "mark": "x@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "x may be assigned an immutable reference that borrows t.",
+    "step": [
+     3,
+     5
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "x may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       5
+      ],
+      "piece": [
+       121,
+       135
+      ],
+      "other": [
+       5,
+       2
+      ],
+      "other_piece": [
+       145,
+       151
+      ],
+      "words": "x may be assigned an immutable reference to a string literal.",
+      "fork": 2,
+      "first": [
+       3
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "x may be assigned an immutable reference to a string literal.",
+    "step": [
+     5,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "x may be assigned an immutable reference that borrows t."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       2
+      ],
+      "piece": [
+       145,
+       151
+      ],
+      "other": [
+       3,
+       5
+      ],
+      "other_piece": [
+       121,
+       135
+      ],
+      "words": "x may be assigned an immutable reference that borrows t.",
+      "fork": 2,
+      "first": [
+       5
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "branch_call_ref_method": [
+   {
+    "mark": "f@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "f may be assigned an immutable reference that borrows v.",
+    "step": [
+     8,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "f may be assigned an immutable reference."
+    ],
+    "proof": [
+     {
+      "step": [
+       8,
+       1
+      ],
+      "piece": [
+       100,
+       118
+      ],
+      "other": [
+       10,
+       4
+      ],
+      "other_piece": [
+       128,
+       130
+      ],
+      "words": "f may be assigned an immutable reference.",
+      "fork": 5,
+      "first": [
+       6,
+       7,
+       8
+      ],
+      "second": [
+       10
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "f@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "f may be assigned an immutable reference.",
+    "step": [
+     10,
+     4
+    ],
+    "events": [
+     [
+      "Borrow",
+      null,
+      {
+       "local": 13,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "Assignment",
+      "Ref",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "f may be assigned an immutable reference that borrows v."
+    ],
+    "proof": [
+     {
+      "step": [
+       10,
+       4
+      ],
+      "piece": [
+       128,
+       130
+      ],
+      "other": [
+       8,
+       1
+      ],
+      "other_piece": [
+       100,
+       118
+      ],
+      "words": "f may be assigned an immutable reference that borrows v.",
+      "fork": 5,
+      "first": [
+       10
+      ],
+      "second": [
+       6,
+       7,
+       8
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "t@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "t may be assigned an immutable reference that borrows s.",
+    "step": [
+     13,
+     5
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 22,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 23,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "t may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       13,
+       5
+      ],
+      "piece": [
+       164,
+       174
+      ],
+      "other": [
+       15,
+       3
+      ],
+      "other_piece": [
+       184,
+       186
+      ],
+      "words": "t may be assigned an immutable reference to a string literal.",
+      "fork": 12,
+      "first": [
+       13
+      ],
+      "second": [
+       15
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       13,
+       5
+      ],
+      "piece": [
+       164,
+       174
+      ],
+      "other": [
+       15,
+       3
+      ],
+      "other_piece": [
+       184,
+       186
+      ],
+      "words": "t may be assigned an immutable reference to a string literal.",
+      "fork": 12,
+      "first": [
+       13
+      ],
+      "second": [
+       15
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "t@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "t may be assigned an immutable reference to a string literal.",
+    "step": [
+     15,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 24,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "t may be assigned an immutable reference that borrows s.",
+     "t may be assigned an immutable reference that borrows s."
+    ],
+    "proof": [
+     {
+      "step": [
+       15,
+       3
+      ],
+      "piece": [
+       184,
+       186
+      ],
+      "other": [
+       13,
+       5
+      ],
+      "other_piece": [
+       164,
+       174
+      ],
+      "words": "t may be assigned an immutable reference that borrows s.",
+      "fork": 12,
+      "first": [
+       15
+      ],
+      "second": [
+       13
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       15,
+       3
+      ],
+      "piece": [
+       184,
+       186
+      ],
+      "other": [
+       13,
+       5
+      ],
+      "other_piece": [
+       164,
+       174
+      ],
+      "words": "t may be assigned an immutable reference that borrows s.",
+      "fork": 12,
+      "first": [
+       15
+      ],
+      "second": [
+       13
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "branch_extended_temp_1397": [
+   {
+    "mark": "r@b19_p7@L136:dot:acquire",
+    "tag": "BorrowMade",
+    "kind": "Borrow",
+    "own": "r may borrow s immutably.",
+    "step": [
+     5,
+     1
+    ],
+    "events": [
+     [
+      "Borrow",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "Assignment",
+      "Ref",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may borrow the temporary String immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       1
+      ],
+      "piece": [
+       3012,
+       3014
+      ],
+      "other": [
+       4,
+       0
+      ],
+      "other_piece": [
+       2972,
+       2990
+      ],
+      "words": "r may borrow the temporary String immutably.",
+      "fork": 1,
+      "first": [
+       5
+      ],
+      "second": [
+       2,
+       3,
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "branch_local_ref_value_1453": [
+   {
+    "mark": "x@L62:dot:acquire",
+    "tag": "BorrowMade",
+    "kind": "Borrow",
+    "own": "x may reborrow what t\u2082 points to immutably.",
+    "step": [
+     31,
+     5
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 80,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 81,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 81,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "t may be copied into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       31,
+       5
+      ],
+      "piece": [
+       1348,
+       1349
+      ],
+      "other": [
+       30,
+       4
+      ],
+      "other_piece": [
+       1304,
+       1305
+      ],
+      "words": "t may be copied into x.",
+      "fork": 29,
+      "first": [
+       31
+      ],
+      "second": [
+       30
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "branch_ref_bracket_if": [
+   {
+    "mark": "x@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "x may be assigned an immutable reference that borrows t.",
+    "step": [
+     3,
+     5
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "x may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       5
+      ],
+      "piece": [
+       121,
+       135
+      ],
+      "other": [
+       5,
+       2
+      ],
+      "other_piece": [
+       145,
+       151
+      ],
+      "words": "x may be assigned an immutable reference to a string literal.",
+      "fork": 2,
+      "first": [
+       3
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "x may be assigned an immutable reference to a string literal.",
+    "step": [
+     5,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "x may be assigned an immutable reference that borrows t."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       2
+      ],
+      "piece": [
+       145,
+       151
+      ],
+      "other": [
+       3,
+       5
+      ],
+      "other_piece": [
+       121,
+       135
+      ],
+      "words": "x may be assigned an immutable reference that borrows t.",
+      "fork": 2,
+      "first": [
+       5
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "cond_last_use_ends_borrow_1409": [
+   {
+    "mark": "t@L69:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into t.",
+    "step": [
+     4,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into t."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       1
+      ],
+      "piece": [
+       1478,
+       1491
+      ],
+      "other": [
+       3,
+       1
+      ],
+      "other_piece": [
+       1467,
+       1468
+      ],
+      "words": "s may move into t.",
+      "fork": 2,
+      "first": [
+       4
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "destructuring_assign_block_1253": [
+   {
+    "mark": "x@b3_p0@L16:dot:acquire+drop",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t may move into x.",
+    "step": [
+     6,
+     4
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 14,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       4
+      ],
+      "piece": [
+       609,
+       610
+      ],
+      "other": [
+       4,
+       1
+      ],
+      "other_piece": [
+       583,
+       584
+      ],
+      "words": "s may move into x.",
+      "fork": 3,
+      "first": [
+       6
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@b4_p1@L30:dot:acquire+drop",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t may move into x.",
+    "step": [
+     7,
+     5
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 18,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       5
+      ],
+      "piece": [
+       909,
+       910
+      ],
+      "other": [
+       4,
+       2
+      ],
+      "other_piece": [
+       878,
+       879
+      ],
+      "words": "s may move into x.",
+      "fork": 3,
+      "first": [
+       7
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@b5_p2@L42:dot:acquire+drop",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t may move into x.",
+    "step": [
+     6,
+     4
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       4
+      ],
+      "piece": [
+       1168,
+       1169
+      ],
+      "other": [
+       4,
+       1
+      ],
+      "other_piece": [
+       1142,
+       1143
+      ],
+      "words": "s may move into x.",
+      "fork": 3,
+      "first": [
+       6
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@b6_p3@L59:dot:acquire+drop",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "u may move into x.",
+    "step": [
+     9,
+     4
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 20,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x.",
+     "t may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       9,
+       4
+      ],
+      "piece": [
+       1532,
+       1533
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       1450,
+       1451
+      ],
+      "words": "s may move into x.",
+      "fork": 4,
+      "first": [
+       7,
+       9
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       9,
+       4
+      ],
+      "piece": [
+       1532,
+       1533
+      ],
+      "other": [
+       8,
+       1
+      ],
+      "other_piece": [
+       1506,
+       1507
+      ],
+      "words": "t may move into x.",
+      "fork": 7,
+      "first": [
+       9
+      ],
+      "second": [
+       8
+      ],
+      "direct": false,
+      "recorded": 4,
+      "along": [
+       7,
+       5
+      ]
+     }
+    ]
+   }
+  ],
+  "destructuring_assign_branches_1253": [
+   {
+    "mark": "x@b4_p1@L21:dot:acquire+drop",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "u may move into x.",
+    "step": [
+     5,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 13,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x.",
+     "t may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       1
+      ],
+      "piece": [
+       676,
+       677
+      ],
+      "other": [
+       9,
+       1
+      ],
+      "other_piece": [
+       634,
+       635
+      ],
+      "words": "s may move into x.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       6,
+       9
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       5,
+       1
+      ],
+      "piece": [
+       676,
+       677
+      ],
+      "other": [
+       8,
+       1
+      ],
+      "other_piece": [
+       655,
+       656
+      ],
+      "words": "t may move into x.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       7,
+       8
+      ],
+      "direct": false,
+      "recorded": 4,
+      "along": [
+       5,
+       6
+      ]
+     }
+    ]
+   },
+   {
+    "mark": "x@b5_p2@L30:dot:acquire+drop",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into x.",
+    "step": [
+     12,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 17,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x.",
+     "t may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       12,
+       1
+      ],
+      "piece": [
+       941,
+       954
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       904,
+       905
+      ],
+      "words": "s may move into x.",
+      "fork": 4,
+      "first": [
+       8,
+       12
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       12,
+       1
+      ],
+      "piece": [
+       941,
+       954
+      ],
+      "other": [
+       9,
+       1
+      ],
+      "other_piece": [
+       925,
+       926
+      ],
+      "words": "t may move into x.",
+      "fork": 8,
+      "first": [
+       12
+      ],
+      "second": [
+       9
+      ],
+      "direct": false,
+      "recorded": 4,
+      "along": [
+       8,
+       5
+      ]
+     },
+     {
+      "step": [
+       12,
+       1
+      ],
+      "piece": [
+       941,
+       954
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       904,
+       905
+      ],
+      "words": "s may move into x.",
+      "fork": 4,
+      "first": [
+       8,
+       12
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       12,
+       1
+      ],
+      "piece": [
+       941,
+       954
+      ],
+      "other": [
+       9,
+       1
+      ],
+      "other_piece": [
+       925,
+       926
+      ],
+      "words": "t may move into x.",
+      "fork": 8,
+      "first": [
+       12
+      ],
+      "second": [
+       9
+      ],
+      "direct": false,
+      "recorded": 4,
+      "along": [
+       8,
+       5
+      ]
+     }
+    ]
+   },
+   {
+    "mark": "y@L30:dot:acquire+drop",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into y.",
+    "step": [
+     13,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 18,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "t may move into y.",
+     "s may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       13,
+       1
+      ],
+      "piece": [
+       956,
+       969
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       907,
+       908
+      ],
+      "words": "t may move into y.",
+      "fork": 4,
+      "first": [
+       8,
+       12,
+       13
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       13,
+       1
+      ],
+      "piece": [
+       956,
+       969
+      ],
+      "other": [
+       9,
+       3
+      ],
+      "other_piece": [
+       928,
+       929
+      ],
+      "words": "s may move into y.",
+      "fork": 8,
+      "first": [
+       12,
+       13
+      ],
+      "second": [
+       9
+      ],
+      "direct": false,
+      "recorded": 4,
+      "along": [
+       8,
+       5
+      ]
+     },
+     {
+      "step": [
+       13,
+       1
+      ],
+      "piece": [
+       956,
+       969
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       907,
+       908
+      ],
+      "words": "t may move into y.",
+      "fork": 4,
+      "first": [
+       8,
+       12,
+       13
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       13,
+       1
+      ],
+      "piece": [
+       956,
+       969
+      ],
+      "other": [
+       9,
+       3
+      ],
+      "other_piece": [
+       928,
+       929
+      ],
+      "words": "s may move into y.",
+      "fork": 8,
+      "first": [
+       12,
+       13
+      ],
+      "second": [
+       9
+      ],
+      "direct": false,
+      "recorded": 4,
+      "along": [
+       8,
+       5
+      ]
+     }
+    ]
+   }
+  ],
+  "destructuring_assign_loop_1253": [
+   {
+    "mark": "x@L13:dot:acquire+drop",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t may move into x.",
+    "step": [
+     7,
+     4
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 15,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       4
+      ],
+      "piece": [
+       448,
+       449
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       416,
+       417
+      ],
+      "words": "s may move into x.",
+      "fork": 4,
+      "first": [
+       7
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "edition2024__rv3_1969_00016": [
+   {
+    "mark": "s3@L40:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::from may move a String into s3.",
+    "step": [
+     20,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 47,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "clone may move a String into s3."
+    ],
+    "proof": [
+     {
+      "step": [
+       20,
+       1
+      ],
+      "piece": [
+       782,
+       801
+      ],
+      "other": [
+       21,
+       3
+      ],
+      "other_piece": [
+       811,
+       821
+      ],
+      "words": "clone may move a String into s3.",
+      "fork": 19,
+      "first": [
+       20
+      ],
+      "second": [
+       21
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "s3@L40:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "clone may move a String into s3.",
+    "step": [
+     21,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 47,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 51,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "String::from may move a String into s3."
+    ],
+    "proof": [
+     {
+      "step": [
+       21,
+       3
+      ],
+      "piece": [
+       811,
+       821
+      ],
+      "other": [
+       20,
+       1
+      ],
+      "other_piece": [
+       782,
+       801
+      ],
+      "words": "String::from may move a String into s3.",
+      "fork": 19,
+      "first": [
+       21
+      ],
+      "second": [
+       20
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "edition2024__rv3_1969_00108": [
+   {
+    "mark": "s3@L29:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "clone may move a String into s3.",
+    "step": [
+     39,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 57,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 60,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 50,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 50,
+       "projection": []
+      }
+     ],
+     [
+      "CallerBoundary",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "String::from may move a String into s3."
+    ],
+    "proof": [
+     {
+      "step": [
+       39,
+       3
+      ],
+      "piece": [
+       797,
+       807
+      ],
+      "other": [
+       41,
+       1
+      ],
+      "other_piece": [
+       817,
+       835
+      ],
+      "words": "String::from may move a String into s3.",
+      "fork": 38,
+      "first": [
+       39
+      ],
+      "second": [
+       41
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "s3@L29:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::from may move a String into s3.",
+    "step": [
+     41,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 57,
+       "projection": []
+      }
+     ],
+     [
+      "CallerBoundary",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "clone may move a String into s3."
+    ],
+    "proof": [
+     {
+      "step": [
+       41,
+       1
+      ],
+      "piece": [
+       817,
+       835
+      ],
+      "other": [
+       39,
+       3
+      ],
+      "other_piece": [
+       797,
+       807
+      ],
+      "words": "clone may move a String into s3.",
+      "fork": 38,
+      "first": [
+       41
+      ],
+      "second": [
+       39
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "field_arms_lenders_assign_1402": [
+   {
+    "mark": "g@L62:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "mk may move a One into g.",
+    "step": [
+     6,
+     2
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "g may be assigned a One."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       2
+      ],
+      "piece": [
+       1739,
+       1746
+      ],
+      "other": [
+       9,
+       2
+      ],
+      "other_piece": [
+       1756,
+       1770
+      ],
+      "words": "g may be assigned a One.",
+      "fork": 4,
+      "first": [
+       5,
+       6
+      ],
+      "second": [
+       8,
+       9
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "g@L62:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "g may be assigned a One.",
+    "step": [
+     9,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Aggregate",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "mk may move a One into g."
+    ],
+    "proof": [
+     {
+      "step": [
+       9,
+       2
+      ],
+      "piece": [
+       1756,
+       1770
+      ],
+      "other": [
+       6,
+       2
+      ],
+      "other_piece": [
+       1739,
+       1746
+      ],
+      "words": "mk may move a One into g.",
+      "fork": 4,
+      "first": [
+       8,
+       9
+      ],
+      "second": [
+       5,
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "field_repoint_call_alternatives": [
+   {
+    "mark": "h.r@L11:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "h.r may be assigned an immutable reference that borrows b and c.",
+    "step": [
+     5,
+     12
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 32,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 33,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 35,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 37,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "h.r may borrow a immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       12
+      ],
+      "piece": [
+       326,
+       344
+      ],
+      "other": [
+       7,
+       2
+      ],
+      "other_piece": [
+       361,
+       363
+      ],
+      "words": "h.r may borrow a immutably.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       7
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       5,
+       12
+      ],
+      "piece": [
+       326,
+       344
+      ],
+      "other": [
+       7,
+       2
+      ],
+      "other_piece": [
+       361,
+       363
+      ],
+      "words": "h.r may borrow a immutably.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       7
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "geometry_1907__rv3_1907_1127_33_arrow_along_leg": [
+   {
+    "mark": "s6@L11:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "format! may move a String into s6.",
+    "step": [
+     18,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 16,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 20,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "unwrap may move a String into s6."
+    ],
+    "proof": [
+     {
+      "step": [
+       18,
+       3
+      ],
+      "piece": [
+       328,
+       346
+      ],
+      "other": [
+       20,
+       3
+      ],
+      "other_piece": [
+       356,
+       366
+      ],
+      "words": "unwrap may move a String into s6.",
+      "fork": 14,
+      "first": [
+       15,
+       16,
+       17,
+       18
+      ],
+      "second": [
+       20
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "s6@L11:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "unwrap may move a String into s6.",
+    "step": [
+     20,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 16,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 31,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "format! may move a String into s6."
+    ],
+    "proof": [
+     {
+      "step": [
+       20,
+       3
+      ],
+      "piece": [
+       356,
+       366
+      ],
+      "other": [
+       18,
+       3
+      ],
+      "other_piece": [
+       328,
+       346
+      ],
+      "words": "format! may move a String into s6.",
+      "fork": 14,
+      "first": [
+       20
+      ],
+      "second": [
+       15,
+       16,
+       17,
+       18
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "geometry_1907__rv3_1907_2711_05_arrow_along_leg": [
+   {
+    "mark": "s3@L6:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::from may move a String into s3.",
+    "step": [
+     3,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "std::mem::take may move a String into s3."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       1
+      ],
+      "piece": [
+       155,
+       172
+      ],
+      "other": [
+       4,
+       5
+      ],
+      "other_piece": [
+       182,
+       205
+      ],
+      "words": "std::mem::take may move a String into s3.",
+      "fork": 2,
+      "first": [
+       3
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "s3@L6:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "std::mem::take may move a String into s3.",
+    "step": [
+     4,
+     5
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 9,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 9,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 9,
+       "projection": [
+        "deref"
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "String::from may move a String into s3."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       5
+      ],
+      "piece": [
+       182,
+       205
+      ],
+      "other": [
+       3,
+       1
+      ],
+      "other_piece": [
+       155,
+       172
+      ],
+      "words": "String::from may move a String into s3.",
+      "fork": 2,
+      "first": [
+       4
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "inline__index_result_index_mut_receipts_follow_their_arm_in_both_styles": [
+   {
+    "mark": "v@L2:dot:acquire+borrow+drop+return",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "s may move into v[0].",
+    "step": [
+     1,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into v[1]."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       1
+      ],
+      "piece": [
+       60,
+       61
+      ],
+      "other": [
+       6,
+       1
+      ],
+      "other_piece": [
+       75,
+       76
+      ],
+      "words": "s may move into v[1].",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "v@L2:dot:acquire+borrow+drop+return",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "s may move into v[1].",
+    "step": [
+     6,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into v[0]."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       1
+      ],
+      "piece": [
+       75,
+       76
+      ],
+      "other": [
+       1,
+       1
+      ],
+      "other_piece": [
+       60,
+       61
+      ],
+      "words": "s may move into v[0].",
+      "fork": 0,
+      "first": [
+       6
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "inline__indexed_places_two_slice_receipts_use_their_own_deref_results_on_one_l_2": [
+   {
+    "mark": "src@L2:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "src may be assigned an immutable reference that borrows what v points to.",
+    "step": [
+     1,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "src may be assigned an immutable reference that borrows what w points to.",
+     "src may be assigned an immutable reference that borrows what w points to."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       97,
+       101
+      ],
+      "other": [
+       3,
+       4
+      ],
+      "other_piece": [
+       112,
+       116
+      ],
+      "words": "src may be assigned an immutable reference that borrows what w points to.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       97,
+       101
+      ],
+      "other": [
+       3,
+       4
+      ],
+      "other_piece": [
+       112,
+       116
+      ],
+      "words": "src may be assigned an immutable reference that borrows what w points to.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       97,
+       101
+      ],
+      "other": [
+       3,
+       4
+      ],
+      "other_piece": [
+       112,
+       116
+      ],
+      "words": "src may be assigned an immutable reference that borrows what w points to.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       97,
+       101
+      ],
+      "other": [
+       3,
+       4
+      ],
+      "other_piece": [
+       112,
+       116
+      ],
+      "words": "src may be assigned an immutable reference that borrows what w points to.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "src@L2:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "src may be assigned an immutable reference that borrows what w points to.",
+    "step": [
+     3,
+     4
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 10,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "src may be assigned an immutable reference that borrows what v points to.",
+     "src may be assigned an immutable reference that borrows what v points to."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       4
+      ],
+      "piece": [
+       112,
+       116
+      ],
+      "other": [
+       1,
+       3
+      ],
+      "other_piece": [
+       97,
+       101
+      ],
+      "words": "src may be assigned an immutable reference that borrows what v points to.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       3,
+       4
+      ],
+      "piece": [
+       112,
+       116
+      ],
+      "other": [
+       1,
+       3
+      ],
+      "other_piece": [
+       97,
+       101
+      ],
+      "words": "src may be assigned an immutable reference that borrows what v points to.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       3,
+       4
+      ],
+      "piece": [
+       112,
+       116
+      ],
+      "other": [
+       1,
+       3
+      ],
+      "other_piece": [
+       97,
+       101
+      ],
+      "words": "src may be assigned an immutable reference that borrows what v points to.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       3,
+       4
+      ],
+      "piece": [
+       112,
+       116
+      ],
+      "other": [
+       1,
+       3
+      ],
+      "other_piece": [
+       97,
+       101
+      ],
+      "words": "src may be assigned an immutable reference that borrows what v points to.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "joined_call_histories_1884": [
+   {
+    "mark": "ra@b7_p1@L23:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "ra may be assigned an immutable reference.",
+    "step": [
+     2,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "ra may borrow a immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       1
+      ],
+      "piece": [
+       570,
+       580
+      ],
+      "other": [
+       1,
+       0
+      ],
+      "other_piece": [
+       558,
+       560
+      ],
+      "words": "ra may borrow a immutably.",
+      "fork": 0,
+      "first": [
+       2
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       2,
+       1
+      ],
+      "piece": [
+       570,
+       580
+      ],
+      "other": [
+       1,
+       0
+      ],
+      "other_piece": [
+       558,
+       560
+      ],
+      "words": "ra may borrow a immutably.",
+      "fork": 0,
+      "first": [
+       2
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__match_chars_break_at_comma": [
+   {
+    "mark": "label@L13:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "label may be assigned an immutable reference to a string literal.",
+    "step": [
+     27,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 25,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "label may borrow digits immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       27,
+       1
+      ],
+      "piece": [
+       375,
+       381
+      ],
+      "other": [
+       28,
+       4
+      ],
+      "other_piece": [
+       391,
+       398
+      ],
+      "words": "label may borrow digits immutably.",
+      "fork": 26,
+      "first": [
+       27
+      ],
+      "second": [
+       28
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__match_result_replaces_parameter": [
+   {
+    "mark": "text@L10:dot:acquire+drop",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "to_string may move a String into text.",
+    "step": [
+     14,
+     4
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 16,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 23,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "String::from may move a String into text.",
+     "String::from may move a String into text."
+    ],
+    "proof": [
+     {
+      "step": [
+       14,
+       4
+      ],
+      "piece": [
+       286,
+       303
+      ],
+      "other": [
+       13,
+       0
+      ],
+      "other_piece": [
+       325,
+       344
+      ],
+      "words": "String::from may move a String into text.",
+      "fork": 10,
+      "first": [
+       12,
+       14
+      ],
+      "second": [
+       13
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       14,
+       4
+      ],
+      "piece": [
+       286,
+       303
+      ],
+      "other": [
+       13,
+       0
+      ],
+      "other_piece": [
+       325,
+       344
+      ],
+      "words": "String::from may move a String into text.",
+      "fork": 10,
+      "first": [
+       12,
+       14
+      ],
+      "second": [
+       13
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       14,
+       4
+      ],
+      "piece": [
+       286,
+       303
+      ],
+      "other": [
+       13,
+       0
+      ],
+      "other_piece": [
+       325,
+       344
+      ],
+      "words": "String::from may move a String into text.",
+      "fork": 10,
+      "first": [
+       12,
+       14
+      ],
+      "second": [
+       13
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       14,
+       4
+      ],
+      "piece": [
+       286,
+       303
+      ],
+      "other": [
+       13,
+       0
+      ],
+      "other_piece": [
+       325,
+       344
+      ],
+      "words": "String::from may move a String into text.",
+      "fork": 10,
+      "first": [
+       12,
+       14
+      ],
+      "second": [
+       13
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "text@L10:dot:acquire+drop",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::from may move a String into text.",
+    "step": [
+     13,
+     0
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 16,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "to_string may move a String into text.",
+     "to_string may move a String into text."
+    ],
+    "proof": [
+     {
+      "step": [
+       13,
+       0
+      ],
+      "piece": [
+       325,
+       344
+      ],
+      "other": [
+       14,
+       4
+      ],
+      "other_piece": [
+       286,
+       303
+      ],
+      "words": "to_string may move a String into text.",
+      "fork": 10,
+      "first": [
+       13
+      ],
+      "second": [
+       12,
+       14
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       13,
+       0
+      ],
+      "piece": [
+       325,
+       344
+      ],
+      "other": [
+       14,
+       4
+      ],
+      "other_piece": [
+       286,
+       303
+      ],
+      "words": "to_string may move a String into text.",
+      "fork": 10,
+      "first": [
+       13
+      ],
+      "second": [
+       12,
+       14
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       13,
+       0
+      ],
+      "piece": [
+       325,
+       344
+      ],
+      "other": [
+       14,
+       4
+      ],
+      "other_piece": [
+       286,
+       303
+      ],
+      "words": "to_string may move a String into text.",
+      "fork": 10,
+      "first": [
+       13
+      ],
+      "second": [
+       12,
+       14
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       13,
+       0
+      ],
+      "piece": [
+       325,
+       344
+      ],
+      "other": [
+       14,
+       4
+      ],
+      "other_piece": [
+       286,
+       303
+      ],
+      "words": "to_string may move a String into text.",
+      "fork": 10,
+      "first": [
+       13
+      ],
+      "second": [
+       12,
+       14
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__methods_builder_by_value": [
+   {
+    "mark": "query\u2082@L19:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "limit may move a Query into query\u2082.",
+    "step": [
+     2,
+     2
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "query may move into query\u2082."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       2
+      ],
+      "piece": [
+       361,
+       375
+      ],
+      "other": [
+       4,
+       0
+      ],
+      "other_piece": [
+       385,
+       390
+      ],
+      "words": "query may move into query\u2082.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "query\u2082@L19:dot:acquire",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "query may move into query\u2082.",
+    "step": [
+     4,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "limit may move a Query into query\u2082."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       0
+      ],
+      "piece": [
+       385,
+       390
+      ],
+      "other": [
+       2,
+       2
+      ],
+      "other_piece": [
+       361,
+       375
+      ],
+      "words": "limit may move a Query into query\u2082.",
+      "fork": 1,
+      "first": [
+       4
+      ],
+      "second": [
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__shadow_moved_twice": [
+   {
+    "mark": "line\u2083@L7:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "add_dot may move a String into line\u2083.",
+    "step": [
+     4,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "line\u2082 may move into line\u2083."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       3
+      ],
+      "piece": [
+       163,
+       176
+      ],
+      "other": [
+       6,
+       1
+      ],
+      "other_piece": [
+       186,
+       190
+      ],
+      "words": "line\u2082 may move into line\u2083.",
+      "fork": 3,
+      "first": [
+       4
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "line\u2083@L7:dot:acquire",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "line\u2082 may move into line\u2083.",
+    "step": [
+     6,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "add_dot may move a String into line\u2083."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       1
+      ],
+      "piece": [
+       186,
+       190
+      ],
+      "other": [
+       4,
+       3
+      ],
+      "other_piece": [
+       163,
+       176
+      ],
+      "words": "add_dot may move a String into line\u2083.",
+      "fork": 3,
+      "first": [
+       6
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y07": [
+   {
+    "mark": "x@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "get_mut may move an Option into x.",
+    "step": [
+     6,
+     4
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 10,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 10,
+       "projection": [
+        "deref"
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "x may be assigned an Option."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       4
+      ],
+      "piece": [
+       87,
+       99
+      ],
+      "other": [
+       8,
+       1
+      ],
+      "other_piece": [
+       109,
+       113
+      ],
+      "words": "x may be assigned an Option.",
+      "fork": 4,
+      "first": [
+       5,
+       6
+      ],
+      "second": [
+       8
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "x may be assigned an Option.",
+    "step": [
+     8,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       8,
+       1
+      ],
+      "piece": [
+       109,
+       113
+      ],
+      "other": [
+       6,
+       4
+      ],
+      "other_piece": [
+       87,
+       99
+      ],
+      "words": "get_mut may move an Option into x.",
+      "fork": 4,
+      "first": [
+       8
+      ],
+      "second": [
+       5,
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y21": [
+   {
+    "mark": "r@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "as_mut may move an Option into r.",
+    "step": [
+     4,
+     2
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may be assigned an Option."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       2
+      ],
+      "piece": [
+       99,
+       109
+      ],
+      "other": [
+       6,
+       0
+      ],
+      "other_piece": [
+       119,
+       123
+      ],
+      "words": "r may be assigned an Option.",
+      "fork": 3,
+      "first": [
+       4
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "r@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     6,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "as_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       0
+      ],
+      "piece": [
+       119,
+       123
+      ],
+      "other": [
+       4,
+       2
+      ],
+      "other_piece": [
+       99,
+       109
+      ],
+      "words": "as_mut may move an Option into r.",
+      "fork": 3,
+      "first": [
+       6
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y39": [
+   {
+    "mark": "f@L12:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "first may move an Option into f.",
+    "step": [
+     8,
+     2
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 11,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "f may be assigned an Option."
+    ],
+    "proof": [
+     {
+      "step": [
+       8,
+       2
+      ],
+      "piece": [
+       264,
+       273
+      ],
+      "other": [
+       10,
+       0
+      ],
+      "other_piece": [
+       283,
+       287
+      ],
+      "words": "f may be assigned an Option.",
+      "fork": 7,
+      "first": [
+       8
+      ],
+      "second": [
+       10
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "f@L12:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "f may be assigned an Option.",
+    "step": [
+     10,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "first may move an Option into f."
+    ],
+    "proof": [
+     {
+      "step": [
+       10,
+       0
+      ],
+      "piece": [
+       283,
+       287
+      ],
+      "other": [
+       8,
+       2
+      ],
+      "other_piece": [
+       264,
+       273
+      ],
+      "words": "first may move an Option into f.",
+      "fork": 7,
+      "first": [
+       10
+      ],
+      "second": [
+       8
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y44": [
+   {
+    "mark": "r@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "get_mut may move an Option into r.",
+    "step": [
+     3,
+     6
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 10,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may be assigned an Option."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       6
+      ],
+      "piece": [
+       133,
+       147
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       157,
+       161
+      ],
+      "words": "r may be assigned an Option.",
+      "fork": 2,
+      "first": [
+       3
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "r@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     5,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       0
+      ],
+      "piece": [
+       157,
+       161
+      ],
+      "other": [
+       3,
+       6
+      ],
+      "other_piece": [
+       133,
+       147
+      ],
+      "words": "get_mut may move an Option into r.",
+      "fork": 2,
+      "first": [
+       5
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y48": [
+   {
+    "mark": "r@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "r may be assigned an immutable reference that borrows a.",
+    "step": [
+     5,
+     2
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 10,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may be assigned an immutable reference that borrows b.",
+     "r may be assigned an immutable reference that borrows b."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       2
+      ],
+      "piece": [
+       136,
+       146
+      ],
+      "other": [
+       7,
+       3
+      ],
+      "other_piece": [
+       156,
+       166
+      ],
+      "words": "r may be assigned an immutable reference that borrows b.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       7
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       5,
+       2
+      ],
+      "piece": [
+       136,
+       146
+      ],
+      "other": [
+       7,
+       3
+      ],
+      "other_piece": [
+       156,
+       166
+      ],
+      "words": "r may be assigned an immutable reference that borrows b.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       7
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "r@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "r may be assigned an immutable reference that borrows b.",
+    "step": [
+     7,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 11,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may be assigned an immutable reference that borrows a."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       3
+      ],
+      "piece": [
+       156,
+       166
+      ],
+      "other": [
+       5,
+       2
+      ],
+      "other_piece": [
+       136,
+       146
+      ],
+      "words": "r may be assigned an immutable reference that borrows a.",
+      "fork": 4,
+      "first": [
+       7
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       7,
+       3
+      ],
+      "piece": [
+       156,
+       166
+      ],
+      "other": [
+       5,
+       2
+      ],
+      "other_piece": [
+       136,
+       146
+      ],
+      "words": "r may be assigned an immutable reference that borrows a.",
+      "fork": 4,
+      "first": [
+       7
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y53": [
+   {
+    "mark": "r@L6:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "r may be assigned a mutable reference that borrows m.",
+    "step": [
+     4,
+     2
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 10,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may borrow spare mutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       2
+      ],
+      "piece": [
+       163,
+       185
+      ],
+      "other": [
+       6,
+       1
+      ],
+      "other_piece": [
+       195,
+       205
+      ],
+      "words": "r may borrow spare mutably.",
+      "fork": 2,
+      "first": [
+       3,
+       4
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y57": [
+   {
+    "mark": "r@L3:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "get_mut may move an Option into r.",
+    "step": [
+     1,
+     6
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 1,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "CallerBoundary",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may be assigned an Option."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       6
+      ],
+      "piece": [
+       118,
+       132
+      ],
+      "other": [
+       3,
+       0
+      ],
+      "other_piece": [
+       142,
+       146
+      ],
+      "words": "r may be assigned an Option.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "r@L3:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     3,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       0
+      ],
+      "piece": [
+       142,
+       146
+      ],
+      "other": [
+       1,
+       6
+      ],
+      "other_piece": [
+       118,
+       132
+      ],
+      "words": "get_mut may move an Option into r.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y60": [
+   {
+    "mark": "r@L8:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "max may move an Option into r.",
+    "step": [
+     14,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 18,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 20,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 22,
+       "projection": [
+        "deref"
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "r may be assigned an Option."
+    ],
+    "proof": [
+     {
+      "step": [
+       14,
+       1
+      ],
+      "piece": [
+       153,
+       171
+      ],
+      "other": [
+       16,
+       0
+      ],
+      "other_piece": [
+       181,
+       185
+      ],
+      "words": "r may be assigned an Option.",
+      "fork": 11,
+      "first": [
+       12,
+       13,
+       14
+      ],
+      "second": [
+       16
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "r@L8:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     16,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 18,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "max may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       16,
+       0
+      ],
+      "piece": [
+       181,
+       185
+      ],
+      "other": [
+       14,
+       1
+      ],
+      "other_piece": [
+       153,
+       171
+      ],
+      "words": "max may move an Option into r.",
+      "fork": 11,
+      "first": [
+       16
+      ],
+      "second": [
+       12,
+       13,
+       14
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "loop_break_borrow_alt": [
+   {
+    "mark": "r@b3_p0@L14:dot:acquire",
+    "tag": "BorrowMade",
+    "kind": "Borrow",
+    "own": "r may reborrow what ra points to mutably.",
+    "step": [
+     5,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may reborrow what rb points to mutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       0
+      ],
+      "piece": [
+       465,
+       467
+      ],
+      "other": [
+       6,
+       0
+      ],
+      "other_piece": [
+       484,
+       486
+      ],
+      "words": "r may reborrow what rb points to mutably.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "nested_arm_store_1966": [
+   {
+    "mark": "result@L16:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::from may move a String into result.",
+    "step": [
+     4,
+     2
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "original may move into result."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       2
+      ],
+      "piece": [
+       207,
+       234
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       264,
+       272
+      ],
+      "words": "original may move into result.",
+      "fork": 2,
+      "first": [
+       3,
+       4
+      ],
+      "second": [
+       5
+      ],
+      "direct": false,
+      "recorded": 1,
+      "along": [
+       7,
+       2
+      ]
+     },
+     {
+      "step": [
+       8,
+       2
+      ],
+      "piece": [
+       334,
+       358
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       264,
+       272
+      ],
+      "words": "original may move into result.",
+      "fork": 1,
+      "first": [
+       7,
+       8
+      ],
+      "second": [
+       2,
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       4,
+       2
+      ],
+      "piece": [
+       207,
+       234
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       264,
+       272
+      ],
+      "words": "original may move into result.",
+      "fork": 2,
+      "first": [
+       3,
+       4
+      ],
+      "second": [
+       5
+      ],
+      "direct": false,
+      "recorded": 1,
+      "along": [
+       7,
+       2
+      ]
+     },
+     {
+      "step": [
+       8,
+       2
+      ],
+      "piece": [
+       334,
+       358
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       264,
+       272
+      ],
+      "words": "original may move into result.",
+      "fork": 1,
+      "first": [
+       7,
+       8
+      ],
+      "second": [
+       2,
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "one_line_arm_ref_end_1277": [
+   {
+    "mark": "s@b3_p0@L13:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "to_string may move a String into s.",
+    "step": [
+     8,
+     6
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 14,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 15,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "f may move into s."
+    ],
+    "proof": [
+     {
+      "step": [
+       8,
+       6
+      ],
+      "piece": [
+       593,
+       606
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       565,
+       566
+      ],
+      "words": "f may move into s.",
+      "fork": 4,
+      "first": [
+       8
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       8,
+       6
+      ],
+      "piece": [
+       593,
+       606
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       565,
+       566
+      ],
+      "words": "f may move into s.",
+      "fork": 4,
+      "first": [
+       8
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "one_line_arm_rows_1187": [
+   {
+    "mark": "b@b4_p1@L13:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into b.",
+    "step": [
+     4,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "g may move into b."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       3
+      ],
+      "piece": [
+       678,
+       691
+      ],
+      "other": [
+       1,
+       3
+      ],
+      "other_piece": [
+       662,
+       663
+      ],
+      "words": "g may move into b.",
+      "fork": 0,
+      "first": [
+       4
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       4,
+       3
+      ],
+      "piece": [
+       678,
+       691
+      ],
+      "other": [
+       1,
+       3
+      ],
+      "other_piece": [
+       662,
+       663
+      ],
+      "words": "g may move into b.",
+      "fork": 0,
+      "first": [
+       4
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "b@b5_p2@L18:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into b.",
+    "step": [
+     1,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 10,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "k may move into b."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       815,
+       828
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       843,
+       844
+      ],
+      "words": "k may move into b.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       815,
+       828
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       843,
+       844
+      ],
+      "words": "k may move into b.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@b7_p1@L28:dot:acquire",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "s may move into x.",
+    "step": [
+     3,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 11,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "t may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       3
+      ],
+      "piece": [
+       1143,
+       1144
+      ],
+      "other": [
+       6,
+       3
+      ],
+      "other_piece": [
+       1159,
+       1160
+      ],
+      "words": "t may move into x.",
+      "fork": 2,
+      "first": [
+       3
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@b7_p1@L28:dot:acquire",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t may move into x.",
+    "step": [
+     6,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 13,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       3
+      ],
+      "piece": [
+       1159,
+       1160
+      ],
+      "other": [
+       3,
+       3
+      ],
+      "other_piece": [
+       1143,
+       1144
+      ],
+      "words": "s may move into x.",
+      "fork": 2,
+      "first": [
+       6
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@b7_p1@L28:dot:acquire",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t may move into y.",
+    "step": [
+     3,
+     5
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       5
+      ],
+      "piece": [
+       1146,
+       1147
+      ],
+      "other": [
+       6,
+       5
+      ],
+      "other_piece": [
+       1162,
+       1163
+      ],
+      "words": "s may move into y.",
+      "fork": 2,
+      "first": [
+       3
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@b7_p1@L28:dot:acquire",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "s may move into y.",
+    "step": [
+     6,
+     5
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 14,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "t may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       5
+      ],
+      "piece": [
+       1162,
+       1163
+      ],
+      "other": [
+       3,
+       5
+      ],
+      "other_piece": [
+       1146,
+       1147
+      ],
+      "words": "t may move into y.",
+      "fork": 2,
+      "first": [
+       6
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "one_line_cond_events": [
+   {
+    "mark": "x@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "x may be assigned an immutable reference that borrows t.",
+    "step": [
+     3,
+     5
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "x may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       5
+      ],
+      "piece": [
+       121,
+       135
+      ],
+      "other": [
+       5,
+       2
+      ],
+      "other_piece": [
+       145,
+       151
+      ],
+      "words": "x may be assigned an immutable reference to a string literal.",
+      "fork": 2,
+      "first": [
+       3
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "x may be assigned an immutable reference to a string literal.",
+    "step": [
+     5,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "x may be assigned an immutable reference that borrows t."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       2
+      ],
+      "piece": [
+       145,
+       151
+      ],
+      "other": [
+       3,
+       5
+      ],
+      "other_piece": [
+       121,
+       135
+      ],
+      "words": "x may be assigned an immutable reference that borrows t.",
+      "fork": 2,
+      "first": [
+       5
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@L7:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "y may be assigned an immutable reference that borrows u.",
+    "step": [
+     12,
+     6
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 10,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 19,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 9,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "y may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       12,
+       6
+      ],
+      "piece": [
+       236,
+       250
+      ],
+      "other": [
+       14,
+       4
+      ],
+      "other_piece": [
+       260,
+       266
+      ],
+      "words": "y may be assigned an immutable reference to a string literal.",
+      "fork": 10,
+      "first": [
+       11,
+       12
+      ],
+      "second": [
+       14
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@L7:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "y may be assigned an immutable reference to a string literal.",
+    "step": [
+     14,
+     4
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 21,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "y may be assigned an immutable reference that borrows u."
+    ],
+    "proof": [
+     {
+      "step": [
+       14,
+       4
+      ],
+      "piece": [
+       260,
+       266
+      ],
+      "other": [
+       12,
+       6
+      ],
+      "other_piece": [
+       236,
+       250
+      ],
+      "words": "y may be assigned an immutable reference that borrows u.",
+      "fork": 10,
+      "first": [
+       14
+      ],
+      "second": [
+       11,
+       12
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "z@L9:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "z may be assigned an immutable reference to a string literal.",
+    "step": [
+     20,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 23,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "z may be assigned an immutable reference that borrows w.",
+     "z may be assigned an immutable reference that borrows w."
+    ],
+    "proof": [
+     {
+      "step": [
+       20,
+       0
+      ],
+      "piece": [
+       335,
+       341
+      ],
+      "other": [
+       18,
+       5
+      ],
+      "other_piece": [
+       348,
+       362
+      ],
+      "words": "z may be assigned an immutable reference that borrows w.",
+      "fork": 17,
+      "first": [
+       19,
+       20
+      ],
+      "second": [
+       18
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       20,
+       0
+      ],
+      "piece": [
+       335,
+       341
+      ],
+      "other": [
+       18,
+       5
+      ],
+      "other_piece": [
+       348,
+       362
+      ],
+      "words": "z may be assigned an immutable reference that borrows w.",
+      "fork": 17,
+      "first": [
+       19,
+       20
+      ],
+      "second": [
+       18
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "z@L9:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "z may be assigned an immutable reference that borrows w.",
+    "step": [
+     18,
+     5
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 26,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 27,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 22,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 9,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "z may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       18,
+       5
+      ],
+      "piece": [
+       348,
+       362
+      ],
+      "other": [
+       20,
+       0
+      ],
+      "other_piece": [
+       335,
+       341
+      ],
+      "words": "z may be assigned an immutable reference to a string literal.",
+      "fork": 17,
+      "first": [
+       18
+      ],
+      "second": [
+       19,
+       20
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       18,
+       5
+      ],
+      "piece": [
+       348,
+       362
+      ],
+      "other": [
+       20,
+       0
+      ],
+      "other_piece": [
+       335,
+       341
+      ],
+      "words": "z may be assigned an immutable reference to a string literal.",
+      "fork": 17,
+      "first": [
+       18
+      ],
+      "second": [
+       19,
+       20
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "one_line_diamond_1306_1308_1309": [
+   {
+    "mark": "x@b25_p4@L72:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into x.",
+    "step": [
+     1,
+     0
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       0
+      ],
+      "piece": [
+       2870,
+       2883
+      ],
+      "other": [
+       2,
+       0
+      ],
+      "other_piece": [
+       2893,
+       2894
+      ],
+      "words": "s may move into x.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "b@b26_p3@L76:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into b.",
+    "step": [
+     1,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 10,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "k may move into b."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       2991,
+       3004
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       3019,
+       3020
+      ],
+      "words": "k may move into b.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       1,
+       3
+      ],
+      "piece": [
+       2991,
+       3004
+      ],
+      "other": [
+       5,
+       3
+      ],
+      "other_piece": [
+       3019,
+       3020
+      ],
+      "words": "k may move into b.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "or_pattern_join_review": [
+   {
+    "mark": "x@b3_p0@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.2 may move into x.",
+    "step": [
+     1,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.1 may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       1
+      ],
+      "piece": [
+       70,
+       112
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       70,
+       112
+      ],
+      "words": "t.1 may move into x.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       2,
+       5
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       4,
+       3
+      ],
+      "piece": [
+       70,
+       112
+      ],
+      "other": [
+       5,
+       1
+      ],
+      "other_piece": [
+       70,
+       112
+      ],
+      "words": "t.1 may move into x.",
+      "fork": 0,
+      "first": [
+       3,
+       4
+      ],
+      "second": [
+       2,
+       5
+      ],
+      "direct": false,
+      "recorded": 0,
+      "along": [
+       1,
+       2
+      ]
+     }
+    ]
+   },
+   {
+    "mark": "y@b3_p0@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.2 may move into y.",
+    "step": [
+     5,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.3 may move into y.",
+     "t.1 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       3
+      ],
+      "piece": [
+       70,
+       112
+      ],
+      "other": [
+       1,
+       3
+      ],
+      "other_piece": [
+       70,
+       112
+      ],
+      "words": "t.3 may move into y.",
+      "fork": 0,
+      "first": [
+       2,
+       5
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       5,
+       3
+      ],
+      "piece": [
+       70,
+       112
+      ],
+      "other": [
+       4,
+       1
+      ],
+      "other_piece": [
+       70,
+       112
+      ],
+      "words": "t.1 may move into y.",
+      "fork": 0,
+      "first": [
+       2,
+       5
+      ],
+      "second": [
+       3,
+       4
+      ],
+      "direct": false,
+      "recorded": 0,
+      "along": [
+       2,
+       1
+      ]
+     }
+    ]
+   },
+   {
+    "mark": "x@b6_p3@L24:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.2 may move into x.",
+    "step": [
+     6,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.1 may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       3
+      ],
+      "piece": [
+       647,
+       675
+      ],
+      "other": [
+       7,
+       1
+      ],
+      "other_piece": [
+       647,
+       675
+      ],
+      "words": "t.1 may move into x.",
+      "fork": 4,
+      "first": [
+       6
+      ],
+      "second": [
+       5,
+       7
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@b6_p3@L24:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.1 may move into x.",
+    "step": [
+     7,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.2 may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       1
+      ],
+      "piece": [
+       647,
+       675
+      ],
+      "other": [
+       6,
+       3
+      ],
+      "other_piece": [
+       647,
+       675
+      ],
+      "words": "t.2 may move into x.",
+      "fork": 4,
+      "first": [
+       5,
+       7
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@b6_p3@L24:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.1 may move into y.",
+    "step": [
+     6,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.2 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       1
+      ],
+      "piece": [
+       647,
+       675
+      ],
+      "other": [
+       7,
+       3
+      ],
+      "other_piece": [
+       647,
+       675
+      ],
+      "words": "t.2 may move into y.",
+      "fork": 4,
+      "first": [
+       6
+      ],
+      "second": [
+       5,
+       7
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@b6_p3@L24:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.2 may move into y.",
+    "step": [
+     7,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.1 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       3
+      ],
+      "piece": [
+       647,
+       675
+      ],
+      "other": [
+       6,
+       1
+      ],
+      "other_piece": [
+       647,
+       675
+      ],
+      "words": "t.1 may move into y.",
+      "fork": 4,
+      "first": [
+       5,
+       7
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@b4_p1@L10:dot:acquire+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.1 may move into y.",
+    "step": [
+     12,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 11,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 2,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.2 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       12,
+       1
+      ],
+      "piece": [
+       295,
+       333
+      ],
+      "other": [
+       13,
+       3
+      ],
+      "other_piece": [
+       295,
+       333
+      ],
+      "words": "t.2 may move into y.",
+      "fork": 10,
+      "first": [
+       12
+      ],
+      "second": [
+       11,
+       13
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@b4_p1@L10:dot:acquire+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.2 may move into y.",
+    "step": [
+     13,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 11,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 2,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.1 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       13,
+       3
+      ],
+      "piece": [
+       295,
+       333
+      ],
+      "other": [
+       12,
+       1
+      ],
+      "other_piece": [
+       295,
+       333
+      ],
+      "words": "t.1 may move into y.",
+      "fork": 10,
+      "first": [
+       11,
+       13
+      ],
+      "second": [
+       12
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "pattern_columns_lenders_1201_1222": [
+   {
+    "mark": "y@L43:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into y.",
+    "step": [
+     3,
+     0
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "y\u2082 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       0
+      ],
+      "piece": [
+       1341,
+       1354
+      ],
+      "other": [
+       2,
+       2
+      ],
+      "other_piece": [
+       1330,
+       1331
+      ],
+      "words": "y\u2082 may move into y.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1,
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "reassign_branch_value_1010": [
+   {
+    "mark": "w@L19:dot:acquire+drop",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into w.",
+    "step": [
+     2,
+     0
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "p may move into w.",
+     "q may move into w."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       0
+      ],
+      "piece": [
+       705,
+       718
+      ],
+      "other": [
+       6,
+       0
+      ],
+      "other_piece": [
+       673,
+       674
+      ],
+      "words": "p may move into w.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       3,
+       6
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       2,
+       0
+      ],
+      "piece": [
+       705,
+       718
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       689,
+       690
+      ],
+      "words": "q may move into w.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       4,
+       5
+      ],
+      "direct": false,
+      "recorded": 1,
+      "along": [
+       2,
+       3
+      ]
+     },
+     {
+      "step": [
+       2,
+       0
+      ],
+      "piece": [
+       705,
+       718
+      ],
+      "other": [
+       6,
+       0
+      ],
+      "other_piece": [
+       673,
+       674
+      ],
+      "words": "p may move into w.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       3,
+       6
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       2,
+       0
+      ],
+      "piece": [
+       705,
+       718
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       689,
+       690
+      ],
+      "words": "q may move into w.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       4,
+       5
+      ],
+      "direct": false,
+      "recorded": 1,
+      "along": [
+       2,
+       3
+      ]
+     }
+    ]
+   },
+   {
+    "mark": "y@L52:dot:acquire+drop+move",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "y may move into y.",
+    "step": [
+     2,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "m may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       0
+      ],
+      "piece": [
+       1470,
+       1471
+      ],
+      "other": [
+       3,
+       0
+      ],
+      "other_piece": [
+       1481,
+       1482
+      ],
+      "words": "m may move into y.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "reborrow_explicit_deref_into_call_1332": [
+   {
+    "mark": "w@b12_p3@L47:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "w may be assigned an immutable reference that borrows s and what r points to.",
+    "step": [
+     2,
+     4
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 3,
+       "projection": [
+        "deref"
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "w may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       4
+      ],
+      "piece": [
+       1431,
+       1448
+      ],
+      "other": [
+       4,
+       1
+      ],
+      "other_piece": [
+       1458,
+       1461
+      ],
+      "words": "w may be assigned an immutable reference to a string literal.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "w@b12_p3@L47:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "w may be assigned an immutable reference to a string literal.",
+    "step": [
+     4,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "w may be assigned an immutable reference that borrows s and what r points to."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       1
+      ],
+      "piece": [
+       1458,
+       1461
+      ],
+      "other": [
+       2,
+       4
+      ],
+      "other_piece": [
+       1431,
+       1448
+      ],
+      "words": "w may be assigned an immutable reference that borrows s and what r points to.",
+      "fork": 1,
+      "first": [
+       4
+      ],
+      "second": [
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "ref_column_styles_1860": [
+   {
+    "mark": "r@L23:dot:acquire",
+    "tag": "BorrowMade",
+    "kind": "Borrow",
+    "own": "r may reborrow what ra points to mutably.",
+    "step": [
+     4,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may reborrow what ra2 points to mutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       4,
+       0
+      ],
+      "piece": [
+       623,
+       625
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       642,
+       645
+      ],
+      "words": "r may reborrow what ra2 points to mutably.",
+      "fork": 3,
+      "first": [
+       4
+      ],
+      "second": [
+       5
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "ref_static_lender_branches": [
+   {
+    "mark": "m@L17:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "m may be assigned an immutable reference to a string literal.",
+    "step": [
+     14,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 15,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "m may be assigned an immutable reference that borrows what a points to.",
+     "m may be assigned an immutable reference that borrows what a points to."
+    ],
+    "proof": [
+     {
+      "step": [
+       14,
+       0
+      ],
+      "piece": [
+       659,
+       662
+      ],
+      "other": [
+       15,
+       3
+      ],
+      "other_piece": [
+       672,
+       679
+      ],
+      "words": "m may be assigned an immutable reference that borrows what a points to.",
+      "fork": 13,
+      "first": [
+       14
+      ],
+      "second": [
+       15
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       14,
+       0
+      ],
+      "piece": [
+       659,
+       662
+      ],
+      "other": [
+       15,
+       3
+      ],
+      "other_piece": [
+       672,
+       679
+      ],
+      "words": "m may be assigned an immutable reference that borrows what a points to.",
+      "fork": 13,
+      "first": [
+       14
+      ],
+      "second": [
+       15
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "m@L17:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "m may be assigned an immutable reference that borrows what a points to.",
+    "step": [
+     15,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 17,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 18,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "m may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       15,
+       3
+      ],
+      "piece": [
+       672,
+       679
+      ],
+      "other": [
+       14,
+       0
+      ],
+      "other_piece": [
+       659,
+       662
+      ],
+      "words": "m may be assigned an immutable reference to a string literal.",
+      "fork": 13,
+      "first": [
+       15
+      ],
+      "second": [
+       14
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       15,
+       3
+      ],
+      "piece": [
+       672,
+       679
+      ],
+      "other": [
+       14,
+       0
+      ],
+      "other_piece": [
+       659,
+       662
+      ],
+      "words": "m may be assigned an immutable reference to a string literal.",
+      "fork": 13,
+      "first": [
+       15
+      ],
+      "second": [
+       14
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "n@L18:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "StringLiteral",
+    "own": "n may be assigned an immutable reference to a string literal.",
+    "step": [
+     18,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 19,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "n may be assigned an immutable reference."
+    ],
+    "proof": [
+     {
+      "step": [
+       18,
+       0
+      ],
+      "piece": [
+       702,
+       705
+      ],
+      "other": [
+       19,
+       2
+      ],
+      "other_piece": [
+       715,
+       719
+      ],
+      "words": "n may be assigned an immutable reference.",
+      "fork": 17,
+      "first": [
+       18
+      ],
+      "second": [
+       19
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "n@L18:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "n may be assigned an immutable reference.",
+    "step": [
+     19,
+     2
+    ],
+    "events": [
+     [
+      "Borrow",
+      null,
+      {
+       "local": 21,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "Assignment",
+      "Ref",
+      {
+       "local": 19,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "n may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       19,
+       2
+      ],
+      "piece": [
+       715,
+       719
+      ],
+      "other": [
+       18,
+       0
+      ],
+      "other_piece": [
+       702,
+       705
+      ],
+      "words": "n may be assigned an immutable reference to a string literal.",
+      "fork": 17,
+      "first": [
+       19
+      ],
+      "second": [
+       18
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_facts_review_1833": [
+   {
+    "mark": "r@b44_p7@L208:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "r may be assigned a mutable reference that borrows x.",
+    "step": [
+     1,
+     2
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may borrow y mutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       2
+      ],
+      "piece": [
+       3405,
+       3413
+      ],
+      "other": [
+       3,
+       1
+      ],
+      "other_piece": [
+       3423,
+       3429
+      ],
+      "words": "r may borrow y mutably.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_issues__1804_or_pattern_sibling_bindings": [
+   {
+    "mark": "x@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.2 may move into x.",
+    "step": [
+     2,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.1 may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       3
+      ],
+      "piece": [
+       60,
+       88
+      ],
+      "other": [
+       3,
+       1
+      ],
+      "other_piece": [
+       60,
+       88
+      ],
+      "words": "t.1 may move into x.",
+      "fork": 0,
+      "first": [
+       2
+      ],
+      "second": [
+       1,
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "x@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.1 may move into x.",
+    "step": [
+     3,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.2 may move into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       1
+      ],
+      "piece": [
+       60,
+       88
+      ],
+      "other": [
+       2,
+       3
+      ],
+      "other_piece": [
+       60,
+       88
+      ],
+      "words": "t.2 may move into x.",
+      "fork": 0,
+      "first": [
+       1,
+       3
+      ],
+      "second": [
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.1 may move into y.",
+    "step": [
+     2,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.2 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       1
+      ],
+      "piece": [
+       60,
+       88
+      ],
+      "other": [
+       3,
+       3
+      ],
+      "other_piece": [
+       60,
+       88
+      ],
+      "words": "t.2 may move into y.",
+      "fork": 0,
+      "first": [
+       2
+      ],
+      "second": [
+       1,
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "y@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "tag": "Moves",
+    "kind": "Moved",
+    "own": "t.2 may move into y.",
+    "step": [
+     3,
+     3
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "t.1 may move into y."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       3
+      ],
+      "piece": [
+       60,
+       88
+      ],
+      "other": [
+       2,
+       1
+      ],
+      "other_piece": [
+       60,
+       88
+      ],
+      "words": "t.1 may move into y.",
+      "fork": 0,
+      "first": [
+       1,
+       3
+      ],
+      "second": [
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_m0_value_identity": [
+   {
+    "mark": "r2@L36:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "r2 may be assigned an immutable reference that borrows v.",
+    "step": [
+     18,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 25,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 26,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r2 may borrow a immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       18,
+       1
+      ],
+      "piece": [
+       1249,
+       1273
+      ],
+      "other": [
+       14,
+       0
+      ],
+      "other_piece": [
+       1237,
+       1239
+      ],
+      "words": "r2 may borrow a immutably.",
+      "fork": 13,
+      "first": [
+       15,
+       16,
+       17,
+       18
+      ],
+      "second": [
+       14
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       18,
+       1
+      ],
+      "piece": [
+       1249,
+       1273
+      ],
+      "other": [
+       14,
+       0
+      ],
+      "other_piece": [
+       1237,
+       1239
+      ],
+      "words": "r2 may borrow a immutably.",
+      "fork": 13,
+      "first": [
+       15,
+       16,
+       17,
+       18
+      ],
+      "second": [
+       14
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_part_loan_arms": [
+   {
+    "mark": "r@b16_p3@L40:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "r may be assigned a mutable reference that borrows p.",
+    "step": [
+     1,
+     4
+    ],
+    "events": [
+     [
+      "Activation",
+      null,
+      {
+       "local": 6,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 6,
+       "projection": [
+        "deref"
+       ]
+      }
+     ]
+    ],
+    "others": [
+     "r may borrow p.b mutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       1,
+       4
+      ],
+      "piece": [
+       866,
+       879
+      ],
+      "other": [
+       3,
+       1
+      ],
+      "other_piece": [
+       889,
+       897
+      ],
+      "words": "r may borrow p.b mutably.",
+      "fork": 0,
+      "first": [
+       1
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_reference_lender_titles": [
+   {
+    "mark": "r@L16:dot:acquire+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an immutable reference.",
+    "step": [
+     5,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 16,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may borrow b immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       0
+      ],
+      "piece": [
+       324,
+       325
+      ],
+      "other": [
+       6,
+       1
+      ],
+      "other_piece": [
+       335,
+       337
+      ],
+      "words": "r may borrow b immutably.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_v2_reference_contents": [
+   {
+    "mark": "incomplete@L24:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Reference",
+    "own": "incomplete may be assigned an immutable reference that borrows b.",
+    "step": [
+     25,
+     5
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 52,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 53,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "incomplete may borrow a immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       25,
+       5
+      ],
+      "piece": [
+       894,
+       904
+      ],
+      "other": [
+       24,
+       0
+      ],
+      "other_piece": [
+       882,
+       884
+      ],
+      "words": "incomplete may borrow a immutably.",
+      "fork": 23,
+      "first": [
+       25
+      ],
+      "second": [
+       24
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       25,
+       5
+      ],
+      "piece": [
+       894,
+       904
+      ],
+      "other": [
+       24,
+       0
+      ],
+      "other_piece": [
+       882,
+       884
+      ],
+      "words": "incomplete may borrow a immutably.",
+      "fork": 23,
+      "first": [
+       25
+      ],
+      "second": [
+       24
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "short_last_leg_head_1540": [
+   {
+    "mark": "_t@L30:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "clone may move a String into _t.",
+    "step": [
+     8,
+     3
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 13,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "s may move into _t."
+    ],
+    "proof": [
+     {
+      "step": [
+       8,
+       3
+      ],
+      "piece": [
+       1098,
+       1107
+      ],
+      "other": [
+       10,
+       1
+      ],
+      "other_piece": [
+       1117,
+       1118
+      ],
+      "words": "s may move into _t.",
+      "fork": 7,
+      "first": [
+       8
+      ],
+      "second": [
+       10
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "value_if_arm_reads_then_yields_1410": [
+   {
+    "mark": "th@L96:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Produced",
+    "own": "String::new may move a String into th.",
+    "step": [
+     9,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 22,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "h may move into th."
+    ],
+    "proof": [
+     {
+      "step": [
+       9,
+       1
+      ],
+      "piece": [
+       2035,
+       2048
+      ],
+      "other": [
+       7,
+       7
+      ],
+      "other_piece": [
+       2007,
+       2008
+      ],
+      "words": "h may move into th.",
+      "fork": 3,
+      "first": [
+       9
+      ],
+      "second": [
+       4,
+       5,
+       6,
+       7
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       9,
+       1
+      ],
+      "piece": [
+       2035,
+       2048
+      ],
+      "other": [
+       7,
+       7
+      ],
+      "other_piece": [
+       2007,
+       2008
+      ],
+      "words": "h may move into th.",
+      "fork": 3,
+      "first": [
+       9
+      ],
+      "second": [
+       4,
+       5,
+       6,
+       7
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ]
+ },
+ "values": {
+  "assign_branch_keeps_ref_1430": [
+   {
+    "mark": "best@L13:dot:acquire+borrow+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "best may be assigned an immutable reference.",
+    "step": [
+     7,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "best may borrow b immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       2
+      ],
+      "piece": [
+       671,
+       675
+      ],
+      "other": [
+       6,
+       3
+      ],
+      "other_piece": [
+       659,
+       661
+      ],
+      "words": "best may borrow b immutably.",
+      "fork": 5,
+      "first": [
+       7
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "best@L15:dot:acquire+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "best may be assigned an immutable reference.",
+    "step": [
+     13,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 24,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "best may borrow e immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       13,
+       0
+      ],
+      "piece": [
+       746,
+       750
+      ],
+      "other": [
+       15,
+       1
+      ],
+      "other_piece": [
+       737,
+       739
+      ],
+      "words": "best may borrow e immutably.",
+      "fork": 12,
+      "first": [
+       13
+      ],
+      "second": [
+       14,
+       15
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "best@L17:dot:acquire+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "best may be assigned an immutable reference.",
+    "step": [
+     25,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 40,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "best may borrow a immutably.",
+     "best may borrow b immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       25,
+       1
+      ],
+      "piece": [
+       847,
+       851
+      ],
+      "other": [
+       21,
+       2
+      ],
+      "other_piece": [
+       808,
+       810
+      ],
+      "words": "best may borrow a immutably.",
+      "fork": 20,
+      "first": [
+       22,
+       23,
+       25
+      ],
+      "second": [
+       21
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       25,
+       1
+      ],
+      "piece": [
+       847,
+       851
+      ],
+      "other": [
+       24,
+       2
+      ],
+      "other_piece": [
+       835,
+       837
+      ],
+      "words": "best may borrow b immutably.",
+      "fork": 23,
+      "first": [
+       25
+      ],
+      "second": [
+       24
+      ],
+      "direct": false,
+      "recorded": 20,
+      "along": [
+       22,
+       21
+      ]
+     }
+    ]
+   }
+  ],
+  "branch_call_ref_method": [
+   {
+    "mark": "f@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "f may be assigned an immutable reference.",
+    "step": [
+     10,
+     4
+    ],
+    "events": [
+     [
+      "Borrow",
+      null,
+      {
+       "local": 13,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "Assignment",
+      "Ref",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "f may be assigned an immutable reference that borrows v."
+    ],
+    "proof": [
+     {
+      "step": [
+       10,
+       4
+      ],
+      "piece": [
+       128,
+       130
+      ],
+      "other": [
+       8,
+       1
+      ],
+      "other_piece": [
+       100,
+       118
+      ],
+      "words": "f may be assigned an immutable reference that borrows v.",
+      "fork": 5,
+      "first": [
+       10
+      ],
+      "second": [
+       6,
+       7,
+       8
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "field_arms_lenders_assign_1402": [
+   {
+    "mark": "g@L62:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "g may be assigned a One.",
+    "step": [
+     9,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Aggregate",
+      {
+       "local": 12,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "mk may move a One into g."
+    ],
+    "proof": [
+     {
+      "step": [
+       9,
+       2
+      ],
+      "piece": [
+       1756,
+       1770
+      ],
+      "other": [
+       6,
+       2
+      ],
+      "other_piece": [
+       1739,
+       1746
+      ],
+      "words": "mk may move a One into g.",
+      "fork": 4,
+      "first": [
+       8,
+       9
+      ],
+      "second": [
+       5,
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "g.a@L62:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "g.a may be assigned an immutable reference.",
+    "step": [
+     6,
+     2
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Call",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ],
+     [
+      "LoanEnd",
+      null,
+      {
+       "local": 1,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "g.a may borrow k2 immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       2
+      ],
+      "piece": [
+       1739,
+       1746
+      ],
+      "other": [
+       8,
+       4
+      ],
+      "other_piece": [
+       1765,
+       1768
+      ],
+      "words": "g.a may borrow k2 immutably.",
+      "fork": 4,
+      "first": [
+       5,
+       6
+      ],
+      "second": [
+       8
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "joined_call_histories_1884": [
+   {
+    "mark": "ra@b7_p1@L23:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "ra may be assigned an immutable reference.",
+    "step": [
+     2,
+     1
+    ],
+    "events": [
+     [
+      "CallResult",
+      "Call",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "ra may borrow a immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       1
+      ],
+      "piece": [
+       570,
+       580
+      ],
+      "other": [
+       1,
+       0
+      ],
+      "other_piece": [
+       558,
+       560
+      ],
+      "words": "ra may borrow a immutably.",
+      "fork": 0,
+      "first": [
+       2
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       2,
+       1
+      ],
+      "piece": [
+       570,
+       580
+      ],
+      "other": [
+       1,
+       0
+      ],
+      "other_piece": [
+       558,
+       560
+      ],
+      "words": "ra may borrow a immutably.",
+      "fork": 0,
+      "first": [
+       2
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "known_bugs__1689_kept_field_loans": [
+   {
+    "mark": "maybe_ref@L109:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "maybe_ref may be assigned an Option.",
+    "step": [
+     11,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 26,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "keep may move an Option into maybe_ref."
+    ],
+    "proof": [
+     {
+      "step": [
+       11,
+       0
+      ],
+      "piece": [
+       2893,
+       2897
+      ],
+      "other": [
+       9,
+       5
+      ],
+      "other_piece": [
+       2852,
+       2871
+      ],
+      "words": "keep may move an Option into maybe_ref.",
+      "fork": 8,
+      "first": [
+       11
+      ],
+      "second": [
+       9
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y05": [
+   {
+    "mark": "found@L9:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "found may be assigned an Option.",
+    "step": [
+     6,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 8,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into found."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       0
+      ],
+      "piece": [
+       164,
+       168
+      ],
+      "other": [
+       7,
+       7
+      ],
+      "other_piece": [
+       190,
+       203
+      ],
+      "words": "get_mut may move an Option into found.",
+      "fork": 5,
+      "first": [
+       6
+      ],
+      "second": [
+       7
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y07": [
+   {
+    "mark": "x@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "x may be assigned an Option.",
+    "step": [
+     8,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into x."
+    ],
+    "proof": [
+     {
+      "step": [
+       8,
+       1
+      ],
+      "piece": [
+       109,
+       113
+      ],
+      "other": [
+       6,
+       4
+      ],
+      "other_piece": [
+       87,
+       99
+      ],
+      "words": "get_mut may move an Option into x.",
+      "fork": 4,
+      "first": [
+       8
+      ],
+      "second": [
+       5,
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y11": [
+   {
+    "mark": "part@L7:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "part may be assigned a mutable reference.",
+    "step": [
+     6,
+     5
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Cast",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Cast",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "part may be assigned a mutable reference that borrows v."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       5
+      ],
+      "piece": [
+       150,
+       157
+      ],
+      "other": [
+       7,
+       2
+      ],
+      "other_piece": [
+       115,
+       131
+      ],
+      "words": "part may be assigned a mutable reference that borrows v.",
+      "fork": 4,
+      "first": [
+       6
+      ],
+      "second": [
+       5,
+       7
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y21": [
+   {
+    "mark": "r@L4:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     6,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "as_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       0
+      ],
+      "piece": [
+       119,
+       123
+      ],
+      "other": [
+       4,
+       2
+      ],
+      "other_piece": [
+       99,
+       109
+      ],
+      "words": "as_mut may move an Option into r.",
+      "fork": 3,
+      "first": [
+       6
+      ],
+      "second": [
+       4
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y25": [
+   {
+    "mark": "r@L8:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     9,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "first_mut may move an Option into r.",
+     "last_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       9,
+       0
+      ],
+      "piece": [
+       99,
+       103
+      ],
+      "other": [
+       10,
+       2
+      ],
+      "other_piece": [
+       118,
+       131
+      ],
+      "words": "first_mut may move an Option into r.",
+      "fork": 4,
+      "first": [
+       6,
+       9
+      ],
+      "second": [
+       7,
+       8,
+       10
+      ],
+      "direct": false,
+      "recorded": 4,
+      "along": [
+       6,
+       5
+      ]
+     },
+     {
+      "step": [
+       9,
+       0
+      ],
+      "piece": [
+       99,
+       103
+      ],
+      "other": [
+       12,
+       2
+      ],
+      "other_piece": [
+       146,
+       158
+      ],
+      "words": "last_mut may move an Option into r.",
+      "fork": 4,
+      "first": [
+       6,
+       9
+      ],
+      "second": [
+       5,
+       12
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y29": [
+   {
+    "mark": "r@L12:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     7,
+     2
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 5,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       7,
+       2
+      ],
+      "piece": [
+       119,
+       129
+      ],
+      "other": [
+       11,
+       4
+      ],
+      "other_piece": [
+       181,
+       193
+      ],
+      "words": "get_mut may move an Option into r.",
+      "fork": 6,
+      "first": [
+       7
+      ],
+      "second": [
+       8,
+       9,
+       10,
+       11
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y39": [
+   {
+    "mark": "f@L12:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "f may be assigned an Option.",
+    "step": [
+     10,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 9,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "first may move an Option into f."
+    ],
+    "proof": [
+     {
+      "step": [
+       10,
+       0
+      ],
+      "piece": [
+       283,
+       287
+      ],
+      "other": [
+       8,
+       2
+      ],
+      "other_piece": [
+       264,
+       273
+      ],
+      "words": "first may move an Option into f.",
+      "fork": 7,
+      "first": [
+       10
+      ],
+      "second": [
+       8
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y44": [
+   {
+    "mark": "r@L5:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     5,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 7,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       0
+      ],
+      "piece": [
+       157,
+       161
+      ],
+      "other": [
+       3,
+       6
+      ],
+      "other_piece": [
+       133,
+       147
+      ],
+      "words": "get_mut may move an Option into r.",
+      "fork": 2,
+      "first": [
+       5
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y52": [
+   {
+    "mark": "r@L10:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     5,
+     1
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 6,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into r.",
+     "get_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       1
+      ],
+      "piece": [
+       95,
+       99
+      ],
+      "other": [
+       8,
+       2
+      ],
+      "other_piece": [
+       130,
+       142
+      ],
+      "words": "get_mut may move an Option into r.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       6,
+       7,
+       8
+      ],
+      "direct": true,
+      "cross": false
+     },
+     {
+      "step": [
+       5,
+       1
+      ],
+      "piece": [
+       95,
+       99
+      ],
+      "other": [
+       11,
+       2
+      ],
+      "other_piece": [
+       164,
+       176
+      ],
+      "words": "get_mut may move an Option into r.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       6,
+       10,
+       11
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y57": [
+   {
+    "mark": "r@L3:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     3,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "get_mut may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       3,
+       0
+      ],
+      "piece": [
+       142,
+       146
+      ],
+      "other": [
+       1,
+       6
+      ],
+      "other_piece": [
+       118,
+       132
+      ],
+      "words": "get_mut may move an Option into r.",
+      "fork": 0,
+      "first": [
+       3
+      ],
+      "second": [
+       1
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "learner__y60": [
+   {
+    "mark": "r@L8:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an Option.",
+    "step": [
+     16,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 18,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "max may move an Option into r."
+    ],
+    "proof": [
+     {
+      "step": [
+       16,
+       0
+      ],
+      "piece": [
+       181,
+       185
+      ],
+      "other": [
+       14,
+       1
+      ],
+      "other_piece": [
+       153,
+       171
+      ],
+      "words": "max may move an Option into r.",
+      "fork": 11,
+      "first": [
+       16
+      ],
+      "second": [
+       12,
+       13,
+       14
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "ref_static_lender_branches": [
+   {
+    "mark": "n@L18:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "n may be assigned an immutable reference.",
+    "step": [
+     19,
+     2
+    ],
+    "events": [
+     [
+      "Borrow",
+      null,
+      {
+       "local": 21,
+       "projection": [
+        "deref"
+       ]
+      }
+     ],
+     [
+      "Assignment",
+      "Ref",
+      {
+       "local": 19,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "n may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       19,
+       2
+      ],
+      "piece": [
+       715,
+       719
+      ],
+      "other": [
+       18,
+       0
+      ],
+      "other_piece": [
+       702,
+       705
+      ],
+      "words": "n may be assigned an immutable reference to a string literal.",
+      "fork": 17,
+      "first": [
+       19
+      ],
+      "second": [
+       18
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_reference_lender_titles": [
+   {
+    "mark": "r@L16:dot:acquire+return",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an immutable reference.",
+    "step": [
+     5,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 16,
+       "projection": []
+      }
+     ],
+     [
+      "Copy",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "ReferenceLastUse",
+      null,
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may borrow b immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       0
+      ],
+      "piece": [
+       324,
+       325
+      ],
+      "other": [
+       6,
+       1
+      ],
+      "other_piece": [
+       335,
+       337
+      ],
+      "words": "r may borrow b immutably.",
+      "fork": 4,
+      "first": [
+       5
+      ],
+      "second": [
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "rv3_temporary_review": [
+   {
+    "mark": "r@b24_p0@L40:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "r may be assigned an immutable reference.",
+    "step": [
+     2,
+     0
+    ],
+    "events": [
+     [
+      "Borrow",
+      null,
+      {
+       "local": 6,
+       "projection": []
+      }
+     ],
+     [
+      "Assignment",
+      "Ref",
+      {
+       "local": 4,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "r may borrow s immutably."
+    ],
+    "proof": [
+     {
+      "step": [
+       2,
+       0
+      ],
+      "piece": [
+       958,
+       965
+      ],
+      "other": [
+       3,
+       1
+      ],
+      "other_piece": [
+       975,
+       977
+      ],
+      "words": "r may borrow s immutably.",
+      "fork": 0,
+      "first": [
+       1,
+       2
+      ],
+      "second": [
+       3
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ],
+  "vfix14a2_nc5_break_two_calls": [
+   {
+    "mark": "w@L9:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "w may be assigned an S.",
+    "step": [
+     5,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Aggregate",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "a may move into w."
+    ],
+    "proof": [
+     {
+      "step": [
+       5,
+       0
+      ],
+      "piece": [
+       360,
+       368
+      ],
+      "other": [
+       6,
+       0
+      ],
+      "other_piece": [
+       346,
+       347
+      ],
+      "words": "a may move into w.",
+      "fork": 1,
+      "first": [
+       4,
+       5
+      ],
+      "second": [
+       3,
+       6
+      ],
+      "direct": false,
+      "recorded": 1,
+      "along": [
+       2,
+       3
+      ]
+     },
+     {
+      "step": [
+       2,
+       0
+      ],
+      "piece": [
+       381,
+       390
+      ],
+      "other": [
+       6,
+       0
+      ],
+      "other_piece": [
+       346,
+       347
+      ],
+      "words": "a may move into w.",
+      "fork": 1,
+      "first": [
+       2
+      ],
+      "second": [
+       3,
+       6
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   },
+   {
+    "mark": "w.0@L9:dot:acquire",
+    "tag": "GetsNew",
+    "kind": "Value",
+    "own": "w.0 may be assigned an immutable reference.",
+    "step": [
+     6,
+     0
+    ],
+    "events": [
+     [
+      "Assignment",
+      "Use",
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     [
+      "Move",
+      "Use",
+      {
+       "local": 2,
+       "projection": []
+      }
+     ]
+    ],
+    "others": [
+     "w.0 may be assigned an immutable reference to a string literal.",
+     "w.0 may be assigned an immutable reference to a string literal."
+    ],
+    "proof": [
+     {
+      "step": [
+       6,
+       0
+      ],
+      "piece": [
+       346,
+       347
+      ],
+      "other": [
+       5,
+       0
+      ],
+      "other_piece": [
+       360,
+       368
+      ],
+      "words": "w.0 may be assigned an immutable reference to a string literal.",
+      "fork": 1,
+      "first": [
+       3,
+       6
+      ],
+      "second": [
+       4,
+       5
+      ],
+      "direct": false,
+      "recorded": 1,
+      "along": [
+       3,
+       2
+      ]
+     },
+     {
+      "step": [
+       6,
+       0
+      ],
+      "piece": [
+       346,
+       347
+      ],
+      "other": [
+       2,
+       0
+      ],
+      "other_piece": [
+       381,
+       390
+      ],
+      "words": "w.0 may be assigned an immutable reference to a string literal.",
+      "fork": 1,
+      "first": [
+       3,
+       6
+      ],
+      "second": [
+       2
+      ],
+      "direct": true,
+      "cross": false
+     }
+    ]
+   }
+  ]
+ }
+}

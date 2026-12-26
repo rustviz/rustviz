@@ -1,0 +1,64 @@
+    Finished `test` profile [unoptimized] target(s) in 0.10s
+     Running tests/regressions.rs (target/debug/deps/regressions-170fea601a1f2a29)
+
+running 33 tests
+test common::facts::unit::conditional_drop_is_not_unconditional_drops ... ok
+test common::facts::unit::holds_mut_ref_requires_both_passing_mutable_and_not_mut ... ok
+test common::facts::unit::deref_and_element_names_stay_distinct_from_owner ... ok
+test common::facts::unit::moving_through_a_shared_reference_depends_on_its_target ... ok
+test common::facts::unit::part_drop_attributes_to_part_column_not_whole ... ok
+test common::geometry::unit::clearance_includes_the_stroke_miter ... ok
+test common::geometry::unit::a_head_along_a_column_is_caught ... ok
+test common::geometry::unit::clearance_includes_the_dot_stroke ... ok
+test common::geometry::unit::crossing_clearance_uses_both_svg_arc_radii ... ok
+test common::geometry::unit::a_fork_or_join_with_no_dot_is_caught ... ok
+test common::geometry::unit::columns_start_and_end_at_dots_or_joints ... ok
+test common::geometry::unit::a_column_drawn_past_a_fork_is_caught ... ok
+test common::geometry::unit::hidden_marks_and_stray_arrows_are_caught ... ok
+test common::geometry::unit::one_return_on_two_lines_along_one_track_is_caught ... ok
+test a_dots_place_is_its_circles_centre ... ok
+test common::geometry::unit::a_path_changes_lane_once_its_line_is_drawn ... ok
+test common::oracle::unit::item_names_are_collected ... ok
+test dump_programs ... ignored, a tool: writes files, checks nothing
+test common::geometry::unit::outside_figure_includes_the_painted_shaft_and_joins ... ok
+test common::geometry::unit::arrow_dipping_into_later_statement_row_is_caught ... ok
+test common::oracle::unit::raw_identifiers_are_the_same_name ... ok
+test common::oracle::unit::or_pattern_binds_once ... ok
+test common::geometry::unit::arrows_end_to_end_are_caught ... ok
+test common::geometry::unit::gutter_clearance_belongs_to_the_endpoint ... ok
+test common::geometry::unit::shafts_through_dots_are_caught ... ok
+test common::geometry::unit::arrows_along_one_stretch_are_caught ... ok
+test common::geometry::unit::two_effects_on_one_shaft_are_caught ... ok
+test common::oracle::unit::statement_boundaries ... ok
+test common::oracle::unit::no_points_where_inserting_is_unsound ... ok
+test common::geometry::unit::heads_and_logos_on_other_arrows_are_caught ... ok
+test common::geometry::unit::event_row_pin_requires_the_event_and_all_straights_on_row ... ok
+test regression_tables_are_well_formed ... ok
+test regressions ... FAILED
+
+failures:
+
+---- regressions stdout ----
+
+thread 'regressions' (59239) panicked at rustviz-lib/tests/common/figures.rs:302:9:
+10 failure(s) in 569 programs:
+  arm_local_lender_outer_holder_1498: vr@L12-13:line must say NoUse("vr"), it says []
+  arm_local_lender_outer_holder_1498: vr@L46-47:line must say NoUse("vr"), it says []
+  book/c5_04_struct_update: user1.active>user2.active@L14:arrow must say Anything, it says []
+  book/c5_04_struct_update: user1.username>user2.username@L14:arrow must say Anything, it says []
+  ctor_not_actor_873: n@L33:dot says Drops("n"), which is false: ["n goes out of scope. The Option it owns is dropped here."]
+  ctor_not_actor_873: the figure must show NoNotch("n", 33)
+  element_copied_on: v>pair.0@L28:arrow must say Copies("v", "pair.0"), it says []
+  element_copied_on: v>show@L26:arrow must say Copies("v", "show"), it says []
+  rv3_issues/1779_vec_macro_loop_and_closure_elements: the figure must show Arrow("call_s", "cv", 8)
+  rv3_issues/1779_vec_macro_loop_and_closure_elements: the figure must show Arrow("loop_s", "lv", 3)
+(RV_REGRESSIONS_DUMP=<dir> writes what the plugin drew)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    regressions
+
+test result: FAILED. 31 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 13.53s
+
+error: test failed, to rerun pass `-p rustviz-lib --test regressions`

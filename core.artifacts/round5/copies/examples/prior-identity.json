@@ -1,0 +1,203 @@
+{
+ "stats": {
+  "Copy": 94,
+  "Move": 10,
+  "self Copy": 8
+ },
+ "pages": {
+  "retained": [
+   [
+    "r@b3_p0>r@b3_p0@L3:arrow:copy",
+    3,
+    4,
+    5,
+    "Copy",
+    false,
+    [
+     57,
+     58
+    ],
+    "r",
+    {
+     "Place": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b4_p1>r@b4_p1@L8:arrow:copy",
+    4,
+    7,
+    15,
+    "Copy",
+    false,
+    [
+     167,
+     168
+    ],
+    "r",
+    {
+     "Place": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b8_p3>r@b8_p3@L20:arrow:copy",
+    8,
+    7,
+    28,
+    "Copy",
+    false,
+    [
+     430,
+     431
+    ],
+    "r",
+    {
+     "Place": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b3_p0@L3:dot:acquire+duplicate",
+    3,
+    4,
+    5,
+    "Copy",
+    false,
+    [
+     57,
+     58
+    ],
+    "r",
+    {
+     "Place": {
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b4_p1@L8:dot:acquire+duplicate",
+    4,
+    7,
+    15,
+    "Copy",
+    false,
+    [
+     167,
+     168
+    ],
+    "r",
+    {
+     "Place": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b8_p3@L20:dot:acquire+borrow+duplicate",
+    8,
+    7,
+    28,
+    "Copy",
+    false,
+    [
+     430,
+     431
+    ],
+    "r",
+    {
+     "Place": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b6_p2.0>r@b6_p2.0@L13:arrow:copy",
+    6,
+    10,
+    11,
+    "Copy",
+    false,
+    [
+     284,
+     287
+    ],
+    "r.0",
+    {
+     "Place": {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "text": "r.0",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b6_p2.0@L13:dot:acquire+duplicate",
+    6,
+    10,
+    11,
+    "Copy",
+    false,
+    [
+     284,
+     287
+    ],
+    "r.0",
+    {
+     "Place": {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "text": "r.0",
+      "var": "r"
+     }
+    }
+   ]
+  ]
+ }
+}

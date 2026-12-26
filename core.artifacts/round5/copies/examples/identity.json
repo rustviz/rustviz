@@ -1,0 +1,57 @@
+{
+ "stats": {
+  "Copy": 88,
+  "Move": 10,
+  "self Copy": 2
+ },
+ "pages": {
+  "retained": [
+   [
+    "r@b8_p3>r@b8_p3@L20:arrow:copy",
+    8,
+    7,
+    28,
+    "Copy",
+    false,
+    [
+     430,
+     431
+    ],
+    "the old value of r",
+    {
+     "Place": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ],
+   [
+    "r@b8_p3@L20:dot:acquire+borrow+duplicate",
+    8,
+    7,
+    28,
+    "Copy",
+    false,
+    [
+     430,
+     431
+    ],
+    "the old value of r",
+    {
+     "Place": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "r",
+      "var": "r"
+     }
+    }
+   ]
+  ]
+ }
+}

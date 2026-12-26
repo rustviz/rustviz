@@ -4074,6 +4074,69 @@ fn the_live_holder_of_a_static_named_on_both_columns() {
 }
 
 #[test]
+fn the_opaque_cast_on_a_copied_field_is_the_compiler_operand_type() {
+    use rustc_middle::mir::{Operand,ProjectionElem,Rvalue,StatementKind};
+    let path=concat!(env!("CARGO_MANIFEST_DIR"),"/tests/no_crash/opaque_match.rs");
+    crate::body_failure_tests::with_tcx_as(path,"lib",|tcx| {
+        let def=inventory::owners(tcx).into_iter().find(|&d|tcx.def_path_str(d)=="open").unwrap();
+        let body=&crate::checker::session::facts(tcx,def).body;
+        let t=read(tcx,def);
+        let pic=crate::drawing::project(&t).draw(&t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(&t,"n")).unwrap();
+        let input=col.dots.iter().flat_map(|d|&d.causes).find_map(|r|r.copied).unwrap();
+        let at=t.graph.at(input.at);
+        let stmt=&body[at.block].statements[at.statement_index];
+        let StatementKind::Assign(pair)=&stmt.kind else {panic!("{stmt:?}")};
+        let Rvalue::Use(Operand::Copy(place))=&pair.1 else {panic!("{stmt:?}")};
+        let ProjectionElem::OpaqueCast(ty)=place.projection[0] else {panic!("{place:?}")};
+        let key=&t.vars[t.operand(input).slot].key;
+        assert_eq!(key.local,place.local);
+        assert_eq!(ty.to_string(),"std::option::Option<(std::string::String, i32)>");
+        let id=format!("{:x}",tcx.type_id_hash(tcx.erase_and_anonymize_regions(ty)));
+        assert_eq!(key.projection,[Part::OpaqueCast(id),Part::Downcast(1),Part::Field(0),Part::Field(1)]);
+    });
+}
+
+#[test]
+fn the_input_can_depend_on_the_arm_even_when_the_assignment_cannot() {
+    in_body("arm_binding_value_1327","pick",|t| {
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let r=p.columns.iter().find(|c|c.slot==var(t,"r8")).unwrap();
+        let m=r.dots.iter().find(|m|m.causes.iter().any(|r|r.copied.is_some())).unwrap();
+        let copy=m.causes.iter().find_map(|x|x.copied).unwrap();
+        assert_eq!(t.operand(copy).slot,var(t,"x8"));
+        assert_eq!(m.text().words(),"x8 may be copied into r8. r8 may reborrow what d8 points to immutably.");
+    });
+    in_body("../../core.artifacts/round5/copies/variants","direct",|t| {
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        for name in ["a","b","d","e"] {
+            let col=p.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            let m=col.dots.iter().find(|m|m.causes.iter().any(|r|r.copied.is_some())).unwrap();
+            assert_eq!(m.text().words(),format!("{name} is assigned a u32."));
+        }
+    });
+}
+
+#[test]
+fn a_copy_back_to_a_reference_can_cross_another_assignment() {
+    use crate::drawing::Key;
+    let src="../../core.artifacts/round5/copies/retained";
+    for (body,retained) in [("one",1),("pick",1),("part",1),("changed",0),("changed_address",0)] {
+        in_body(src,body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            assert_eq!(t.routes.retained.len(),retained,"{body}");
+            for &input in &t.routes.retained {
+                assert!(!pic.arrows.iter().flat_map(|a|&a.mark.causes).any(|r|r.fact==Key::Access(input)));
+                assert!(pic.columns.iter().flat_map(|c|&c.dots).flat_map(|d|&d.causes).any(|r|r.copied==Some(input)));
+            }
+            if body=="changed" {
+                assert!(pic.arrows.iter().any(|a|a.mark.text().words()=="The old value of r is copied into r."));
+            }
+        });
+    }
+}
+
+#[test]
 fn alternative_suppliers_need_a_choice_with_two_normal_successors() {
     use rustviz_words::{Event,Fact,ForkKind};
     for (body,variable) in [("if_let_ref_default","r2"),("pick","r8")] {

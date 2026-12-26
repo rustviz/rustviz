@@ -1,0 +1,4 @@
+M1 planted faults: caught={'M1c': 20, 'M1a': 20, 'M1b': 20} / planted={'M1c': 20, 'M1a': 20, 'M1b': 20}
+[M1] main: 4706 pages in 6.8s -> 124 findings in 60 progs (scopes=30528, events=80867)
+   M1c_may_though_always_holds                110 findings /   55 progs
+   M1b_one_way_without_may                     14 findings /    5 progs

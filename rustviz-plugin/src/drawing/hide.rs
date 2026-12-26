@@ -23,6 +23,7 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     }
     let step = &t.steps[e.at];
     if let Key::Access(i) = e.fact {
+        if t.routes.retained.contains(&i) {return Some(SameReference);}
         if t.vars[e.slot].static_address() {return Some(Temporary);}
         if step.check() || matches!(t.operand(i).op,Operation::Mention|Operation::Check) {
             return Some(Check);
