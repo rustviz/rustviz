@@ -372,7 +372,32 @@ impl Table {
     /// destructor. Placement can still give it several printed rows.
     pub fn carrier_drop(&self,n:Point,loan:usize)->Option<(Slot,usize)> {
         let i=self.common_end(n,loan)?;
-        Some((self.limits.ends[i].drop?,i))
+        let owner=self.limits.ends[i].drop?;
+        let at=self.relations.ends[i].at;
+        let sites=self.cleanup.iter().filter(|c|c.at==at);
+        let mut values=sites.clone().filter_map(|c|c.value());
+        if values.all(|(s,_)|s==owner) {return Some((owner,i))}
+
+        // Rustc checks the type of the entire product. A partial move
+        // can leave only a field to run its destructor. To promise a
+        // particular field, follow this loan to the same surviving
+        // value on every entrance, including a replacement.
+        let lender=self.borrows[loan].origin(&self.vars)?;
+        let history=self.reaching.get(&self.graph,At::Before(at));
+        let mut entrances=BTreeSet::new();
+        let mut found=BTreeSet::new();
+        let mut field=None;
+        for c in sites {
+            entrances.insert(c.jump);
+            let Some((s,Frequency::Always))=c.value() else {continue};
+            let key=&self.vars[s].key;
+            if history.required(key,lender) && history.contents(key).any(|r|
+                r.loan==loan && r.current && r.invalidated.is_none()) {
+                if field.replace(s).is_some_and(|old|old!=s) {return None}
+                found.insert(c.jump);
+            }
+        }
+        (found==entrances).then_some((field?,i))
     }
 
     pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {

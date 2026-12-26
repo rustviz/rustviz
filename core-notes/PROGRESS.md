@@ -8461,3 +8461,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T07:24:54Z 130/d measured 49,347 arrowheads. Two corrected. Inspecting residual collisions. #186 partial product drop trial compiled 1060 checks, work saved under 129/working.
 2026-12-26T07:35:29Z Arrow sizes and call space, verified 409 tests, 4706 + 76 + 4 pages. Reader unchanged 142/12/56. Returning to #186 partial drops.
 2026-12-26T07:35:29Z Keep arrowheads at full size and reserve space beside crowded calls
+2026-12-26T07:35:29Z f1b6bf2675096bc83076765d7ed0e2366073f951 Keep arrowheads at full size and reserve space beside crowded calls
+2026-12-26T07:46:35Z 129/c #186.131 product drops done. Two main dots and 33 example dots. 170 deliberate errors rejected on 34 fields. 1060 insertions, 411 active tests. New valid pick, known do not draw at enum cleanup, working on that and #189.
+2026-12-26T07:46:35Z Follow one product drop to its surviving fields and the loans they hold

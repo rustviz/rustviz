@@ -5526,3 +5526,50 @@ fn one_storage_dead_can_be_inside_only_one_of_the_bindings() {
             assert_eq!(dot_rows(t,"n","scope"),rows));
     }
 }
+
+#[test]
+fn one_drop_instruction_can_destroy_several_surviving_fields() {
+    const FILE:&str="rare/partial_product_glue";
+    in_body(FILE,"named",|t| {
+        let s=var(t,"p.2");
+        let end=t.cleanup.iter().find(|c|c.member && c.place==s).unwrap();
+        assert_eq!(end.instruction,var(t,"p"));
+        assert_eq!(end.frequency,Frequency::Always);
+        assert_eq!(scope_words(t,s),["p goes out of scope. The String it owns is dropped here."]);
+    });
+    in_body(FILE,"unseen",|t| {
+        let p=var(t,"p");
+        let fields=t.cleanup.iter().filter(|c|c.instruction==p).map(|c| {
+            assert!(c.member && c.frequency==Frequency::Always);
+            t.vars[c.place].label.as_str()
+        }).collect::<BTreeSet<_>>();
+        assert_eq!(fields,BTreeSet::from(["p.1.1","p.2"]));
+        let words=scope_words(t,p).join(" ");
+        assert!(words.contains("that p.1.1 owned is dropped here."),"{words}");
+        assert!(words.contains("that p.2 owned is dropped here."),"{words}");
+    });
+    in_body(FILE,"replace",|t| {
+        let end=t.cleanup.iter().find(|c|t.destruction[&c.at].replaced).unwrap();
+        assert_eq!((end.instruction,end.place),(var(t,"p"),var(t,"p.1")));
+        assert!(matches!(end.outcome,Ok(Outcome::Whole(Some(rustviz_words::Frequency::Always)))));
+    });
+    in_body(FILE,"maybe",|t| {
+        let end=t.cleanup.iter().find(|c|c.member && c.place==var(t,"p.1")).unwrap();
+        assert!(matches!(end.outcome,Ok(Outcome::InParts(Some(rustviz_words::Frequency::Conditional(_))))));
+    });
+}
+
+#[test]
+fn a_duration_names_the_surviving_field_that_carries_this_loan() {
+    for (body,holders) in [("keep",["pair.1","pair.2"]),("overwrite",["pair.1","pair"])] {
+        in_body("rare/partial_product_glue",body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            for (name,holder) in ["s","t"].into_iter().zip(holders) {
+                let lender=var(t,name);
+                let col=pic.columns.iter().find(|c|c.slot==lender).unwrap();
+                let text=col.dots.iter().map(|d|d.text().words()).collect::<Vec<_>>().join(" ");
+                assert!(text.contains(&format!("stays borrowed until {holder} is dropped on L")),"{text}");
+            }
+        });
+    }
+}

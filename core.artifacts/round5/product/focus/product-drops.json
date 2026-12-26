@@ -1,0 +1,784 @@
+{
+ "stats": {
+  "normal drops": 8,
+  "products": 6,
+  "entrances": 6,
+  "fields": 8,
+  "refused deleted": 8,
+  "refused instruction": 8,
+  "refused field": 8,
+  "refused frequency": 8,
+  "refused claim": 8,
+  "duration": 4,
+  "right holder": 4,
+  "field holder": 3,
+  "refused holder": 4,
+  "replacement": 1
+ },
+ "products": {
+  "partial_product_glue": [
+   {
+    "body": 5,
+    "name": "named",
+    "bb": 6,
+    "at": [
+     6,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5,
+         6
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 6,
+      "at": [
+       6,
+       3
+      ],
+      "said": [
+       "p@b5_p0.2@L6:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": []
+   },
+   {
+    "body": 6,
+    "name": "unseen",
+    "bb": 1,
+    "at": [
+     1,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        },
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        },
+        {
+         "field": 1
+        }
+       ]
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 1,
+      "at": [
+       1,
+       3
+      ],
+      "said": [
+       "p@b6_p1@L10:dot:owner_go_out_of_scope"
+      ]
+     },
+     {
+      "index": 1,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 1,
+      "at": [
+       1,
+       3
+      ],
+      "said": [
+       "p@b6_p1@L10:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": []
+   },
+   {
+    "body": 7,
+    "name": "replace",
+    "bb": 1,
+    "at": [
+     1,
+     4
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 1,
+      "at": [
+       1,
+       4
+      ],
+      "said": [
+       "p@b7_p2.1@L14:dot:acquire+drop"
+      ]
+     }
+    ],
+    "errors": []
+   },
+   {
+    "body": 8,
+    "name": "maybe",
+    "bb": 8,
+    "at": [
+     5,
+     1
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         false
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ],
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         5
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 8,
+      "at": [
+       5,
+       1
+      ],
+      "said": [
+       "p@b8_p3@L20:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": []
+   },
+   {
+    "body": 15,
+    "name": "keep",
+    "bb": 4,
+    "at": [
+     6,
+     1
+    ],
+    "operand": {
+     "local": 4,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         5,
+         6
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         5,
+         6
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 2,
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "instruction": {
+       "local": 4,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 4,
+      "at": [
+       6,
+       1
+      ],
+      "said": [
+       "pair@b15_p0@L32:dot:owner_go_out_of_scope"
+      ]
+     },
+     {
+      "index": 3,
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "instruction": {
+       "local": 4,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 4,
+      "at": [
+       6,
+       1
+      ],
+      "said": [
+       "pair@b15_p0@L32:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": []
+   },
+   {
+    "body": 16,
+    "name": "overwrite",
+    "bb": 1,
+    "at": [
+     2,
+     9
+    ],
+    "operand": {
+     "local": 3,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "instruction": {
+       "local": 3,
+       "projection": []
+      },
+      "frequency": "Always",
+      "bb": 1,
+      "at": [
+       2,
+       9
+      ],
+      "said": [
+       "pair@b16_p1.1@L37:dot:acquire+drop"
+      ]
+     }
+    ],
+    "errors": []
+   }
+  ]
+ },
+ "durations": {
+  "partial_product_glue": [
+   {
+    "mid": "s@b15_p0@L30:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "pair.1",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 32,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what s points to",
+      "var": "s"
+     }
+    },
+    "body": 15,
+    "sites": [
+     34
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "s@b16_p1@L35:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "text": "pair.1",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 37,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what s points to",
+      "var": "s"
+     }
+    },
+    "body": 16,
+    "sites": [
+     26
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "t@b15_p0@L30:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "text": "pair.2",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 32,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what t points to",
+      "var": "t"
+     }
+    },
+    "body": 15,
+    "sites": [
+     34
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "mid": "t@b16_p1@L37:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "pair",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 40,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what t points to",
+      "var": "t"
+     }
+    },
+    "body": 16,
+    "sites": [
+     44
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ]
+ }
+}

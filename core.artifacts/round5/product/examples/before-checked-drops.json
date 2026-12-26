@@ -1,0 +1,701 @@
+{
+ "stats": {
+  "fields": 45,
+  "field Scope mixed": 12,
+  "field Always whole": 3,
+  "occurrences": 58,
+  "compulsory instructions": 36,
+  "compulsory partial": 27,
+  "linked partial": 8,
+  "replayed": 8,
+  "claim error": 5,
+  "joint": 0,
+  "normal still complete": 0,
+  "field Scope absent": 15,
+  "field Scope whole": 10,
+  "whole without field drop": 2,
+  "field Conditional mixed": 1,
+  "field Scope partial": 3,
+  "field moved absent": 1
+ },
+ "cases": {
+  "glue": {
+   "records": [
+    {
+     "body": 5,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "p@b5_p0@L5:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    },
+    {
+     "body": 6,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "p@b6_p1@L8:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    },
+    {
+     "body": 7,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "p@b7_p2@L12:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": []
+    }
+   ],
+   "fields": [
+    [
+     8,
+     1,
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 6
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     }
+    ]
+   ]
+  },
+  "holder": {
+   "records": [
+    {
+     "body": 14,
+     "index": 1,
+     "place": {
+      "local": 3,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 3,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "pair@b14_p2@L18:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "pair goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        1,
+        0,
+        1,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        1,
+        0,
+        1,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    },
+    {
+     "body": 15,
+     "index": 2,
+     "place": {
+      "local": 4,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 4,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "pair@b15_p3@L22:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "pair goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        3,
+        4,
+        6
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        5,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        3,
+        4,
+        6
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        2,
+        0,
+        1,
+        2,
+        5,
+        6
+       ]
+      ]
+     ],
+     "errors": []
+    },
+    {
+     "body": 17,
+     "index": 1,
+     "place": {
+      "local": 5,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 5,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "pair@b17_p5@L32:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "pair goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        1,
+        0,
+        1,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        1,
+        0,
+        1,
+        4,
+        5,
+        6
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    }
+   ],
+   "fields": [
+    [
+     13,
+     1,
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 11
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   ]
+  },
+  "pieces": {
+   "records": [
+    {
+     "body": 13,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "x@b13_p2@L12:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": true,
+         "noun": "Holder",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      },
+      "text": [
+       "If x still owns a Holder, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": [
+      "ownership"
+     ]
+    },
+    {
+     "body": 19,
+     "index": 0,
+     "place": {
+      "local": 1,
+      "projection": []
+     },
+     "joint": false,
+     "places": [
+      {
+       "local": 1,
+       "projection": []
+      }
+     ],
+     "claim": {
+      "mid": "x@b19_p8@L33:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "x goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     },
+     "state": "partial",
+     "checked": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        3,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        4,
+        5
+       ]
+      ]
+     ],
+     "normal": [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        0,
+        1,
+        2,
+        3,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        0,
+        4,
+        5
+       ]
+      ]
+     ],
+     "errors": []
+    }
+   ],
+   "fields": []
+  }
+ }
+}

@@ -1,0 +1,16 @@
+{
+ "stats": {
+  "fields": 45,
+  "field Scope mixed": 12,
+  "field Always whole": 5,
+  "occurrences": 69,
+  "compulsory instructions": 46,
+  "field Scope absent": 15,
+  "field Scope whole": 8,
+  "field Conditional mixed": 1,
+  "field Scope partial": 3,
+  "field moved absent": 1,
+  "compulsory partial": 5
+ },
+ "cases": {}
+}

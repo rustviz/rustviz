@@ -329,7 +329,7 @@ impl Occurrences {
         let id=t.steps[reason.at].loan?;
         let (s,i)=t.carrier_drop(reason.at,id)?;
         let end=t.relations.ends[i].at;
-        let rows=if column[s].is_none() {
+        let rows=if column[s].is_none() && column[t.vars[s].root()].is_none() {
             self.ends.get(&i)?
         } else {
             self.drops.get(&end)?

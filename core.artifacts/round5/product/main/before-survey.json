@@ -1,0 +1,14 @@
+{
+ "stats": {
+  "occurrences": 29721,
+  "instructions": 14205,
+  "partial": 248,
+  "destructor Always": 216,
+  "other Sometimes": 19,
+  "destructor Sometimes": 5,
+  "product Sometimes": 5,
+  "products scope": 5,
+  "obligations": 8,
+  "other Never": 3
+ }
+}

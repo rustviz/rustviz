@@ -1,0 +1,830 @@
+{
+ "stats": {
+  "occurrences": 622,
+  "instructions": 294,
+  "partial": 14,
+  "destructor Always": 1,
+  "other Never": 4,
+  "other Sometimes": 9
+ },
+ "cases": {
+  "box_branch_field": [
+   {
+    "body": 7,
+    "name": "run",
+    "index": 3,
+    "kind": "destructor",
+    "place": {
+     "local": 3,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       "deref",
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Always",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   }
+  ],
+  "intact_drop_fields": [
+   {
+    "body": 26,
+    "name": "variants::{closure#0}",
+    "index": 8,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 30,
+    "name": "mixed",
+    "index": 5,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Sometimes",
+    "replaced": true,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 30,
+    "name": "mixed",
+    "index": 10,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 31,
+    "name": "guarded",
+    "index": 6,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 31,
+    "name": "guarded",
+    "index": 7,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 0
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   }
+  ],
+  "mixed_move_lines": [
+   {
+    "body": 4,
+    "name": "variants",
+    "index": 1,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 9
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": true,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": {
+        "Moved": [
+         {
+          "at": [
+           8,
+           3
+          ],
+          "operand": 12,
+          "place": 12,
+          "row": 16
+         }
+        ]
+       },
+       "member": null,
+       "slot": 12
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 5,
+    "name": "sibling",
+    "index": 1,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 12
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": true,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": {
+        "Moved": [
+         {
+          "at": [
+           0,
+           2
+          ],
+          "operand": 11,
+          "place": 11,
+          "row": 20
+         }
+        ]
+       },
+       "member": null,
+       "slot": 11
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": {
+        "Moved": [
+         {
+          "at": [
+           9,
+           3
+          ],
+          "operand": 15,
+          "place": 15,
+          "row": 25
+         }
+        ]
+       },
+       "member": null,
+       "slot": 15
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ],
+  "nested_drop_choices": [
+   {
+    "body": 11,
+    "name": "named",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 15,
+    "name": "fallible",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "f@b15_p3@L24:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 2,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "Result"
+        }
+       }
+      },
+      "text": [
+       "f goes out of scope. If it still owns a Result, that is dropped here."
+      ]
+     }
+    ],
+    "ends": []
+   },
+   {
+    "body": 16,
+    "name": "inner_only",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 39,
+    "name": "coded",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": [
+      {
+       "downcast": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   }
+  ],
+  "two_question_exits": [
+   {
+    "body": 17,
+    "name": "run",
+    "index": 10,
+    "kind": "other",
+    "place": {
+     "local": 3,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "t@L13:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 3,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "Msg"
+        }
+       },
+       "when": "When ? returns early"
+      },
+      "text": [
+       "t goes out of scope. If it still owns a Msg, that is dropped here."
+      ]
+     }
+    ],
+    "ends": []
+   },
+   {
+    "body": 17,
+    "name": "run",
+    "index": 25,
+    "kind": "other",
+    "place": {
+     "local": 3,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 3,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "t@L17:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 3,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "Msg"
+        }
+       }
+      },
+      "text": [
+       "t goes out of scope. If it still owns a Msg, that is dropped here."
+      ]
+     }
+    ],
+    "ends": []
+   }
+  ]
+ }
+}

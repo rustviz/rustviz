@@ -129,6 +129,7 @@ pub(crate) fn read_named<'tcx>(tcx:TyCtxt<'tcx>,def:LocalDefId,sources:&Sources<
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     let path_slots: Vec<_> = moves.move_paths.iter().map(|path| p.intern(path.place)).collect();
     let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
+    let fields=p.drop_fields(moves.moves.iter().map(|m|path_slots[m.path.index()]));
     let source = source::read(surface,def,b,&graph,&mut p.vars,&steps,names);
     let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves,&path_slots,&source,&steps,&detached);
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
@@ -139,7 +140,7 @@ pub(crate) fn read_named<'tcx>(tcx:TyCtxt<'tcx>,def:LocalDefId,sources:&Sources<
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());
     let mut table=Table { environment:events::environment(b.coroutine_kind()),panel:panel.clone(),cleanup:vec![],field_ends:vec![], expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
-    table.cleanup=destruction::occurrences(tcx,b,&p.raw,&table);
+    table.cleanup=destruction::occurrences(tcx,b,&p.raw,&table,&fields);
     table.field_ends=table.field_ends();
     table.expansions=expansions::analyze(&table);
     table

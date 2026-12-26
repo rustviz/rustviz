@@ -156,6 +156,8 @@ The original [comparison of cleanup instructions](core.artifacts/round5/cleanup/
 
 [Arrowheads and space for calls](core.artifacts/round5/heads/README.md) correct both short heads. All 49,347 have the expected width and depth. The 44 rules stayed at 49,514 main and went from 1,156 to 1,158 to 1,152 extra. One remaining bend conflict moved to another arrow. Thirteen main panels changed, with some columns moving up to 90 pixels. The 409 active library tests passed.
 
+[Surviving fields](core.artifacts/round5/product/README.md) have their own drop outcomes even when rustc leaves one instruction for a struct or tuple. The borrow duration now follows the loan into its field. Two main dots changed, 64 compulsory instructions still give conditional statements, down from 66. The reverse drawing count stayed at 12,989. On the short examples 35 of 41 normal drops now have an explanation, up from 20. All 1,060 inserted uses gave the expected answer after correcting the probes. There were 411 active library passes.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

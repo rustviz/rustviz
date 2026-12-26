@@ -1,0 +1,2704 @@
+{
+ "stats": {
+  "occurrences": 58,
+  "instructions": 40,
+  "partial": 29,
+  "product Sometimes": 8,
+  "products scope": 20,
+  "obligations": 34,
+  "product Never": 15,
+  "products replaced": 3,
+  "other Never": 5,
+  "other Sometimes": 1
+ },
+ "cases": {
+  "glue": [
+   {
+    "body": 5,
+    "name": "forced",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "p@b5_p0@L5:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     }
+    ],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 12
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 13
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": {
+        "Drop": "Always"
+       },
+       "member": null,
+       "slot": 11
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 6,
+    "name": "unnamed",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "p@b6_p1@L8:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     }
+    ],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 8
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 9
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 7,
+    "name": "subset",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "p@b7_p2@L12:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "p goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     }
+    ],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 10
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": {
+        "Drop": "Always"
+       },
+       "member": null,
+       "slot": 9
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 8,
+    "name": "moved",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 7
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 6
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 9,
+    "name": "replace",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": true,
+    "claims": [],
+    "ends": []
+   }
+  ],
+  "holder": [
+   {
+    "body": 12,
+    "name": "anonymous",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 2,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 9
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 13,
+    "name": "observed",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 2,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2,
+        3
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 12
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 11
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 14,
+    "name": "conditional",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 3,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        4,
+        5,
+        6
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "pair@b14_p2@L18:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "pair goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     }
+    ],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 12
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 13
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 15,
+    "name": "both",
+    "index": 2,
+    "kind": "product",
+    "place": {
+     "local": 4,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     },
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2,
+        5,
+        6
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2,
+        5,
+        6
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "pair@b15_p3@L22:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "pair goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     }
+    ],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 2,
+       "fate": "Scope",
+       "member": null,
+       "slot": 14
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 16,
+    "name": "overwrite",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 3,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": true,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 17,
+    "name": "refs",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 5,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 5,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 5,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 5,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        4,
+        5,
+        6
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "pair@b17_p5@L32:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "pair goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     }
+    ],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 12
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 5,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 13
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 5,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ],
+  "pieces": [
+   {
+    "body": 11,
+    "name": "plain",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 4
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 12,
+    "name": "same",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 6
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 13,
+    "name": "replaced",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": true,
+    "claims": [
+     {
+      "mid": "x@b13_p2@L12:dot:acquire+drop",
+      "j": 0,
+      "kind": "OldDropped",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "OldDropped": {
+         "conditional": true,
+         "noun": "Holder",
+         "of": {
+          "place": {
+           "local": 1,
+           "projection": []
+          },
+          "text": "x",
+          "var": "x"
+         }
+        }
+       }
+      },
+      "text": [
+       "If x still owns a Holder, that is dropped here."
+      ]
+     }
+    ],
+    "ends": []
+   },
+   {
+    "body": 14,
+    "name": "arm",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 10
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 11
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 14,
+    "name": "arm",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        3,
+        4
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 10
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 11
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 15,
+    "name": "leave",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 1,
+       "fate": "Scope",
+       "member": null,
+       "slot": 7
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 16,
+    "name": "none",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2,
+        5
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        false
+       ],
+       [
+        0,
+        3,
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2,
+        5
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 6
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 19,
+    "name": "manual",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        4,
+        5
+       ]
+      ]
+     ]
+    ],
+    "freq": "Sometimes",
+    "original": "Always",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "x@b19_p8@L33:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 1,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "tuple"
+        }
+       }
+      },
+      "text": [
+       "x goes out of scope. If it still owns a tuple, that is dropped here."
+      ]
+     }
+    ],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 6
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 20,
+    "name": "nested",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "field": 3
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 4
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": true,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 5
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        },
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 22,
+    "name": "boxed",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 5
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref",
+        {
+         "field": 0
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 23,
+    "name": "boxed_struct",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       "deref",
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 5
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref",
+        {
+         "field": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 24,
+    "name": "outer",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 4
+      },
+      "inputs": [
+       {
+        "absent": false,
+        "ever": true,
+        "partial": true,
+        "present": true,
+        "stored": true
+       }
+      ],
+      "needs_drop": true,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      }
+     },
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 5
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        },
+        {
+         "field": 0
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "body": 25,
+    "name": "temp",
+    "index": 1,
+    "kind": "product",
+    "place": {
+     "local": 2,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   }
+  ],
+  "variant": [
+   {
+    "body": 15,
+    "name": "first",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Sometimes",
+    "original": "Sometimes",
+    "replaced": false,
+    "claims": [
+     {
+      "mid": "x@b15_p0@L5:dot:owner_go_out_of_scope",
+      "j": 1,
+      "kind": "DroppedIfThere",
+      "conditional": true,
+      "together": 2,
+      "claim": {
+       "claim": {
+        "DroppedIfThere": {
+         "noun": "Pick"
+        }
+       }
+      },
+      "text": [
+       "x goes out of scope. If it still owns a Pick, that is dropped here."
+      ]
+     }
+    ],
+    "ends": []
+   },
+   {
+    "body": 16,
+    "name": "exactly",
+    "index": 2,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 2
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 17,
+    "name": "options",
+    "index": 1,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 1
+       },
+       {
+        "field": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 18,
+    "name": "list",
+    "index": 0,
+    "kind": "other",
+    "place": {
+     "local": 1,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [],
+    "outcomes": [],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": []
+   },
+   {
+    "body": 21,
+    "name": "closure::{closure#0}",
+    "index": 0,
+    "kind": "product",
+    "place": {
+     "local": 2,
+     "projection": []
+    },
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "outcomes": [
+     [
+      [
+       [
+        true
+       ],
+       [
+        0,
+        1
+       ]
+      ]
+     ]
+    ],
+    "freq": "Never",
+    "original": "Always",
+    "replaced": false,
+    "claims": [],
+    "ends": [
+     {
+      "end": {
+       "cleanup": 0,
+       "fate": "Scope",
+       "member": null,
+       "slot": 6
+      },
+      "inputs": [
+       {
+        "absent": true,
+        "ever": true,
+        "partial": false,
+        "present": false,
+        "stored": true
+       }
+      ],
+      "needs_drop": false,
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

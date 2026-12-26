@@ -1,0 +1,2149 @@
+{
+ "stats": {
+  "normal drops": 41,
+  "products": 23,
+  "entrances": 23,
+  "fields": 34,
+  "bad products": 23,
+  "duration": 4,
+  "right holder": 4,
+  "refused holder": 4
+ },
+ "products": {
+  "glue": [
+   {
+    "body": 5,
+    "name": "forced",
+    "bb": 6,
+    "at": [
+     6,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5,
+         6
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 6,
+      "at": [
+       6,
+       3
+      ],
+      "said": [
+       "p@b5_p0@L5:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 6,
+    "name": "unnamed",
+    "bb": 5,
+    "at": [
+     5,
+     1
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 5,
+      "at": [
+       5,
+       1
+      ],
+      "said": [
+       "p@b6_p1@L8:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 7,
+    "name": "subset",
+    "bb": 5,
+    "at": [
+     5,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 5,
+      "at": [
+       5,
+       3
+      ],
+      "said": [
+       "p@b7_p2@L12:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 8,
+    "name": "moved",
+    "bb": 2,
+    "at": [
+     2,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 2,
+      "at": [
+       2,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 9,
+    "name": "replace",
+    "bb": 2,
+    "at": [
+     2,
+     0
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 2,
+      "at": [
+       2,
+       0
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   }
+  ],
+  "holder": [
+   {
+    "body": 12,
+    "name": "anonymous",
+    "bb": 1,
+    "at": [
+     2,
+     3
+    ],
+    "operand": {
+     "local": 2,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "instruction": {
+       "local": 2,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 1,
+      "at": [
+       2,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 13,
+    "name": "observed",
+    "bb": 2,
+    "at": [
+     3,
+     3
+    ],
+    "operand": {
+     "local": 2,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         3
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "instruction": {
+       "local": 2,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 2,
+      "at": [
+       3,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 14,
+    "name": "conditional",
+    "bb": 5,
+    "at": [
+     6,
+     1
+    ],
+    "operand": {
+     "local": 3,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         4,
+         5,
+         6
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "instruction": {
+       "local": 3,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 5,
+      "at": [
+       6,
+       1
+      ],
+      "said": [
+       "pair@b14_p2@L18:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 15,
+    "name": "both",
+    "bb": 4,
+    "at": [
+     6,
+     1
+    ],
+    "operand": {
+     "local": 4,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         5,
+         6
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 4,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         5,
+         6
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 2,
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "instruction": {
+       "local": 4,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 4,
+      "at": [
+       6,
+       1
+      ],
+      "said": [
+       "pair@b15_p3@L22:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 16,
+    "name": "overwrite",
+    "bb": 1,
+    "at": [
+     2,
+     9
+    ],
+    "operand": {
+     "local": 3,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 3,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 3,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "instruction": {
+       "local": 3,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 1,
+      "at": [
+       2,
+       9
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 17,
+    "name": "refs",
+    "bb": 5,
+    "at": [
+     6,
+     1
+    ],
+    "operand": {
+     "local": 5,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 5,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 5,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 5,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         4,
+         5,
+         6
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 5,
+       "projection": []
+      },
+      "instruction": {
+       "local": 5,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 5,
+      "at": [
+       6,
+       1
+      ],
+      "said": [
+       "pair@b17_p5@L32:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   }
+  ],
+  "pieces": [
+   {
+    "body": 11,
+    "name": "plain",
+    "bb": 1,
+    "at": [
+     1,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 1,
+      "at": [
+       1,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 12,
+    "name": "same",
+    "bb": 5,
+    "at": [
+     5,
+     1
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 5,
+      "at": [
+       5,
+       1
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 13,
+    "name": "replaced",
+    "bb": 5,
+    "at": [
+     5,
+     4
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 5,
+      "at": [
+       5,
+       4
+      ],
+      "said": [
+       "x@b13_p2@L12:dot:acquire+drop"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 14,
+    "name": "arm",
+    "bb": 2,
+    "at": [
+     2,
+     5
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": 17,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 2,
+      "at": [
+       2,
+       5
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 14,
+    "name": "arm",
+    "bb": 4,
+    "at": [
+     4,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 2
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         3,
+         4
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 4,
+      "at": [
+       4,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 15,
+    "name": "leave",
+    "bb": 2,
+    "at": [
+     2,
+     4
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": 12,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 2,
+      "at": [
+       2,
+       4
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 16,
+    "name": "none",
+    "bb": 8,
+    "at": [
+     5,
+     1
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         false
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ],
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         5
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         false
+        ],
+        [
+         0,
+         3,
+         4,
+         5
+        ]
+       ],
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2,
+         5
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 8,
+      "at": [
+       5,
+       1
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 19,
+    "name": "manual",
+    "bb": 5,
+    "at": [
+     5,
+     1
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         4,
+         5
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Sometimes",
+      "bb": 5,
+      "at": [
+       5,
+       1
+      ],
+      "said": [
+       "x@b19_p8@L33:dot:owner_go_out_of_scope"
+      ]
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 20,
+    "name": "nested",
+    "bb": 1,
+    "at": [
+     1,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        },
+        {
+         "field": 3
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        },
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 1,
+      "at": [
+       1,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 24,
+    "name": "outer",
+    "bb": 1,
+    "at": [
+     1,
+     3
+    ],
+    "operand": {
+     "local": 1,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "field": 1
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 1
+        },
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     },
+     {
+      "place": {
+       "local": 1,
+       "projection": [
+        {
+         "field": 0
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 1,
+       "projection": []
+      },
+      "instruction": {
+       "local": 1,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 1,
+      "at": [
+       1,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   },
+   {
+    "body": 25,
+    "name": "temp",
+    "bb": 1,
+    "at": [
+     2,
+     5
+    ],
+    "operand": {
+     "local": 2,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 1
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 1,
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "instruction": {
+       "local": 2,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 1,
+      "at": [
+       2,
+       5
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   }
+  ],
+  "variant": [
+   {
+    "body": 21,
+    "name": "closure::{closure#0}",
+    "bb": 1,
+    "at": [
+     1,
+     3
+    ],
+    "operand": {
+     "local": 2,
+     "projection": []
+    },
+    "jump": null,
+    "holes": [
+     {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "fields": [
+     {
+      "place": {
+       "local": 2,
+       "projection": [
+        {
+         "field": 2
+        }
+       ]
+      },
+      "paths": [
+       [
+        [
+         true
+        ],
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     }
+    ],
+    "answers": [
+     {
+      "index": 0,
+      "place": {
+       "local": 2,
+       "projection": []
+      },
+      "instruction": {
+       "local": 2,
+       "projection": []
+      },
+      "frequency": "Never",
+      "bb": 1,
+      "at": [
+       1,
+       3
+      ],
+      "said": []
+     }
+    ],
+    "errors": [
+     "missing or different field"
+    ]
+   }
+  ]
+ },
+ "durations": {
+  "holder": [
+   {
+    "mid": "s@b14_p2@L16:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "pair",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 18,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what s points to",
+      "var": "s"
+     }
+    },
+    "body": 14,
+    "sites": [
+     30
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "s@b15_p3@L20:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "pair",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 22,
+     "loan": 0,
+     "what": {
+      "place": {
+       "local": 1,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what s points to",
+      "var": "s"
+     }
+    },
+    "body": 15,
+    "sites": [
+     31
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b15_p0@L20:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 4,
+       "projection": []
+      },
+      "text": "pair",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 22,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what t points to",
+      "var": "t"
+     }
+    },
+    "body": 15,
+    "sites": [
+     31
+    ],
+    "subjects": [
+     {
+      "local": 4,
+      "projection": []
+     }
+    ]
+   },
+   {
+    "mid": "t@b16_p1@L26:dot:borrow",
+    "claim": {
+     "holder": {
+      "place": {
+       "local": 3,
+       "projection": []
+      },
+      "text": "pair",
+      "var": "pair"
+     },
+     "how": "Mutable",
+     "line": 28,
+     "loan": 1,
+     "what": {
+      "place": {
+       "local": 2,
+       "projection": [
+        "deref"
+       ]
+      },
+      "text": "what t points to",
+      "var": "t"
+     }
+    },
+    "body": 16,
+    "sites": [
+     38
+    ],
+    "subjects": [
+     {
+      "local": 3,
+      "projection": []
+     }
+    ]
+   }
+  ]
+ }
+}

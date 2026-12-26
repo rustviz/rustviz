@@ -1,0 +1,1 @@
+{"program": "holder", "line": 11, "mark": "s@b13_p1@L11:dot:borrow", "sentence": "pair reborrows what s points to mutably. What s points to stays borrowed until pair is dropped on L14.", "rule": "hover_kept_by_drop_wrong_line", "why": "Sentence says 'pair' is dropped on L14, but 'pair' is not dropped on L14 (actual drop lines: [])."}

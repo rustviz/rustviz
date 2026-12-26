@@ -621,6 +621,42 @@ impl<'tcx> Places<'tcx> {
         }
     }
 
+    /// A move can split a product without splitting its drop glue.
+    /// Collect only products above such a move. A sibling needing
+    /// destruction need not occur in any operand or move path.
+    pub fn drop_fields(&mut self,moved:impl Iterator<Item=Slot>)->BTreeMap<Slot,Vec<Slot>> {
+        let mut parents=BTreeSet::new();
+        for mut child in moved {
+            if self.vars[child].ty.needs_drop {continue}
+            while let Some(s)=self.vars[child].parent {
+                if !matches!(self.vars[child].key.projection.last(),Some(Part::Field(_))) ||
+                    !parents.insert(s) {break}
+                child=s;
+            }
+        }
+        let mut parts=BTreeMap::new();
+        let tcx=self.tcx;
+        for s in parents {
+            let v=&self.vars[s];
+            if !v.ty.needs_drop || v.ty.has_destructor {continue}
+            let base=self.raw[s];
+            let fields=match *base.ty(self.body,tcx).ty.kind() {
+                ty::Tuple(ts)=>ts.iter().collect::<Vec<_>>(),
+                ty::Adt(def,args) if def.is_struct()=>def.non_enum_variant().fields.iter()
+                    .map(|f|f.ty(tcx,args)).collect(),
+                _=>continue,
+            };
+            let mut live=vec![];
+            for (i,ty) in fields.into_iter().enumerate() {
+                if !self.ty(ty).needs_drop {continue}
+                let field=Projection::Field(rustc_abi::FieldIdx::from_usize(i),ty);
+                live.push(self.intern(base.project_deeper(&[field],tcx)));
+            }
+            if !live.is_empty() {parts.insert(s,live);}
+        }
+        parts
+    }
+
     /// Insert each prefix once. Keep rustc's actual place throughout, even
     /// when a pattern has opened an opaque type.
     pub fn intern(&mut self, place: Place<'tcx>) -> Slot {

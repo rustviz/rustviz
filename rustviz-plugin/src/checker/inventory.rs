@@ -292,7 +292,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     }).collect::<Vec<_>>();
     let cleanup=t.cleanup.iter().map(|c| {
         let d=&t.destruction[&c.at];
-        let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
+        let part=d.destructors.get(&c.instruction).or_else(||d.parts.get(&c.instruction));
         let before=c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,c.place,at))).collect::<Vec<_>>();
         let owner=c.owner.map_or(t.vars[d.place].root(),|x|x.0);
         let mut row=json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
@@ -304,6 +304,9 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)});
+        if c.instruction!=c.place {
+            row["instruction"]=json!(t.vars[c.instruction].key.source());
+        }
         if let Some(value)=c.contents_of(c.place) {
             row["contents"]=json!({"place":t.vars[value.slot].key.source(),
                 "frequency":value.frequency,"outcome":c.outcome,

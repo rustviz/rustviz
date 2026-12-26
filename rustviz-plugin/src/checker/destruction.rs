@@ -306,6 +306,8 @@ pub(crate) struct Contents {
 #[derive(Debug,Clone,Serialize)]
 pub(crate) struct DropSite {
     pub at: Point,
+    /// MIR operand whose drop glue covers this value.
+    pub instruction:Slot,
     pub place: Slot,
     pub jump: Option<Point>,
     pub inputs: Vec<At>,
@@ -375,12 +377,16 @@ impl Destruction {
 }
 
 impl DropSite {
+    /// One cleanup can cover the owner or several individual
+    /// fields. An internal step of a ladder has no separate claim.
+    pub(super) fn value(&self)->Option<(Slot,Frequency)> {
+        if self.in_parts {self.member.then(||self.member_value())}
+        else {Some(self.subject())}
+    }
+
     fn outcome(&self,t:&Table)->Result<Outcome,UnprovedDrop> {
         use rustviz_words::Frequency as F;
-        let (place,frequency)=if self.in_parts {
-            if !self.member {return Ok(Outcome::InParts(None));}
-            self.member_value()
-        } else {self.subject()};
+        let Some((place,frequency))=self.value() else {return Ok(Outcome::InParts(None))};
         let (place,frequency)=self.contents_of(place).map_or((place,frequency),|v|(v.slot,v.frequency));
         let rate=match frequency {
             Frequency::Never=>None,
@@ -422,7 +428,8 @@ fn alternatives(d:&Destruction,vars:&[Variable])->bool {
     })
 }
 
-pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>],t:&Table) -> Vec<Cleanup> {
+pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>],t:&Table,
+    fields:&BTreeMap<Slot,Vec<Slot>>) -> Vec<Cleanup> {
     let (g,source,vars,flow,drops)=(&t.graph,&t.source,&t.vars,&t.flow,&t.destruction);
     let tags=paths::incoming(tcx,b,raw,t);
     let origins=&source.cleanup;
@@ -458,7 +465,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                 }
             }
             let start=effects.len();
-            let mut record=|s:Slot,lowered:Frequency| {
+            let mut record=|s:Slot,instruction:Slot,lowered:Frequency| {
                 let present=incoming(s).any(|v|v.present);
                 let destructor=drop.destructors.contains_key(&s);
                 // Lowering answers whether the instruction runs. A claim
@@ -504,16 +511,31 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                     }
                 }
                 let contents=if frequency==Frequency::Never {None} else {payloads.remove(&s)};
-                effects.push(DropSite {at:n,place:s,jump,inputs:inputs.clone(),frequency,lost,contents,
+                effects.push(DropSite {at:n,place:s,instruction,jump,inputs:inputs.clone(),frequency,lost,contents,
                     variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,intact:None,in_parts:false});
             };
-            if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
+            if drop.blocks.is_empty() {record(drop.place,drop.place,drop.frequency);}
             // A destructor normally covers its own contents. Opening
             // a Box here keeps the deallocation in the evidence and
             // visits its field drops on this same entrance.
             for (&s,part) in drop.destructors.iter().chain(&drop.parts) {
                 if drop.destructors.keys().any(|&p|p!=s && !opened.contains(&p) && vars[p].key.contains(&vars[s].key)) {continue;}
-                record(s,part.frequency);
+                // Moving a field with no destructor of its own can
+                // leave one Drop of the product in MIR. Ask about the
+                // ownership of each value that instruction will drop.
+                let mut pending=vec![s];
+                while let Some(q)=pending.pop() {
+                    if let Some(parts)=fields.get(&q) {
+                        let split=entries.iter().any(|&at|flow.certainty(g,q,at).partial &&
+                            flow.moves(g,vars,q,at).any(|m|!vars[m.operand].ty.needs_drop &&
+                                vars[q].key.contains(&vars[m.operand].key)));
+                        if split {
+                            pending.extend(parts.iter().rev());
+                            continue
+                        }
+                    }
+                    record(q,s,part.frequency);
+                }
             }
             // An open ladder can contain several fields, an element
             // and a subslice, or a choice of payloads. Attribute all of
@@ -550,7 +572,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             // conditional value. Keep its own name and state in that
             // case, rather than making one claim for the whole.
             let whole_missing=incoming(root).any(|v|v.absent) &&
-                !parts.iter().any(|c|c.frequency==Frequency::Always ||
+                !parts.iter().any(|c|c.place!=c.instruction || c.frequency==Frequency::Always ||
                     c.place!=root && drop.parts.get(&c.place).is_some_and(|p|p.frequency==Frequency::Always));
             let environment=vars[root].storage==Storage::Capture;
             // The whole-value arm must still be reachable on this

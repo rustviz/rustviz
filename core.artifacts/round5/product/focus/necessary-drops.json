@@ -1,0 +1,15 @@
+{
+ "stats": {
+  "matched graph places": 8,
+  "compulsory graph places": 7,
+  "field of one instruction": 8,
+  "occurrences": 16,
+  "Always to Always": 9,
+  "compulsory graph to Always": 9,
+  "Never to Never": 6,
+  "unmatched graph to Never": 6,
+  "Sometimes to Sometimes": 1,
+  "optional graph to Sometimes": 1
+ },
+ "cases": {}
+}

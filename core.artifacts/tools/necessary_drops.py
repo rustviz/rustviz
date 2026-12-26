@@ -160,7 +160,10 @@ def inspect(path):
                 if occ["replaced"]
                 else "part" if place["projection"] else "whole"
             )
-            seen = normal.get((at, tag(place)))
+            instruction = occ.get("instruction", place)
+            seen = normal.get((at, tag(instruction)))
+            if instruction != place:
+                stats["field of one instruction"] += 1
             original = occ["original"]
             end = occ["frequency"]
             stats["occurrences"] += 1

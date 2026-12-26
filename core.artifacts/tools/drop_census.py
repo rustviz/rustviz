@@ -274,12 +274,29 @@ def drawn(q, source):
         for b, group in m["reason"]["parts"]:
             for c in group["causes"]:
                 member = "Member" in c["fact"]
-                if not member and "Cleanup" not in c["fact"]:
+                by_field = "FieldEnd" in c["fact"]
+                if by_field:
+                    table = next(t for t in q["checks"]["witnesses"] if t["body"] == b)
+                    field = table["field_ends"][c["fact"]["FieldEnd"]]
+                    i = field["end"]["member"]
+                    if i is None or "instruction" not in table["cleanup"][i]:
+                        continue
+                    cleanup = table["cleanup"][i]
+                    assert cleanup["member"] and field["end"]["cleanup"] == i
+                    assert field["place"] == cleanup["place"]
+                    assert field["place"] in m["on"]["Column"]["places"]
+                elif member or "Cleanup" in c["fact"]:
+                    i = c["fact"]["Member" if member else "Cleanup"]
+                else:
                     continue
-                i = c["fact"]["Member" if member else "Cleanup"]
                 event = c["data"]["Event"]["what"]
                 what = event["Leaves"]["then"] if "Leaves" in event else event["Destruction"]
                 noun = event.get("Leaves", {}).get("noun")
+                if by_field:
+                    assert event["Leaves"]["part"]["place"] == field["place"]
+                    expected = "Always" if cleanup["frequency"] == "Always" else "Conditional"
+                    assert field["end"]["fate"] == {"Drop": expected}
+                    assert (what == "IfPresent") == (expected == "Conditional")
                 if member:
                     part = what["Part"]
                     noun = part["noun"]
@@ -315,7 +332,7 @@ def drawn(q, source):
                     continue
                 details = json.loads(tag.get("data-rv-details", "{}"))
                 bullets = details.get("items")
-                if isinstance(what, dict) and "Old" in what:
+                if by_field or isinstance(what, dict) and "Old" in what:
                     event = c["data"]["Event"]
                     claims = [s for s in claims if s.get("when") == event["when"]
                               and s.get("may", False) == event["may"]]
@@ -324,7 +341,17 @@ def drawn(q, source):
                         bullets = [line for line in bullets if piece and any(
                             details["pieces"][j-1] == piece for j in line["pieces"]
                         )]
+                if not member and "Old" in what:
+                    table = next(t for t in q["checks"]["witnesses"] if t["body"] == b)
+                    item = table["cleanup"][i]
+                    if "instruction" in item:
+                        assert item["replaced"] and item["place"] == what["Old"]["of"]["place"]
+                        assert (item["frequency"] == "Sometimes") == (what["Old"]["frequency"] == "Conditional")
                 proof = caption(what, claims, text, noun, bullets)
+                if by_field and proof and "Dropped" in what:
+                    form = f"The {noun} it owns is dropped here."
+                    assert any(line["text"] == form or line["text"].endswith(". " + form) for line in bullets)
+                    assert not caption({"Dropped": {"noun": ""}}, claims, text, noun, bullets)
                 if proof:
                     assert not caption(what, [], text, noun, bullets)
                     assert not caption(what, claims, "", noun, bullets)
@@ -337,6 +364,23 @@ def drawn(q, source):
                             assert not caption({"Old": dict(old, **swap)}, claims, text, noun, bullets), (mid, old, swap)
                 facts[b, i].append((mid, c["at"], m["on"]["Column"]["places"], proof))
     return facts
+
+
+def operand(body, table, c):
+    """An opened product needs evidence for both the MIR place and the field."""
+    value = c["place"]
+    if "instruction" not in c:
+        return value
+    parent = c["instruction"]
+    assert within(parent, value) and parent != value
+    point = table["locations"][c["at"]]
+    event = next(e for e in body["events"] if e["k"] == "DropSite" and e["at"] == point)
+    assert parent in event["drop_parts"] and value in event["drop_parts"]
+    assert any(
+        within(parent, p) and parent != p and p not in event["drop_parts"]
+        for p in event["absent"]
+    )
+    return parent
 
 
 def check(key, path):
@@ -414,7 +458,7 @@ def check(key, path):
                     for i, c in index[block]:
                         if (
                             origin(z) != tuple(table["locations"][c["at"]])
-                            or c["place"] != place
+                            or operand(b, table, c) != place
                         ):
                             continue
                         if c["destructor"] != (op == "Box" or how == "in owner"):
@@ -422,7 +466,7 @@ def check(key, path):
                         ids = []
                         for mid, instruction, places, ok in marks.get((n, i), ()):
                             if instruction != c["at"] or not any(
-                                within(p, place) for p in places
+                                within(p, c["place"]) for p in places
                             ):
                                 continue
                             if ok:
@@ -437,7 +481,7 @@ def check(key, path):
                         elif ids:
                             result = "said"
                             assert not any(
-                                within(p, dict(place, local=-1))
+                                within(p, dict(c["place"], local=-1))
                                 for _, _, places, _ in marks[n, i]
                                 for p in places
                             )
