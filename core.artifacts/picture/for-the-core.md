@@ -11,3 +11,5 @@ In the fresh-eyes 55 reduction, `m` is created on L9 after the inner loop ends o
 ## 26 December, 01:45 UTC · 47 · Source evidence for a skipped stretch
 
 `drawing/ledger.rs::written` uses the binding's declaration for a line or strand, including “The code beside this belongs to another path.” On fresh-eyes 47, the two skipped expressions on L3 and L5 both point at L1. The page can use the skipped rows to locate adjacent code. The evidence should distinguish this from identifying the binding in a header.
+
+26 December, 03:29 UTC. Now resolved for the page. Only the final stroke knows which visible rows it passes. Its waiting claim takes that code range while it retains all the compiler sites and per-gap intervals. Active claims still use their original evidence. The core need not move the binding or change a sentence for this.

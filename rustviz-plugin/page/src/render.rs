@@ -44,6 +44,7 @@ impl Figure {
         let (source, markup) = self.code.panels(&self.syntax);
         let mut ctx = RenderCtx {
             code: self.code,
+            starts: self.syntax.starts,
             columns: self.columns.places,
             column_ids: self.columns.aliases,
             bodies: Rc::new(self.bodies),
@@ -54,7 +55,7 @@ impl Figure {
             svg_generation::render_svg(&markup, &source, &mut data, &self.panel, &mut ctx);
         let texts = page_texts::Texts::from_marks(&ctx.marks);
         let written = crate::svg::pieces::Written {
-            starts: &self.syntax.starts,
+            starts: &ctx.starts,
             code: &ctx.code,
             panel: &self.panel,
         };

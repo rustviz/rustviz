@@ -288,6 +288,93 @@ mod line_targets {
     }
 }
 
+/// A waiting line makes no assertion about a binding. Its input is the
+/// code it passes over. A single gap has only endpoints, so favour the
+/// expression naming the column, then a written row over punctuation.
+fn passed_code(
+    ctx: &RenderCtx,
+    visible: &BTreeMap<ModelRow, SvgRow>,
+    hash: u64,
+    first: ModelRow,
+    last: ModelRow,
+) -> Option<drawing::Piece> {
+    let mut inside: Option<drawing::Piece> = None;
+    let mut edge = None;
+    for (&row, _) in visible.range(first..=last) {
+        let line = ctx.code.0.get(&row.0)?;
+        let text = &line.text;
+        if text.trim().is_empty() { continue; }
+        let start = ctx.starts[row.0-1];
+        let piece = drawing::Piece(start+text.len()-text.trim_start().len(), start+text.trim_end().len());
+        if first < row && row < last {
+            inside.get_or_insert(piece).1 = piece.1;
+        } else {
+            let names = line.words.iter().any(|word| !word.function && word.hash == hash);
+            let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
+            let rank = (names, letters, row);
+            if edge.as_ref().is_none_or(|&(prior, _)| rank > prior) {
+                edge = Some((rank, piece));
+            }
+        }
+    }
+    inside.or_else(|| edge.map(|(_, p)| p))
+}
+
+/// One source and one number for the entire claim, including adjacent
+/// intervals joined into a longer line. Keep the compiler sites and the
+/// identities of the individual intervals.
+fn stretch_mark(
+    rs: &RenderState<'_>,
+    hash: u64,
+    top: usize,
+    bottom: usize,
+    mut mark: drawing::Mark,
+) -> drawing::Mark {
+    use rustviz_words::{Fact, Stretch};
+    let mut passed = None;
+    for r in &mut mark.causes {
+        if !rs.plan_only && matches!(r.data, Fact::State(Stretch::Elsewhere)) {
+            let piece = passed.get_or_insert_with(|| {
+                let rows = rs.vd.svg_rows();
+                passed_code(rs.rctx, &rs.display, hash, rows.model_row(SvgRow(top)), rows.model_row(SvgRow(bottom)))
+            });
+            if piece.is_some() { r.site.piece = *piece; }
+        }
+    }
+    mark
+}
+
+#[cfg(test)]
+mod passing {
+    use super::*;
+
+    #[test]
+    fn use_only_written_rows_in_a_skipped_band() {
+        let mut ctx = RenderCtx::default();
+        let input = ["if c {", "\tuse_α();", "hidden();", "    next();  ", "}", ""];
+        let mut visible = BTreeMap::new();
+        let mut file = String::new();
+        for (n, text) in input.iter().enumerate() {
+            ctx.starts.push(file.len());
+            file.push_str(text);
+            file.push('\n');
+            if n != 2 { visible.insert(ModelRow(n+1), SvgRow(2*n+1)); }
+        }
+        ctx.code = crate::code::CodeLines::new(&input.iter().enumerate()
+            .map(|(n,t)| (n+1, t.to_string())).collect());
+        let pick = |a, b| {
+            let drawing::Piece(start, end) = passed_code(&ctx, &visible, 1, ModelRow(a), ModelRow(b)).unwrap();
+            &file[start..end]
+        };
+        assert_eq!(pick(1,5), "use_α();\nhidden();\n    next();");
+        // Hidden rows inside a piece are elided by Written::segments.
+        assert_eq!(pick(1,4), "use_α();");
+        assert_eq!(pick(4,5), "next();");
+        assert_eq!(pick(4,4), "next();");
+        assert_eq!(pick(5,6), "}");
+    }
+}
+
 /// Draws the columns of every body and says where their dots are.
 pub(super) fn draw(rs: &mut RenderState<'_>) {
     for body in rs.bodies {
@@ -323,6 +410,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         let line=&c.lines[s.of.0][s.of.1];
         let interactive=!matches!(line.stretch,rustviz_words::Stretch::Inside{..});
         let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
+        let mark = stretch_mark(rs, hash, place(s.rows.0), place(end), mark);
         let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(end)).standing_for(Some(mark)));
         ink.push_str(&paint(&runs, hash, &rv,interactive));
     }
@@ -341,8 +429,9 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
             let state=if section.line.stretch==rustviz_words::Stretch::Elsewhere {
                 State::FullPrivilege {s:LineState::Gray}
             } else {State::PartialPrivilege {s:LineState::Full}};
+            let mark = stretch_mark(rs, hash, place(a), place(z), section.line.mark());
             let rv=rs.rctx.drawing.slot(Rv::new(rv_attrs::BRACKET).state(&state)
-                .var_for(hash,name,&rs.rctx.column_ids).rows(place(a),place(z)).standing_for(Some(section.line.mark())));
+                .var_for(hash,name,&rs.rctx.column_ids).rows(place(a),place(z)).standing_for(Some(mark)));
             let hit=rail_section(b.points,y(a),y(z));
             let (attr,events)=if matches!(section.line.stretch,rustviz_words::Stretch::Inside {..}) {
                 ("pointer-events=\"none\"","none")

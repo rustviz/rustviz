@@ -13,6 +13,8 @@ use super::timeline_panel::{
 pub(crate) struct RenderCtx {
     /// The code panel's lines and the words in them.
     pub(crate) code: crate::code::CodeLines,
+    /// Start byte of each source line before hiding any rows.
+    pub(crate) starts: Vec<usize>,
     /// The figure's rows, once the code panel is laid out.
     pub(crate) rows: Option<crate::rows::SvgRows>,
     /// Single-source body models for the crate (replaces `single::BODIES`).

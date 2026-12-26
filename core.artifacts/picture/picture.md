@@ -1,5 +1,24 @@
 # What the reader sees
 
+## 03:29 UTC · 47 · A skipped piece points to the code it passes
+
+The declaration supplied a name and also served as the default underline for the stretch. Each link passed a byte-for-byte comparison with that declaration. The comparison missed what “beside” means in a picture. Seen on ordinary skipped arms, early exits and the pointer on the strand of a reference. E.g. the two dashed parts beside `drop(s)` and `let n=s.len()` on the 47 reduction both selected the parameter `s`.
+
+The page now forms the evidence of a waiting mark from the visible rows it spans. Use the written range of the interior lines. Where only an edge between rows is visible choose the adjacent line that mentions the binding when possible. Account for hidden rows, indentation and inserted space. Keep active claims and the words exactly as they were.
+
+`beside` projects the pointer's actual top and foot across to code baselines. It checks that the live underlines cover the intervening code, with at least an adjacent statement on a short stretch. It also compares disjoint stretches for an identical pointer. Counts are affected marks or duplicate pointer groups, pages in parentheses.
+
+| What the hover marked | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Away from the waiting line | 11,962 (2,513) | 183 (24) | 8,147 (1,787) | 0 |
+| Only part of its row | 22 (13) | 0 | 0 | 0 |
+| Away from the waiting strand | 1,135 (666) | 6 (3) | 730 (249) | 0 |
+| Same mark for separated stretches | 1,016 (441) | 11 (4) | 582 (249) | 0 |
+
+All 11,984 / 183 / 8,147 waiting lines and 1,135 / 6 / 730 waiting strand hovers now cover adjacent text. Of those, 10,591 / 149 / 4,472 pass at least one complete written row. The live viewer drew 23,093 / 306 / 16,134 underline segments. It rejected moving a line's first segment elsewhere on 2,514 / 24 / 1,787 pages and a strand's on 666 / 3 / 249 pages. No word changed.
+
+The byte and item comparisons `source_pieces.py` and `hover_links.py` passed for all three runs. They followed 344,833 / 5,667 / 598,360 selections and 495,514 / 7,869 / 912,644 caption inputs. They rejected 32,245 / 697 / 163,830 changed piece numbers.
+
 ## 03:18 UTC · 44 · The full sign and the full name need room
 
 The header was measured as if its y value were its centre. It is the alphabetic baseline. Checking the shrunken ink of the italic f and allowing two more pixels of overlap left both targets active on the same pixels. A sign on the previous function's last row can land above or below its dot. Besides the raised borrowing calls in main this affects free-standing function results, including `combinations__src__c0034_pair_option_owned_param_guard_flag`. The separate sign-row change e53245b88 addresses which row an event belongs to.
