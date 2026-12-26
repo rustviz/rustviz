@@ -1,0 +1,2994 @@
+[
+ {
+  "case": "static/String",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:String=String::new(); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:String=String::new(); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:String=String::new(); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    86,
+    90,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    98,
+    102,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:String=String::new(); fn use_it(){ let _r=|| -> String { ITEM }; }",
+  "inserted": "let _r=|| -> String { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    103,
+    107,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:String=String::new(); fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    88,
+    97,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:String=String::new(); fn use_it(){ ITEM=String::new(); }",
+  "inserted": "ITEM=String::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    81,
+    85,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:String=String::new();\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:String=String::new();\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:String=String::new();\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    86,
+    90,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    98,
+    102,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:String=String::new();\nfn use_it(){\nlet _r=|| -> String { ITEM };\n}",
+  "inserted": "let _r=|| -> String { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    103,
+    107,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:String=String::new();\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    88,
+    97,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/String",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:String=String::new();\nfn use_it(){\nITEM=String::new();\n}",
+  "inserted": "ITEM=String::new();",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    81,
+    85,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:String=String::new(); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:String=String::new(); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:String=String::new(); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:String=String::new(); fn use_it(){ let _r=|| -> String { ITEM }; }",
+  "inserted": "let _r=|| -> String { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:String=String::new();\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:String=String::new();\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:String=String::new();\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/String",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:String=String::new();\nfn use_it(){\nlet _r=|| -> String { ITEM };\n}",
+  "inserted": "let _r=|| -> String { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:String=String::new(); } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:String=String::new(); } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:String=String::new(); } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:String=String::new(); } fn use_it(){ let _r=|| -> String { S::ITEM }; }",
+  "inserted": "let _r=|| -> String { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:String=String::new(); }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:String=String::new(); }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:String=String::new(); }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/String",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:String=String::new(); }\nfn use_it(){\nlet _r=|| -> String { S::ITEM };\n}",
+  "inserted": "let _r=|| -> String { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:Option<String>=Some(String::new()); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:Option<String>=Some(String::new()); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:Option<String>=Some(String::new()); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    100,
+    104,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    112,
+    116,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:Option<String>=Some(String::new()); fn use_it(){ let _r=|| -> Option<String> { ITEM }; }",
+  "inserted": "let _r=|| -> Option<String> { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    125,
+    129,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:Option<String>=Some(String::new()); fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    102,
+    111,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:Option<String>=Some(String::new()); fn use_it(){ ITEM=Some(String::new()); }",
+  "inserted": "ITEM=Some(String::new());",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    95,
+    99,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<String>=Some(String::new());\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<String>=Some(String::new());\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<String>=Some(String::new());\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    100,
+    104,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    112,
+    116,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<String>=Some(String::new());\nfn use_it(){\nlet _r=|| -> Option<String> { ITEM };\n}",
+  "inserted": "let _r=|| -> Option<String> { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    125,
+    129,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<String>=Some(String::new());\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    102,
+    111,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<String>",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<String>=Some(String::new());\nfn use_it(){\nITEM=Some(String::new());\n}",
+  "inserted": "ITEM=Some(String::new());",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    95,
+    99,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:Option<String>=Some(String::new()); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:Option<String>=Some(String::new()); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:Option<String>=Some(String::new()); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:Option<String>=Some(String::new()); fn use_it(){ let _r=|| -> Option<String> { ITEM }; }",
+  "inserted": "let _r=|| -> Option<String> { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<String>=Some(String::new());\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<String>=Some(String::new());\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<String>=Some(String::new());\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<String>",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<String>=Some(String::new());\nfn use_it(){\nlet _r=|| -> Option<String> { ITEM };\n}",
+  "inserted": "let _r=|| -> Option<String> { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<String>=Some(String::new()); } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<String>=Some(String::new()); } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<String>=Some(String::new()); } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<String>=Some(String::new()); } fn use_it(){ let _r=|| -> Option<String> { S::ITEM }; }",
+  "inserted": "let _r=|| -> Option<String> { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<String>=Some(String::new()); }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<String>=Some(String::new()); }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<String>=Some(String::new()); }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<String>",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<String>=Some(String::new()); }\nfn use_it(){\nlet _r=|| -> Option<String> { S::ITEM };\n}",
+  "inserted": "let _r=|| -> Option<String> { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:(String,usize)=(String::new(),1); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:(String,usize)=(String::new(),1); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:(String,usize)=(String::new(),1); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    98,
+    102,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    110,
+    114,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:(String,usize)=(String::new(),1); fn use_it(){ let _r=|| -> (String,usize) { ITEM }; }",
+  "inserted": "let _r=|| -> (String,usize) { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    123,
+    127,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:(String,usize)=(String::new(),1); fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    100,
+    109,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:(String,usize)=(String::new(),1); fn use_it(){ ITEM=(String::new(),1); }",
+  "inserted": "ITEM=(String::new(),1);",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    93,
+    97,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    98,
+    102,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    110,
+    114,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\nlet _r=|| -> (String,usize) { ITEM };\n}",
+  "inserted": "let _r=|| -> (String,usize) { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    123,
+    127,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    100,
+    109,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/(String,usize)",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\nITEM=(String::new(),1);\n}",
+  "inserted": "ITEM=(String::new(),1);",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    93,
+    97,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:(String,usize)=(String::new(),1); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:(String,usize)=(String::new(),1); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:(String,usize)=(String::new(),1); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:(String,usize)=(String::new(),1); fn use_it(){ let _r=|| -> (String,usize) { ITEM }; }",
+  "inserted": "let _r=|| -> (String,usize) { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/(String,usize)",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:(String,usize)=(String::new(),1);\nfn use_it(){\nlet _r=|| -> (String,usize) { ITEM };\n}",
+  "inserted": "let _r=|| -> (String,usize) { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:(String,usize)=(String::new(),1); } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:(String,usize)=(String::new(),1); } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:(String,usize)=(String::new(),1); } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:(String,usize)=(String::new(),1); } fn use_it(){ let _r=|| -> (String,usize) { S::ITEM }; }",
+  "inserted": "let _r=|| -> (String,usize) { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:(String,usize)=(String::new(),1); }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:(String,usize)=(String::new(),1); }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:(String,usize)=(String::new(),1); }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/(String,usize)",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:(String,usize)=(String::new(),1); }\nfn use_it(){\nlet _r=|| -> (String,usize) { S::ITEM };\n}",
+  "inserted": "let _r=|| -> (String,usize) { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:[String;1]=[String::new()]; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:[String;1]=[String::new()]; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:[String;1]=[String::new()]; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    92,
+    96,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    104,
+    108,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:[String;1]=[String::new()]; fn use_it(){ let _r=|| -> [String;1] { ITEM }; }",
+  "inserted": "let _r=|| -> [String;1] { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    113,
+    117,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:[String;1]=[String::new()]; fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    94,
+    103,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:[String;1]=[String::new()]; fn use_it(){ ITEM=[String::new()]; }",
+  "inserted": "ITEM=[String::new()];",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    87,
+    91,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[String;1]=[String::new()];\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[String;1]=[String::new()];\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[String;1]=[String::new()];\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    92,
+    96,
+    "ITEM"
+   ],
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    104,
+    108,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[String;1]=[String::new()];\nfn use_it(){\nlet _r=|| -> [String;1] { ITEM };\n}",
+  "inserted": "let _r=|| -> [String;1] { ITEM };",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of static item `ITEM`",
+    113,
+    117,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[String;1]=[String::new()];\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    94,
+    103,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[String;1]",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[String;1]=[String::new()];\nfn use_it(){\nITEM=[String::new()];\n}",
+  "inserted": "ITEM=[String::new()];",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    87,
+    91,
+    "ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:[String;1]=[String::new()]; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:[String;1]=[String::new()]; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:[String;1]=[String::new()]; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:[String;1]=[String::new()]; fn use_it(){ let _r=|| -> [String;1] { ITEM }; }",
+  "inserted": "let _r=|| -> [String;1] { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:[String;1]=[String::new()];\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:[String;1]=[String::new()];\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:[String;1]=[String::new()];\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[String;1]",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:[String;1]=[String::new()];\nfn use_it(){\nlet _r=|| -> [String;1] { ITEM };\n}",
+  "inserted": "let _r=|| -> [String;1] { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[String;1]=[String::new()]; } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[String;1]=[String::new()]; } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[String;1]=[String::new()]; } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[String;1]=[String::new()]; } fn use_it(){ let _r=|| -> [String;1] { S::ITEM }; }",
+  "inserted": "let _r=|| -> [String;1] { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[String;1]=[String::new()]; }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[String;1]=[String::new()]; }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[String;1]=[String::new()]; }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[String;1]",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[String;1]=[String::new()]; }\nfn use_it(){\nlet _r=|| -> [String;1] { S::ITEM };\n}",
+  "inserted": "let _r=|| -> [String;1] { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:usize=42; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:usize=42; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:usize=42; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:usize=42; fn use_it(){ let _r=|| -> usize { ITEM }; }",
+  "inserted": "let _r=|| -> usize { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:usize=42; fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    76,
+    85,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:usize=42; fn use_it(){ ITEM=42; }",
+  "inserted": "ITEM=42;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    69,
+    76,
+    "ITEM=42"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:usize=42;\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:usize=42;\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:usize=42;\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:usize=42;\nfn use_it(){\nlet _r=|| -> usize { ITEM };\n}",
+  "inserted": "let _r=|| -> usize { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:usize=42;\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    76,
+    85,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/usize",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:usize=42;\nfn use_it(){\nITEM=42;\n}",
+  "inserted": "ITEM=42;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    69,
+    76,
+    "ITEM=42"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:usize=42; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:usize=42; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:usize=42; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:usize=42; fn use_it(){ let _r=|| -> usize { ITEM }; }",
+  "inserted": "let _r=|| -> usize { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:usize=42;\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:usize=42;\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:usize=42;\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/usize",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:usize=42;\nfn use_it(){\nlet _r=|| -> usize { ITEM };\n}",
+  "inserted": "let _r=|| -> usize { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:usize=42; } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:usize=42; } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:usize=42; } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:usize=42; } fn use_it(){ let _r=|| -> usize { S::ITEM }; }",
+  "inserted": "let _r=|| -> usize { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:usize=42; }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:usize=42; }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:usize=42; }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/usize",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:usize=42; }\nfn use_it(){\nlet _r=|| -> usize { S::ITEM };\n}",
+  "inserted": "let _r=|| -> usize { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:Option<usize>=Some(42); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:Option<usize>=Some(42); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:Option<usize>=Some(42); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:Option<usize>=Some(42); fn use_it(){ let _r=|| -> Option<usize> { ITEM }; }",
+  "inserted": "let _r=|| -> Option<usize> { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:Option<usize>=Some(42); fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    90,
+    99,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:Option<usize>=Some(42); fn use_it(){ ITEM=Some(42); }",
+  "inserted": "ITEM=Some(42);",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    83,
+    96,
+    "ITEM=Some(42)"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<usize>=Some(42);\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<usize>=Some(42);\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<usize>=Some(42);\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<usize>=Some(42);\nfn use_it(){\nlet _r=|| -> Option<usize> { ITEM };\n}",
+  "inserted": "let _r=|| -> Option<usize> { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<usize>=Some(42);\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    90,
+    99,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/Option<usize>",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:Option<usize>=Some(42);\nfn use_it(){\nITEM=Some(42);\n}",
+  "inserted": "ITEM=Some(42);",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    83,
+    96,
+    "ITEM=Some(42)"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:Option<usize>=Some(42); fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:Option<usize>=Some(42); fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:Option<usize>=Some(42); fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:Option<usize>=Some(42); fn use_it(){ let _r=|| -> Option<usize> { ITEM }; }",
+  "inserted": "let _r=|| -> Option<usize> { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<usize>=Some(42);\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<usize>=Some(42);\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<usize>=Some(42);\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/Option<usize>",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:Option<usize>=Some(42);\nfn use_it(){\nlet _r=|| -> Option<usize> { ITEM };\n}",
+  "inserted": "let _r=|| -> Option<usize> { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<usize>=Some(42); } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<usize>=Some(42); } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<usize>=Some(42); } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:Option<usize>=Some(42); } fn use_it(){ let _r=|| -> Option<usize> { S::ITEM }; }",
+  "inserted": "let _r=|| -> Option<usize> { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<usize>=Some(42); }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<usize>=Some(42); }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<usize>=Some(42); }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/Option<usize>",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:Option<usize>=Some(42); }\nfn use_it(){\nlet _r=|| -> Option<usize> { S::ITEM };\n}",
+  "inserted": "let _r=|| -> Option<usize> { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:&'static str=\"hi\"; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:&'static str=\"hi\"; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:&'static str=\"hi\"; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:&'static str=\"hi\"; fn use_it(){ let _r=|| -> &'static str { ITEM }; }",
+  "inserted": "let _r=|| -> &'static str { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:&'static str=\"hi\"; fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    85,
+    94,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:&'static str=\"hi\"; fn use_it(){ ITEM=\"hi\"; }",
+  "inserted": "ITEM=\"hi\";",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    78,
+    87,
+    "ITEM=\"hi\""
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static str=\"hi\";\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static str=\"hi\";\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static str=\"hi\";\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static str=\"hi\";\nfn use_it(){\nlet _r=|| -> &'static str { ITEM };\n}",
+  "inserted": "let _r=|| -> &'static str { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static str=\"hi\";\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    85,
+    94,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/&'static str",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static str=\"hi\";\nfn use_it(){\nITEM=\"hi\";\n}",
+  "inserted": "ITEM=\"hi\";",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    78,
+    87,
+    "ITEM=\"hi\""
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:&'static str=\"hi\"; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:&'static str=\"hi\"; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:&'static str=\"hi\"; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:&'static str=\"hi\"; fn use_it(){ let _r=|| -> &'static str { ITEM }; }",
+  "inserted": "let _r=|| -> &'static str { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static str=\"hi\";\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static str=\"hi\";\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static str=\"hi\";\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static str",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static str=\"hi\";\nfn use_it(){\nlet _r=|| -> &'static str { ITEM };\n}",
+  "inserted": "let _r=|| -> &'static str { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static str=\"hi\"; } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static str=\"hi\"; } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static str=\"hi\"; } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static str=\"hi\"; } fn use_it(){ let _r=|| -> &'static str { S::ITEM }; }",
+  "inserted": "let _r=|| -> &'static str { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static str=\"hi\"; }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static str=\"hi\"; }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static str=\"hi\"; }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static str",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static str=\"hi\"; }\nfn use_it(){\nlet _r=|| -> &'static str { S::ITEM };\n}",
+  "inserted": "let _r=|| -> &'static str { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:&'static String=&BASE; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:&'static String=&BASE; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:&'static String=&BASE; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:&'static String=&BASE; fn use_it(){ let _r=|| -> &'static String { ITEM }; }",
+  "inserted": "let _r=|| -> &'static String { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:&'static String=&BASE; fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    89,
+    98,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:&'static String=&BASE; fn use_it(){ ITEM=&BASE; }",
+  "inserted": "ITEM=&BASE;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    82,
+    92,
+    "ITEM=&BASE"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static String=&BASE;\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static String=&BASE;\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static String=&BASE;\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static String=&BASE;\nfn use_it(){\nlet _r=|| -> &'static String { ITEM };\n}",
+  "inserted": "let _r=|| -> &'static String { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static String=&BASE;\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    89,
+    98,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/&'static String",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:&'static String=&BASE;\nfn use_it(){\nITEM=&BASE;\n}",
+  "inserted": "ITEM=&BASE;",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    82,
+    92,
+    "ITEM=&BASE"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:&'static String=&BASE; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:&'static String=&BASE; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:&'static String=&BASE; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:&'static String=&BASE; fn use_it(){ let _r=|| -> &'static String { ITEM }; }",
+  "inserted": "let _r=|| -> &'static String { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static String=&BASE;\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static String=&BASE;\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static String=&BASE;\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/&'static String",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:&'static String=&BASE;\nfn use_it(){\nlet _r=|| -> &'static String { ITEM };\n}",
+  "inserted": "let _r=|| -> &'static String { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static String=&BASE; } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static String=&BASE; } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static String=&BASE; } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:&'static String=&BASE; } fn use_it(){ let _r=|| -> &'static String { S::ITEM }; }",
+  "inserted": "let _r=|| -> &'static String { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static String=&BASE; }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static String=&BASE; }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static String=&BASE; }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/&'static String",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:&'static String=&BASE; }\nfn use_it(){\nlet _r=|| -> &'static String { S::ITEM };\n}",
+  "inserted": "let _r=|| -> &'static String { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); static ITEM:[u32;2]=[1,2]; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); static ITEM:[u32;2]=[1,2]; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); static ITEM:[u32;2]=[1,2]; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); static ITEM:[u32;2]=[1,2]; fn use_it(){ let _r=|| -> [u32;2] { ITEM }; }",
+  "inserted": "let _r=|| -> [u32;2] { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": false,
+  "point": "mut",
+  "source": "static BASE:String=String::new(); static ITEM:[u32;2]=[1,2]; fn use_it(){ let _r=&mut ITEM; }",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    81,
+    90,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": false,
+  "point": "assign",
+  "source": "static BASE:String=String::new(); static ITEM:[u32;2]=[1,2]; fn use_it(){ ITEM=[1,2]; }",
+  "inserted": "ITEM=[1,2];",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    74,
+    84,
+    "ITEM=[1,2]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[u32;2]=[1,2];\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[u32;2]=[1,2];\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[u32;2]=[1,2];\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[u32;2]=[1,2];\nfn use_it(){\nlet _r=|| -> [u32;2] { ITEM };\n}",
+  "inserted": "let _r=|| -> [u32;2] { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": true,
+  "point": "mut",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[u32;2]=[1,2];\nfn use_it(){\nlet _r=&mut ITEM;\n}",
+  "inserted": "let _r=&mut ITEM;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow immutable static item `ITEM` as mutable",
+    81,
+    90,
+    "&mut ITEM"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "static/[u32;2]",
+  "tall": true,
+  "point": "assign",
+  "source": "static BASE:String=String::new();\nstatic ITEM:[u32;2]=[1,2];\nfn use_it(){\nITEM=[1,2];\n}",
+  "inserted": "ITEM=[1,2];",
+  "expected": "E0594",
+  "observed": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `ITEM`",
+    74,
+    84,
+    "ITEM=[1,2]"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); const ITEM:[u32;2]=[1,2]; fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); const ITEM:[u32;2]=[1,2]; fn use_it(){ let _r=&ITEM; }",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); const ITEM:[u32;2]=[1,2]; fn use_it(){ drop(ITEM); drop(ITEM); }",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); const ITEM:[u32;2]=[1,2]; fn use_it(){ let _r=|| -> [u32;2] { ITEM }; }",
+  "inserted": "let _r=|| -> [u32;2] { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nconst ITEM:[u32;2]=[1,2];\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nconst ITEM:[u32;2]=[1,2];\nfn use_it(){\nlet _r=&ITEM;\n}",
+  "inserted": "let _r=&ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nconst ITEM:[u32;2]=[1,2];\nfn use_it(){\ndrop(ITEM); drop(ITEM);\n}",
+  "inserted": "drop(ITEM); drop(ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "const/[u32;2]",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nconst ITEM:[u32;2]=[1,2];\nfn use_it(){\nlet _r=|| -> [u32;2] { ITEM };\n}",
+  "inserted": "let _r=|| -> [u32;2] { ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": false,
+  "point": "base",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[u32;2]=[1,2]; } fn use_it(){  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": false,
+  "point": "shared",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[u32;2]=[1,2]; } fn use_it(){ let _r=&S::ITEM; }",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": false,
+  "point": "repeat",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[u32;2]=[1,2]; } fn use_it(){ drop(S::ITEM); drop(S::ITEM); }",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": false,
+  "point": "return",
+  "source": "static BASE:String=String::new(); struct S; impl S { const ITEM:[u32;2]=[1,2]; } fn use_it(){ let _r=|| -> [u32;2] { S::ITEM }; }",
+  "inserted": "let _r=|| -> [u32;2] { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": true,
+  "point": "base",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[u32;2]=[1,2]; }\nfn use_it(){\n\n}",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": true,
+  "point": "shared",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[u32;2]=[1,2]; }\nfn use_it(){\nlet _r=&S::ITEM;\n}",
+  "inserted": "let _r=&S::ITEM;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": true,
+  "point": "repeat",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[u32;2]=[1,2]; }\nfn use_it(){\ndrop(S::ITEM); drop(S::ITEM);\n}",
+  "inserted": "drop(S::ITEM); drop(S::ITEM);",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "associated/[u32;2]",
+  "tall": true,
+  "point": "return",
+  "source": "static BASE:String=String::new();\nstruct S; impl S { const ITEM:[u32;2]=[1,2]; }\nfn use_it(){\nlet _r=|| -> [u32;2] { S::ITEM };\n}",
+  "inserted": "let _r=|| -> [u32;2] { S::ITEM };",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

@@ -1,6 +1,6 @@
 # Everything RustViz can say
 
-The page uses 24 kinds and 104 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
+The page uses 24 kinds and 106 wordings. Each line is one wording. Braces stand for names, lines, types or places. The choice between `immutable` and `mutable` is a choice of one fixed word.
 
 **1. What it is**
 - {x} owns a {T}.
@@ -115,6 +115,8 @@ The page uses 24 kinds and 104 wordings. Each line is one wording. Braces stand 
 - If {x} still owns a {T}, that is dropped here.
 
 **16. Allowed at all**
+- {x} is a static, so you can't move it, reassign it or borrow it mutably.
+- {x} is a static, so you can't reassign it or borrow it mutably.
 - {x} isn't mut, so you can't reassign it or borrow it mutably.
 - {x} isn't mut and may already have its value, so you can't assign to it.
 - {r} is an immutable reference, so you can't reassign {place} or borrow it mutably.

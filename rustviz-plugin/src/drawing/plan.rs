@@ -206,7 +206,7 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
                 Tenure::Spent=>{states[e]=l::State::NOTHING;stopped.insert(e);}
             }
         }
-        let given = matches!(v.storage,Storage::Argument|Storage::Static|Storage::Capture);
+        let given = matches!(v.storage,Storage::Argument|Storage::Capture) || v.incoming_static();
         let enters = if given { l::State::of("own") } else { l::State::NOTHING };
         states.push(enters);
         let reference = match v.ty.reference { Some(How::Shared)=>"ref",Some(How::Mutable)=>"mut",_=>"own" };

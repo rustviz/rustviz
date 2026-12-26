@@ -1,0 +1,28 @@
+{
+  "counts": {
+    "5.states": 16293,
+    "arrow": 48228,
+    "bracket": 10912,
+    "bracket.no-claim": 898,
+    "branch_line": 11665,
+    "branch_line.no-claim": 1611,
+    "call": 21044,
+    "closure_frame": 844,
+    "dot": 111716,
+    "fn": 19257,
+    "header": 36999,
+    "header.no-claim": 1346,
+    "line": 84292,
+    "line.no-claim": 14595
+  },
+  "problems": {
+    "shapes__cr_n04b_macro_impl_onefile": [
+      "`Foo::get` is written by a macro, so RustViz doesn't draw it."
+    ]
+  },
+  "programs": 4706,
+  "statuses": {
+    "notice": 1,
+    "ok": 4705
+  }
+}

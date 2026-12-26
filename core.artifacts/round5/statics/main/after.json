@@ -1,0 +1,20 @@
+{
+ "body AnonConst": 153,
+ "body AssocConst": 2,
+ "body AssocFn": 863,
+ "body Closure": 861,
+ "body Const": 24,
+ "body Fn": 9950,
+ "body Static": 50,
+ "header Copy present": 62,
+ "header mutable": 26,
+ "header nonCopy present": 27,
+ "initializer header": 48,
+ "same static, more headers": 67,
+ "static header": 67,
+ "static use": 74,
+ "static without header": 2,
+ "to caller AssocFn": 816,
+ "to caller Closure": 680,
+ "to caller Fn": 5020
+}

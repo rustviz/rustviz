@@ -1,0 +1,150 @@
+{
+ "added": [
+  392,
+  33
+ ],
+ "added Arrow": [
+  54,
+  29
+ ],
+ "added Call": [
+  12,
+  9
+ ],
+ "added CodeWord": [
+  71,
+  33
+ ],
+ "added Dot": [
+  48,
+  33
+ ],
+ "added Function": [
+  8,
+  8
+ ],
+ "added Header": [
+  120,
+  33
+ ],
+ "added Line": [
+  79,
+  20
+ ],
+ "after": [
+  582337,
+  4706
+ ],
+ "before": [
+  582306,
+  4706
+ ],
+ "changed code_panel": [
+  33,
+  33
+ ],
+ "changed height": [
+  26,
+  26
+ ],
+ "changed timeline_panel": [
+  45,
+  45
+ ],
+ "identical": [
+  579244,
+  4706
+ ],
+ "pages": [
+  4706,
+  4706
+ ],
+ "paired": [
+  2701,
+  34
+ ],
+ "paired Arrow": [
+  278,
+  22
+ ],
+ "paired Bracket": [
+  87,
+  20
+ ],
+ "paired Call": [
+  138,
+  24
+ ],
+ "paired CodeWord": [
+  586,
+  32
+ ],
+ "paired Dot": [
+  805,
+  34
+ ],
+ "paired Function": [
+  120,
+  20
+ ],
+ "paired Header": [
+  246,
+  32
+ ],
+ "paired Line": [
+  441,
+  29
+ ],
+ "paired claims": [
+  2,
+  2
+ ],
+ "paired labels": [
+  2,
+  2
+ ],
+ "paired on": [
+  2482,
+  32
+ ],
+ "paired reason": [
+  2,
+  2
+ ],
+ "paired to": [
+  300,
+  22
+ ],
+ "removed": [
+  361,
+  45
+ ],
+ "removed Arrow": [
+  117,
+  45
+ ],
+ "removed Call": [
+  12,
+  9
+ ],
+ "removed CodeWord": [
+  71,
+  33
+ ],
+ "removed Function": [
+  10,
+  10
+ ],
+ "removed Header": [
+  72,
+  33
+ ],
+ "removed Line": [
+  79,
+  20
+ ],
+ "renamed": [
+  122,
+  33
+ ]
+}

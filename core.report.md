@@ -118,6 +118,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [Calls that copy into a new value](core.artifacts/round5/components/README.md) now identify the result and its container on 129 main arrows and two extra ones. The binding and return keep their own explanations. 192 compiler trials agreed and 386 active unit tests passed.
 
+[Static and const initializers](core.artifacts/round5/statics/README.md) no longer address an invented caller. All 71 arrows and the single dot changed as expected. The independent permission check on 34 programs went from 445 disagreements to 67, including 30 newly classified as unknown. There were 12 more skipped probes and no timeouts.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

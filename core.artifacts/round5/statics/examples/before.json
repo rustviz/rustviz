@@ -1,0 +1,21 @@
+{
+ "body AssocConst": 1,
+ "body Const": 1,
+ "body Fn": 10,
+ "body Static": 8,
+ "different paint": 1,
+ "header Copy missing": 4,
+ "header mutable": 1,
+ "header nonCopy missing": 3,
+ "mentions caller AssocConst Arrow": 1,
+ "mentions caller Const Arrow": 1,
+ "mentions caller Static Arrow": 11,
+ "same static, more headers": 1,
+ "static header": 8,
+ "static use": 8,
+ "static without header": 1,
+ "to caller AssocConst": 1,
+ "to caller Const": 1,
+ "to caller Fn": 10,
+ "to caller Static": 11
+}

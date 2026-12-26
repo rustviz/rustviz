@@ -11,7 +11,7 @@ fn terminal(t:&Table, mut sink:Sink, mut n:Point) -> Tip {
     let mut visited=BTreeSet::new();
     loop {
         match sink {
-            Sink::Place(0)|Sink::Caller => return Tip::Caller,
+            Sink::Caller => return Tip::Caller,
             Sink::Place(s)|Sink::Target(s)|Sink::Value(s) => return Tip::Column(s,n),
             Sink::Call(f) => return Tip::Call(f),
             Sink::Component {at,of} => {
@@ -56,7 +56,8 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
             }
             by
         }
-        Sink::Caller|Sink::Component {of:0,..} => By::Holder(Keeper(Name::caller())),
+        Sink::Caller => By::Holder(Keeper(Name::caller())),
+        Sink::Component {of,..} if t.vars[of].returns_to_caller() => By::Holder(Keeper(Name::caller())),
         Sink::Place(s) if !t.temporaries.hidden(&t.vars[s]) => By::Holder(Keeper(name(t,s))),
         Sink::Component {at,of} if t.steps[at].closure.is_some() =>
             if t.vars[of].temporary() {By::ThisLine}
@@ -211,7 +212,7 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
         _=>None,
     };
     let noun=noun(v);
-    if s==0 {return Receipt::Caller {noun,producer}}
+    if v.returns_to_caller() {return Receipt::Caller {noun,producer}}
     let what=name(t,s);
     let mut assignment=Assignment::Value;
     if let Supplier::Operand(input)=supply {
@@ -275,7 +276,7 @@ fn received(t:&Table,e:&mut Entry) {
 fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     let v=&t.vars[s];
     let step=&t.steps[n];
-    if step.form==Form::Diverge || s==0 && v.ty.unit || v.static_address() {return;}
+    if step.form==Form::Diverge || v.returns_to_caller() && v.ty.unit || v.static_address() {return;}
     if t.source.parameters.contains(&n) {
         return e.event(t,Event::Transfer(Passage::Parameter {
             passing:passing(v),from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
@@ -312,7 +313,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
             }
         };
         e.event(t,Event::Transfer(Passage::Result {from:Tip::Call(n),to:Located::new(target,arrival),method}));
-    } else if s == 0 {
+    } else if v.returns_to_caller() {
         // For a forwarded value the source operation already delivers
         // this exact store. A freshly computed result leaves directly
         // from the expression, without a variable column.
@@ -380,7 +381,6 @@ fn access(t:&Table,i:Input) -> Entry {
     let step=&t.steps[n];
     let u=t.operand(i);
     let s=u.slot;
-    let v=&t.vars[s];
     let mut e=Entry::new(Key::Access(i),n,s);
     if step.check() {return e;}
     match u.op {
@@ -399,7 +399,7 @@ fn access(t:&Table,i:Input) -> Entry {
         }
         Operation::Store => store(t,n,s,&mut e),
         Operation::Drop => e.includes.push(Key::Drop(n)),
-        Operation::Move if step.form==Form::Return && v.storage==Storage::Return => {}
+        Operation::Move if step.form==Form::Return && s==0 => {}
         Operation::Mention|Operation::Check => {}
         Operation::Borrow|Operation::Address|Operation::Copy|Operation::Move|Operation::Read|Operation::Inspect =>
             transfer(t,i,&mut e),
@@ -434,7 +434,7 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     let mut arguments=BTreeSet::new();
     for (s,v) in t.vars.iter().enumerate() {
         if v.parent.is_none() && v.storage==Storage::Argument || v.captured==Some(s) ||
-            v.static_item() && v.written.is_none() {
+            v.incoming_static() && v.static_item() && v.written.is_none() {
             let mut e=Entry::new(Key::Entry(s),0,s);
             let mut site=e.site(t);
             site.row=t.source.first;

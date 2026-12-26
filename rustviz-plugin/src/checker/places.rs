@@ -101,14 +101,25 @@ impl Variable {
         if start.key==self.key {self.name.pointed_to().text}
         else {start.name.transitively_pointed_to().text}
     }
-    /// rustc represents each use of a static by a scratch address.
-    /// Only its first dereference denotes the item in the source.
+    /// Slot zero is an output even when there is no caller.
+    pub fn returns_to_caller(&self)->bool {
+        self.storage==Storage::Return && self.parent.is_none()
+    }
+
+    pub fn incoming_static(&self)->bool {
+        self.static_def.is_some() && self.root()!=0
+    }
+
+    /// The initializer writes the item itself. Uses in other
+    /// bodies go through a scratch address and one dereference.
     pub fn static_address(&self)->bool {
-        self.static_def.is_some() && self.parent.is_none()
+        self.incoming_static() && self.parent.is_none()
     }
 
     pub fn static_item(&self)->bool {
-        self.static_def.is_some() && self.key.projection==[Part::Deref]
+        self.static_def.is_some() && if self.root()==0 {
+            self.parent.is_none()
+        } else {self.key.projection==[Part::Deref]}
     }
 
     /// A struct or tuple field that can be named at the end of its
@@ -403,15 +414,26 @@ impl<'tcx> Places<'tcx> {
                 else { captures.push((q,info.name.to_string())); }
             }
         }
+        let def=body.source.def_id();
+        let kind=tcx.def_kind(def);
         for (local, decl) in body.local_decls.iter_enumerated() {
-            let span = decl.source_info.span;
+            let initializes=local==mir::RETURN_PLACE &&
+                matches!(kind,rustc_hir::def::DefKind::Static{nested:false,..});
+            let span=if initializes {tcx.def_ident_span(def).unwrap_or(decl.source_info.span)}
+                else {decl.source_info.span};
             let key = PlaceId::root(local);
             let ty = p.ty(decl.ty);
             let arg = local.index() > 0 && local.index() <= body.arg_count;
             let named=names.get(&local).filter(|_|decl.is_user_variable() || arg);
             let origin=syntax.declaration(local,decl,named,names_in_body);
-            let (storage, label) = if local == mir::RETURN_PLACE {
+            let (storage, label) = if initializes {
+                (Storage::Static,tcx.item_name(def).to_string())
+            } else if local==mir::RETURN_PLACE && kind.is_fn_like() {
                 (Storage::Return, "the return value".to_string())
+            } else if local==mir::RETURN_PLACE {
+                // Const evaluation yields a value without storage on the
+                // page. The written locals in the body still have uses.
+                (Storage::Temporary, "the constant".into())
             } else if let LocalInfo::StaticRef { def_id, .. } = *decl.local_info() {
                 (Storage::Static, tcx.item_name(def_id).to_string())
             } else if let Some(id) = named {
@@ -431,15 +453,18 @@ impl<'tcx> Places<'tcx> {
             };
             let id = p.add(Place::from(local), Variable {
                 key, storage, written:None, guard_of:origin.guard_of, name, label, ty, field: false, captured:None, capture:None,
-                static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},
+                static_def:match *decl.local_info() {
+                    LocalInfo::StaticRef{def_id,..}=>Some(def_id),
+                    _=>initializes.then_some(def),
+                },
                 row:origin.row,generated:origin.generated, parent: None, span,
-                writable: decl.mutability.is_mut(),
+                writable: if initializes {tcx.is_mutable_static(def)} else {decl.mutability.is_mut()},
                 binding: matches!(storage, Storage::Binding | Storage::Argument).then(|| {
                     if decl.mutability.is_mut() {
                         Binding::Mutable { used: crate::checker::session::uses_mut(body, local) }
                     } else { Binding::Fixed }
                 }),
-                can_move_out: true, behind_ref: None, behind_source_ref: false,
+                can_move_out: !initializes, behind_ref: None, behind_source_ref: false,
             });
             debug_assert_eq!(id, local.index());
         }
@@ -617,7 +642,7 @@ impl<'tcx> Places<'tcx> {
                     v.label = format!("{}.{label}", v.label);
                     Part::Field(field.index())
                 }
-                Projection::Deref if v.static_def.is_some() && v.key.projection.is_empty() => {
+                Projection::Deref if self.vars[slot].static_address() => {
                     v.can_move_out = false;
                     v.writable = tcx.is_mutable_static(v.static_def.unwrap());
                     Part::Deref

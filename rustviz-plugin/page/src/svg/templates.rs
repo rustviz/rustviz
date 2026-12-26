@@ -246,6 +246,12 @@ pub static CSS_TEMPLATE: &'static str =
 /// Number of column colours (`--rv-c1`..`--rv-c12`, see `themes.rs`).
 const COLUMN_COLOURS: u64 = super::themes::LIGHT.columns.len() as u64;
 
+/// Give a second view of the same item its own hit target and the
+/// same paint. Each figure uses the same palette in the enclosing HTML.
+pub fn matching_hash(next: u64, first: u64) -> u64 {
+    next + (first % COLUMN_COLOURS + COLUMN_COLOURS - next % COLUMN_COLOURS) % COLUMN_COLOURS
+}
+
 /// The `[data-hash="N"]` colour rules for hashes `0..=max_hash` (at
 /// least the whole palette). Hash 0 is the code panel's colour for
 /// function names (fill only, the code colour); every resource access

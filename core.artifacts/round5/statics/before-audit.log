@@ -1,0 +1,69 @@
+=== PROOF SUITE: 4 Disagreement Kinds x 4 Questions + 7 Known Finds ===
+  [PASS] Control: clean mut-borrowed page has 0 disagreements: findings=0
+  [PASS] Planted fault: page_yes_rustc_no x read: caught=True
+  [PASS] Planted fault: page_yes_rustc_no x mut: caught=True
+  [PASS] Planted fault: page_yes_rustc_no x assign: caught=True
+  [PASS] Planted fault: page_yes_rustc_no x move: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x read: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x mut: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x assign: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x move: caught=True
+  [PASS] Planted fault: reason_mismatch x read: caught=True
+  [PASS] Planted fault: reason_mismatch x mut: caught=True
+  [PASS] Planted fault: reason_mismatch x move: caught=True
+  [PASS] Planted fault: reason_mismatch x assign: caught=True
+  [PASS] Control: clean unborrowed page has 0 disagreements: findings=0
+  [PASS] Planted fault: page_no_rustc_yes x read: caught=True
+  [PASS] Planted fault: page_no_rustc_yes x mut: caught=True
+  [PASS] Planted fault: page_no_rustc_yes x assign: caught=True
+  [PASS] Planted fault: page_no_rustc_yes x move: caught=True
+  [PASS] Known Find #05 (disjoint subject on sibling column p.name): caught=True
+  [PASS] Known Find #06 (missing index move ban on Vec<String>): caught=True
+  [PASS] Known Find #08 (missing element holder `last` on disjoint slice borrow): caught=True
+  [PASS] Known Find #11 (missing move ban on `*s` behind `&String`): caught=True
+  [PASS] Known Find #16 (by-value capture of `greeting` in `impl Fn` missing move ban): caught=True
+  [PASS] Known Find #20 (may have no value yet + !mut -> E0384 at L4, L3 clean): caught_L4=True, L3_clean=True
+  [PASS] Known Find #25 (mut s in match guard: Q2/Q3/Q4 refused, Q1 accepted): flagged_qs=['assign', 'move', 'mut']
+  [PASS] Control: mended guard_readonly binding has 0 disagreements: findings=0
+PROOF SUITE SUMMARY: 26/26 passed
+
+=== CHECKING 34 PROGRAMS IN /home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/113/../112/a/permissions (jobs=24, probe_timeout=6s) ===
+  [phase1 34/34] elapsed=2.2s (15.5 progs/s) disagree=135 timeouts=0 queued_chunks=248
+  [phase2] running 248 chunks from giant programs across 24 cores...
+  [phase2 50/248] elapsed=3.1s disagree=135 timeouts=0
+  [phase2 100/248] elapsed=3.6s disagree=135 timeouts=0
+  [phase2 150/248] elapsed=4.5s disagree=152 timeouts=0
+  [phase2 200/248] elapsed=5.5s disagree=196 timeouts=0
+  [phase2 248/248] elapsed=6.0s disagree=445 timeouts=0
+
+======================================================================
+RESULT: 34 programs in 6.0s | 8057 probes | 445 disagreements
+======================================================================
+
+UNKNOWN CAUSE: 0 probes in 0 programs (every disagreement matched a known cause).
+
+=== COUNT BY CAUSE ===
+  Cause                               Probes  Progs  Description
+  ------------------------------------------------------------------------------------------------
+  C02_static_empty_hdr                   431     18  Static items have empty headers (Find #07)
+  C11_elem_holder_missing                 14      1  Disjoint array/slice element loans drop sibling holder (Find #08)
+  ------------------------------------------------------------------------------------------------
+  TOTAL DISAGREEMENTS                    445     18
+
+By disagreement kind:
+  page_yes_rustc_no         :    374 probes in   18 programs
+  reason_mismatch           :     43 probes in    8 programs
+  page_no_rustc_yes         :     14 probes in    4 programs
+  page_unsaid_rustc_no      :     14 probes in    1 programs
+
+=== PROBES ACCOUNTED FOR & LEFT OUT ===
+  Generated :     8057
+  Agreed    :     7360
+  Disagreed :      445
+  Skipped   :      252 (3.13%)
+    - skip_loop_self_disturb            :       6
+    - skip_non_own:E0133                :     142
+    - skip_non_own:E0277                :      96
+    - skip_non_own:E0425                :       8
+  Timed out :        0 (0.000%, limit=6s/probe)
+  Total left out (skipped + timed out): 252 / 8057 (3.13%)

@@ -2206,6 +2206,54 @@ fn a_waiting_arm_can_be_the_only_line_left_for_a_joined_move() {
 }
 
 #[test]
+fn the_result_slot_can_initialize_an_item_without_a_caller() {
+    use crate::drawing::{project,End,What};
+    let f="../../core.artifacts/round5/statics/controls/items";
+    in_body(f,"NAME",|t| {
+        let plan=project(t);
+        let mut pic=plan.draw(t).unwrap();
+        let item=&t.vars[0];
+        assert!(item.static_item() && !item.static_address() && !item.incoming_static());
+        assert!(!item.writable && !item.can_move_out && !item.ty.copy);
+        assert_eq!(item.static_def,Some(t.def));
+        let col=&pic.columns[0];
+        assert_eq!(col.slot,0);
+        assert_eq!(col.dots.len(),1);
+        assert_eq!(col.dots[0].text().words(),"String::new moves a String into NAME.");
+        assert_eq!(col.header.text().words(),"NAME is a static, so you can’t move it, reassign it or borrow it mutably.");
+        let [a]=&pic.arrows[..] else {panic!()};
+        assert!(matches!((a.from,a.to,a.what),(End::Call(_),End::Dot(0,0),What::Move)));
+        assert_eq!(t.routes.result[a.at],Some(Sink::Place(0)));
+        let audit=plan.checked_structure(t,&pic);
+        assert!(!audit.keys().any(|k|k.starts_with("structure.")),"{audit:?}");
+        pic.arrows[0].to=End::Caller;
+        assert_eq!(plan.checked_structure(t,&pic)["structure.1.initializer-caller"],1);
+        pic.arrows[0].to=End::Dot(0,0);
+        pic.columns[0].dots[0].causes.clear();
+        assert_eq!(plan.checked_structure(t,&pic)["structure.1.static-receipt"],1);
+    });
+    for name in ["TEXT","S::OTHER"] {
+        in_body(f,name,|t| {
+            let pic=project(t).draw(t).unwrap();
+            assert!(pic.columns.is_empty() && pic.arrows.is_empty());
+            assert!(!t.vars[0].returns_to_caller());
+        });
+    }
+    in_body(f,"make",|t| {
+        assert!(t.vars[0].returns_to_caller());
+        assert!(project(t).draw(t).unwrap().arrows.iter().any(|a|a.to==End::Caller));
+    });
+    in_body(f,"VALUE",|t| {
+        let pic=project(t).draw(t).unwrap();
+        assert_eq!(pic.columns[0].header.text().words(),"VALUE is a static, so you can’t reassign it or borrow it mutably.");
+    });
+    in_body(f,"CHANGED",|t| {
+        assert!(t.vars[0].writable);
+        assert!(project(t).draw(t).unwrap().columns[0].header.text().is_empty());
+    });
+}
+
+#[test]
 fn static_storage_is_the_item_and_outlives_its_addresses() {
     for fixture in ["ref_static_lender_mut","static_column","static_basic","static_mut_write"] {
         with(fixture,|t| {

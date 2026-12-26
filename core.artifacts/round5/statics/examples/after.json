@@ -1,0 +1,14 @@
+{
+ "body AssocConst": 1,
+ "body Const": 1,
+ "body Fn": 10,
+ "body Static": 8,
+ "header Copy present": 7,
+ "header mutable": 2,
+ "header nonCopy present": 7,
+ "initializer header": 8,
+ "same static, more headers": 8,
+ "static header": 8,
+ "static use": 8,
+ "to caller Fn": 10
+}

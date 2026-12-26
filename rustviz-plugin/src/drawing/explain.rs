@@ -107,6 +107,9 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
         rules.push(rule);
     }
     let mut add = |rule| rules.push(Rule::Declaration { what:what.clone(),rule });
+    if v.static_item() && !v.writable {
+        add(Declaration::Static {copies:v.ty.copy});
+    }
     if v.ty.reference==Some(How::Shared) {
         add(Declaration::ImmutableReference { target:point_to(v) });
     }

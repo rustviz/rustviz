@@ -238,7 +238,9 @@ impl Audit {
                     End::Dot(c,i) => if !picture.columns.get(c).is_some_and(|col| i<col.dots.len()) {
                         self.flag(t,"2.missing-end",(c,i));
                     }
-                    End::Caller => {}
+                    End::Caller => if !t.vars[0].returns_to_caller() {
+                        self.flag(t,"1.initializer-caller",a.at);
+                    }
                     End::Expression{..} => if a.to!=End::Caller {
                         self.flag(t,"2.expression-without-caller",a.at);
                     }
@@ -395,7 +397,11 @@ impl Audit {
                     }
                 }
                 if hidden.contains(&key) { continue; }
-                if u.op==Operation::Store && (step.invocation().is_some() || u.slot==0 && !t.routes.forwarded.contains(&n))
+                if u.op==Operation::Store && u.slot==0 && t.vars[0].static_item() &&
+                    step.form!=Form::Diverge && !events.contains(&(0,key)) {
+                    self.flag(t,"1.static-receipt",input);
+                }
+                if u.op==Operation::Store && (step.invocation().is_some() || t.vars[u.slot].returns_to_caller() && !t.routes.forwarded.contains(&n))
                     && step.form!=Form::Diverge &&
                     !t.vars[u.slot].ty.unit {
                     if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result[n])); }

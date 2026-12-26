@@ -320,7 +320,7 @@ impl Table {
     /// exit may free that storage without ever entering the binding.
     /// A declaration without an initializer creates its name at once.
     pub fn in_scope(&self,s:Slot,at:At)->bool {
-        if self.vars[s].static_def.is_some() {return !self.vars[s].static_address()}
+        if self.vars[s].incoming_static() {return !self.vars[s].static_address()}
         let root=self.vars[s].root();
         let v=self.flow.certainty(&self.graph,root,at);
         v.stored && (v.ever || self.source.bindings.get(&root).is_some_and(|b|b.uninitialized))

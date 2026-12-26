@@ -97,6 +97,8 @@ wordings! {
     15 Old "The {T} that {x} owned is dropped here."
     15 MayOld "If it does, the {T} that {x} owned is dropped."
     15 IfOld "If {x} still owns a {T}, that is dropped here."
+    16 StaticItem "{x} is a static, so you can't move it, reassign it or borrow it mutably."
+    16 StaticCopy "{x} is a static, so you can't reassign it or borrow it mutably."
     16 NotMut "{x} isn't mut, so you can't reassign it or borrow it mutably."
     16 AlreadyAssigned "{x} isn't mut and may already have its value, so you can't assign to it."
     16 ImmutableReference "{r} is an immutable reference, so you can't reassign {place} or borrow it mutably."
@@ -131,6 +133,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),104);
+    assert_eq!(actual.len(),106);
     assert_eq!(kind,24);
 }

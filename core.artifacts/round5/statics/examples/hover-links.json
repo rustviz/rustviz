@@ -1,0 +1,16 @@
+{
+  "captions": 52,
+  "errors": 0,
+  "inputs": 65,
+  "items": 65,
+  "pages": 1,
+  "refused changed piece": 7,
+  "refused missing": 52,
+  "refused rotated items": 10,
+  "refused twice": 52,
+  "sentences": 65,
+  "sign names": 12,
+  "signs": 12,
+  "silent": 32,
+  "triggers": 64
+}

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(crate) struct DrawingColumns {
     pub links: super::tokens::Links,
     headers: HashMap<LocalDefId, ModelRow>,
+    static_colours: HashMap<(DefId, Vec<super::Part>), u64>,
     columns: BTreeMap<u64, Column>,
 }
 
@@ -165,15 +166,18 @@ pub(crate) fn register(
             }
         }
     }
-    let mut allocate = || {
-        let h = *counter as u64;
-        *counter += 1;
-        h
-    };
     for (c, &s) in plan.slots.iter().enumerate() {
         let v = &t.vars[s];
         let col = &mut plan.graph.columns[c];
-        let hash = allocate();
+        let mut hash = *counter as u64;
+        if let Some(def) = v.static_def {
+            // The address at a use adds one MIR dereference to the
+            // item's own field path. It has no column in the source.
+            let path = &v.key.projection[usize::from(v.incoming_static())..];
+            let first = drawing.static_colours.entry((def, path.to_vec())).or_insert(hash);
+            hash = rustviz_page::matching_hash(hash, *first);
+        }
+        *counter = hash as usize + 1;
         col.hash = hash;
         let parent = parents[c];
         let field = s != parent;

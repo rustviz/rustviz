@@ -362,7 +362,7 @@ impl Index<'_> {
         let step = &self.steps[n];
         via.push(input);
         if step.invocation().is_some() { state.2.push(Route { via, to: Sink::Call(n) }); return; }
-        if step.form == Form::Return { state.2.push(Route { via, to: Sink::Caller }); return; }
+        if step.form == Form::Return { state.2.push(Route { via, to: self.stored(0) }); return; }
         let Some(dst) = step.dest() else { state.2.push(Route { via, to: Sink::Read }); return; };
         let root = self.vars[dst].root();
         if step.form == Form::Aggregate {
@@ -395,7 +395,7 @@ impl Index<'_> {
         }
         let inside = track.inside();
         if dst == 0 {
-            state.2.push(Route { via, to: if inside { Sink::Component { at: n, of: 0 } } else { Sink::Caller } });
+            state.2.push(Route { via, to: if inside { Sink::Component { at: n, of: 0 } } else { self.stored(dst) } });
             return;
         }
         let raw_nexts = self.step_readers(n, dst, &track);
@@ -515,6 +515,7 @@ impl Index<'_> {
 
     fn stored(&self,slot:Slot) -> Sink {
         let v=&self.vars[slot];
+        if v.returns_to_caller() {return Sink::Caller;}
         if self.temporaries.hidden(v) {
             if self.write_targets.contains_key(&slot) {
                 return Sink::Target(slot);
@@ -714,7 +715,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
     }).collect();
     let result: Vec<_> = steps.iter().enumerate().map(|(n,a)| {
         let dst = a.dest()?;
-        if dst == 0 { return Some(Sink::Caller); }
+        if dst == 0 { return Some(idx.stored(dst)); }
         Some(idx.through(n,dst).and_then(|i| {
             let rs = &paths[&i];
             (rs.len() == 1).then(|| rs[0].to)

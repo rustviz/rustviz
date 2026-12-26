@@ -1,0 +1,169 @@
+=== PROOF SUITE: 4 Disagreement Kinds x 4 Questions + 7 Known Finds ===
+  [PASS] Control: clean mut-borrowed page has 0 disagreements: findings=0
+  [PASS] Planted fault: page_yes_rustc_no x read: caught=True
+  [PASS] Planted fault: page_yes_rustc_no x mut: caught=True
+  [PASS] Planted fault: page_yes_rustc_no x assign: caught=True
+  [PASS] Planted fault: page_yes_rustc_no x move: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x read: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x mut: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x assign: caught=True
+  [PASS] Planted fault: page_unsaid_rustc_no x move: caught=True
+  [PASS] Planted fault: reason_mismatch x read: caught=True
+  [PASS] Planted fault: reason_mismatch x mut: caught=True
+  [PASS] Planted fault: reason_mismatch x move: caught=True
+  [PASS] Planted fault: reason_mismatch x assign: caught=True
+  [PASS] Control: clean unborrowed page has 0 disagreements: findings=0
+  [PASS] Planted fault: page_no_rustc_yes x read: caught=True
+  [PASS] Planted fault: page_no_rustc_yes x mut: caught=True
+  [PASS] Planted fault: page_no_rustc_yes x assign: caught=True
+  [PASS] Planted fault: page_no_rustc_yes x move: caught=True
+  [PASS] Known Find #05 (disjoint subject on sibling column p.name): caught=True
+  [PASS] Known Find #06 (missing index move ban on Vec<String>): caught=True
+  [PASS] Known Find #08 (missing element holder `last` on disjoint slice borrow): caught=True
+  [PASS] Known Find #11 (missing move ban on `*s` behind `&String`): caught=True
+  [PASS] Known Find #16 (by-value capture of `greeting` in `impl Fn` missing move ban): caught=True
+  [PASS] Known Find #20 (may have no value yet + !mut -> E0384 at L4, L3 clean): caught_L4=True, L3_clean=True
+  [PASS] Known Find #25 (mut s in match guard: Q2/Q3/Q4 refused, Q1 accepted): flagged_qs=['assign', 'move', 'mut']
+  [PASS] Control: mended guard_readonly binding has 0 disagreements: findings=0
+PROOF SUITE SUMMARY: 26/26 passed
+
+=== CHECKING 34 PROGRAMS IN /home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/113/b/permissions (jobs=19, probe_timeout=6s) ===
+  [phase1 34/34] elapsed=2.3s (14.5 progs/s) disagree=27 timeouts=0 queued_chunks=229
+  [phase2] running 229 chunks from giant programs across 19 cores...
+  [phase2 50/229] elapsed=3.3s disagree=27 timeouts=0
+  [phase2 100/229] elapsed=3.9s disagree=27 timeouts=0
+  [phase2 150/229] elapsed=4.9s disagree=41 timeouts=0
+  [phase2 200/229] elapsed=6.4s disagree=41 timeouts=0
+  [phase2 229/229] elapsed=6.4s disagree=67 timeouts=0
+
+======================================================================
+RESULT: 34 programs in 6.4s | 8381 probes | 67 disagreements
+======================================================================
+
+!!! UNKNOWN CAUSE: 30 probes in 4 programs (FIRST 10 SHOWN) !!!
+  [1] main/identity_static_columns L5 (block) place=VALUE (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['VALUE is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='VALUE is borrowed immutably by reference. You can only read VALUE or borrow it immutably here.' detail='line: VALUE is borrowed immutably by reference. You can only read VALUE or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+              3:         static VALUE: i32 = 1;
+              4:         let reference = &VALUE;
+        >>    5:         assert_eq!(*reference, 1);
+              6:     }
+              7:     {
+  [2] main/identity_static_columns L5 (block) place=VALUE (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['VALUE is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='VALUE is borrowed immutably by reference. You can only read VALUE or borrow it immutably here.' detail='line: VALUE is borrowed immutably by reference. You can only read VALUE or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+              3:         static VALUE: i32 = 1;
+              4:         let reference = &VALUE;
+        >>    5:         assert_eq!(*reference, 1);
+              6:     }
+              7:     {
+  [3] main/identity_static_columns L10 (block) place=VALUE (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['VALUE₂ is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='VALUE₂ is borrowed immutably by reference₂. You can only read VALUE₂ or borrow it immutably here.' detail='line: VALUE₂ is borrowed immutably by reference₂. You can only read VALUE₂ or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+              8:         static VALUE: i32 = 2;
+              9:         let reference = &VALUE;
+        >>   10:         assert_eq!(*reference, 2);
+             11:     }
+             12: }
+  [4] main/identity_static_columns L10 (block) place=VALUE (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['VALUE₂ is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='VALUE₂ is borrowed immutably by reference₂. You can only read VALUE₂ or borrow it immutably here.' detail='line: VALUE₂ is borrowed immutably by reference₂. You can only read VALUE₂ or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+              8:         static VALUE: i32 = 2;
+              9:         let reference = &VALUE;
+        >>   10:         assert_eq!(*reference, 2);
+             11:     }
+             12: }
+  [5] main/ref_static_lender L16 (block) place=COUNT (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['COUNT is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.' detail='line: COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+             14:     let b: &[u8; 2] = b"hi";
+             15:     let g = &COUNT;
+        >>   16:     let h = GREETING;
+             17:     let c = NAME;
+             18:     let t = s;
+  [6] main/ref_static_lender L16 (block) place=COUNT (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['COUNT is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.' detail='line: COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+             14:     let b: &[u8; 2] = b"hi";
+             15:     let g = &COUNT;
+        >>   16:     let h = GREETING;
+             17:     let c = NAME;
+             18:     let t = s;
+  [7] main/ref_static_lender L17 (block) place=COUNT (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['COUNT is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.' detail='line: COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+             15:     let g = &COUNT;
+             16:     let h = GREETING;
+        >>   17:     let c = NAME;
+             18:     let t = s;
+             19:     let w = pick(t);
+  [8] main/ref_static_lender L17 (block) place=COUNT (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['COUNT is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.' detail='line: COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+             15:     let g = &COUNT;
+             16:     let h = GREETING;
+        >>   17:     let c = NAME;
+             18:     let t = s;
+             19:     let w = pick(t);
+  [9] main/ref_static_lender L18 (block) place=COUNT (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['COUNT is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.' detail='line: COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+             16:     let h = GREETING;
+             17:     let c = NAME;
+        >>   18:     let t = s;
+             19:     let w = pick(t);
+             20:     println!("{} {:?} {} {} {} {} {}", s, b, g, h, c, t, w);
+  [10] main/ref_static_lender L18 (block) place=COUNT (direct) q=move -> page_no_rustc_yes [cause=UNKNOWN]
+      Page header: ['COUNT is a static, so you can’t reassign it or borrow it mutably.']
+      Page line:   state='partial_privilege' text='COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.' detail='line: COUNT is borrowed immutably by g. You can only read COUNT or borrow it immutably here.'
+      rustc:       codes=[] (ok) ''
+      Source:
+             16:     let h = GREETING;
+             17:     let c = NAME;
+        >>   18:     let t = s;
+             19:     let w = pick(t);
+             20:     println!("{} {:?} {} {} {} {} {}", s, b, g, h, c, t, w);
+
+=== COUNT BY CAUSE ===
+  Cause                               Probes  Progs  Description
+  ------------------------------------------------------------------------------------------------
+  UNKNOWN                                 30      4  Unknown cause (new or unclassified — inspect first!)
+  C02_static_empty_hdr                    23      4  Static items have empty headers (Find #07)
+  C11_elem_holder_missing                 14      1  Disjoint array/slice element loans drop sibling holder (Find #08)
+  ------------------------------------------------------------------------------------------------
+  TOTAL DISAGREEMENTS                     67      8
+
+By disagreement kind:
+  page_no_rustc_yes         :     30 probes in    4 programs
+  page_yes_rustc_no         :     23 probes in    4 programs
+  page_unsaid_rustc_no      :     14 probes in    1 programs
+
+=== PROBES ACCOUNTED FOR & LEFT OUT ===
+  Generated :     8381
+  Agreed    :     8050
+  Disagreed :       67
+  Skipped   :      264 (3.15%)
+    - skip_loop_self_disturb            :       6
+    - skip_non_own:E0133                :     142
+    - skip_non_own:E0277                :      96
+    - skip_non_own:E0425                :      20
+  Timed out :        0 (0.000%, limit=6s/probe)
+  Total left out (skipped + timed out): 264 / 8381 (3.15%)

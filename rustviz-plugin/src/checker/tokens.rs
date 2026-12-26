@@ -358,7 +358,7 @@ impl Links {
                 {
                     continue;
                 }
-                if let Some(&hash) = here.get(a).filter(|_| !matches!(a.root, Root::Static(_))) {
+                if let Some(&hash) = here.get(a) {
                     file.mark(code, span, false, || hash);
                 } else {
                     self.pending.push((span, a.clone(), field));

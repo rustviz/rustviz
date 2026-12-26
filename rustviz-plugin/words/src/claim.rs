@@ -124,6 +124,7 @@ pub enum Then { Made, OnlyHere, For(Vec<Keeper>) }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Declaration {
+    Static { copies:bool },
     ImmutableReference { target: Name },
     BehindReference { target: Name },
     ThroughDeref { depth: usize },
@@ -391,6 +392,7 @@ impl Claim {
                 fill!(if *copies { W::CopyType } else { W::MoveType },"x"=what,"T"=noun.label()),
             NotMut { what } => fill!(W::NotMut,"x"=what),
             Declared { what, rule } => match rule {
+                Declaration::Static { copies } => fill!(if *copies { W::StaticCopy } else { W::StaticItem },"x"=what),
                 Declaration::AlreadyAssigned => fill!(W::AlreadyAssigned,"x"=what),
                 Declaration::ImmutableReference { target } => fill!(W::ImmutableReference,"r"=what,"place"=target),
                 Declaration::BehindReference { target } => fill!(W::BehindReference,"r"=what,"place"=target),
@@ -584,7 +586,8 @@ mod coverage {
             UntilDrop { loan:loan(), holder:who(), line:crate::printed(9) },
             Lifetime { what:name(), lifetime:"'a".into() },
         ];
-        for rule in [Declaration::AlreadyAssigned, Declaration::BehindReference { target:"what r points to".into() },
+        for rule in [Declaration::Static {copies:true},Declaration::Static {copies:false},
+                     Declaration::AlreadyAssigned, Declaration::BehindReference { target:"what r points to".into() },
                      Declaration::ImmutableReference { target:"what r points to".into() },
                      Declaration::ThroughIndex { index:"0".into() },Declaration::HasDrop { noun:crate::TypeName::of(crate::TypeForm::Rust("Tidy".parse().unwrap())) }] {
             data.push(Declared { what:"r".into(), rule });

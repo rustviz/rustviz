@@ -8414,3 +8414,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T03:06:51Z Use the delivered loan at both ends and follow nested reference adjustments
 2026-12-26T03:06:51Z 5045138e3a0831898578aba63d927a49ead0bef7 Use the delivered loan at both ends and follow nested reference adjustments
 2026-12-26T03:20:33Z Explain the value copied by a call separately from its container
+2026-12-26T03:20:33Z 7582a90ac35baba40e0adc94d298bf39467d1069 Explain the value copied by a call separately from its container
+2026-12-26T03:34:07Z Distinguish a static initializer, a constant and an actual return
