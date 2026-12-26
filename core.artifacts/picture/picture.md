@@ -1,5 +1,22 @@
 # What the reader sees
 
+## 04:08 UTC · 60 · One path through a reference strand
+
+The main strokes separate the arms. The thin stroke beside them followed the outer envelope of the reference until the end of its use. A reassignment and a switch of arm could both change the hover without breaking the stroke. The previous checks matched each section to its own compiler sites and verified that the pointer regions tiled the outline. Neither checked a path through the sections. Even a single caption can stand for several successive intervals on incompatible arms. In `aggregate_hold_end_1941` the caption of `keep` spans L139–145, changing from point 35 in arm 0 to point 29 in arm 1 on L142. See also the change of named target in `branch_mut_lend_move_1132` L10 and the change from `s` to `other` in `branch_entrances` L29.
+
+Keep the graph for one pass of the body, before contracting points to rows. Preserve the separate ways out through a cleanup and the final test of a loop. Give each edge a position of its own between instructions. At each boundary keep only sites still reachable from the start of the connected strand. If none survive, begin a new stroke with a 12 pixel gap. Keep the pointer regions at their original rows. A real reassignment can change the named target without a break.
+
+`strands` checks the occurrence edges against the compiler witness, reconstructs which intervals support each hover and tests the browser's actual stroke at one-pixel intervals along its pointer paths. An ordinary dash gap is three pixels. Test for eight consecutive empty pixels, including inside a caption. Require a break only if no path goes through.
+
+| Impossible join | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Different named targets | 11 (7) | 2 (1) | 0 | 0 |
+| At least one waiting caption | 752 (399) | 5 (2) | 486 (142) | 0 |
+| Other adjacent captions | 136 (81) | 7 (5) | 716 (188) | 0 |
+| Inside one caption | 74 (52) | 0 | 88 (42) | 0 |
+
+9,269 / 93 / 17,826 joins checked. Of the bad joins 22 / 0 / 41 required looking back beyond the preceding interval. Painted a false bridge on 336 / 7 / 230 pages at a caption boundary and 30 / 0 / 36 inside one. Cut a genuine connection on 906 / 9 / 367 and 1,129 / 14 / 352 respectively. All faults detected. No words changed on 344,926 / 5,739 / 543,227 marks. `strand_paths.py` independently passed 10,912 / 113 / 9,783 sections and rejected deleting and moving the pointer regions on 7,361 / 70 / 2,996 outlines. The earlier archive rules found exactly the same messages as before this change and caught all 7,200 drawing faults.
+
 ## 03:29 UTC · 47 · A skipped piece points to the code it passes
 
 The declaration supplied a name and also served as the default underline for the stretch. Each link passed a byte-for-byte comparison with that declaration. The comparison missed what “beside” means in a picture. Seen on ordinary skipped arms, early exits and the pointer on the strand of a reference. E.g. the two dashed parts beside `drop(s)` and `let n=s.len()` on the 47 reduction both selected the parameter `s`.

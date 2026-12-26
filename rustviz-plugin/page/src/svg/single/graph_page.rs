@@ -49,6 +49,66 @@ fn rail_section(points:[Xy;4],top:f64,bottom:f64) -> String {
     path
 }
 
+/// A caption can span several intervals with the same answer on
+/// different paths. Compare *all* of the intervals, before grouping.
+fn breaks(c:&Shown) -> BTreeSet<usize> {
+    use crate::graph_lines::strokes::{bracketed,stretches};
+    use crate::plan::At;
+    use rustviz_words::Stretch;
+    let d = &c.drawn;
+    let mut changes = BTreeMap::<usize,Vec<_>>::new();
+    for (i,p) in d.pieces.iter().enumerate().filter(|(_,p)|bracketed(p)) {
+        for (j,(a,b)) in stretches(d,p).into_iter().enumerate() {
+            if a>=b {continue;}
+            changes.entry(a).or_default().push((true,i,j));
+            changes.entry(b).or_default().push((false,i,j));
+        }
+    }
+    let mut active = BTreeSet::new();
+    let mut live = Vec::new();
+    let mut cuts = BTreeSet::new();
+    for (row,events) in changes {
+        for (start,i,j) in events {
+            if start {active.insert((i,j));} else {active.remove(&(i,j));}
+        }
+        // Only when there is no active reading does the caption
+        // speak for the paths waiting beside this code.
+        let here = |i:usize,j:usize| matches!(c.lines[i][j].stretch,Stretch::Here(_));
+        let readable = active.iter().any(|&(i,j)|here(i,j));
+        let mut sites = Vec::new();
+        for &(i,j) in &active {
+            if readable && !here(i,j) {continue;}
+            match c.lines[i][j].point() {
+                At::Before(n) => sites.extend(d.paths.before(n)),
+                At::Along(e) => sites.extend(d.paths.along(e)),
+                At::Entering(_,n) => d.paths.entering(&d.pieces[i], n, &mut sites),
+            }
+        }
+        if !live.is_empty() && !sites.is_empty() {
+            live = d.paths.continuing(live,&sites);
+            if !live.is_empty() {continue;}
+            cuts.insert(row);
+        }
+        live = sites;
+    }
+    cuts
+}
+
+/// Leave four ordinary dash gaps at a change of path. The pointer
+/// regions still meet at the original row and both slants remain.
+fn rail_path(points:[Xy;4], cuts:impl Iterator<Item=f64>) -> String {
+    let [p,q,r,s] = points;
+    let mut start = p.1;
+    let mut path = vec![];
+    for row in cuts {
+        let cut = row.max(q.1+6.).min(r.1-6.);
+        path.push(rail_section(points,start,cut-6.));
+        start = cut+6.;
+    }
+    path.push(rail_section(points,start,s.1));
+    path.join(" ")
+}
+
 #[test]
 fn a_target_can_change_on_the_slant() {
     let p=[(20.,10.),(40.,50.),(40.,80.),(20.,120.)];
@@ -415,15 +475,15 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         ink.push_str(&paint(&runs, hash, &rv,interactive));
     }
     let mut rails = String::new();
+    let cuts = if c.strand.is_empty() {BTreeSet::new()} else {breaks(c)};
     for b in brackets(d, &x, &y) {
         let [p,q,r,s]=b.points;
         rs.brackets.extend([(p, q), (q, r), (r, s)]);
         let (class,dash)=if b.dashed {("staticref"," stroke-dasharray=\"3\"")} else {("mutref","")};
-        // One visible path preserves both the outline and the phase of
-        // the dashes. Its wider hit target is divided at changes of fact.
-        let path=format!("M {} {} L {} {} V {} L {} {}",p.0,p.1,q.0,q.1,r.1,s.0,s.1);
+        let parts=|| c.strand.iter().filter(|part|b.rows.0<=part.above && part.below<=b.rows.1);
+        let path=rail_path(b.points,cuts.range(b.rows.0+1..b.rows.1).map(|&r|y(r)));
         rails.push_str(&format!("        <path data-hash=\"{hash}\" class=\"{class}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"{dash} d=\"{path}\"/>\n"));
-        for section in c.strand.iter().filter(|part|b.rows.0<=part.above && part.below<=b.rows.1) {
+        for section in parts() {
             let a=section.above;
             let z=section.below;
             let state=if section.line.stretch==rustviz_words::Stretch::Elsewhere {

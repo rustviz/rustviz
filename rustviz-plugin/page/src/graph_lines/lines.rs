@@ -158,6 +158,9 @@ pub struct Drawn {
     pub before: BTreeMap<usize, Rc<BTreeSet<usize>>>,
     /// Row of each row node.
     pub rows: BTreeMap<usize, usize>,
+    /// Original order within one pass, before contracting equal rows.
+    #[serde(skip)]
+    pub(crate) paths: Rc<Paths>,
     /// The rows each edge of the graph leaves from as drawn. (Several: a
     /// loop's start is drawn at its end too.)
     pub leaves: Leaves,
@@ -165,6 +168,93 @@ pub struct Drawn {
     /// no piece in their state stands for.
     pub valued: usize,
     pub unlined: Vec<String>,
+}
+
+/// Occurrences before contracting rows. A way into a join has a
+/// position of its own. The last test of a loop can lead out of the
+/// loop, but cannot run the body again within one drawn pass.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub(crate) struct Paths {
+    points: Vec<usize>,
+    edges: Vec<(usize,usize,usize)>,
+    #[serde(skip)]
+    next: Vec<Vec<usize>>,
+    #[serde(skip)]
+    before: Vec<Vec<usize>>,
+    #[serde(skip)]
+    along: Vec<Vec<usize>>,
+}
+
+impl Paths {
+    fn new(g: &Graph, u: &Unrolled) -> Self {
+        let points = u.nodes.iter().map(|&(n,_)| n).collect::<Vec<_>>();
+        let mut before = vec![Vec::new(); g.nodes.len()];
+        let mut along = vec![Vec::new(); g.edges.len()+1];
+        let mut next = vec![Vec::new(); points.len()+u.edges.len()];
+        for (i,&n) in points.iter().enumerate() {before[n].push(i);}
+        for (i, &(a,b,e)) in u.edges.iter().enumerate() {
+            if g.dead.get(e)==Some(&true) {continue;}
+            let edge = points.len()+i;
+            next[a].push(edge);
+            next[edge].push(b);
+            along[e].push(edge);
+        }
+        Self {points, edges:u.edges.clone(), next, before, along}
+    }
+
+    pub(crate) fn before(&self, n:usize) -> &[usize] { &self.before[n] }
+    pub(crate) fn along(&self, e:usize) -> &[usize] { &self.along[e] }
+
+    /// An entrance is a position on the incoming edges of this piece,
+    /// before the common successor.
+    pub(crate) fn entering(&self, p:&Piece, n:usize, sites:&mut Vec<usize>) {
+        for &e in &p.edges {
+            sites.extend(self.along(e).iter().copied().filter(|&i| {
+                let (_,to,_) = self.edges[i-self.points.len()];
+                self.points[to]==n
+            }));
+        }
+    }
+
+    /// Which of the next stretch's sites can continue the path so far?
+    pub(crate) fn continuing(&self, mut live: Vec<usize>, sites: &[usize]) -> Vec<usize> {
+        let mut seen = vec![false; self.next.len()];
+        while let Some(n) = live.pop() {
+            if !std::mem::replace(&mut seen[n], true) {live.extend(&self.next[n]);}
+        }
+        sites.iter().copied().filter(|&n| seen[n]).collect()
+    }
+}
+
+#[test]
+fn one_pass_can_follow_a_whole_sequence_of_readings() {
+    let mut graph = Graph::default();
+    graph.nodes = vec![Node { row: 1, loop_end: 0, kind: Kind::Code, label: String::new() }; 5];
+    graph.edges = vec![(0,1,false),(0,2,false),(1,3,false),(2,4,false),(3,4,false),(4,0,true)];
+    let p = Paths::new(&graph,&super::rows::unroll(&graph));
+    let sites = [p.before(2),p.before(3)].concat();
+    let at = p.continuing(p.before(1).to_vec(), &sites);
+    assert_eq!(at, [p.before(3)[0]]);
+    // Either predecessor can advance to the join, but only one was
+    // still possible after starting in arm 1.
+    assert!(p.continuing(at.clone(), p.along(3)).is_empty());
+    assert_eq!(p.continuing(at, p.along(4)), p.along(4));
+    assert_eq!(p.continuing(p.along(4).to_vec(), p.before(4)), [p.before(4)[0]]);
+    assert!(p.continuing(p.before(4).to_vec(), p.before(1)).is_empty());
+}
+
+#[test]
+fn after_retesting_a_loop_the_same_strand_can_leave() {
+    let mut graph = Graph::default();
+    graph.nodes = (0..5).map(|i|Node {
+        row:i+1, loop_end:if i==1 {4} else {0}, kind:Kind::Code, label:String::new(),
+    }).collect();
+    graph.edges = vec![(0,1,false),(1,2,false),(2,3,false),(3,1,true),(1,4,false)];
+    let p = Paths::new(&graph,&super::rows::unroll(&graph));
+    let last = p.continuing(p.before(3).to_vec(),p.before(1));
+    assert_eq!(last.len(),1);
+    assert!(p.continuing(last.clone(),p.before(2)).is_empty());
+    assert_eq!(p.continuing(last,p.before(4)),p.before(4));
 }
 
 /// Where each edge starts: its nodes in every column's own groups. A line's
@@ -635,6 +725,7 @@ struct Common {
     /// The row nodes with code that runs, and the rows with code.
     run: BTreeSet<usize>,
     code: Rc<BTreeSet<usize>>,
+    paths: Rc<Paths>,
     leaves: Rc<Vec<Vec<(usize, usize, usize)>>>,
     /// Asked for a line's start: the rows all of whose code ran before.
     before: std::cell::RefCell<BTreeMap<usize, Rc<BTreeSet<usize>>>>,
@@ -649,7 +740,7 @@ impl Common {
         let mut leaves = vec![Vec::new(); g.edges.len() + 1];
         for &(a, b, e) in &u.edges { leaves[e].push((group[a], row[a], row[b])); }
         let distributed=g.tails.iter().map(|&(n,_)|n).filter(|&n|copies_of[n].len()>1).collect();
-        Common { distributed, order: order(u.nodes.len(), &pairs), heads: g.edges.iter().filter(|x| x.2).map(|x| x.1).collect(), members, copies_of,
+        Common { paths: Rc::new(Paths::new(g,u)), distributed, order: order(u.nodes.len(), &pairs), heads: g.edges.iter().filter(|x| x.2).map(|x| x.1).collect(), members, copies_of,
             run: u.edges.iter().filter(|x| g.dead.get(x.2) != Some(&true)).flat_map(|x| [group[x.0], group[x.1]]).collect(),
             code: Rc::new(u.kinds.iter().zip(row).filter(|(k, _)| k.1 == Kind::Code).map(|(_, &r)| r).collect()), leaves: Rc::new(leaves), before: Default::default() }
     }
@@ -890,7 +981,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let present=|i:usize| value(&states[i]) ||
         c.reference=="own" && c.stopped.contains(&u.edges[i].2);
     let visits=visits(u,common,&at,&present,&pins);
-    Drawn { visits, name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, meets:lane, inlets:BTreeMap::new(), rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
+    Drawn { paths: common.paths.clone(), visits, name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, meets:lane, inlets:BTreeMap::new(), rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
 }
 
 pub fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
