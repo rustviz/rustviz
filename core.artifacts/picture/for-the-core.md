@@ -1,5 +1,14 @@
 # Questions for the core from the painted page
 
+## 26 December, 04:51 UTC · What cannot be repaired by moving the mark
+
+I reproduced the following with [limits.rs](controls/limits.rs) on ed226315b and the exit drawing 3ffd6eeb1. The projection from facts to statements needs decisions upstream. Body numbers below are for that file.
+
+* **106, L5–7.** Body 3, h receives s only at L5. The loan of b to s starts on L6. The line for b at point 13 names h and the return arrow at 16 comes from h. The ties witness at 13 connects loan 1 and local 4 via [3,9,4,8,6,7]. It explains a restriction but offers no path transferring the reference to h after L6. Please preserve the distinction between ties and holders through `checker/loans.rs::Relations` and `drawing/explain.rs::keepers`, including the origin of a release arrow.
+* **107, L11–13.** Body 4, x has one unavailability explanation for two successive intervals. At 16 loan 0 is active. At 22 no loan is active. Both intervals exclude a read, only the earlier loan blocks an assignment. Please compare assigning and reading separately on each interval before `drawing/explain.rs::edge` decides on unavailability.
+* **109, L17.** Body 5, the two underline ranges are [410,412) and [422,432). The s dot gives the same sentence about as_str twice. In the first `Passage::Lend` at 1 the subject is the holder as_str. In the second at 5 it is the method and the holder is q. The two numbers and their locations are right. Check the finished `By` subjects against call and place identities in the same body.
+* **110, L27.** Body 11, the filled notch belongs on p. Its `DropSite` at bb2[8] includes the root and projections through field 1. Field 0 is the reference behind the surviving loan, used through r on L28. In `drawing/events.rs` the root drop can give the impression of permission to move the whole P into a call. Please keep that separate from cleanup of the String field when matching the scope end and its permissions.
+
 ## 26 December, 03:44 UTC · Further questions from the pictures
 
 * **96.** In `inline__tooltip_pass_path_for_with_continue` L10, body 3 points 181 and 167 reach the closing brace through arms [1,3]. “On each pass” heads the drop. L6 moves the same String at 115 and L7 has scope ends 185 and 180 on jump 177 through [1,2]. The loop is the right one, so the brace test for 55 passes. To test what the heading asserts, compare the paths to *all* back edges with the paths covered by the event. In `checker/source.rs::lane_arm` the empty arm has no label. It still makes reaching the brace conditional.
