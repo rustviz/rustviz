@@ -352,6 +352,10 @@ can keep a String borrowed until different points on the two legs.
 In [lesson](rustviz-plugin/steps/26/on_skip.rs) find the dashed arrow
 on the skip. Can you copy `r` below the join? What about after
 `push_str`?
+[A reference with one supplier](rustviz-plugin/steps/27-suppliers.md)
+can have several copies. In [read_again](rustviz-plugin/steps/27/read_again.rs)
+compare `let q = &x;` with `let q = r;`. Does the same borrow
+end on the skip?
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

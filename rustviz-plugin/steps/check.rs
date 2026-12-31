@@ -33,6 +33,7 @@ mod ends;
 mod matching;
 mod page;
 mod results;
+mod suppliers;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
     let Value::Array(rows) = output(mode, example, source) else {

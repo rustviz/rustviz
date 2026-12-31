@@ -91,6 +91,23 @@ pub(super) struct Caption {
     pieces: Vec<Vec<[usize; 3]>>,
 }
 
+fn holders_in_order<'a>(mut rest: &'a str, names: &[String]) -> Result<&'a str> {
+    ensure!(!names.is_empty(), "no holders");
+    for (i, holder) in names.iter().enumerate() {
+        let punctuation = match (i, names.len()) {
+            (0, _) => "",
+            (1, 2) => " and ",
+            (pos, n) if pos == n - 1 => ", and ",
+            _ => ", ",
+        };
+        rest = rest
+            .strip_prefix(punctuation)
+            .and_then(|t| t.strip_prefix(holder))
+            .context("wrong set or order of holders")?;
+    }
+    Ok(rest)
+}
+
 // Check the participants and date independently of say(). Preserve
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
@@ -443,13 +460,31 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             ),
             "release endpoints"
         ),
-        Claim::Away { last, owner, still } => {
-            let tail = if *still {
-                format!("here, but {owner} is still borrowed.")
+        Claim::Away {
+            names,
+            owner,
+            still,
+        } => {
+            let rest = text
+                .strip_prefix("On this way ")
+                .context("wrong qualifier")?;
+            let rest = holders_in_order(rest, names)?;
+            let rest = rest
+                .strip_prefix(if names.len() > 1 {
+                    " aren’t"
+                } else {
+                    " isn’t"
+                })
+                .context("wrong number of holders")?;
+            let end = if *still {
+                ending(owner, true)
             } else {
-                "here.".into()
+                format!("the immutable borrow of {owner} ends here.")
             };
-            ensure!(text == format!("On this way {last} isn’t used any more, so the immutable borrow of {owner} ends {tail}"), "wrong alternative end");
+            ensure!(
+                rest == format!(" used any more, so {end}"),
+                "wrong alternative end"
+            );
         }
         Claim::InvalidOnWays {
             name,
@@ -534,18 +569,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 rest = rest
                     .strip_prefix(&format!("{subject} is borrowed immutably by "))
                     .context("immutable loan")?;
-                for (i, holder) in holders.iter().enumerate() {
-                    let punctuation = match (i, holders.len()) {
-                        (0, _) => "",
-                        (1, 2) => " and ",
-                        (pos, n) if pos == n - 1 => ", and ",
-                        _ => ", ",
-                    };
-                    rest = rest
-                        .strip_prefix(punctuation)
-                        .and_then(|t| t.strip_prefix(holder))
-                        .context("wrong set or order of holders")?;
-                }
+                rest = holders_in_order(rest, holders)?;
                 rest = rest.strip_prefix('.').context("last holder")?;
             }
             if let Some((holder, kind)) = &restriction.mutable {

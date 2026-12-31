@@ -26,7 +26,8 @@ pub(super) struct Evidence {
     /// in the graph comparison, not in the public trace.
     #[serde(skip)]
     at: BTreeMap<Location, Primary>,
-    /// Each public end in order, including successor transitions.
+    /// Exact transition order. Identify the corresponding
+    /// public ends by issue, not by position in the two lists.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ends: Vec<Transition>,
     /// Destination -> actual supplier of an implicit shared reborrow.
@@ -835,6 +836,17 @@ impl<'tcx> Walk<'_, 'tcx> {
             || ended.iter().ne(h.shared.loans.keys())
         {
             return Err(bad(0, "missing end"));
+        }
+        // The two edges of an empty candidate project to
+        // one public entrance. Use issue order just within
+        // that entrance. Preserve the actual edges above.
+        for group in h.shared.ends.chunk_by_mut(|a, b| {
+            matches!(
+                (&a.point, &b.point),
+                (End::Entry { turn: i, .. }, End::Entry { turn: j, .. }) if i == j
+            )
+        }) {
+            group.sort_by_key(|end| end.issue);
         }
         Ok(())
     }

@@ -2169,3 +2169,93 @@ fn the_actual_cause_of_loss_survives_the_join() {
         );
     }
 }
+
+#[test]
+fn a_skip_returns_each_issue_once_even_with_two_names() {
+    let page = draw("27/pair_of_names");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let skip = marks(&doc, "arrow")
+        .filter(|n| {
+            n.attribute("data-rv-event") == Some("end_borrow")
+                && n.attribute("data-rv-ways") == Some("2")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(skip.len(), 3);
+    let mut issues = BTreeSet::new();
+    let mut starts = BTreeSet::new();
+    for (i, &end) in skip.iter().enumerate() {
+        let d = details(end);
+        let names = if i == 2 { "q" } else { "r" };
+        assert!(at(end, if i == 0 { "6" } else { "15" }, names));
+        assert_eq!(end.attribute("data-rv-to-label"), Some("x"));
+        let release = d["items"][0]["fact"]["ReleaseAt"].as_array().unwrap();
+        assert!(issues.insert(release[0].as_u64().unwrap()));
+        assert_eq!(starts.insert(release[1].as_u64().unwrap()), i < 2);
+        assert_eq!(
+            d["pieces"].as_array().unwrap().len(),
+            if i == 0 { 6 } else { 4 }
+        );
+    }
+    assert_eq!(
+        skip[0].attribute("data-tooltip-text"),
+        Some("On this way r and q aren’t used any more, so the immutable borrow of x ends here.")
+    );
+    let page = draw("27/read_again");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut skip = marks(&doc, "arrow").filter(|n| n.attribute("data-rv-ways") == Some("2"));
+    let end = skip.next().unwrap();
+    assert!(at(end, "6", "r") && skip.next().is_none());
+    assert_eq!(end.attribute("data-tooltip-text"),Some("On this way r isn’t used any more, so this immutable borrow of x ends here, but x is still borrowed."));
+}
+
+#[test]
+fn three_ends_need_three_distinct_links_even_with_a_single_date_shown() {
+    let page = draw("27/one_of_three");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let before = marks(&doc, "line").find(|&n| at(n, "6", "x")).unwrap();
+    assert!(before
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .contains("This borrow ends on L10 or earlier."));
+    let mut links = details(before)["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p[0][0].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    links.sort_unstable();
+    assert_eq!(links, [5, 6, 8, 9, 10]);
+    let incoming = marks(&doc, "arrow").filter(|n| {
+        n.attribute("data-rv-event") == Some("end_borrow")
+            && n.attribute("data-rv-label") == Some("r")
+    });
+    let mut legs = vec![];
+    for n in incoming {
+        let d = details(n);
+        let first = d["pieces"][0][0][0].as_u64().unwrap();
+        legs.push((first, n.attribute("data-rv-ways").unwrap()));
+        assert_eq!(d["pieces"][3][0][0], 10);
+    }
+    assert_eq!(legs, [(8, "1"), (9, "2")]);
+}
+
+#[test]
+fn two_entrance_arrows_on_the_middle_leg_are_distinct() {
+    let page = draw("27/middle_way");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let ends = marks(&doc, "arrow")
+        .filter(|n| {
+            n.attribute("data-rv-ways") == Some("2")
+                && n.attribute("data-rv-event") == Some("end_borrow")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ends.len(), 2);
+    for (i, (label, row)) in [("r", 11), ("q", 7)].into_iter().enumerate() {
+        assert!(at(ends[i], "8", label));
+        assert_eq!(details(ends[i])["pieces"][3][0][0], row);
+        assert!(!ends[i]
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains("still"));
+    }
+}

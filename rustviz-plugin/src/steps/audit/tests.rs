@@ -1361,3 +1361,34 @@ fn a_change_on_only_one_leg_can_rule_out_using_a_reference() {
         }
     });
 }
+
+#[test]
+fn both_names_and_remaining_borrows_are_visible() {
+    for (source, from, to) in [
+        (
+            "27/pair_of_names",
+            "r and q aren’t used any more",
+            "r isn’t used any more",
+        ),
+        ("27/read_again", ", but x is still borrowed", ""),
+        ("27/one_of_three", "on L10 or earlier", "on L10"),
+        (
+            "27/same_owner",
+            "may have been reassigned",
+            "may have moved",
+        ),
+    ] {
+        with_compiler(source, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let mut draft = page::render(&file, &records);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let text = &mut draft.timeline_panel;
+            assert!(text.contains(from), "{source}");
+            *text = text.replace(from, to);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, draft).is_err(), "{source}");
+        });
+    }
+}

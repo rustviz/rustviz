@@ -384,7 +384,7 @@ pub enum Claim {
         hidden: Option<(String, String)>,
     },
     Away {
-        last: String,
+        names: Vec<String>,
         owner: String,
         still: bool,
     },
@@ -462,6 +462,15 @@ fn conditional_drop(name: &str, ty: &Kind, still: bool, when: &str) -> String {
         format!("If {name}{qualifier} owns a String, that String is dropped {when}.")
     } else {
         format!("If {name}{qualifier} has a value, that value is dropped {when}.")
+    }
+}
+
+fn conjunction(names: &[String]) -> String {
+    match names {
+        [first] => first.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        [] => unreachable!("at least one name"),
     }
 }
 
@@ -615,12 +624,7 @@ impl Claim {
                     owner.clone()
                 };
                 if !holders.is_empty() {
-                    let names = match holders.as_slice() {
-                        [first] => first.clone(),
-                        [a, b] => format!("{a} and {b}"),
-                        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
-                        [] => unreachable!(),
-                    };
+                    let names = conjunction(holders);
                     loan.push(if through {
                         format!("The value behind {owner} is borrowed immutably by {names}.")
                     } else {
@@ -685,13 +689,23 @@ impl Claim {
                 "{last} isn’t used after L{line}, so {}",
                 end_of_borrow(owner, *still)
             ),
-            Away { last, owner, still } => {
-                let rest = if *still {
-                    format!(", but {owner} is still borrowed")
+            Away {
+                names,
+                owner,
+                still,
+            } => {
+                let last = conjunction(names);
+                let verb = if names.len() == 1 {
+                    "isn’t"
                 } else {
-                    String::new()
+                    "aren’t"
                 };
-                format!("On this way {last} isn’t used any more, so the immutable borrow of {owner} ends here{rest}.")
+                let end = if *still {
+                    end_of_borrow(owner, true)
+                } else {
+                    format!("the immutable borrow of {owner} ends here.")
+                };
+                format!("On this way {last} {verb} used any more, so {end}")
             }
             InvalidOnWays {
                 name,

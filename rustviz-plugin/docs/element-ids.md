@@ -110,6 +110,19 @@ link at the arrow is the arm token, followed by the issue, holder
 and uses on other visits. The loan evidence records the precise
 pair of MIR locations for either kind of transition.
 
+With [several names](../steps/27-suppliers.md) for one address,
+`departed` lists every demanding name in declaration order.
+There is one arrow per ending issue, from the first such name,
+with the full list linked. Distinct issues can end at the same
+entrance. Distinguish their first offsets. The links on a break
+give the last end of the current borrows on each visit. Several
+visits can supply different links even on the same line.
+Within one entrance, read `shared.ends` in issue order.
+`proof.Ok` keeps the actual transitions in `loans.ends` in
+analysis walk order. Use the issue to match them. A single
+entrance can collect transitions from two edges of a pattern
+candidate in the opposite order.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

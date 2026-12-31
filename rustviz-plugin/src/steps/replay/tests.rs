@@ -822,3 +822,91 @@ fn an_entrance_has_a_demand_on_another_visit_and_no_final_read_here() {
         }
     });
 }
+
+#[test]
+fn the_end_can_be_on_either_side_of_a_candidate() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    // Arm zero of last owes its entrance after the candidate.
+    // In first both unused arms lose it on the switch itself.
+    for (file, names) in [
+        (
+            "27/arm_entrances",
+            &[("last", 0, true), ("first", 1, false), ("first", 2, false)][..],
+        ),
+        (
+            "27/one_of_three",
+            &[("where_to", 0, true), ("where_to", 1, true)][..],
+        ),
+    ] {
+        with_compiler(file, |tcx| {
+            let file = File::select(tcx, None).unwrap();
+            for &(name, leg, candidate) in names {
+                let def = tcx
+                    .hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap();
+                let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let family = values::evaluate(&f).unwrap();
+                let proofs = check(tcx, &file, def, &f, &family, &p).unwrap();
+                let proof = &proofs.iter().nth(leg).unwrap().value;
+                let turn = &proof.observed.turns[0];
+                assert_eq!(turn.arm, leg);
+                let end = &proof.observed.shared.ends[0];
+                assert!(matches!(end.point, End::Entry { turn: 0, .. }));
+                let witnesses = serde_json::to_value(&proof.loans).unwrap();
+                let e = &witnesses["ends"][0];
+                assert_eq!(e["issue"], end.issue);
+                let block = |k: &str| BasicBlock::from_usize(e[k][0].as_u64().unwrap() as usize);
+                let from = block("after");
+                let to = block("before");
+                let facts =
+                    rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+                let b = &facts.body[from];
+                assert_eq!(e["after"][1], b.statements.len());
+                assert_eq!(e["before"][1], 0);
+                match b.terminator().kind {
+                    T::FalseEdge {
+                        real_target,
+                        imaginary_target,
+                    } => {
+                        assert!(candidate && b.statements.is_empty());
+                        assert_eq!(to, real_target);
+                        assert_ne!(to, imaginary_target);
+                    }
+                    T::SwitchInt { ref targets, .. } => {
+                        assert!(!candidate && targets.all_targets().contains(&to));
+                    }
+                    _ => panic!("an entrance must leave a dispatch or a candidate"),
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn an_address_can_have_two_departing_names_on_one_way() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("27/pair_of_names", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "one")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        for which in [0, 1] {
+            let mut family = values::evaluate(&f).unwrap();
+            let h = family.values_mut().nth(1).unwrap();
+            let End::Entry { departed, .. } = &mut h.shared.ends[0].point else {
+                panic!("missing end")
+            };
+            assert_eq!(departed.len(), 2);
+            departed.remove(which);
+            assert!(matches!(
+                check(tcx, &file, def, &f, &family, &p),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}

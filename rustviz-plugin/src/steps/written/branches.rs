@@ -225,8 +225,9 @@ impl Cost {
 
 // A result position passes the same destination to every tail.
 // Computations, tests and saved call inputs remain straight.
-// An address can be a direct call input. Every such input is
-// consumed before the next choice or enclosing join.
+// Every named reference has one incoming address or is copied
+// from another such name. Every saved argument is consumed before
+// the next choice or enclosing join.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Operand,
@@ -234,9 +235,16 @@ enum Position {
     Result,
 }
 
-fn expression(e: &Expr, position: Position) -> Result<Cost, crate::steps::Reason> {
+fn expression(
+    e: &Expr,
+    position: Position,
+    bindings: &[Binding],
+) -> Result<Cost, crate::steps::Reason> {
     if e.ty.is_reference() {
-        return Err(Branch);
+        return match e.form {
+            Form::Borrow { .. } | Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
+            _ => Err(Branch),
+        };
     }
     match &e.form {
         Form::Choose { test, arms } => {
@@ -248,11 +256,11 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, crate::steps::Reason
             {
                 return Err(reason);
             }
-            expression(test, Position::Operand)?;
+            expression(test, Position::Operand, bindings)?;
             let mut cost = Cost::default();
             for arm in arms {
                 let n = match &arm.body {
-                    Some(b) if b.ty == e.ty => expression(b, position)?,
+                    Some(b) if b.ty == e.ty => expression(b, position, bindings)?,
                     None if position == Position::Unit => Cost::ONE,
                     _ => return Err(reason),
                 };
@@ -261,27 +269,25 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, crate::steps::Reason
             Ok(cost)
         }
         Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err(Branch),
-        Form::Block(block) => scope(block, position),
+        Form::Block(block) => scope(block, position, bindings),
         Form::Calculate { args, .. } | Form::Call { args, .. } => {
             for arg in args {
-                if matches!(e.form, Form::Call { .. }) && arg.ty.is_reference() {
-                    if !matches!(arg.form, Form::Borrow { .. } | Form::Literal(_)) {
-                        return Err(Branch);
-                    }
-                } else {
-                    expression(arg, Position::Operand)?;
-                }
+                expression(arg, Position::Operand, bindings)?;
             }
             Ok(Cost::ONE)
         }
         Form::Update { value, .. } | Form::Assign { value, .. } => {
-            expression(value, Position::Operand)
+            expression(value, Position::Operand, bindings)
         }
         Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
     }
 }
 
-fn scope(b: &Scope, position: Position) -> Result<Cost, crate::steps::Reason> {
+fn scope(
+    b: &Scope,
+    position: Position,
+    bindings: &[Binding],
+) -> Result<Cost, crate::steps::Reason> {
     let mut cost = Cost::ONE;
     let within = |p| {
         if position == Position::Operand {
@@ -292,14 +298,21 @@ fn scope(b: &Scope, position: Position) -> Result<Cost, crate::steps::Reason> {
     };
     for s in &b.statements {
         let n = match &s.action {
-            Action::Let { value: Some(e), .. } => expression(e, within(Position::Result))?,
-            Action::Let { value: None, .. } => Cost::ONE,
-            Action::Evaluate(e) => expression(e, within(Position::Unit))?,
+            Action::Let { value: Some(e), .. } => {
+                expression(e, within(Position::Result), bindings)?
+            }
+            Action::Let { slot, value: None } => {
+                if bindings[*slot].ty.is_reference() {
+                    return Err(Branch);
+                }
+                Cost::ONE
+            }
+            Action::Evaluate(e) => expression(e, within(Position::Unit), bindings)?,
         };
         cost.then(n);
     }
     if let Some(e) = &b.tail {
-        cost.then(expression(e, position)?);
+        cost.then(expression(e, position, bindings)?);
     }
     Ok(cost)
 }
@@ -324,18 +337,13 @@ pub(super) fn check(
             return Err((Name, at));
         }
     }
-    if bindings.iter().any(|b| b.ty.is_reference()) {
-        return one_reference(body, bindings)
-            .then_some(2)
-            .ok_or((Branch, at));
-    }
     let position =
         if body.ends_in_return() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
             Position::Result
         } else {
             Position::Unit
         };
-    let Cost { ways, lanes } = scope(body, position).map_err(|why| (why, at))?;
+    let Cost { ways, lanes } = scope(body, position, bindings).map_err(|why| (why, at))?;
     for (dimension, measured, limit) in [("ways", ways, MAX_WAYS), ("lanes", lanes, MAX_LANES)] {
         if measured > limit {
             return Err((
@@ -350,79 +358,4 @@ pub(super) fn check(
         }
     }
     Ok(ways)
-}
-
-// The first crossing. Read the checked argument roles, never the
-// spelling of a local function. The only reserved method on String
-// with a unit result and a string slice input here is push_str.
-fn one_reference(body: &Scope, bindings: &[Binding]) -> bool {
-    fn piece(statements: &[Statement]) -> bool {
-        let [s] = statements else {
-            return statements.is_empty();
-        };
-        let Action::Evaluate(e) = &s.action else {
-            return false;
-        };
-        let Form::Call { args, .. } = &e.form else {
-            return false;
-        };
-        if e.ty != Kind::UNIT {
-            return false;
-        }
-        match args.as_slice() {
-            [a] => matches!(a.form, Form::Read(Place { slot: 1 | 2, .. })),
-            [a, b] => {
-                matches!(a.form, Form::Borrow {source: Place{slot:1,..}, access,..} if access.kind == BorrowKind::Reserved)
-                    && b.ty == Kind::STR
-                    && matches!(b.form, Form::Literal(_))
-            }
-            _ => false,
-        }
-    }
-    let [c, x, r] = bindings else { return false };
-    if c.ty != Kind::Value(Ground::Bool)
-        || c.mutable
-        || x.ty != Kind::STRING
-        || !x.mutable
-        || r.ty != Kind::Shared(Ground::String)
-        || r.mutable
-        || body.ends_in_return()
-    {
-        return false;
-    }
-    let [first, rest @ ..] = &body.statements[..] else {
-        return false;
-    };
-    let Action::Let {
-        slot: 2,
-        value: Some(init),
-    } = &first.action
-    else {
-        return false;
-    };
-    if !matches!(init.form,Form::Borrow{source: Place{slot:1,..},access,..} if access.direct_shared())
-    {
-        return false;
-    }
-    let choice = match (rest, &body.tail) {
-        ([], Some(e)) => e,
-        (
-            [Statement {
-                action: Action::Evaluate(e),
-                ..
-            }, suffix @ ..],
-            None,
-        ) if piece(suffix) => e,
-        _ => return false,
-    };
-    let Form::Choose { test, arms } = &choice.form else {
-        return false;
-    };
-    matches!(test.form, Form::Read(Place { slot: 0, .. }))
-        && arms[0].label == Label::Then
-        && arms.iter().all(|a| {
-            a.body.as_ref().is_none_or(
-                |e| matches!(&e.form, Form::Block(b) if b.tail.is_none() && piece(&b.statements)),
-            )
-        })
 }

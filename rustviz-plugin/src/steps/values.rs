@@ -786,26 +786,45 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
 // A proposed edit runs on *all* visits to this exact break. Keep the
 // arriving state for its explanation, but give every visit one verdict.
 fn meet(paths: &mut Paths<History>) {
+    struct Permissions {
+        read: bool,
+        exclusive: bool,
+        take: bool,
+        assign: bool,
+        through: Option<Through>,
+    }
     let mut all = std::collections::BTreeMap::new();
     for path in paths.iter() {
         for gap in &path.value.gaps {
             for (&s, a) in gap.active.iter().zip(&gap.slots) {
-                let p = all.entry((gap.first, gap.last, s)).or_insert([true; 4]);
-                p[0] &= a.read;
-                p[1] &= a.exclusive;
-                p[2] &= a.take.unwrap_or(false);
-                p[3] &= a.assign;
+                let p = all.entry((gap.first, gap.last, s)).or_insert(Permissions {
+                    read: true,
+                    exclusive: true,
+                    take: true,
+                    assign: true,
+                    through: a.through,
+                });
+                p.read &= a.read;
+                p.exclusive &= a.exclusive;
+                p.take &= a.take.unwrap_or(false);
+                p.assign &= a.assign;
+                if let Some(t) = &mut p.through {
+                    let w = a.through.expect("the type of a binding is fixed");
+                    t.read &= w.read;
+                    t.write &= w.write;
+                }
             }
         }
     }
     for h in paths.values_mut() {
         for gap in &mut h.gaps {
             for (&s, a) in gap.active.iter().zip(&mut gap.slots) {
-                let [read, exclusive, take, assign] = all[&(gap.first, gap.last, s)];
-                a.read = read;
-                a.exclusive = exclusive;
-                a.take = a.take.map(|_| take);
-                a.assign = assign;
+                let p = &all[&(gap.first, gap.last, s)];
+                a.read = p.read;
+                a.exclusive = p.exclusive;
+                a.take = a.take.map(|_| p.take);
+                a.assign = p.assign;
+                a.through = p.through;
             }
         }
     }

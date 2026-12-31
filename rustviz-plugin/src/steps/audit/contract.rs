@@ -904,40 +904,46 @@ impl Contract {
                     let row = t.fork.arms[t.arm]
                         .body
                         .map_or(t.fork.test.last, |s| s.first);
-                    let [r] = departed.as_slice() else {
-                        bail!("wrong departing holders")
-                    };
-                    let reference = h
-                        .shared
-                        .references
-                        .get(&r.receipt)
-                        .context("no departing reference")?;
+                    let from = departed.first().context("no departing name")?.slot;
+                    let mut names = Vec::new();
+                    let mut related = Vec::new();
                     ensure!(
-                        access.kind == BorrowKind::Shared
-                            && reference.slot == r.slot
-                            && reference.origin == Origin::Issue(k)
-                            && r.receipt < t.start
-                            && !r.uses.is_empty()
-                            && r.uses.windows(2).all(|pair| pair[0].start < pair[1].start),
-                        "wrong entrance end"
+                        departed.windows(2).all(|p| p[0].slot < p[1].slot),
+                        "order of departing names"
                     );
-                    let var = &f.bindings[r.slot];
+                    for r in departed {
+                        let reference = h
+                            .shared
+                            .references
+                            .get(&r.receipt)
+                            .context("no departing reference")?;
+                        ensure!(
+                            access.kind == BorrowKind::Shared
+                                && reference.slot == r.slot
+                                && reference.origin == Origin::Issue(k)
+                                && r.receipt < t.start
+                                && !r.uses.is_empty()
+                                && r.uses.windows(2).all(|pair| pair[0].start < pair[1].start),
+                            "wrong entrance end"
+                        );
+                        let var = &f.bindings[r.slot];
+                        names.push(var.label.clone());
+                        related.push(var.token);
+                        related.extend_from_slice(&r.uses);
+                    }
                     let claim = Claim::Away {
                         owner: label,
-                        last: var.label.clone(),
+                        names,
                         still,
                     };
-                    let mut word = Sentence::at(Fact::Release(id), claim, site)
-                        .to(Some(source.token))
-                        .to(Some(var.token));
-                    for &use_site in &r.uses {
-                        // Family checks each of these links against the
-                        // corresponding read on a different visit.
-                        word = word.to(Some(use_site));
+                    let mut word =
+                        Sentence::at(Fact::Release(id), claim, site).to(Some(source.token));
+                    for link in related {
+                        word = word.to(Some(link));
                     }
-                    let sender = &mut self.columns[r.slot];
+                    let sender = &mut self.columns[from];
                     sender.add(t.start, row, word.clone(), sender.full);
-                    (row, word, Some(Subject::Slot(r.slot)))
+                    (row, word, Some(Subject::Slot(from)))
                 }
                 history::End::Use(l) => {
                     let last = Self::last_token(f, h, l.after)?;

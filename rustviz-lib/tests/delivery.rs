@@ -192,6 +192,84 @@ fn accounting(
             assert_eq!(rv.notes().len(), 3);
             assert!(rv.code_panel_string().contains("choose"));
         }
+        "read_again" | "pair_of_names" => {
+            for offset in [0, 9] {
+                let exclusive = |row: usize| {
+                    r.gaps
+                        .iter()
+                        .find(|g| g.name == "x" && g.row == row + offset)
+                        .unwrap()
+                        .exclusive
+                };
+                assert!(!exclusive(5));
+                assert_eq!(exclusive(8), name == "pair_of_names");
+                assert!(exclusive(9));
+                assert_eq!(gap(r, "q", 9), name == "read_again");
+            }
+        }
+        "arm_entrances" => {
+            assert!(!gap(r, "x", 8) && !gap(r, "r", 8));
+            assert!(gap(r, "x", 17) && gap(r, "r", 17));
+            assert!(!gap(r, "x", 18) && !gap(r, "r", 18));
+        }
+        "middle_way" => {
+            let exclusive = |row: usize| {
+                r.gaps
+                    .iter()
+                    .find(|g| g.row == row && g.name == "x")
+                    .unwrap()
+                    .exclusive
+            };
+            assert!(!exclusive(5));
+            assert!(exclusive(8));
+            assert!(!gap(r, "q", 9) && !gap(r, "r", 12));
+        }
+        "one_of_three" => {
+            assert!(gap(r, "x", 11) && !gap(r, "r", 11));
+        }
+        "two_tests" => {
+            assert!(gap(r, "r", 7) && gap(r, "r", 10) && !gap(r, "r", 11));
+            assert!(gap(r, "x", 18) && !gap(r, "r", 18) && !gap(r, "x", 21));
+        }
+        "reborrow" => {
+            assert!(gap(r, "r", 5) && gap(r, "r", 8) && gap(r, "r", 18));
+        }
+        "borrow_test" => {
+            assert!(gap(r, "r", 7) && !gap(r, "r", 8));
+            assert!(!gap(r, "r", 15) && gap(r, "x", 15));
+        }
+        "same_owner" => {
+            for row in [7, 14, 21] {
+                assert!(!gap(r, "r", row));
+                assert!(
+                    r.gaps
+                        .iter()
+                        .find(|g| g.name == "x" && g.row == row)
+                        .unwrap()
+                        .exclusive
+                );
+            }
+        }
+        "borrow_local" => {
+            assert!(gap(r, "r", 6) && gap(r, "r", 9) && !gap(r, "x", 11));
+            assert!(gap(r, "q", 17) && gap(r, "x", 18));
+        }
+        "still_checked" => {
+            for (row, available) in [(4, false), (7, true), (12, false), (13, false), (17, true)] {
+                let x = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.name == "x" && g.row == row)
+                    .unwrap();
+                assert!(x.full);
+                assert_eq!(x.exclusive, available);
+            }
+            assert_eq!(rv.inventory()[2].notice, Some(rustviz_lib::Notice::Match));
+        }
+        "more_choices" => {
+            assert!(gap(r, "r", 9) && !gap(r, "r", 10));
+            assert!(gap(r, "r", 18) && gap(r, "x", 18));
+        }
         "on_skip" => {
             assert!(gap(r, "r", 7) && !gap(r, "r", 8));
             let x = |row| {
@@ -302,7 +380,8 @@ fn accounting(
         }
         "short_cases" => {
             assert!(gap(r, "s", 6) && gap(r, "s", 21));
-            assert!(r.gaps.iter().all(|g| g.row < 10 || g.row >= 20));
+            assert!(gap(r, "r", 11) && gap(r, "r", 12));
+            assert!(r.gaps.iter().all(|g| g.row < 15 || g.row >= 20));
         }
         "is_none" => {
             assert!(gap(r, "p", 7) && !gap(r, "s", 7));
@@ -517,6 +596,66 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "read_again",
+            include_str!("../../rustviz-plugin/steps/27/read_again.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "pair_of_names",
+            include_str!("../../rustviz-plugin/steps/27/pair_of_names.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "arm_entrances",
+            include_str!("../../rustviz-plugin/steps/27/arm_entrances.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "middle_way",
+            include_str!("../../rustviz-plugin/steps/27/middle_way.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "one_of_three",
+            include_str!("../../rustviz-plugin/steps/27/one_of_three.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_tests",
+            include_str!("../../rustviz-plugin/steps/27/two_tests.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "reborrow",
+            include_str!("../../rustviz-plugin/steps/27/reborrow.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "borrow_test",
+            include_str!("../../rustviz-plugin/steps/27/borrow_test.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "same_owner",
+            include_str!("../../rustviz-plugin/steps/27/same_owner.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "borrow_local",
+            include_str!("../../rustviz-plugin/steps/27/borrow_local.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "still_checked",
+            include_str!("../../rustviz-plugin/steps/27/still_checked.rs"),
+            (3, 0, 1),
+        ),
+        (
+            "more_choices",
+            include_str!("../../rustviz-plugin/steps/27/more_choices.rs"),
+            (3, 0, 0),
+        ),
+        (
             "on_skip",
             include_str!("../../rustviz-plugin/steps/26/on_skip.rs"),
             (2, 0, 0),
@@ -599,7 +738,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "short_cases",
             include_str!("../../rustviz-plugin/steps/25/short_cases.rs"),
-            (4, 0, 2),
+            (5, 0, 1),
         ),
         (
             "is_none",

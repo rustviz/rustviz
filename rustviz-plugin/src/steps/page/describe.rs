@@ -789,20 +789,24 @@ impl Book<'_> {
         if let End::Entry { turn, departed } = &end.point {
             let t = &self.h.turns[*turn];
             let token = branch::entrance(self.file, &t.fork, t.arm).1;
-            let [keeper] = departed.as_slice() else {
-                unreachable!("one incoming name")
-            };
-            let holder = &self.f.bindings[keeper.slot];
+            // One arrow for the issue, even when several names
+            // carry it at the split. Start at the first in source order.
+            let keeper = &departed[0];
+            let names = departed
+                .iter()
+                .map(|r| self.f.bindings[r.slot].label.clone())
+                .collect();
             let claim = Claim::Away {
-                last: holder.label.clone(),
+                names,
                 owner: label,
                 still,
             };
-            let mut word = Word::new(Fact::Release(id), claim, token)
-                .also(source.token)
-                .also(holder.token);
-            for &site in &keeper.uses {
-                word = word.also(site);
+            let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
+            for r in departed {
+                word = word.also(self.f.bindings[r.slot].token);
+                for &site in &r.uses {
+                    word = word.also(site);
+                }
             }
             let dots = vec![
                 self.named(owner, word.clone(), after),
