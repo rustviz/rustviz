@@ -82,7 +82,6 @@ impl Dot {
         s: Slot,
         fact: Fact,
     ) -> Result<(usize, Vec<Sentence>)> {
-        let b = &f.bindings[s];
         let mut before = None;
         let mut main: Option<(usize, Sentence)> = None;
         let mut exits = Losses::default();
@@ -97,7 +96,20 @@ impl Dot {
                 change.row == *row && word.sites == common.sites,
                 "different positions"
             );
-            if fact == Fact::End(s) {
+            if visit.c.columns[s].result() {
+                let installed = matches!(word.claim, Claim::Install { .. });
+                ensure!(
+                    change.destruction.is_none()
+                        && word.claim == common.claim
+                        && change.after == (!installed).then_some(Access::Waiting)
+                        && match visit.history.events[change.order].action {
+                            Action::Write { .. } => installed,
+                            Action::Save { .. } => !installed,
+                            _ => false,
+                        },
+                    "different result transfers"
+                );
+            } else if fact == Fact::End(s) {
                 ensure!(change.after.is_none(), "ongoing exit");
                 exits.observe(1 << v, visit.history, s, visit.history.exit[s])?;
             } else {
@@ -115,6 +127,7 @@ impl Dot {
         }
         let (row, mut word) = main.context("no change")?;
         let words = if fact == Fact::End(s) {
+            let b = f.bindings.get(s).context("ending an unnamed result")?;
             let empty = exits.empty | exits.moved;
             let owed = if b.ty.needs_drop() {
                 self.ways & !empty
@@ -143,6 +156,7 @@ impl Dot {
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
             vec![exits.link(word)]
         } else if let Some(mut old) = before {
+            let b = f.bindings.get(s).context("replacing an unnamed result")?;
             if self.destroyed == self.ways {
                 vec![old, word]
             } else {
@@ -418,11 +432,13 @@ impl<'a> Family<'a> {
     pub fn derive(file: &File, grid: &Grid, m: &Member<'a>, width: Px) -> Result<Self> {
         let mut family = Self::default();
         let f = m.f;
-        let neutral = f.bindings.len();
+        let places = results(file, grid, f, &m.visits)?;
+        let neutral =
+            f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
         for (v, &h) in m.visits.iter().enumerate() {
             let bit = 1 << v;
             check_departures(h, &m.visits)?;
-            let mut c = Contract::derive(file, f, h, grid)?;
+            let mut c = Contract::derive(file, f, h, grid, &places)?;
             let geo = Geometry::new(width, h, &c)?;
             c.project(h)?;
             for k in c.printed.keys() {
@@ -472,7 +488,33 @@ impl<'a> Family<'a> {
                                 _ => inside(&d.order),
                             }
                     });
-                    if f.bindings[s].token.start < t.fork.extent.start && (touched || expires) {
+                    if col.result() {
+                        let place = places
+                            .iter()
+                            .find(|r| r.slot == s)
+                            .context("missing result column")?;
+                        // Follow only choices actually supplying this place.
+                        // A complete inner assignment may be local to an arm.
+                        if touched
+                            && place.choice.start <= region.start
+                            && region.end <= place.choice.end
+                        {
+                            let supply = &col.changes[0];
+                            let e = &h.events[supply.order];
+                            let body = t.fork.arms[t.arm].body.context("result on skip")?;
+                            let leaf = e.arm_value.context("missing selected supply")?;
+                            ensure!(
+                                matches!(e.action,Action::Save{choice,..} if choice==place.choice)
+                                    && body.start <= leaf.start
+                                    && leaf.end <= body.end
+                                    && fresh.replace(s).is_none(),
+                                "wrong waiting result"
+                            );
+                            fork.columns.insert(s);
+                        }
+                    } else if f.bindings[s].token.start < t.fork.extent.start
+                        && (touched || expires)
+                    {
                         fork.columns.insert(s);
                         let first = &col.changes[0];
                         if first.order >= t.start {

@@ -48,6 +48,7 @@ pub(super) struct Between {
     pub next: Site,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Receipt {
     pub point: usize,
     pub brace: Option<Site>,
@@ -57,6 +58,13 @@ pub(super) struct Receipt {
 pub(super) struct Store {
     pub place: Place,
     pub receipt: Receipt,
+}
+
+pub(super) struct Stage {
+    pub target: Place,
+    pub choice: Site,
+    pub supply: Receipt,
+    pub install: rustc_middle::mir::Location,
 }
 
 pub(super) struct Call {
@@ -81,6 +89,7 @@ pub(super) struct Outline {
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
     pub stores: VecDeque<Store>,
+    pub stages: BTreeMap<Local, Stage>,
     pub borrows: VecDeque<Place>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
@@ -662,6 +671,7 @@ impl Outline {
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
+        let mut choices = vec![];
         for e in syntax.assignments {
             let left = match e.kind {
                 E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
@@ -695,8 +705,27 @@ impl Outline {
                     ),
                 );
             }
+            let place = Place { slot, token };
+            if let E::Assign(_, rhs, _) = e.kind {
+                if route.selected.contains_key(&rhs.hir_id) {
+                    choices.push(Assignment {
+                        local: vars[slot].local,
+                        target: place,
+                        install: site(
+                            file,
+                            if vars[slot].kind.needs_drop() {
+                                left.span
+                            } else {
+                                e.span
+                            },
+                        )?,
+                        choice: site(file, rhs.span)?,
+                        supply: receipt(file, &route, rhs, false, None)?,
+                    });
+                }
+            }
             stores.push(Store {
-                place: Place { slot, token },
+                place,
                 receipt: Receipt {
                     point: site(file, e.span)?.end,
                     brace: None,
@@ -848,9 +877,10 @@ impl Outline {
             intervals,
             tail,
             vars,
-            slot,
             borrows,
             stores: stores.into(),
+            stages: stages(file, b, &slot, choices)?,
+            slot,
             calculations: calculations.into(),
             calls,
             discards: discards.into(),
@@ -860,4 +890,86 @@ impl Outline {
     pub fn named(&self, local: Local) -> Option<Slot> {
         self.slot[local.index()]
     }
+}
+
+struct Assignment {
+    local: Local,
+    target: Place,
+    install: Site,
+    choice: Site,
+    supply: Receipt,
+}
+
+// Work backwards from the actual installing move. A replacing store
+// has the span of just the left side. The cleanup copy of the
+// store is never an alternative on the normal graph.
+fn stages(
+    file: &File,
+    b: &Body<'_>,
+    slots: &[Option<Slot>],
+    choices: Vec<Assignment>,
+) -> Check<BTreeMap<Local, Stage>> {
+    use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind};
+    let mut stages = BTreeMap::new();
+    if choices.is_empty() {
+        return Ok(stages);
+    }
+    let mut sites = BTreeMap::new();
+    for assignment in &choices {
+        let s = assignment.install;
+        let key = (assignment.local, s.start, s.end);
+        if sites.insert(key, assignment).is_some() {
+            return Err(Error::Destination);
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (block, data) in b.basic_blocks.iter_enumerated() {
+        if data.is_cleanup {
+            continue;
+        }
+        for (statement_index, s) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(pair) = &s.kind else {
+                continue;
+            };
+            let Some(dst) = pair.0.as_local() else {
+                continue;
+            };
+            if slots[dst.index()].is_none() {
+                continue;
+            }
+            let Some(at) = file.site(s.source_info.span) else {
+                continue;
+            };
+            let Some(a) = sites.get(&(dst, at.start, at.end)) else {
+                continue;
+            };
+            let Rvalue::Use(Operand::Move(p)) = &pair.1 else {
+                return Err(Error::Destination);
+            };
+            let src = p.as_local().ok_or(Error::Destination)?;
+            if slots[src.index()].is_some()
+                || src == rustc_middle::mir::RETURN_PLACE
+                || b.local_decls[src].ty != b.local_decls[dst].ty
+                || !seen.insert(a.target.token.start)
+            {
+                return Err(Error::Destination);
+            }
+            let stage = Stage {
+                target: a.target,
+                choice: a.choice,
+                supply: a.supply,
+                install: Location {
+                    block,
+                    statement_index,
+                },
+            };
+            if stages.insert(src, stage).is_some() {
+                return Err(Error::Destination);
+            }
+        }
+    }
+    if stages.len() != choices.len() {
+        return Err(Error::Destination);
+    }
+    Ok(stages)
 }

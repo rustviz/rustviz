@@ -335,7 +335,7 @@ impl Contract {
         Ok(())
     }
 
-    pub(super) fn deliver(&mut self, h: &History, id: Id, dest: Destination) -> Result<()> {
+    pub(super) fn deliver(&mut self, h: &History, id: Id, dest: Destination<'_>) -> Result<()> {
         let e = &h.events[id];
         let row = e.row;
         let Action::Build {
@@ -403,6 +403,7 @@ impl Contract {
                 Delivery::Named(self.columns[s].label.clone()),
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
+            Destination::Saving(..) => bail!("construction as choice result"),
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
                 let d = match old {

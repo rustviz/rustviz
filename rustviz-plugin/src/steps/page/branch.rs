@@ -378,8 +378,102 @@ impl States {
     }
 }
 
+/// A result can wait in a column that stays empty throughout
+/// evaluation. Otherwise reserve a separate column, even on the
+/// visits where the old occupant goes before the new value arrives.
+#[derive(Clone, Copy)]
+pub(super) struct ResultSlot {
+    pub slot: Slot,
+    pub token: Site,
+    pub keyword: &'static str,
+}
+
+#[derive(Default)]
+pub(super) struct Results {
+    pub columns: Vec<(Site, String)>,
+    pub places: BTreeMap<usize, ResultSlot>,
+}
+
+impl Results {
+    fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
+        let mut sites = BTreeMap::new();
+        let mut separate = BTreeSet::new();
+        for path in paths.iter() {
+            let h = &path.value;
+            for e in &h.events {
+                let Action::Write {
+                    target,
+                    input: history::Input::From(k),
+                } = e.action
+                else {
+                    continue;
+                };
+                let Action::Save { choice, .. } = h.events[k].action else {
+                    continue;
+                };
+                let slot = target.slot;
+                // Inspect the last change to this name before supply.
+                // Moving the old value during this very expression
+                // still needs the column for the departing value.
+                let occupied = h.events[..k]
+                    .iter()
+                    .rev()
+                    .find_map(|e| match e.action {
+                        Action::Read {
+                            source,
+                            mode: history::Mode::Move,
+                            ..
+                        } if source.slot == slot => Some(source.token.start >= choice.start),
+                        Action::Write { target, .. } if target.slot == slot => Some(true),
+                        Action::Enter { slot: s } if s == slot => Some(true),
+                        Action::Empty { slot: s } if s == slot => Some(false),
+                        _ => None,
+                    })
+                    .expect("declared before assignment");
+                if occupied {
+                    separate.insert(choice.start);
+                }
+                sites.entry(choice.start).or_insert_with(|| {
+                    let t = h.turns.iter().find(|t| t.fork.extent == choice).unwrap();
+                    let keyword = if matches!(t.fork.arms[0].label, Label::Case { .. }) {
+                        "match"
+                    } else {
+                        "if"
+                    };
+                    let token = file
+                        .keyword(choice.start, t.fork.test.start, keyword)
+                        .expect("keyword of a checked choice");
+                    (
+                        choice,
+                        ResultSlot {
+                            slot,
+                            token,
+                            keyword,
+                        },
+                    )
+                });
+            }
+        }
+        let mut result = Self::default();
+        for (start, (choice, mut place)) in sites {
+            if separate.contains(&start) {
+                let i = result.columns.len();
+                let mut label = format!("{} result", place.keyword);
+                if i > 0 {
+                    label.push_str(&crate::steps::words::number(i + 1));
+                }
+                place.slot = f.bindings.len() + i;
+                result.columns.push((choice, label));
+            }
+            result.places.insert(start, place);
+        }
+        result
+    }
+}
+
 #[derive(Default)]
 struct Fold {
+    results: Results,
     // Paths on which the column has held a value at least once.
     supplied: BTreeMap<Slot, Ways>,
     gaps: BTreeMap<(Slot, usize), (Vec<Interval>, States)>,
@@ -611,7 +705,10 @@ impl Fold {
                     }
                     // Show possible destructions at a common brace
                     // in their prescribed reverse declaration order.
-                    if m.dots.first().is_some_and(|d| d.after.is_none()) {
+                    if m.dots
+                        .first()
+                        .is_some_and(|d| matches!(d.words[0].fact, Fact::End(_)))
+                    {
                         let mut track = vec![];
                         let mut paid = false;
                         for d in m.dots.into_iter().rev() {
@@ -651,10 +748,15 @@ impl Fold {
                             Word::new(Fact::Way(fork.test.start, i), claim, token),
                         );
                         for (&s, &width) in &arm.widths {
-                            if f.bindings
-                                .get(s)
-                                .is_none_or(|b| b.token.start < fork.extent.start)
-                            {
+                            let before = if let Some(b) = f.bindings.get(s) {
+                                b.token.start < fork.extent.start
+                            } else {
+                                self.results
+                                    .columns
+                                    .get(s - f.bindings.len())
+                                    .is_none_or(|(choice, _)| choice.start <= fork.extent.start)
+                            };
+                            if before {
                                 split.insert(s);
                             } else {
                                 out.widths.insert(s, width);
@@ -664,12 +766,15 @@ impl Fold {
                     }
                     // A fresh destination only has a join. Even a
                     // choice between literals needs a visible fork.
+                    let neutral = f.bindings.len() + self.results.columns.len();
                     if split.iter().all(|&s| {
-                        f.bindings
-                            .get(s)
-                            .is_some_and(|b| b.declared.end >= fork.extent.end)
+                        if let Some(b) = f.bindings.get(s) {
+                            b.declared.end >= fork.extent.end
+                        } else {
+                            s != neutral
+                        }
                     }) {
-                        split.insert(f.bindings.len());
+                        split.insert(neutral);
                     }
                     for &slot in &split {
                         let sum = arms
@@ -702,12 +807,15 @@ pub(super) fn describe(
     let mut common = None;
     let mut tokens = BTreeMap::new();
     let mut calls = BTreeMap::new();
-    let mut fold = Fold::default();
+    let mut fold = Fold {
+        results: Results::new(file, f, paths),
+        ..Fold::default()
+    };
     let mut visits = vec![];
     for (i, path) in paths.iter().enumerate() {
         let bit = 1 << i;
         let h = &path.value;
-        let mut b = describe::body(file, lines, owner, heading, f, h);
+        let mut b = describe::body(file, lines, owner, heading, f, h, &fold.results);
         for (site, p) in b.tokens.drain(..) {
             tokens.insert((site.start, site.end), (site, port(h, p)));
         }

@@ -67,6 +67,8 @@ pub(super) enum Brush {
     Double,
     Hidden,
     Missing,
+    /// A result between supply and consumption, with no editable name.
+    Waiting,
     /// Only the ways, with no associated binding or permission.
     Control,
 }

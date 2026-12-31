@@ -135,6 +135,22 @@ incoming addresses. In the instruction proof `loans.joint`
 lists all indices reaching each common carrier’s region. On
 one visit only the selected issue is in `loans.issues`.
 
+For [assignment from a choice](../steps/29-stored.md), a
+`Save` records the terminal `arm_value`, the extent `choice`
+of the expression, and the input in this visit. The `Write`
+takes this event index as input. A grey stroke with
+`data-rv-state="result"` connects the incoming dot through
+the join to the assignment. An empty named column can carry
+that stroke. Its subject key stays that of the name. This
+stroke offers no insertion. When the name can already have a
+value, a separate `temporary` heading identifies the result
+column. The outgoing arrow and its two dots have the support
+of the assignment. Only the named dot can bear a triangle
+and `data-rv-drop-ways` for a replacement. To find the source
+links follow the incoming transfer to the `if` or `match`
+keyword and the installation from the left token back to the
+same keyword.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

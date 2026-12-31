@@ -315,6 +315,45 @@ fn accounting(
             assert!(gap(r, "r", 5) && !gap(r, "r", 9) && gap(r, "r", 10));
             assert!(r.gaps.iter().all(|g| g.row < 14));
         }
+        "replace_a_value" => {
+            assert!(gap(r, "s", 3) && gap(r, "s", 5) && gap(r, "s", 7));
+            assert!(!gap(r, "t", 7));
+        }
+        "close_a_local" => {
+            assert!(gap(r, "b", 4) && gap(r, "s", 8));
+            assert!(!gap(r, "t", 8) && !gap(r, "u", 8));
+        }
+        "first_store" => {
+            assert!(!gap(r, "s", 5) && gap(r, "s", 6) && gap(r, "s", 11));
+        }
+        "first_receipt" => {
+            assert!(gap(r, "b", 4) && gap(r, "s", 8));
+            assert!(!gap(r, "s", 12) && gap(r, "b", 14) && gap(r, "s", 18));
+        }
+        "vacant_again" => {
+            assert!(!gap(r, "s", 3) && gap(r, "s", 4));
+            assert!(!gap(r, "s", 8) && gap(r, "s", 10) && gap(r, "s", 14));
+        }
+        "may_have_one" => {
+            assert!(!gap(r, "s", 8) && gap(r, "s", 9));
+        }
+        "matched_value" => {
+            assert!(gap(r, "s", 9) && !gap(r, "t", 9));
+        }
+        "earlier_choice" => {
+            assert!(gap(r, "s", 3) && gap(r, "s", 4) && !gap(r, "t", 3));
+            assert!(gap(r, "u", 3) && !gap(r, "u", 4));
+        }
+        "change_in_arm" => {
+            assert!(gap(r, "s", 10) && !gap(r, "t", 10) && gap(r, "s", 18));
+        }
+        "after_show" => {
+            assert!(gap(r, "r", 6) && gap(r, "r", 9) && !gap(r, "r", 11) && gap(r, "s", 11));
+        }
+        "replace_number" => {
+            assert!(gap(r, "i", 7) && !gap(r, "x", 12) && gap(r, "x", 13));
+        }
+        "kept_value" => assert!(gap(r, "s", 5) && gap(r, "s", 13)),
         "either_owner" | "other_owner" => {
             let at = if name == "either_owner" { 9 } else { 11 };
             for s in ["a", "b"] {
@@ -735,6 +774,66 @@ fn moves_and_omissions_reach_the_library() {
         (
             "supply_limits",
             include_str!("../../rustviz-plugin/steps/26/supply_limits.rs"),
+            (3, 0, 1),
+        ),
+        (
+            "replace_a_value",
+            include_str!("../../rustviz-plugin/steps/29/replace_a_value.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "close_a_local",
+            include_str!("../../rustviz-plugin/steps/29/close_a_local.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "first_store",
+            include_str!("../../rustviz-plugin/steps/29/first_store.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "first_receipt",
+            include_str!("../../rustviz-plugin/steps/29/first_receipt.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "vacant_again",
+            include_str!("../../rustviz-plugin/steps/29/vacant_again.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "may_have_one",
+            include_str!("../../rustviz-plugin/steps/29/may_have_one.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "matched_value",
+            include_str!("../../rustviz-plugin/steps/29/matched_value.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "replace_number",
+            include_str!("../../rustviz-plugin/steps/29/replace_number.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "earlier_choice",
+            include_str!("../../rustviz-plugin/steps/29/earlier_choice.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "change_in_arm",
+            include_str!("../../rustviz-plugin/steps/29/change_in_arm.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "after_show",
+            include_str!("../../rustviz-plugin/steps/29/after_show.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "kept_value",
+            include_str!("../../rustviz-plugin/steps/29/kept_value.rs"),
             (3, 0, 1),
         ),
         (

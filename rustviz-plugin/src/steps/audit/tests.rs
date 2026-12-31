@@ -1493,3 +1493,93 @@ fn the_two_origins_and_any_missing_value_have_to_be_read_back() {
         });
     }
 }
+
+#[test]
+fn a_saved_value_needs_its_own_column_arms_and_assignment() {
+    with_compiler("29/replace_a_value", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let p = draft();
+        assert!(p.inventory[0].drawn);
+        publish(&file, &records, p).unwrap();
+        for (a, b) in [
+            (">if result</text>", ">s</text>"),
+            (
+                "data-rv-state=\"result\"",
+                "data-rv-state=\"full_privilege\"",
+            ),
+            ("font-style:italic", "font-style:normal"),
+            (
+                "s moves into the result of the if expression.",
+                "s moves into s.",
+            ),
+            (
+                "The value of the if expression moves into s.",
+                "The value of the if expression is copied into s.",
+            ),
+            ("data-rv-drop-ways=\"2\"", "data-rv-drop-ways=\"1\""),
+        ] {
+            let mut p = draft();
+            first(&mut p.timeline_panel, a, b);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{a}");
+        }
+        for kind in ["leg", "dot", "arrow", "fork"] {
+            let mut p = draft();
+            let doc = Document::parse(&p.timeline_panel).unwrap();
+            let mark = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some(kind)
+                        && n.attribute("data-rv-label") == Some("if result")
+                })
+                .unwrap();
+            p.timeline_panel.replace_range(mark.range(), "");
+            assert!(publish(&file, &records, p).is_err(), "{kind}");
+        }
+    });
+}
+
+#[test]
+fn the_grey_part_of_a_named_column_is_not_a_right_on_the_name() {
+    with_compiler("29/first_receipt", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let p = draft();
+        assert!(p.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, p).unwrap();
+        for (kind, attribute, from, to) in [
+            ("dot", "fill", "var(--rv-arrow)", "var(--ink)"),
+            ("leg", "stroke", "var(--rv-arrow)", "var(--ink)"),
+            ("leg", "data-rv-state", "result", "full_privilege"),
+        ] {
+            let mut p = draft();
+            let doc = Document::parse(&p.timeline_panel).unwrap();
+            let mark = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some(kind)
+                        && n.attribute("data-rv-label") == Some("s")
+                        && (n
+                            .children()
+                            .any(|l| l.attribute("data-rv-state") == Some("result"))
+                            || kind == "dot" && n.attribute("data-rv-line") == Some("15"))
+                })
+                .unwrap();
+            let range = mark.range();
+            let mut part = p.timeline_panel[range.clone()].to_owned();
+            first(
+                &mut part,
+                &format!("{attribute}=\"{from}\""),
+                &format!("{attribute}=\"{to}\""),
+            );
+            p.timeline_panel.replace_range(range, &part);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{kind} {attribute}");
+        }
+    });
+}

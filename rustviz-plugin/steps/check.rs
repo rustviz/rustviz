@@ -34,6 +34,7 @@ mod matching;
 mod page;
 mod paired;
 mod results;
+mod stored;
 mod suppliers;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {

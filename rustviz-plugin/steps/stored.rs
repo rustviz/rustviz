@@ -1,0 +1,145 @@
+//! What changes between a result delivered to a binding and a result
+//! delivered to a place by assignment?
+use super::*;
+
+#[test]
+fn replacement_occurs_after_the_result_and_keeps_its_selected_receipt() {
+    let rows = checked("29/replace_a_value");
+    let paths = rows[0]["values"]["Ok"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for (arm, path) in paths.iter().enumerate() {
+        let h = &path["value"];
+        let events = h["events"].as_array().unwrap();
+        let turn = &h["turns"][0];
+        let first = turn["start"].as_u64().unwrap() as usize;
+        let joined = turn["end"].as_u64().unwrap() as usize;
+        assert_eq!(joined, first + 2);
+        let read = &events[first];
+        assert_eq!(read["mode"], "Move");
+        assert_eq!(read["source"]["slot"], 1 + arm);
+        let save = &events[first + 1];
+        assert_eq!(save["op"], "Save");
+        assert_eq!(save["arm_value"], read["source"]["token"]);
+        assert_eq!(save["choice"], turn["fork"]["extent"]);
+        assert_eq!(save["input"]["From"], first);
+        assert_eq!(save["row"], 4 + 2 * arm);
+        if arm == 1 {
+            assert_eq!(events[joined]["cause"], json!({"Replace":1}));
+            assert_eq!(events[joined]["value"], 1);
+        }
+        let installed = joined + arm;
+        let write = &events[installed];
+        assert_eq!(write["op"], "Write");
+        assert_eq!(write["target"]["slot"], 1);
+        assert_eq!(write["row"], 7);
+        assert_eq!(write["input"]["From"], first + 1);
+        assert!(write.get("arm_value").is_none());
+        let after = gap(h, 8);
+        assert_eq!(after[1]["state"]["Full"], installed);
+        assert_eq!(after[1]["read"], true);
+        assert_eq!(after[2]["read"], false);
+        assert_eq!(events.last().unwrap()["value"], installed);
+    }
+}
+
+#[test]
+fn the_arm_can_drop_a_local_while_the_result_waits() {
+    let h = &checked("29/close_a_local")[0]["values"]["Ok"][0]["value"];
+    let events = h["events"].as_array().unwrap();
+    let join = h["turns"][0]["end"].as_u64().unwrap() as usize;
+    assert_eq!(events[join - 2]["op"], "Save");
+    assert_eq!(events[join - 2]["row"], 5);
+    assert_eq!(events[join - 1]["cause"], json!({"Exit":4}));
+    assert_eq!(events[join - 1]["row"], 6);
+    assert_eq!(events[join]["cause"], json!({"Replace":1}));
+    assert_eq!(events[join]["row"], 8);
+    assert_eq!(events[join + 1]["input"]["From"], join - 2);
+    assert_eq!(events[join + 1]["row"], 8);
+}
+
+#[test]
+fn the_first_write_by_assignment_also_waits() {
+    let rows = checked("29/first_store");
+    for (i, r) in rows[1..].iter().enumerate() {
+        for path in r["values"]["Ok"].as_array().unwrap() {
+            let h = &path["value"];
+            let events = h["events"].as_array().unwrap();
+            let join = h["turns"][0]["end"].as_u64().unwrap() as usize;
+            assert_eq!(events[join - 1]["op"], ["Save", "Write"][i]);
+            let write = events.iter().position(|e| e["op"] == "Write").unwrap();
+            assert_eq!(write, join - i);
+            assert!(!events.iter().any(|e| e["cause"].get("Replace").is_some()));
+            assert_eq!(events[write + 1]["receipt"], write);
+        }
+    }
+}
+
+#[test]
+fn only_a_choice_on_the_assignment_path_gets_a_temporary_here() {
+    for (name, index, saves) in [
+        ("change_in_arm", 1, &[1, 1, 0][..]),
+        ("change_in_arm", 2, &[1, 1, 1]),
+        ("earlier_choice", 0, &[2, 2, 2, 2]),
+        ("may_have_one", 1, &[1, 1, 1, 1]),
+        ("after_show", 1, &[1, 1]),
+        ("matched_value", 1, &[1, 1, 1]),
+        ("replace_number", 0, &[1, 1]),
+        ("replace_number", 1, &[1, 1, 1]),
+    ] {
+        let rows = checked(&format!("29/{name}"));
+        let paths = rows[index]["values"]["Ok"].as_array().unwrap();
+        assert_eq!(paths.len(), saves.len());
+        for (path, &count) in paths.iter().zip(saves) {
+            let events = path["value"]["events"].as_array().unwrap();
+            let saved = events.iter().enumerate().filter(|(_, e)| e["op"] == "Save");
+            assert_eq!(saved.clone().count(), count);
+            for (i, e) in saved {
+                let uses = events.iter().filter(|x| x["input"]["From"] == i);
+                assert_eq!(uses.clone().count(), 1);
+                assert_eq!(uses.last().unwrap()["op"], "Write");
+                assert!(e["arm_value"].is_object());
+            }
+        }
+    }
+    assert_eq!(
+        ledger(&checked("29/kept_value")),
+        [
+            ("take", "Inside"),
+            ("before", "Inside"),
+            ("in_call", "Outside"),
+            ("after", "Inside")
+        ]
+    );
+}
+
+#[test]
+fn writing_s_precedes_the_end_of_b_only_for_the_binding() {
+    let rows = checked("29/first_receipt");
+    for (i, row) in rows.iter().enumerate() {
+        let h = &row["values"]["Ok"][0]["value"];
+        let es = h["events"].as_array().unwrap();
+        let end = es
+            .iter()
+            .position(|e| e["cause"] == json!({"Exit":5}))
+            .unwrap();
+        let writes = es
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e["target"]["slot"] == 4 && e["op"] == "Write")
+            .collect::<Vec<_>>();
+        let [(write, e)] = writes[..] else {
+            panic!("one installation")
+        };
+        if i == 0 {
+            assert_eq!(write + 1, end);
+            assert_eq!(e["row"], 5);
+        } else {
+            assert_eq!(end + 1, write);
+            assert_eq!(es[end - 1]["op"], "Save");
+            assert_eq!(e["input"]["From"], end - 1);
+            assert_eq!(e["row"], 18);
+            assert_eq!(gap(h, 15)[4]["read"], false);
+        }
+        assert_eq!(gap(h, [9, 19][i])[4]["state"]["Full"], write);
+    }
+}

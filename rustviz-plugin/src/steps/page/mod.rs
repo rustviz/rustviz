@@ -82,7 +82,15 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
                     let mut body = match h.single() {
-                        Some(path) => describe::body(file, &lines, r.owner, r.heading, f, path),
+                        Some(path) => describe::body(
+                            file,
+                            &lines,
+                            r.owner,
+                            r.heading,
+                            f,
+                            path,
+                            &branch::Results::default(),
+                        ),
                         None => branch::describe(file, &lines, r.owner, r.heading, f, h),
                     };
                     if counts[&r.heading.start] > 1 {

@@ -99,7 +99,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
                     boundary[i]
                 },
             ),
-            Action::Write { input, .. } | Action::Return { input } => {
+            Action::Write { input, .. } | Action::Save { input, .. } | Action::Return { input } => {
                 (std::slice::from_ref(input), i)
             }
             _ => continue,

@@ -238,6 +238,28 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 }
             }
         }
+        Claim::Provides(Kind::Value(ty)) => {
+            let noun = text
+                .strip_prefix("This arm supplies ")
+                .and_then(|t| t.strip_suffix('.'))
+                .context("missing arm supply")?;
+            ensure!(ground(noun, ty), "wrong type supplied by arm");
+        }
+        Claim::Install {
+            name,
+            keyword,
+            moved,
+        } => {
+            let verb = if *moved {
+                "moves into"
+            } else {
+                "is assigned to"
+            };
+            ensure!(
+                text == format!("The value of the {keyword} expression {verb} {name}."),
+                "wrong assignment of result"
+            );
+        }
         Claim::Move(x, to) | Claim::Copy(x, to) => {
             let suffix = match to {
                 To::Named(y) => format!("into {y}."),

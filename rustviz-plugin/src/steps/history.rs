@@ -77,7 +77,9 @@ impl History {
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
         match &self.events.get(id)?.action {
             Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
-            Action::Call { result, .. } | Action::Build { result, .. } => Some(result),
+            Action::Call { result, .. }
+            | Action::Build { result, .. }
+            | Action::Save { result, .. } => Some(result),
             _ => None,
         }
     }
@@ -110,7 +112,7 @@ pub(super) struct Close {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Event {
     pub row: usize,
-    /// Innermost expression supplying a fresh binding or the caller
+    /// Innermost expression supplying a binding, temporary or the caller
     /// through a choice. Two literals on one row still have distinct sites.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arm_value: Option<Site>,
@@ -207,7 +209,7 @@ impl Contribution {
 pub(super) use super::words::{BorrowKind, Borrowing as Access};
 
 /// Each read is its own occurrence, even in pair(x, x). A receipt
-/// names an Enter or Write event. An operand names a Read, Call, Build or Compute.
+/// names an Enter or Write event. An operand names a Read, Call, Save, Build or Compute.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op")]
 pub(super) enum Action {
@@ -259,6 +261,13 @@ pub(super) enum Action {
         shape: Shape,
         // In evaluation order. field.index is the destination position.
         fields: Vec<Contribution>,
+        result: Kind,
+    },
+    /// The destination of a choice on the right of an assignment.
+    /// Its value is ready before the arm closes. Its consumer must wait.
+    Save {
+        choice: Site,
+        input: Input,
         result: Kind,
     },
     Write {

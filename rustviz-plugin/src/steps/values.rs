@@ -6,7 +6,7 @@ use super::{
     written::{
         Action as Statement, Alternative, Expr, Form, Function, Ingredient, Place, Scope, Slot,
     },
-    Kind, Paths,
+    Kind, Paths, Site,
 };
 use serde::Serialize;
 
@@ -34,13 +34,14 @@ struct Pending {
 
 enum Destination {
     Local(Place),
+    Temporary(Site),
     Caller,
     Operand,
 }
 
-// A fresh binding or the caller's result slot can be supplied in an
-// arm. Reaching a new initializer starts a new destination, even in
-// an arm supplying some other, outer slot.
+// A fresh binding, a temporary or the caller's result slot can
+// be supplied in an arm. Each starts a separate destination,
+// even in an arm supplying some other, outer slot.
 struct Delivery {
     destination: Destination,
     through_choice: bool,
@@ -209,7 +210,17 @@ impl Frame<'_> {
                 return Ok(e.site.last);
             }
         }
-        let rhs = self.eval(e)?;
+        let rhs = if let Form::Choose { test, arms } = &e.form {
+            self.branch(
+                e,
+                test,
+                arms,
+                Delivery::direct(Destination::Temporary(e.site)),
+            )?
+            .ok_or(Error::MissingResult)?
+        } else {
+            self.eval(e)?
+        };
         Ok(self.install(target, rhs))
     }
 
@@ -460,6 +471,22 @@ impl Frame<'_> {
         }
         let receipt = match dest.destination {
             Destination::Operand => return Ok(Some(result)),
+            Destination::Temporary(choice) => {
+                let row = result.row.ok_or(Error::MissingResult)?;
+                let value = self.emit(
+                    row,
+                    Save {
+                        choice,
+                        input: result.input,
+                        result: ty.clone(),
+                    },
+                );
+                self.events[value].arm_value = Some(leaf.ok_or(Error::MissingResult)?.site);
+                return Ok(Some(Pending {
+                    input: Input::From(value),
+                    row: Some(row),
+                }));
+            }
             Destination::Local(target) => {
                 self.install(target, result);
                 let State::Full(id) = self.slots[target.slot] else {
@@ -540,7 +567,9 @@ impl Frame<'_> {
                     row: None,
                 }),
                 Destination::Caller => None,
-                Destination::Local(_) => return Err(Error::MissingResult),
+                Destination::Temporary(_) | Destination::Local(_) => {
+                    return Err(Error::MissingResult)
+                }
             },
         };
         self.turns[index].end = self.events.len();
@@ -853,6 +882,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 | Empty { .. }
                 | Compute { .. }
                 | Build { .. }
+                | Save { .. }
                 | Complete { .. }
                 | Call { .. }
                 | Return { .. }

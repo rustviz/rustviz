@@ -994,3 +994,60 @@ fn a_common_coercion_preserves_the_supplier_and_the_actual_join() {
         ));
     });
 }
+
+#[test]
+fn a_common_assignment_must_consume_the_value_saved_in_its_own_arm() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("29/close_a_local", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "close")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        for change in 0..4 {
+            let mut paths = values::evaluate(&f).unwrap();
+            assert_eq!(check(tcx, &file, def, &f, &paths, &p).unwrap().len(), 2);
+            let h = paths.values_mut().next().unwrap();
+            let post = h.turns[0].end;
+            let saved = post - 2;
+            let Save {
+                input: Input::From(source_id),
+                ..
+            } = h.events[saved].action
+            else {
+                panic!()
+            };
+            assert!(matches!(
+                h.events[post - 1].action,
+                Drop {
+                    cause: Cause::Exit(_),
+                    ..
+                }
+            ));
+            assert!(matches!(
+                h.events[post].action,
+                Drop {
+                    cause: Cause::Replace(1),
+                    ..
+                }
+            ));
+            match change {
+                0 => {
+                    let Write { input: source, .. } = &mut h.events[post + 1].action else {
+                        panic!()
+                    };
+                    *source = Input::From(source_id);
+                }
+                1 => h.events.swap(post - 1, post),
+                2 => h.events[saved].arm_value = None,
+                _ => h.turns[0].end = post + 2,
+            }
+            assert!(matches!(
+                check(tcx, &file, def, &f, &paths, &p),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}

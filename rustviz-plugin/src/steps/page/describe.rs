@@ -268,6 +268,7 @@ enum Destination {
     Calculation,
     Caller,
     Temporary(Slot),
+    Saving(branch::ResultSlot),
     Unused,
 }
 
@@ -277,6 +278,7 @@ struct Book<'a> {
     h: &'a History,
     body: Body,
     to: Vec<Destination>,
+    results: &'a branch::Results,
     builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
 }
@@ -288,6 +290,7 @@ pub(super) fn body(
     heading: Site,
     f: &Function,
     h: &History,
+    results: &branch::Results,
 ) -> Body {
     let mut b = Body {
         owner,
@@ -338,6 +341,15 @@ pub(super) fn body(
         b.tokens.push((var.token, Port::Column(slot)));
     }
 
+    for (_, label) in &results.columns {
+        b.columns.push(Column {
+            label: label.clone(),
+            heading: vec![],
+            invalid: None,
+            hidden: vec![],
+        });
+        b.intervals.push(vec![]);
+    }
     // A consumer occurs after the operation that supplies it, sometimes
     // many steps after. Record the relation once, then walk in producer order.
     let mut to = vec![Destination::Unused; h.events.len()];
@@ -392,6 +404,13 @@ pub(super) fn body(
                     }
                 }
             }
+            Save {
+                choice,
+                input: Input::From(i),
+                ..
+            } => {
+                to[*i] = Destination::Saving(results.places[&choice.start]);
+            }
             Write { target, input } => {
                 if let Input::From(i) = input {
                     to[*i] = Destination::Store(id, *target);
@@ -440,6 +459,7 @@ pub(super) fn body(
         f,
         h,
         body: b,
+        results,
         builds: construction::mounts(f, h, &to),
         to,
         until,
@@ -493,6 +513,11 @@ impl Book<'_> {
                 Port::Column(slot),
                 To::Named(self.body.columns[slot].label.clone()),
                 None,
+            ),
+            Destination::Saving(r) => (
+                Port::Column(r.slot),
+                To::Named(format!("the result of the {} expression", r.keyword)),
+                Some(r.token),
             ),
             Destination::Argument(i) => {
                 let (name, site) = &self.body.calls[&i];
@@ -935,6 +960,9 @@ impl Book<'_> {
             Port::Function(i) if ty.marked_result() => {
                 Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
             }
+            Port::Function(_) if matches!(receiver, Destination::Saving(_)) => {
+                Claim::Provides(ty.clone())
+            }
             Port::Function(_) => match to {
                 To::Caller => Claim::Return(ty.clone()),
                 To::Named(name) => Claim::Assigned(name, ty.clone()),
@@ -965,6 +993,7 @@ impl Book<'_> {
         match receiver {
             Destination::Store(write, p) => dots.push(self.receipt(write, p, word.clone())),
             Destination::Temporary(s) => dots.push(self.named(s, word.clone(), Brush::Double)),
+            Destination::Saving(r) => dots.push(self.named(r.slot, word.clone(), Brush::Waiting)),
             _ => {}
         }
         self.transfer(row, from, dest, moved, word, dots);
@@ -1111,6 +1140,61 @@ impl Book<'_> {
                     self.finish_build(id);
                     continue;
                 }
+                Save {
+                    choice,
+                    input: Input::Constant | Input::Computed(_),
+                    result,
+                } => {
+                    let branch::ResultSlot { slot, token, .. } = self.results.places[&choice.start];
+                    let origin = e.arm_value.expect("selected supplier");
+                    let word = Word::new(fact, Claim::Provides(result.clone()), origin).also(token);
+                    self.named(slot, word, Brush::Waiting)
+                }
+                Write {
+                    target,
+                    input: Input::From(k),
+                } => {
+                    let Save {
+                        choice, ref result, ..
+                    } = h.events[*k].action
+                    else {
+                        continue;
+                    };
+                    let r = self.results.places[&choice.start];
+                    let s = r.slot;
+                    let moved = result.moves();
+                    let word = Word::new(
+                        fact,
+                        Claim::Install {
+                            name: f.bindings[target.slot].label.clone(),
+                            keyword: r.keyword,
+                            moved,
+                        },
+                        target.token,
+                    )
+                    .also(r.token);
+                    let enter = self.receipt(id, *target, word.clone());
+                    if s == target.slot {
+                        self.body.moments.push(Moment::dots(row, vec![enter]));
+                        continue;
+                    }
+                    let leave = Dot {
+                        slot: s,
+                        installs: false,
+                        words: vec![word.clone()],
+                        drop: None,
+                        after: None,
+                    };
+                    self.transfer(
+                        row,
+                        Port::Column(s),
+                        Port::Column(target.slot),
+                        moved,
+                        word,
+                        vec![leave, enter],
+                    );
+                    continue;
+                }
                 Write {
                     target,
                     input: Input::Constant | Input::Computed(_),
@@ -1169,7 +1253,7 @@ impl Book<'_> {
                 }
                 // The supplying transfer, replacement dot or closing
                 // dot already accounts for these instructions.
-                Compute { .. } | Write { .. } | Return { .. } | Drop { .. } => continue,
+                Compute { .. } | Save { .. } | Return { .. } | Drop { .. } => continue,
             };
             self.body.moments.push(Moment::dots(row, vec![dot]));
         }

@@ -141,13 +141,18 @@ fn tail(c:bool,x:String,y:String)->String{match c{true=>x,_=>y}}
         [
             ("take", "Inside"),
             ("call", "Outside"),
-            ("previous", "Outside"),
+            ("previous", "Inside"),
             ("unit", "Outside"),
             ("initializer", "Inside"),
             ("tail", "Inside"),
         ]
     );
-    for i in [4, 5] {
+    for (i, delivery) in [(2, "Save"), (4, "Write"), (5, "Return")] {
         super::branches::family(&rows[i]);
+        for path in rows[i]["values"]["Ok"].as_array().unwrap() {
+            let h = &path["value"];
+            let end = h["turns"][0]["end"].as_u64().unwrap() as usize;
+            assert_eq!(h["events"][end - 1]["op"], delivery);
+        }
     }
 }

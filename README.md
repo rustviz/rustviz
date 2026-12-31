@@ -360,6 +360,14 @@ end on the skip?
 one reference. In [either](rustviz-plugin/steps/28/either_owner.rs)
 follow the two tips of the dashed arrow after `show`. Only one tip
 belongs to each way. Why can you read `a` just above that call?
+[Assigning a choice](rustviz-plugin/steps/29-stored.md) can
+drop a previous value. In [replace](rustviz-plugin/steps/29/replace_a_value.rs),
+trace the String in `s`. Which leg gives it back?
+A thin grey line holds the result of the expression until the
+assignment. In [assignment](rustviz-plugin/steps/29/first_receipt.rs)
+`s` stays empty, so the grey line fits in its column. In `binding`,
+does `s` get its String before or after `b` goes out of scope?
+
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

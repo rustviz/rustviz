@@ -4,7 +4,9 @@
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod arms;
 mod construction;
+mod results;
 pub(super) use arms::arm_label;
+pub(super) use results::{results, ResultPlace};
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
@@ -54,6 +56,7 @@ pub(super) fn ink(color: usize) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Access {
     Control,
+    Waiting,
     ReadWrite,
     Read,
     Hidden,
@@ -86,6 +89,10 @@ pub(super) struct Column {
 }
 
 impl Column {
+    pub fn result(&self) -> bool {
+        self.full == Access::Waiting
+    }
+
     fn add(&mut self, order: Id, row: usize, word: Sentence, after: Access) {
         self.changes.push(Change {
             order,
@@ -206,8 +213,9 @@ fn scalar(ty: &Kind) -> bool {
 
 // Exactly one target is possible. Even two copies of one variable
 // in one call have different source event numbers.
-enum Destination {
+enum Destination<'a> {
     Argument(Id),
+    Saving(Id, &'a ResultPlace),
     Discard(Slot),
     Binding(Id, written::Place, Option<Id>),
     Return,
@@ -287,7 +295,7 @@ impl Contract {
         &mut self,
         h: &History,
         id: Id,
-        to: Destination,
+        to: Destination<'_>,
         seen: &mut BTreeSet<Id>,
     ) -> Result<()> {
         use Subject::*;
@@ -310,10 +318,13 @@ impl Contract {
         let (dest, token) = match to {
             Destination::Argument(i) => (Call(i), Some(self.calls[&i].1)),
             Destination::Discard(s) => (Slot(s), None),
+            Destination::Saving(_, r) => (Slot(r.slot), Some(r.anchor)),
             Destination::Binding(_, p, _) => (Slot(p.slot), Some(p.token)),
             Destination::Return => (Caller, None),
         };
-        let target = if dest == Caller {
+        let target = if let Destination::Saving(_, r) = to {
+            To::Named(format!("the result of the {} expression", r.keyword))
+        } else if dest == Caller {
             To::Caller
         } else {
             To::Named(self.name(dest).into())
@@ -359,6 +370,9 @@ impl Contract {
                         Call(_) => return Ok(()), // directly forwarded scalar
                         Caller if *result == Kind::UNIT => return Ok(()),
                         Caller => Claim::Return(result.clone()),
+                        Slot(_) if matches!(to, Destination::Saving(..)) => {
+                            Claim::Provides(result.clone())
+                        }
                         _ => Claim::Assigned(self.name(dest).into(), result.clone()),
                     }
                 }
@@ -418,6 +432,9 @@ impl Contract {
                 self.columns[p.slot].install(write, row, word.clone(), drop.map(|d| (d, p.token)));
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
+            Destination::Saving(i, r) => {
+                self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
+            }
             _ => {}
         }
         self.transfers.insert(
@@ -1121,10 +1138,23 @@ impl Contract {
         Ok((result.clone(), site))
     }
 
-    pub fn derive(file: &File, f: &Function, h: &History, grid: &Grid) -> Result<Self> {
+    pub fn derive(
+        file: &File,
+        f: &Function,
+        h: &History,
+        grid: &Grid,
+        places: &[ResultPlace],
+    ) -> Result<Self> {
         use Action::*;
         let mut c = Self::default();
         c.declarations(f)?;
+        c.columns.extend(
+            places
+                .iter()
+                .filter(|r| r.slot >= f.bindings.len())
+                .enumerate()
+                .map(|(i, r)| r.column(i)),
+        );
         c.constructions(f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
@@ -1212,6 +1242,9 @@ impl Contract {
                     }
                 }
                 Build { .. } => c.fields(h, i, &mut seen)?,
+                Save { choice, .. } => {
+                    results::find(places, *choice)?.receive(&mut c, h, i, &mut seen)?
+                }
                 Write { target, input } => {
                     let slot = target.slot;
                     let dropped = if let Some((s, j)) = replacement.take() {
@@ -1228,7 +1261,17 @@ impl Contract {
                     };
                     match *input {
                         Input::From(k) => {
-                            c.use_input(h, k, Destination::Binding(i, *target, dropped), &mut seen)?
+                            if let Save { choice, .. } = h.events[k].action {
+                                ensure!(seen.insert(k), "reused result");
+                                results::find(places, choice)?.install(&mut c, h, i, dropped)?;
+                            } else {
+                                c.use_input(
+                                    h,
+                                    k,
+                                    Destination::Binding(i, *target, dropped),
+                                    &mut seen,
+                                )?
+                            }
                         }
                         Input::Constant | Input::Computed(_) => {
                             let b = &f.bindings[slot];
@@ -1433,6 +1476,7 @@ impl Contract {
                 Borrow { .. } => bail!("borrow without a consumer"),
                 Read { .. } => bail!("move without a consumer"),
                 Build { .. } => bail!("construction without a consumer"),
+                Save { .. } => bail!("result without an assignment"),
                 Call { result, .. } if !scalar(result) => bail!("result without a consumer"),
                 _ => {}
             }

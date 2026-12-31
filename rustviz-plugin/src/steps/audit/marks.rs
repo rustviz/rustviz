@@ -60,6 +60,9 @@ impl<'a> Mark<'a> {
         self.tag.expect("data-rv-var", &key)?;
         self.tag.expect("data-hash", key)?;
         self.tag.expect("data-rv-label", c.name(p))?;
+        if matches!(p, Subject::Slot(s) if c.columns[s].result()) {
+            return self.tag.expect("style", "--ink:var(--rv-arrow)");
+        }
         let color = match p {
             Subject::Call(i) => g.call_colors[&c.calls[&i].1.start],
             _ => p.color(),
@@ -84,14 +87,23 @@ struct Axis<'a> {
     strokes: Vec<Mark<'a>>,
 }
 
-fn heading(el: Element<'_>, y: Px, name: &str, instance: bool) -> Result<Px> {
+enum Title {
+    Instance,
+    Name,
+    Expression,
+}
+
+fn heading(el: Element<'_>, y: Px, name: &str, title: Title) -> Result<Px> {
     let mut t = Tag::open(el, "text")?;
     ensure!(text(el)? == name, "wrong label");
-    if instance {
+    if matches!(title, Title::Instance) {
         t.expect("class", "instance")?;
     } else {
         t.expect("class", "label")?;
         t.expect("text-anchor", "middle")?;
+        if matches!(title, Title::Expression) {
+            t.expect("style", "font-style:italic")?;
+        }
     }
     t.expect("y", y.to_string())?;
     let x = t.coord("x")?;
@@ -99,7 +111,7 @@ fn heading(el: Element<'_>, y: Px, name: &str, instance: bool) -> Result<Px> {
     Ok(x)
 }
 
-fn dot(el: Element<'_>, x: Px, drop: Option<bool>) -> Result<Px> {
+fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool) -> Result<Px> {
     let mut marks = el.children();
     let circle = marks.next().context("missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
@@ -110,7 +122,14 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>) -> Result<Px> {
             ("cx", &x.to_string()),
             ("cy", &y.to_string()),
             ("r", if drop == Some(false) { "8" } else { "6" }),
-            ("fill", "var(--ink)"),
+            (
+                "fill",
+                if waiting {
+                    "var(--rv-arrow)"
+                } else {
+                    "var(--ink)"
+                },
+            ),
         ],
     )?;
     if let Some(certain) = drop {
@@ -186,7 +205,7 @@ fn dots(
             mark.tag.expect("data-rv-destruction", d.to_string())?;
         }
         mark.tag.finish()?;
-        let y = dot(mark.el, x, drop.map(|_| true))?;
+        let y = dot(mark.el, x, drop.map(|_| true), false)?;
         grid.use_track(row, y)?;
         geo.dot(slot, x, y, group)?;
         ensure!(y > previous, "dots out of order");
@@ -303,6 +322,7 @@ fn segment(
     state: Access,
 ) -> Result<()> {
     let class = match state {
+        Access::Waiting => "result",
         Access::Control => "control",
         Access::ReadWrite => "full_privilege",
         Access::Read => "partial_privilege",
@@ -310,7 +330,14 @@ fn segment(
         Access::None => "full_privilege_uninit",
     };
     tag.expect("data-rv-state", class)?;
-    tag.expect("stroke", "var(--ink)")?;
+    tag.expect(
+        "stroke",
+        if state == Access::Waiting {
+            "var(--rv-arrow)"
+        } else {
+            "var(--ink)"
+        },
+    )?;
     tag.expect("fill", "none")?;
     tag.finish()?;
     let mut paths = el.children();
@@ -338,8 +365,8 @@ fn segment(
                 ("stroke-dasharray", "0 7"),
             ],
         )?;
-    } else if matches!(state, Access::ReadWrite | Access::Control) {
-        let thickness = if state == Access::Control { "2" } else { "5" };
+    } else if matches!(state, Access::ReadWrite | Access::Control | Access::Waiting) {
+        let thickness = if state == Access::ReadWrite { "5" } else { "2" };
         let shape = points(x);
         let mut attrs = vec![("stroke-width", thickness), ("points", shape.as_str())];
         if x != y {
@@ -587,7 +614,7 @@ fn body(
             contents.next().context("missing module name")?,
             y,
             label,
-            true,
+            Title::Instance,
         )?;
         geo.bounds.include(x, x + 16 * label.width() as Px + 16);
     }
@@ -608,7 +635,7 @@ fn body(
         }
         m.tag.finish()?;
         let [label] = children(m.el)?;
-        let x = heading(label, y, &col.label, false)?;
+        let x = heading(label, y, &col.label, Title::Name)?;
         let room = (8 * col.label.width() as Px + 4).max(52);
         ensure!(x - room >= geo.bounds.right, "overlapping labels");
         geo.bounds.include(x - room, x + room);
@@ -693,7 +720,7 @@ pub(super) fn inspect(
         let group = groups.next().context("missing body")?;
         let area = match m.visits.as_slice() {
             [h] => {
-                let contract = Contract::derive(file, m.f, h, grid)
+                let contract = Contract::derive(file, m.f, h, grid, &[])
                     .with_context(|| format!("history {}", m.owner))?;
                 body(grid, m, h, group, contract, width)
             }

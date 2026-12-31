@@ -262,7 +262,7 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
             subjects.is_none() || matches!(class, "var" | "fn"),
             "link on a non-name"
         );
-        if class == "kw" && matches!(raw, "if" | "else") && grid.rows[row].visible != 0 {
+        if class == "kw" && matches!(raw, "if" | "else" | "match") && grid.rows[row].visible != 0 {
             grid.controls.insert(
                 offset,
                 Site {

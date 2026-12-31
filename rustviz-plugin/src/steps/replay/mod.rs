@@ -96,6 +96,13 @@ struct Value {
     constant: Option<Constant>,
 }
 
+struct Installation {
+    turn: usize,
+    place: Place,
+    point: mir::Location,
+    value: Id,
+}
+
 struct Replacement {
     slot: Slot,
     value: Id,
@@ -128,6 +135,9 @@ struct Machine<'a, 'tcx> {
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
     replacement: Option<Replacement>,
+    /// From a chosen supplier to the common assignment only scope
+    /// closes and drops can intervene.
+    install: Option<Installation>,
     retained: VecDeque<BasicBlock>,
     last_store: Option<(Site, usize)>,
 }
@@ -254,6 +264,50 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(Some(leaf))
     }
 
+    fn save(&mut self, stage: outline::Stage, value: Value, span: Span) -> Check<Value> {
+        let turn = self
+            .open
+            .iter()
+            .copied()
+            .find(|&t| self.turns[t].fork.extent == stage.choice)
+            .ok_or(Error::Choices)?;
+        let leaf = self
+            .supplier(stage.supply.arm_value, &value)?
+            .ok_or(Error::Operand)?;
+        let row = match value.input {
+            Input::Constant => token(self.file, span, false)?.first,
+            _ => value.row.ok_or(Error::Operand)?,
+        };
+        let result = self.outline.vars[stage.target.slot].kind.clone();
+        let saved = self.record(
+            stage.supply.point,
+            row,
+            Save {
+                choice: stage.choice,
+                input: value.input,
+                result,
+            },
+        );
+        self.events[saved].arm_value = Some(leaf);
+        if self
+            .install
+            .replace(Installation {
+                turn,
+                place: stage.target,
+                point: stage.install,
+                value: saved,
+            })
+            .is_some()
+        {
+            return Err(Error::Destination);
+        }
+        Ok(Value {
+            input: Input::From(saved),
+            row: Some(stage.choice.last),
+            constant: None,
+        })
+    }
+
     fn store(&mut self, dst: Local, value: Value, span: Span) -> Check<()> {
         if dst == mir::RETURN_PLACE {
             let row = match value.row {
@@ -274,6 +328,15 @@ impl<'tcx> Machine<'_, 'tcx> {
             let target = store.place;
             if target.slot != slot {
                 return Err(Error::Destination);
+            }
+            if let Some(install) = self.install.take() {
+                if self.open.contains(&install.turn)
+                    || target != install.place
+                    || self.path.last() != Some(&install.point)
+                    || value.input != Input::From(install.value)
+                {
+                    return Err(Error::Destination);
+                }
             }
             let leaf = self.supplier(store.receipt.arm_value, &value)?;
             let part = store.receipt.point;
@@ -303,8 +366,14 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             self.named[slot] = Some(receipt);
             self.last_store = Some((target.token, row));
-        } else if self.scratch[dst.index()].replace(value).is_some() {
-            return Err(Error::Destination);
+        } else {
+            let value = match self.outline.stages.remove(&dst) {
+                Some(stage) => self.save(stage, value, span)?,
+                None => value,
+            };
+            if self.scratch[dst.index()].replace(value).is_some() {
+                return Err(Error::Destination);
+            }
         }
         Ok(())
     }
@@ -854,6 +923,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         if !self.outline.borrows.is_empty()
             || !self.outline.stores.is_empty()
+            || !self.outline.stages.is_empty()
+            || self.install.is_some()
             || !self.outline.builds.is_empty()
             || !self.outline.calculations.is_empty()
             || !self.outline.calls.is_empty()
@@ -1017,6 +1088,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             program,
             retained,
             replacement: None,
+            install: None,
             last_store: None,
             events: Vec::new(),
             parts: Vec::new(),

@@ -452,6 +452,12 @@ pub enum Claim {
         mutable: bool,
     },
     Assigned(String, Kind),
+    Provides(Kind),
+    Install {
+        name: String,
+        keyword: &'static str,
+        moved: bool,
+    },
     Move(String, To),
     Copy(String, To),
     UnusedCopy(String),
@@ -858,6 +864,19 @@ impl Claim {
                 format!("{x} is assigned an immutable reference to a string literal.")
             }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
+            Provides(ty) => format!("This arm supplies {}.", ty.noun()),
+            Install {
+                name,
+                keyword,
+                moved,
+            } => {
+                let how = if *moved {
+                    "moves into"
+                } else {
+                    "is assigned to"
+                };
+                format!("The value of the {keyword} expression {how} {name}.")
+            }
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),

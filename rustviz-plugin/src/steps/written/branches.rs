@@ -225,7 +225,8 @@ impl Cost {
 }
 
 // A result position passes the same destination to every tail.
-// Computations, tests and saved call inputs remain straight.
+// For assignment this is a temporary. Computations, tests and
+// saved call inputs remain straight.
 // Every named reference has one incoming address or is copied
 // from another such name. Every saved argument is consumed before
 // the next choice or enclosing join.
@@ -276,6 +277,14 @@ fn expression(
                 expression(arg, Position::Operand, bindings)?;
             }
             Ok(Cost::ONE)
+        }
+        Form::Assign { value, .. }
+            if position == Position::Unit
+                && matches!(value.form, Form::Choose { .. })
+                && !value.ty.is_reference()
+                && value.ty != Kind::UNIT =>
+        {
+            expression(value, Position::Result, bindings)
         }
         Form::Update { value, .. } | Form::Assign { value, .. } => {
             expression(value, Position::Operand, bindings)

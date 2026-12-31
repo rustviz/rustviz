@@ -233,6 +233,12 @@ impl Artist<'_> {
     fn subject(&self, p: Port) -> String {
         let id = hash(self.fig.body.owner, p);
         let label = xml(&self.label(p));
+        if matches!(p, Port::Column(s) if self.fig.body.branches.is_some() && self.fig.body.columns[s].heading.is_empty())
+        {
+            return format!(
+                r#"data-rv-var="{id}" data-rv-label="{label}" data-hash="{id}" style="--ink:var(--rv-arrow)""#
+            );
+        }
         let color = match p {
             Port::Function(i) => {
                 let site = self.fig.body.calls[&i].1;
@@ -267,7 +273,12 @@ impl Artist<'_> {
             } else {
                 self.attributes("header", fig.body.top, fig.body.top, &column.heading)
             };
-            write!(self.out,r#"<g {attrs} {who}><text class="label" x="{x}" y="{y}" text-anchor="middle">{name}</text></g>"#).unwrap();
+            let style = if column.heading.is_empty() && fig.body.branches.is_some() {
+                r#" style="font-style:italic""#
+            } else {
+                ""
+            };
+            write!(self.out,r#"<g {attrs} {who}><text class="label" x="{x}" y="{y}" text-anchor="middle"{style}>{name}</text></g>"#).unwrap();
         }
         for s in &fig.lines {
             self.stroke(s);
@@ -384,11 +395,17 @@ impl Artist<'_> {
             Brush::Double => ("partial_privilege", ""),
             Brush::Hidden => ("hidden", ""),
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
+            Brush::Waiting => ("result", ""),
             Brush::Control => ("control", ""),
+        };
+        let stroke = if brush == Brush::Waiting {
+            "var(--rv-arrow)"
+        } else {
+            "var(--ink)"
         };
         write!(
             self.out,
-            r#"<g {attrs}data-rv-state="{state}" stroke="var(--ink)" fill="none">"#
+            r#"<g {attrs}data-rv-state="{state}" stroke="{stroke}" fill="none">"#
         )
         .unwrap();
         if let Some([(u, c), (v, d)]) = hit {
@@ -400,8 +417,8 @@ impl Artist<'_> {
         }
         if brush == Brush::Hidden {
             write!(self.out,r#"<polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="{x},{a} {y},{b}"/>"#).unwrap();
-        } else if matches!(brush, Brush::Full | Brush::Control) {
-            let width = if brush == Brush::Control { 2 } else { 5 };
+        } else if matches!(brush, Brush::Full | Brush::Control | Brush::Waiting) {
+            let width = if brush == Brush::Full { 5 } else { 2 };
             let cap = if x == y {
                 ""
             } else {
@@ -457,9 +474,14 @@ impl Artist<'_> {
                 .map(|id| format!(r#" data-rv-drop="true" data-rv-destruction="{id}""#))
         };
         let radius = if possible { 8 } else { 6 };
+        let fill = if d.item.after == Some(Brush::Waiting) {
+            "var(--rv-arrow)"
+        } else {
+            "var(--ink)"
+        };
         write!(
             self.out,
-            r#"<g {attrs} {who}{}><circle cx="{x}" cy="{y}" r="{radius}" fill="var(--ink)"/>"#,
+            r#"<g {attrs} {who}{}><circle cx="{x}" cy="{y}" r="{radius}" fill="{fill}"/>"#,
             drop.as_deref().unwrap_or("")
         )
         .unwrap();

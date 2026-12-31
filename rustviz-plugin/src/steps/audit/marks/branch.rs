@@ -197,7 +197,13 @@ impl<'a> Ink<'a> {
                 .and_then(|d| d.attribute("cx"))
                 .context("no dot")?,
         )?;
-        let y = dot(m.el, x, destruction)?;
+        let mut waits = due
+            .changes
+            .iter()
+            .map(|&(v, i)| family.visits[v].c.columns[s].changes[i].after == Some(Access::Waiting));
+        let waiting = waits.next().context("dot without a way")?;
+        ensure!(waits.all(|w| w == waiting), "dot with different roles");
+        let y = dot(m.el, x, destruction, waiting)?;
         grid.use_track(row, y)?;
         let role = match (&words[0].claim, fact) {
             (Claim::Parameter(..), _) => Use::Entry,
@@ -531,7 +537,7 @@ pub(super) fn read(
             nodes.next().context("missing instance")?,
             baseline,
             name,
-            true,
+            Title::Instance,
         )?;
         area.include(x, x + 16 * name.width() as Px + 16);
     }
@@ -544,13 +550,25 @@ pub(super) fn read(
             m.owner,
             &mut serial,
         )?;
-        ensure!(mark.kind == "header", "wrong column title");
         mark.subject(grid, m.owner, common, Subject::Slot(s))?;
-        mark.dates(grid, m.top, m.top)?;
-        mark.caption()?.verify(grid, &c.title)?;
+        if c.result() {
+            ensure!(
+                mark.kind == "temporary" && c.title.is_empty(),
+                "wrong result column"
+            );
+        } else {
+            ensure!(mark.kind == "header", "wrong column title");
+            mark.dates(grid, m.top, m.top)?;
+            mark.caption()?.verify(grid, &c.title)?;
+        }
         mark.tag.finish()?;
         let [label] = children(mark.el)?;
-        centers.push(heading(label, baseline, &c.label, false)?);
+        let title = if c.result() {
+            Title::Expression
+        } else {
+            Title::Name
+        };
+        centers.push(heading(label, baseline, &c.label, title)?);
     }
     let mut ink = Ink::default();
     let mut layer = 0;

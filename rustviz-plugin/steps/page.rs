@@ -2353,3 +2353,137 @@ fn partly_missing_and_partly_borrowed_has_both_reasons() {
         assert!(t.contains("may have moved") && !t.contains("borrowed"));
     }
 }
+
+#[test]
+fn a_result_column_gets_one_supply_per_arm_and_one_common_use() {
+    for (file, row, mask) in [("replace_a_value", "7", "2"), ("close_a_local", "8", "1")] {
+        let page = draw(&format!("29/{file}"));
+        let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let header = marks(&d, "temporary").next().unwrap();
+        let name = "if result";
+        assert_eq!(header.attribute("data-rv-label"), Some(name));
+        let result = header.attribute("data-rv-var");
+        let dots = marks(&d, "dot")
+            .filter(|n| n.attribute("data-rv-var") == result)
+            .collect::<Vec<_>>();
+        assert_eq!(dots.len(), 3);
+        assert_eq!(
+            dots.iter()
+                .map(|n| n.attribute("data-rv-ways").unwrap())
+                .collect::<Vec<_>>(),
+            ["1", "2", "3"]
+        );
+        let keyword = [3, 8, 10];
+        for dot in &dots {
+            assert_eq!(details(*dot)["pieces"][1], json!([keyword]));
+            assert!(!dot.has_attribute("data-rv-drop"));
+        }
+        let join = marks(&d, "fork")
+            .find(|n| n.attribute("data-rv-var") == result)
+            .unwrap();
+        let [base]: [_; 1] = join
+            .children()
+            .filter(|n| n.has_tag_name("circle"))
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let y = |n: Node<'_, '_>| n.attribute("cy").unwrap().parse::<usize>().unwrap();
+        for (i, dot) in dots.iter().enumerate() {
+            assert_eq!(y(dot.first_element_child().unwrap()) < y(base), i < 2);
+        }
+        let write = marks(&d, "dot").find(|&n| at(n, row, "s")).unwrap();
+        assert_eq!(write.attribute("data-rv-drop"), Some("may"));
+        assert_eq!(write.attribute("data-rv-drop-ways"), Some(mask));
+        assert_eq!(write.attribute("data-tooltip-text"),Some("The value of the if expression moves into s. If s still owns a String, that String is dropped first."));
+        assert_eq!(
+            marks(&d, "arrow")
+                .filter(|n| n.attribute("data-rv-to") == result)
+                .count(),
+            2
+        );
+        assert_eq!(
+            marks(&d, "arrow")
+                .filter(|n| n.attribute("data-rv-var") == result)
+                .count(),
+            1
+        );
+        assert!(marks(&d, "line").all(|n| n.attribute("data-rv-var") != result));
+    }
+}
+
+#[test]
+fn the_assignment_line_remembers_whether_the_place_ever_held_a_value() {
+    let page = draw("29/may_have_one");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let write = marks(&d, "dot").find(|&n| at(n, "9", "s")).unwrap();
+    assert_eq!(write.attribute("data-rv-ways"), Some("f"));
+    assert_eq!(write.attribute("data-rv-drop-ways"), Some("3"));
+    assert_eq!(write.attribute("data-tooltip-text"),Some("The value of the if expression moves into s. If s owns a String, that String is dropped first."));
+}
+
+#[test]
+fn a_computed_result_does_not_claim_a_move_from_an_integer() {
+    let page = draw("29/replace_number");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(marks(&d, "dot").any(|n| at(n, "4", "if result")
+        && n.attribute("data-tooltip-text") == Some("This arm supplies an i32.")));
+    assert!(marks(&d, "dot").any(|n| at(n, "7", "i")
+        && n.attribute("data-tooltip-text")
+            == Some("The value of the if expression is assigned to i.")));
+    assert!(marks(&d, "dot").any(|n| at(n, "13", "x")
+        && n.attribute("data-tooltip-text")
+            == Some("The value of the match expression is assigned to x.")));
+    assert!(marks(&d, "dot").all(|n| !n.has_attribute("data-rv-drop")));
+}
+
+#[test]
+fn an_empty_name_can_share_a_column_with_the_waiting_result() {
+    let page = draw("29/first_receipt");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&d, "temporary").count(), 0);
+    let dot = |row, s| marks(&d, "dot").find(|&n| at(n, row, s)).unwrap();
+    let label = |n: Node<'_, '_>| n.attribute("data-tooltip-text").unwrap().to_owned();
+    let y = |n: Node<'_, '_>| {
+        n.first_element_child()
+            .unwrap()
+            .attribute("cy")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let direct = dot("5", "s");
+    assert_eq!(label(direct), "t moves into s.");
+    assert!(y(direct) < y(dot("6", "b")));
+    let pending = dot("15", "s");
+    assert_eq!(
+        label(pending),
+        "t moves into the result of the if expression."
+    );
+    assert_eq!(
+        pending.first_element_child().unwrap().attribute("fill"),
+        Some("var(--rv-arrow)")
+    );
+    let write = dot("18", "s");
+    assert_eq!(label(write), "The value of the if expression moves into s.");
+    assert!(y(pending) < y(dot("16", "b")) && y(dot("16", "b")) < y(write));
+    assert_eq!(write.attribute("data-rv-ways"), Some("3"));
+    assert!(marks(&d, "arrow").all(|n| !at(n, "18", "s")));
+    assert!(
+        marks(&d, "leg").any(|n| n.attribute("data-rv-label") == Some("s")
+            && n.children()
+                .any(|l| l.attribute("data-rv-state") == Some("result")
+                    && l.attribute("stroke") == Some("var(--rv-arrow)")))
+    );
+}
+
+#[test]
+fn look_for_an_old_value_throughout_the_expression() {
+    let page = draw("29/vacant_again");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&d, "temporary").count(), 1);
+    assert!(marks(&d, "dot").all(|n| !at(n, "4", "if result")));
+    assert!(marks(&d, "dot").any(|n| at(n, "11", "if result")));
+    let install = marks(&d, "dot").find(|&n| at(n, "14", "s")).unwrap();
+    assert_eq!(install.attribute("data-rv-drop-ways"), Some("1"));
+    assert_eq!(install.attribute("data-tooltip-text"),Some("The value of the if expression moves into s. If s owns a String, that String is dropped first."));
+}
