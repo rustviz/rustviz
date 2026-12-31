@@ -32,12 +32,19 @@ the two limits of the tail. Lexing the file once gives the latter
 token for each brace. A brace in a string or comment is never a
 boundary. No expression kind chooses a place for an insertion.
 
-The [instruction reader](../src/steps/replay/outline.rs) additionally
-checks that this whole extent surrounds the compiled tail anchor
-with at most balanced grouping and trivia. It refuses a proposed gap
-containing any token except trivia and empty statements. This checks
-both directions. No part of the expression can become a gap and no
-line outside its written delimiters can be swallowed by the tail.
+The [instruction reader](../src/steps/replay/outline.rs) starts from
+the compiled tail anchor. On its left it reads from the preceding
+statement or opening brace. On its right it reads up to the closing
+brace. Apart from trivia and initial empty statements, only matching
+parentheses can remain. The first open and last close extend the
+anchor to exactly the two outside tokens. With none, the anchor is
+the whole extent. Require equality even within one line. This matters
+for a [comment after a tail](check.rs). Merely allowing trivia beside
+the anchor would let either boundary swallow a line of comment.
+The instruction reader counts all whitespace newlines in the residual
+intervals and rejects any token there except trivia and empty statements.
+Consequently no part of an expression becomes a gap, and every eligible
+break outside the expression appears in a gap.
 A call or a move still has the date of the supplying operation.
 See the [grouped invocation](12-formatting.md) for the distinction.
 

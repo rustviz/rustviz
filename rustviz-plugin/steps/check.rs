@@ -1902,6 +1902,66 @@ fn statement(x: i32) {
 }
 
 #[test]
+fn comments_outside_a_tail_keep_all_their_insertion_points() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("comments.rs");
+    let text = r#"#![allow(unused)]
+fn bare(x: i32) {
+    // before (
+    println!("{x}")
+    // note )
+}
+fn grouped(x: i32) {
+    ; // before (
+    ( /* inner */
+        println!("{x}")
+        // inside )
+    )
+    // note )
+}
+fn mixed(x: i32) {
+    ((println!("{x}")))
+    /* note
+       ) */
+    // more
+}
+"#;
+    std::fs::write(&path, text).unwrap();
+    let rows = trace_path("checked", "comments", &path);
+    assert_eq!(rows.len(), 3);
+    for (r, (want, start, after, semicolon)) in rows.iter().zip([
+        (json!([[3, 4], [5, 6]]), 3, 5, "    println!(\"{x}\")"),
+        (json!([[8, 9], [13, 14]]), 8, 13, "    )"),
+        (
+            json!([[16, 16], [17, 17], [19, 20]]),
+            16,
+            17,
+            "    ((println!(\"{x}\")))",
+        ),
+    ]) {
+        assert_eq!(r["decision"], "Inside", "{r}");
+        assert!(r["proof"]["Ok"].is_object(), "{r}");
+        let h = &r["values"]["Ok"];
+        let actual: Vec<_> = h["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| json!([g["first"], g["last"]]))
+            .collect();
+        assert_eq!(json!(actual), want, "{r}");
+        check_edit(text, h, start, 0, "read", "&x;", &[]);
+        let amended = text.replacen(&format!("\n{semicolon}\n"), &format!("\n{semicolon};\n"), 1);
+        check_edit(&amended, h, after, 0, "read", "&x;", &[]);
+    }
+    let page = output("page", "comments", &path);
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["drawn"] == true));
+}
+
+#[test]
 fn a_block_supplies_its_entire_tail_regardless_of_the_producer() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let path = dir.path().join("block_tails.rs");
