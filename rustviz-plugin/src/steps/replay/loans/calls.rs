@@ -23,10 +23,19 @@ pub(in crate::steps) struct Formal {
     // or its region cannot distinguish f(p, p)'s two occurrences.
     #[serde(skip)]
     pub(in crate::steps) span: rustc_span::Span,
-    at: [usize; 2],
+    pub(in crate::steps) at: [usize; 2],
     #[serde(flatten)]
     from: Actual,
     pub(in crate::steps) region: usize,
+}
+
+impl Formal {
+    pub(in crate::steps) fn local(&self) -> Option<usize> {
+        match self.from {
+            Actual::Local(x) => Some(x),
+            Actual::Literal(_) => None,
+        }
+    }
 }
 
 // Find the final edge of a fresh argument temporary. Other edges

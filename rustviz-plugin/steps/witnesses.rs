@@ -3,6 +3,129 @@
 use super::*;
 
 #[test]
+fn each_saved_copy_has_its_own_last_use() {
+    let rows = checked("44/two_holders");
+    assert!(rows.iter().all(|r| r["decision"] == "Inside"));
+    let src = include_str!("44/two_holders.rs");
+    let h = &rows[1]["values"]["Ok"];
+    let demand = |slot, receipt| json!({"issue":1,"by":{"Named":{"slot":slot,"receipt":receipt}}});
+    assert_eq!(gap(h, 11)[0]["demands"], json!([demand(1, 4)]));
+    assert_eq!(
+        gap(h, 12)[0]["demands"],
+        json!([demand(1, 4), demand(2, 7)])
+    );
+    assert_eq!(gap(h, 13)[0]["demands"], json!([demand(2, 7)]));
+    assert_eq!(
+        h["shared"]["ends"],
+        json!([{"issue":1,"after":14,"by":{"Named":{"slot":4,"receipt":13}}}])
+    );
+    for (i, start, stop) in [(1, 10, 14), (2, 17, 19)] {
+        let h = &rows[i]["values"]["Ok"];
+        for row in start..=stop {
+            let deny = [("E0502", row, start)];
+            check_edit(
+                src,
+                h,
+                row,
+                0,
+                "exclusive",
+                "let _ = &mut b;",
+                if row == start || row == stop {
+                    &[]
+                } else {
+                    &deny
+                },
+            );
+        }
+    }
+    let saved = &rows[2];
+    let same = &rows[3];
+    for r in [saved, same] {
+        let h = &r["values"]["Ok"];
+        assert_eq!(
+            h["shared"]["ends"],
+            json!([{"issue":1,"after":8,"by":{"Named":{"slot":2,"receipt":7}}}])
+        );
+        assert_eq!(h["events"][8]["op"], "Inspect");
+        assert_eq!(
+            r["proof"]["Ok"]["loans"]["ends"],
+            json!([{"issue":1,"after":[1,4],"before":[1,5]}])
+        );
+    }
+}
+
+#[test]
+fn each_of_two_waiting_arguments_has_its_own_local() {
+    let rows = checked("44/waiting_pair");
+    let src = include_str!("44/waiting_pair.rs");
+    for (i, first, end, borrow) in [(1, 12, 14, 10), (2, 19, 22, 17)] {
+        let h = &rows[i]["values"]["Ok"];
+        let proof = &rows[i]["proof"]["Ok"]["loans"];
+        let pending = gap(h, first)[0]["demands"].as_array().unwrap();
+        let arg = |operand| json!({"issue":1,"by":{"Argument":{"operand":operand,"call":7}}});
+        assert_eq!(pending.len(), 1 + i);
+        assert_eq!(&pending[i - 1..], &[arg(4), arg(5)]);
+        assert_eq!(proof["arguments"], json!({"4":4,"5":5}));
+        if i == 2 {
+            assert_eq!(
+                pending[0],
+                json!({"issue":1,"by":{"Named":{"slot":1,"receipt":2}}})
+            );
+        } else {
+            assert_eq!(h["shared"]["ends"][0]["after"], 6);
+            assert_eq!(proof["ends"][0]["after"], proof["formals"][1]["at"]);
+        }
+        for row in first..=end {
+            let deny = [("E0505", row, borrow)];
+            check_edit(
+                src,
+                h,
+                row,
+                0,
+                "take",
+                "let other = t;",
+                if row == end { &[] } else { &deny },
+            );
+        }
+    }
+}
+
+#[test]
+fn copies_and_conversions_follow_the_actual_operand() {
+    let rows = checked("44/two_views");
+    let shared = &rows[0]["values"]["Ok"]["shared"];
+    for (k, origin) in [
+        ("5", json!({"Result":4})),
+        ("10", json!({"Result":9})),
+        ("13", json!({"Result":4})),
+        ("15", json!("Literal")),
+    ] {
+        assert_eq!(shared["references"][k]["origin"], origin);
+    }
+    assert_eq!(shared["results"], json!({"4":[],"9":[]}));
+    let rows = checked("44/holder_result");
+    let h = &rows[1]["values"]["Ok"];
+    let proof = &rows[1]["proof"]["Ok"]["loans"];
+    assert_eq!(h["shared"]["slices"], json!([7, 8]));
+    assert_eq!(h["shared"]["results"]["10"], json!([1]));
+    assert_eq!(h["shared"]["arguments"]["16"]["issues"], json!([16, 1]));
+    assert_eq!(proof["ends"][0]["after"], proof["formatting"][0]["sink"]);
+    assert_eq!(proof["ends"][0]["before"], proof["ends"][1]["before"]);
+    for row in [8, 9, 11, 12, 13] {
+        let deny = [("E0502", row, 6)];
+        check_edit(
+            include_str!("44/holder_result.rs"),
+            h,
+            row,
+            0,
+            "exclusive",
+            "let _ = &mut s;",
+            if row == 13 { &[] } else { &deny },
+        );
+    }
+}
+
+#[test]
 fn shared_inputs_can_have_two_distinct_reborrows_and_one_formal() {
     let rows = checked("40/tied_inputs");
     assert_eq!(

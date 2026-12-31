@@ -20,9 +20,9 @@ pub(super) struct Held {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Proof {
-    call: Id,
-    sink: [usize; 2],
+pub(in crate::steps) struct Proof {
+    pub(in crate::steps) call: Id,
+    pub(in crate::steps) sink: [usize; 2],
     formal: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     array: Option<Witness>,
@@ -414,6 +414,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 proof.array = Some(Witness {
                     index,
                     reserve: position(p.borrow),
+                    owner: None,
                 });
                 slots.combine(b, &mut proof, p, op.arguments, life, array_issue)?;
             }

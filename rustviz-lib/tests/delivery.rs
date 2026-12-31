@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "two_holders",
+            include_str!("../../rustviz-plugin/steps/44/two_holders.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "waiting_pair",
+            include_str!("../../rustviz-plugin/steps/44/waiting_pair.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "two_views",
+            include_str!("../../rustviz-plugin/steps/44/two_views.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "holder_result",
+            include_str!("../../rustviz-plugin/steps/44/holder_result.rs"),
+            (2, 0, 0),
+        ),
+        (
             "waiting_method",
             include_str!("../../rustviz-plugin/steps/43/waiting_method.rs"),
             (2, 0, 0),

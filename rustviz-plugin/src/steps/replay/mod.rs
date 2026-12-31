@@ -19,6 +19,7 @@ use super::{
     written::{Function, Place, Slot},
     Kind, LocalDefId, Paths, TyCtxt,
 };
+pub(super) use loans::pointers::{Instructions, Source};
 use outline::{site, token, Outline};
 use rustc_middle::mir::{
     self, BasicBlock, Body, Local, Operand, Rvalue, StatementKind as S, TerminatorKind as T,
@@ -990,7 +991,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.file,
             &self.outline,
             std::mem::take(&mut self.events),
-            std::mem::take(&mut self.parts),
+            &self.parts,
             std::mem::take(&mut self.turns),
         )
     }

@@ -237,6 +237,71 @@ fn underline_each_occurrence_of_an_argument_in_its_own_call() {
 }
 
 #[test]
+fn every_named_holder_and_every_argument_has_its_own_link() {
+    for (example, sentence, links) in [
+        (
+            "44/two_holders",
+            "by p (from n) and q (from n).",
+            json!([
+                [[9, 14, 15]],
+                [[10, 8, 9]],
+                [[10, 14, 15]],
+                [[11, 8, 9]],
+                [[13, 8, 9]]
+            ]),
+        ),
+        (
+            "44/two_holders",
+            "by q (from n).",
+            json!([[[9, 14, 15]], [[11, 8, 9]], [[10, 14, 15]], [[13, 8, 9]]]),
+        ),
+        (
+            "44/waiting_pair",
+            "by look.",
+            json!([[[9, 8, 9]], [[11, 4, 5]], [[11, 6, 10]], [[11, 11, 12]]]),
+        ),
+        (
+            "44/waiting_pair",
+            "by p and look.",
+            json!([
+                [[16, 9, 10]],
+                [[17, 8, 9]],
+                [[18, 4, 5]],
+                [[18, 6, 10]],
+                [[18, 11, 12]],
+                [[21, 8, 9]]
+            ]),
+        ),
+        (
+            "44/two_views",
+            "copy holds the immutable reference returned by as_str.",
+            json!([[[6, 8, 12]], [[4, 18, 24]]]),
+        ),
+        (
+            "44/holder_result",
+            "s is borrowed immutably by pair.",
+            json!([
+                [[5, 12, 13]],
+                [[8, 17, 18]],
+                [[8, 12, 16]],
+                [[8, 20, 21]],
+                [[12, 4, 12]]
+            ]),
+        ),
+    ] {
+        let page = draw(example);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut lines = marks(&doc, "line")
+            .filter(|n| n.attribute("data-tooltip-text").unwrap().contains(sentence))
+            .peekable();
+        assert!(lines.peek().is_some(), "{sentence}");
+        for line in lines {
+            assert_eq!(details(line)["pieces"], links, "{sentence}");
+        }
+    }
+}
+
+#[test]
 fn the_end_of_a_loan_links_every_saved_argument_that_required_it() {
     let page = draw("40/several_routes");
     let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

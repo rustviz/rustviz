@@ -1,6 +1,8 @@
 //! Check the claims about references against the compiler witnesses
 //! retained before the drawing. Read each operand by position, even
 //! when several actuals have the very same origin.
+mod holders;
+
 use super::*;
 use crate::steps::{
     history::{Action::*, BorrowKind, Cause, Input, Loss, Mode, Origin, State, Waiting},
@@ -487,5 +489,6 @@ pub(super) fn verify(file: &File, f: &Function, proof: &Proof) -> Result<()> {
     returned_field(file, proof)?;
     results(file, proof)?;
     arguments(&proof.observed)?;
+    holders::verify(file, proof)?;
     losses(&proof.observed)
 }

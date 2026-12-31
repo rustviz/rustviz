@@ -141,7 +141,7 @@ pub(super) fn finish(
     file: &File,
     outline: &Outline,
     events: Vec<Event>,
-    parts: Vec<usize>,
+    parts: &[usize],
     turns: Vec<Turn>,
 ) -> Check<History> {
     if parts.len() != events.len() || !parts.is_sorted() {

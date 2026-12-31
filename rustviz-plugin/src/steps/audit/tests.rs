@@ -1858,3 +1858,203 @@ fn a_result_cannot_lose_one_input_or_certify_a_target() {
         assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
 }
+
+#[test]
+fn a_copy_keeps_its_supplier_even_when_no_local_loan_is_needed() {
+    use history::Origin;
+    alter_both(
+        "38/saved_string",
+        "read_again",
+        "wrong reference origin",
+        |h| {
+            let kept = h
+                .shared
+                .references
+                .values_mut()
+                .find(|r| r.slot == 1)
+                .unwrap();
+            assert!(matches!(kept.origin, Origin::Result(_)));
+            kept.origin = Origin::Literal;
+        },
+    );
+    alter_both("44/two_views", "views", "wrong reference origin", |h| {
+        let second = h
+            .shared
+            .references
+            .values()
+            .find(|r| r.slot == 3)
+            .unwrap()
+            .origin;
+        let copy = h
+            .shared
+            .references
+            .values_mut()
+            .find(|r| r.slot == 4)
+            .unwrap();
+        assert!(matches!((copy.origin,second),(Origin::Result(a),Origin::Result(b)) if a!=b));
+        copy.origin = second;
+    });
+    alter_both("44/two_views", "incoming", "wrong reference origin", |h| {
+        let copy = h
+            .shared
+            .references
+            .values_mut()
+            .find(|r| r.slot == 2)
+            .unwrap();
+        assert_eq!(copy.origin, Origin::Parameter(0));
+        copy.origin = Origin::Parameter(1);
+    });
+}
+
+#[test]
+fn every_holder_counts_even_with_one_issue_and_one_name() {
+    use history::Holder;
+    for (source, name, n) in [
+        ("44/two_holders", "copies", 2),
+        ("44/waiting_pair", "wait", 2),
+        ("44/waiting_pair", "later", 3),
+    ] {
+        alter_both(source, name, "wrong holders at gap", move |h| {
+            let a = h
+                .gaps
+                .iter_mut()
+                .map(|g| &mut g.slots[0])
+                .find(|a| a.demands.len() == n)
+                .unwrap();
+            let removed = a.demands.pop().unwrap();
+            assert_eq!(a.demands[0].issue, removed.issue);
+            assert_ne!(a.demands[0].by, removed.by);
+        });
+    }
+    alter_both("44/two_holders", "copies", "wrong insertion point", |h| {
+        let g = h
+            .gaps
+            .iter_mut()
+            .find(|g| g.slots[0].demands.len() == 2)
+            .unwrap();
+        assert!(matches!(
+            h.events[g.cut - 1].action,
+            history::Action::Inspect { .. }
+        ));
+        g.cut -= 1;
+    });
+    alter_both("44/waiting_pair", "wait", "wrong holders at gap", |h| {
+        let a = h
+            .gaps
+            .iter_mut()
+            .map(|g| &mut g.slots[0])
+            .find(|a| a.demands.len() == 2)
+            .unwrap();
+        a.demands[1] = a.demands[0];
+    });
+    alter_both("44/waiting_pair", "wait", "wrong last use of a loan", |h| {
+        let (&operand, first) = h.shared.arguments.first_key_value().unwrap();
+        let end = &mut h.shared.ends[0];
+        let by = Holder::Argument {
+            operand,
+            call: first.call,
+        };
+        assert_ne!(end.by, by);
+        end.by = by;
+    });
+}
+
+#[test]
+fn last_use_needs_the_receipt_at_the_compiler_edge() {
+    use history::{Action, Holder};
+    for name in ["saved", "together"] {
+        alter_both("44/two_holders", name, "wrong last use of a loan", |h| {
+            let (after, receipt) = h
+                .events
+                .iter()
+                .enumerate()
+                .find_map(|(i, e)| match e.action {
+                    Action::Inspect { slot: 1, receipt } => Some((i, receipt)),
+                    _ => None,
+                })
+                .unwrap();
+            let end = &mut h.shared.ends[0];
+            assert!(end.after > after);
+            end.after = after;
+            end.by = Holder::Named { slot: 1, receipt };
+            // Also offer the owner for another borrow on the next
+            // line. A placement test alone would accept that story.
+            for g in &mut h.gaps {
+                if g.cut > after && !g.slots[0].demands.is_empty() {
+                    let a = &mut g.slots[0];
+                    a.demands.clear();
+                    a.exclusive = true;
+                    a.assign = true;
+                    a.take = Some(true);
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn the_dated_edge_also_has_a_source_line() {
+    for (source, name, expected, replacement) in [
+        ("44/waiting_pair", "wait", 13, 11),
+        ("44/two_holders", "saved", 18, 17),
+    ] {
+        with_compiler(source, move |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
+            for h in [&mut *proposed, &mut proof.observed] {
+                let last = h.shared.ends[0].after;
+                assert_eq!(h.events[last].row, expected);
+                h.events[last].row = replacement;
+            }
+            // An earlier date would split a stroke inside a waiting
+            // argument. Test the publication rule before laying it out.
+            assert_eq!(*proposed, proof.observed);
+            let Ok(f) = &r.written else {
+                panic!("expected a written function")
+            };
+            let err = witnesses::verify(&file, f, proof).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong line of last use"),
+                "{err:#}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_loan_end_needs_both_sides_of_the_compiler_transition() {
+    for before in [false, true] {
+        with_compiler("44/two_holders", move |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let r = records.iter_mut().find(|r| r.name == "saved").unwrap();
+            let end = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .loans
+                .ends[0];
+            let point = if before {
+                &mut end.before
+            } else {
+                &mut end.after
+            };
+            point[1] += 1;
+            let err = publish(&file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong compiler edge at loan end"),
+                "{err:#}"
+            );
+        });
+    }
+}

@@ -48,7 +48,9 @@ both loans. At the end of the loan of y, find the links through
 p and through b. Reconstruct each saved operand’s entire list from
 the incoming issue, the receipt read or a call result. Formatting
 also needs the outer address. Compare all operands, including ones
-whose issues also arrive through another argument.
+whose issues also arrive through another argument. The [holder
+check](44-holders.md) verifies the origin of each receipt and the
+last use on the compiler’s return or statement edge.
 
 In [first_loss](40/first_loss.rs), y is the second argument of
 both. It changes first. A later read of r would already cross the

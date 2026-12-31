@@ -5,6 +5,7 @@ mod activation;
 mod calls;
 mod format;
 mod instance;
+pub(in crate::steps) mod pointers;
 mod relations;
 
 use super::{Check, Error, Machine, Outline};
@@ -23,9 +24,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Default, Serialize)]
 pub(in crate::steps) struct Evidence {
+    /// Compiler locals, uses and dates retained only for publication.
+    #[serde(skip)]
+    pub(in crate::steps) instructions: pointers::Instructions,
     /// Each public end in order, including successor transitions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    ends: Vec<Transition>,
+    pub(in crate::steps) ends: Vec<Transition>,
     /// Destination -> actual supplier of an implicit shared reborrow.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     reborrows: BTreeMap<usize, Reborrow>,
@@ -37,7 +41,7 @@ pub(in crate::steps) struct Evidence {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     temporaries: BTreeMap<Id, Temporary>,
     /// Public issue -> compiler index and reserve location.
-    issues: BTreeMap<Id, Witness>,
+    pub(in crate::steps) issues: BTreeMap<Id, Witness>,
     /// Each borrow of *scratch is a loan in its own right.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     forwarded: BTreeMap<Id, Vec<Witness>>,
@@ -60,9 +64,9 @@ pub(in crate::steps) struct Evidence {
     pub(in crate::steps) formals: Vec<calls::Formal>,
     /// Public argument -> actual operand local used on the return edge.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    arguments: BTreeMap<Id, usize>,
+    pub(in crate::steps) arguments: BTreeMap<Id, usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    formatting: Vec<format::Proof>,
+    pub(in crate::steps) formatting: Vec<format::Proof>,
 }
 
 impl Evidence {
@@ -114,16 +118,18 @@ struct Temporary {
 }
 
 #[derive(Debug, Serialize)]
-struct Witness {
+pub(in crate::steps) struct Witness {
     index: usize,
-    reserve: [usize; 2],
+    pub(in crate::steps) reserve: [usize; 2],
+    #[serde(skip)]
+    pub(in crate::steps) owner: Option<Slot>,
 }
 
 #[derive(Debug, Serialize)]
-struct Transition {
-    issue: Id,
-    after: [usize; 2],
-    before: [usize; 2],
+pub(in crate::steps) struct Transition {
+    pub(in crate::steps) issue: Id,
+    pub(in crate::steps) after: [usize; 2],
+    pub(in crate::steps) before: [usize; 2],
 }
 
 #[derive(Debug, Serialize)]
@@ -310,6 +316,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.intervals(m.tcx, h)?;
     walk.losses(h)?;
     walk.questions(m, h)?;
+    walk.evidence.instructions = walk.instructions(input, &m.parts)?;
     Ok(walk.evidence)
 }
 
@@ -504,6 +511,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .push(Witness {
                         index,
                         reserve: position(loc),
+                        owner: self.outline.named(loan.borrowed_place().local),
                     });
             } else {
                 return Err(bad(i, "unmatched issue"));
@@ -547,6 +555,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     Witness {
                         index,
                         reserve: position(loc),
+                        owner: self.outline.named(loan.borrowed_place().local),
                     },
                 )
                 .is_some()
