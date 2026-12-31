@@ -714,25 +714,45 @@ impl Caption {
     }
 
     pub(super) fn single(&self, grid: &Grid, fact: Fact, text: &str, sites: &[Site]) -> Result<()> {
-        let [item] = &self.items[..] else {
-            bail!("expected one linked claim")
-        };
-        ensure!(
-            item.fact == fact && item.text == text,
-            "wrong claim for {fact:?}"
-        );
-        let mut links = vec![];
-        for &site in sites {
-            let spans = grid.ranges(site)?;
-            if !links.contains(&spans) {
-                links.push(spans);
+        self.linked(grid, fact, [(text, sites)])
+    }
+
+    pub(super) fn linked<'a>(
+        &self,
+        grid: &Grid,
+        fact: Fact,
+        expected: impl IntoIterator<Item = (&'a str, &'a [Site])>,
+    ) -> Result<()> {
+        let mut actual = self.items.iter();
+        let mut numbers = BTreeMap::new();
+        for (text, sites) in expected {
+            let item = actual.next().context("missing linked answer")?;
+            ensure!(
+                item.fact == fact && item.text == text,
+                "wrong claim for {fact:?}"
+            );
+            let mut wanted = Vec::new();
+            for site in sites {
+                let next = numbers.len() + 1;
+                let n = *numbers.entry((site.start, site.end)).or_insert(next);
+                if n == next {
+                    ensure!(
+                        self.pieces.get(n - 1) == Some(&grid.ranges(*site)?),
+                        "wrong range for {fact:?}"
+                    );
+                }
+                if !wanted.contains(&n) {
+                    wanted.push(n);
+                }
             }
+            ensure!(
+                !wanted.is_empty() && item.pieces == wanted,
+                "wrong evidence for {fact:?}"
+            );
         }
         ensure!(
-            !links.is_empty()
-                && links == self.pieces
-                && item.pieces.iter().copied().eq(1..=links.len()),
-            "wrong evidence for {fact:?}"
+            actual.next().is_none() && numbers.len() == self.pieces.len(),
+            "extra claim or link"
         );
         Ok(())
     }

@@ -1,10 +1,9 @@
-//! Fold the source graph onto one column per parameter. Entry and
-//! Again are table rows, never different insertion permissions.
+//! The drawing superimposes both arrivals. Keep the ordinary
+//! alternatives together until every conditional payment is known.
 use super::{model::*, *};
 use crate::steps::loops::{
     self, Arrival, Boundary, Failure, Holding, Operation, Origin, Point, Step,
 };
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum Beat {
@@ -42,13 +41,6 @@ pub(super) struct Chart {
     pub arrivals: [Row; 2],
     pub questions: BTreeMap<Point, Question>,
     pub gaps: Vec<(usize, usize, Point)>,
-    pub table: [usize; 3],
-}
-
-impl Chart {
-    pub fn width(&self) -> usize {
-        112 + self.table.iter().sum::<usize>()
-    }
 }
 
 pub(super) fn describe(
@@ -81,7 +73,8 @@ pub(super) fn describe(
         });
     }
     tokens.push((syntax.test, Port::Column(0)));
-    for beat in [Arrivals, Read, Test] {
+    put(Arrivals, syntax.keyword.first);
+    for beat in [Read, Test] {
         put(beat, syntax.test.first);
     }
     for (i, a) in syntax.actions.iter().enumerate() {
@@ -152,13 +145,6 @@ pub(super) fn describe(
             _ => None,
         })
         .collect();
-    let label = columns[1].label.width();
-    let digits = file.lines.len().to_string().len();
-    let table = [
-        (16 * label + 128).max(136 + 9 * digits),
-        184 + 16 * label,
-        84,
-    ];
     Body {
         owner,
         instance: None,
@@ -177,7 +163,6 @@ pub(super) fn describe(
             arrivals,
             questions,
             gaps,
-            table,
         })),
     }
 }

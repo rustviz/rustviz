@@ -46,7 +46,7 @@ impl Dates {
         let args = [date(p.names[0].token.first)?, date(p.names[1].token.first)?];
         let s = &p.syntax;
         let row = s.test.first;
-        let (arrivals, read, test) = (date(row)?, date(row)?, date(row)?);
+        let (arrivals, read, test) = (date(s.keyword.first)?, date(row)?, date(row)?);
         let mut actions = vec![];
         for action in &s.actions {
             let row = action.helper.first.max(action.variable.first);
@@ -80,7 +80,6 @@ struct Reader<'a, 'doc> {
     serial: usize,
     x: [Px; 2],
     dates: Dates,
-    table: [Px; 3],
 }
 
 impl<'doc> Reader<'_, 'doc> {
@@ -148,27 +147,6 @@ impl<'doc> Reader<'_, 'doc> {
             .context("lost occurrence")
     }
 
-    fn label(
-        &self,
-        label: Element<'_>,
-        x: Px,
-        y: Px,
-        expected: &str,
-        style: &str,
-        right: bool,
-    ) -> Result<()> {
-        let mut t = Tag::open(label, "text")?;
-        t.expect("style", style)?;
-        t.expect("x", x.to_string())?;
-        t.expect("y", y.to_string())?;
-        if right {
-            t.expect("text-anchor", "end")?;
-        }
-        t.finish()?;
-        ensure!(text(label)? == expected, "expected {expected}");
-        Ok(())
-    }
-
     fn headings(&mut self, m: &Member<'_>) -> Result<Bounds> {
         let y = self.grid.first(m.top) - 31;
         let mut bounds = Bounds {
@@ -206,12 +184,11 @@ impl<'doc> Reader<'_, 'doc> {
             let [el] = children(mark.el)?;
             let x = heading(el, y, name, Title::Name)?;
             let half = 8 * name.width() as Px + 6;
-            let left = x - half.max(64);
+            let left = x - half.max(92);
             ensure!(left >= bounds.right, "overlapping columns");
-            bounds.include(left, x + half.max(106));
+            bounds.include(left, x + half.max(92));
             self.x[slot] = x;
         }
-        bounds.include(self.x[1], self.x[1] + 112 + self.table.iter().sum::<Px>());
         Ok(bounds)
     }
 }
@@ -245,8 +222,6 @@ pub(super) fn read(
         helpers.insert(item.helper.start, label);
     }
     let labels = [p.names[0].label.as_str(), p.names[1].label.as_str()];
-    let name = labels[1].width() as Px;
-    let digits = file.lines.len().to_string().len() as Px;
     let dates = Dates::new(grid, p)?;
     let mut r = Reader {
         grid,
@@ -259,13 +234,11 @@ pub(super) fn read(
         serial: 0,
         x: [0; 2],
         dates,
-        table: [(16 * name + 128).max(136 + 9 * digits), 184 + 16 * name, 84],
     };
     let area = r.headings(m)?;
     ensure!(area.left >= 12 && area.right + 12 <= width, "cropped cycle");
     r.questions()?;
     r.ports()?;
-    r.table()?;
     r.events()?;
     ensure!(r.marks.next().is_none(), "unspent loop ink");
     Ok(area)

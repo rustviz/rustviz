@@ -1,9 +1,9 @@
-# One test, more than one visit
+# One test, many iterations
 
-In [replace_then_take](50/while_examples.rs) the first trip brings a
-String to the assignment. A later trip brings none. The old value is
-dropped on Entry only. At the following call the variable has a String on
-**every** visit. Yet moving it just above the call is an error. The call
+In [replace_then_take](50/while_examples.rs) the first iteration brings a
+String to the assignment. A later iteration brings none. The old value is
+dropped only in the first iteration. At the following call the variable
+has a String in **every** iteration. Yet moving it just above the call is an error. The call
 still needs it. Compare [take_then_replace](50/while_examples.rs) at the
 bottom of the body. The use that would fail is higher on the page.
 
@@ -25,7 +25,7 @@ counts against this claim.
 
 Each accepted member owes one readable picture. It covers all finite
 prefixes of ordinary alternatives, assuming successful calls and drops.
-Both outcomes count on every test, even after a trip that left c alone.
+Both outcomes count on every test, even after an iteration that left c alone.
 The compiler comparison includes cleanup. It makes no claim about how
 many times the program will run.
 
@@ -34,7 +34,7 @@ many times the program will run.
 The old path is a complete word. An occurrence has one date on that
 word, a local has one state at a cut on that word, a loan once issued
 has a single interval and an end. A walk may now come back to the same
-token with a different occupant, or never reach Return. Counting visits,
+token with a different occupant, or never reach Return. Counting iterations,
 remembering the first state at a block, or unrolling the body once would
 each lose obligations.
 
@@ -42,7 +42,7 @@ Take whole arriving records at **ports**. Keep the incoming edge, the
 current owner or unrepaired move with its site and age, and the prior
 installations in this storage lifetime. c starts full and never changes
 in the original. No private operand survives the body. Entry carries the
-argument. Back carries the result of a whole trip, aging a surviving
+argument. Back carries the result of a whole iteration, aging a surviving
 installation or loss to earlier. Refilling erases a loss. Leave alone
 leads to the function close. A join is set union of whole records.
 In particular a drop and a transfer on a row must have the same prefix.
@@ -53,8 +53,8 @@ outcomes proves coverage by induction on prefix length. In the empty
 body the argument survives. Otherwise the last action fixes the owner
 or loss on return and all written installations have been visited.
 Thus Entry and Again suffice, even when their contents agree. This is
-a bound on records, never a bound on trips. Repeated visits to the same
-record have identical labelled continuations. Pair the two readers at
+a bound on records, never a bound on iterations. Repeated arrivals at
+the same record have identical labelled continuations. Pair the two readers at
 entry and compare local observations and all labelled successors until
 no new pair remains. A first disagreement on an infinite path would
 already occur on a finite prefix.
@@ -67,18 +67,18 @@ mark a move as a loss at its source until the next store or close.
 Agreement at each transfer for either input bit implies agreement for
 every placement of the mark. In particular a second T after an A
 cannot cite the loss from a previous T. This class has no original
-loans. An extension with loans must track issues on each visit and
+loans. An extension with loans must track issues in each iteration and
 first losses along continuations, including a cycle without an end.
 
 ## B and C · One written edit
 
 Fix the physical newline first. Insert a fresh well-typed statement on
-**every** visit there. A fresh k lives to the actual enclosing close.
+**every** arrival there. A fresh k lives to the actual enclosing close.
 A ground borrow saves an address, inspects k and has no further demand,
 reference-bearing destructor or competing loan. Thus it requires a full
 place, and mutability for an exclusive borrow. A by-value bool use copies.
 The fixed bool parameter is already initialized. A replacement of the
-mutable String has an independent supplier on each visit. Potential
+mutable String has an independent supplier on each arrival. Potential
 drops need no old input. Its old drop, the private drops of k and
 cleanup introduce no following named demand. Check the empty loan and
 conflict inventory of the original even when no edit is offered.
@@ -90,7 +90,7 @@ itself on any nonempty return. Keep the route and both endpoints.
 Equivalently, in the edited compiler graph follow successful prefixes
 up to the first missing input, tracing back to the last successful move
 without an intervening store. Splitting before from after E is essential.
-An original missing input implies a failure by that visit. Otherwise
+An original missing input implies a failure by that point. Otherwise
 the first failure must follow an E with no refill, and conversely that
 continuation forces a failure. This proves both directions without
 relying on which diagnostics rustc chooses to report.
@@ -120,7 +120,7 @@ columns as separate insertions of `let k = s;`.
 | AT | yes | possible earlier loss | breaks T | loss | possible loss in loop | Entry only | Entry only |
 | TA | breaks T | breaks T | loss | breaks later T | yes | never | always |
 
-T should fail on re-entry and TT within a trip (E0382), with no page
+T should fail on re-entry and TT within an iteration (E0382), with no page
 for rejected crates. A loss, possible or certain, also rules out both
 borrows. Other cells admit both. Replacing s works everywhere. Reading
 or copying c works, borrowing c mutably gives E0596 and assigning it
@@ -133,6 +133,7 @@ unexpanded unit discard only for the terminated form, distinct from
 the generated discard with the same extent. In elaborated MIR expect
 a common flag for the two conditional drops of AT and no replacement
 drop in TA.
+
 ## Crossing the two readings
 
 The [source reader](../src/steps/written/iteration.rs) uses the existing
@@ -165,7 +166,7 @@ discard. Both possible marker schedules end before closing the parameters.
 Nothing used by the edit can observe that redirection. Reusing a question
 at two such bytes keeps a separate address, mark and link at each.
 
-### One trip in G
+### One iteration in G
 
 [The recognizer](../src/steps/loops/compiler/skeleton.rs) consumes the
 entry, FalseUnwind, bool scratch, copy, two labelled switch successors,
@@ -212,11 +213,11 @@ For [an edit in G](../src/steps/loops/compiler/edits.rs) give the insertion
 its own phase. Carry missing and arrival to a fixed point, recording
 every predecessor. Stop only the affected continuation at a failed
 input. From each failure follow the missing bit backwards to successful
-moves. Here a route with a missing input has no unconstrained whole trip
-between the loss and the demand. If both are inside, each trip reaches
-the demand or a refill. If a loss from inside reaches Z, another trip
+moves. Here a route with a missing input has no unconstrained whole iteration
+between the loss and the demand. If both are inside, each iteration reaches
+the demand or a refill. If a loss from inside reaches Z, another iteration
 would first have to refill or fail. If E at P is the source then the
-first trip either needs the value, restores it or has no demand at all.
+first iteration either needs the value, restores it or has no demand at all.
 Consequently tracing a visited cursor once per failure preserves every
 different causal route. The two arrivals of T that can explain a loss
 at Z have distinct predecessors. The success and refusal arguments above
@@ -232,12 +233,12 @@ including actual flag values and occupancy. Only explicit flag writes and
 ordinary gotos may be skipped. A private cycle is an error. Check the
 flag at its test, including the labelled destination, instead of assuming
 it always equals occupancy during a transfer. Require exactly one
-retained destruction on an owed visit and none on a dead one. Both
+retained destruction on an owning arrival and none on a vacant one. Both
 bodies take the same ordinary alternatives, keep call operands and stores,
 and must finish together on Leave. The product is finite. A repeated
 pair has the same future payments even if a new occurrence of a site
 supplied the String. In AT the same flag guards replacement and function
-close. In TA the replacement is absent on both visits.
+close. In TA the replacement is absent on both arrivals.
 
 ## D1, D2 and E · What can be spent together
 
@@ -260,17 +261,19 @@ dispatch, the actions and the close exhaust the possible public uses
 and installations. This assigns every owed fact to an observation
 or the following printed conventions.
 
-* The stroke answers the two short borrows. The bool stroke also gives
-  the copy and assignment answers. String move and assignment have
-  separate cells. At a loss the wording ranges over all arrivals at
-  that same spelling. The move at L7 links both the helper and the
-  argument on L7. A return to a use higher up links that input and
-  the route back. In the empty body the threatened use is E itself.
-* Each row carries the owner or loss at the test, the ordered list
-  on entering the body and the separate consequence of Leave. At a
-  replacement the arrow, call sign, dot and optional triangle describe
-  one transfer. A hollow triangle has its exact support written beside
-  it. It concerns the old value only. Even an empty s closes before c.
+* The stroke answers the two short borrows. Its hover also spends
+  the copy or move answer and the assignment answer. Either can be
+  refused independently of the other. At a loss the wording ranges
+  over all arrivals at that same spelling. The move above L7 links
+  both the helper and the argument on L7. A future call above the
+  proposed insertion links the threatened operand and the route
+  back. In the empty body the threatened use is the edit itself.
+* At a replacement the arrow, call sign, dot and optional triangle
+  describe one transfer. A hollow triangle states its frequency
+  and names the value in its hover. In AT the old String at L6 drops
+  only in the first iteration. The later absence links the responsible
+  loss on L7. At function close only zero iterations give a drop.
+  Even an empty s closes before c.
 * A thin connector carries no edit. Private argument and result moves
   belong to their calls. Erase private storage markers, unit delivery
   and unwind cleanup from the drawing. They have already been checked.
@@ -282,61 +285,70 @@ counting private work, occurrences and cleanup. Charge written names,
 transfers and control at their tokens once. The number of ports, cut
 types, private instructions, flags, registers, and states of each edit
 is bounded here. Additional copies of a break cost their own rows and
-links. No bound counts trips around the loop.
+links. No bound counts iterations around the loop.
+
 ## F · Reading back the drawing
 
 [Placement](../src/steps/page/iteration.rs) uses the written history.
-[The reader](../src/steps/audit/marks/iteration.rs) uses compiler visits,
+[The reader](../src/steps/audit/marks/iteration.rs) uses compiler records,
 the file and the actual panels. It sees no chart, tracks or list of
 obligations from the artist. First check the inventory and source
 spelling, including each declaration, test and occurrence of a helper.
 For every new member require a successful comparison even if an
 omission notice was substituted. Then read each element in layer order
 under the closed XML and style rules of [5](5-delivery.md). Check both
-forms of each caption, the represented fact, ordered links, selection
-support, geometry and visible ink. A transparent hit stroke alone
-cannot stand for a rail. An extra child or attribute fails too.
+forms of each caption, the represented fact, ordered links, geometry
+and visible ink. A transparent hit stroke alone cannot stand for a
+rail. An extra child or attribute fails too.
 
-The aligned Entry and Again ports denote the **same arrival** across the
-two lanes. Read the bool dot before the fork, take one labelled outcome
-from the selected row and follow the targets. The table reader checks
-each successor record up to Back or through Leave to the terminal close.
-Back must match Again 1 on both lanes and in the graph. Only Leave has a
-downward successor at After. The table and endpoints are checked against
-the same transitions, including opposite outcomes from the same arrival.
-With the first row fixed, each finite sequence of choices now determines
-one reading, and each reading determines that sequence. Induct over
-successive ports. Returning to a checked pair reuses its continuations
-without asserting an eventual exit.
+The header records are proof records. On each lane start on the stem
+from the arguments. At the upper ring the stem meets the arrow coming
+back. Follow it past the read to the fork. Continuing straight down
+enters the body. At the lower end of the body the only continuation is
+the left arrow back to the keyword. The right arrow from the fork
+passes the body and reaches the stem to the end of the function.
+This is still one reading when the keyword and test are on different
+lines. Check the two matching pairs of rings, paths, arrowheads and
+source links. The same direction is taken on both lanes.
 
-Route the three vertical intervals in each lane separately. In each
-interval consume one stroke per eligible newline in order. Require thin
-continuations up to each stroke and at the end, with the exact two
-endpoints. Neither an overpass through a body nor a second question on
-Back can pass. The two edit boxes spend that same byte in the String
-lane. Selection changes emphasis on the row and triangle only. It
-cannot restrict the domain of a question.
+[Follow](../src/steps/audit/marks/iteration/ports.rs) the entry edge
+and both alternatives for every arrival. Check the transitions, payments
+and endpoints of the central and side routes, including opposite
+outcomes from the same arrival. The incoming edge distinguishes first
+and later iterations even when their contents agree. Each finite
+sequence of choices now determines one reading, and each reading
+determines that sequence. Induct over successive ports. Returning to
+a checked pair reuses its continuations without asserting an eventual
+exit. No printed table or selection contributes evidence.
 
-The [display assumptions](delivery-proof.md) apply. The following
-bounds also use 8 pixels per cell for the short fixed labels in 12 px
-monospace type and at most 16 per name cell. Column centres leave at
-least 64 pixels west and 106 east apiece. The outermost side rail is
-92 east, with an 11 wide hit strip. A call sign is 46 from its centre
-with a 20 by 26 box, touching its own shaft at the edge. The longest
-Back label ends at most 82 east. The table starts 112 east. Its widths
-include space for the line numbers and the longest action list. The
-reader checks those widths and that the edit labels fit.
+Consume one stroke per eligible newline on each of the three vertical
+intervals, in order. Check the faded connectors between them. The
+short connector from read to fork denotes control between two marks.
+A connector through an unfinished statement or comment also offers no
+edit. The two full-strength side arrows have control hovers. Neither
+a downward continuation out of the body nor a second edit on the
+way back can pass. On the line hover check the entire answer, each
+refusal and every link. Determine the whole domain before checking
+the words for a conditional destruction or a possible loss.
+
+The [display assumptions](delivery-proof.md) apply. Column centres
+leave at least 92 pixels on each side, increased for long headings.
+The outer rails are 76 pixels from the stem with an 11 wide hit strip.
+A call sign is 46 pixels from the centre with a 20 by 26 box, touching
+its own shaft at the edge. The axis of the arrowhead is perpendicular
+to the stem and ends at the rim of the correct ring. A return arrow
+ends above the read, an exit arrow below the body. Check the visible
+stroke and the hit line separately. The fixed layer order keeps their
+common joins under the rings. No editable segment occupies a side
+route. There is no other text between the columns.
 
 The grid reserves 36 pixels between actions even on the same line,
-with at least 54 between neighbouring lines in the block. The nearest
-edit midpoint is at least 27 away from a track. Its extent of 12.5
-including the border and the table's half height of 13 leave clearance.
-Each stroke hit begins and ends 9 from the nearest track, beyond the
-radius 8 conditional dot. Ring centres are shared endpoints. The fixed
-layering keeps their joins underneath and the ink of the routes visible.
-The checks include headings, module instances, reserved side space and
-both outside margins. Browser shaping, hover behaviour and a student's
-interpretation remain display premises or matters for observation.
+with at least 54 between neighbouring lines in the block. Each
+stroke hit begins and ends 9 from the nearest track, beyond the radius
+8 conditional dot. The checks include headings, module instances,
+reserved side space and both outside margins. Browser shaping, hover
+behaviour and a student's interpretation remain display premises or
+matters for observation.
 
 ## Checks and reproduction
 
@@ -353,32 +365,9 @@ are separate one-line and excluded examples.
 
 [Changes to copies of our records and SVGs](../src/steps/loops/tests.rs)
 cover missing reasons, age, backwards links, payment, control, ink,
-hits, text and selection. Compiler-side tests alter extracted roles,
+hits, text and unpermitted selection. Compiler-side tests alter extracted roles,
 cleanup, conflicts and flags. The offline example uses the two published
 SVG strings unchanged, with the existing browser helpers. Pipe the
 driver's page JSON for [the example file](50/while_examples.rs) to
 [show_while.py](50/show_while.py) to reproduce it. The two rejected
 functions are source listings outside the panels.
-## Revision for 4001 · before changing the picture
-
-The header rows are proof records. To recover the graph on a page,
-start on the stem from the arguments. At the top ring join the returning
-arrow. Follow the central stem past the read to the fork. The central
-line enters the body. At the lower end of the body its only continuation
-is the arrow back. The other route from the fork goes around the body
-and joins the stem to the function end. This gives one reading from
-entry for every finite word of choices, by induction, with the same
-label on both lanes. Entry and return are distinguished by the incoming
-edge. No text between the columns, selection or printed table is needed.
-
-At every exposed newline keep the move and replacement propositions
-separate in the history and comparison. Spend both in the hover of that
-same stretch of line along with the two short borrow answers. Require
-the specific source ranges for each reason. A hollow triangle has its
-own frequency and explanation, including the responsible loss on the
-other arrivals. The old String at L6 drops only on the first iteration.
-The other hollow triangle describes zero iterations at function close.
-Both facts follow from ordinary prefixes, regardless of any selection.
-Expect no change to compiler answers, links to L7 and the next iteration
-at L13, and all 44 permission strokes. Expect ten arrows back and ten
-out, none at an unfinished action.

@@ -108,21 +108,25 @@ fn a_verified_page_needs_its_ink_and_its_links() {
         };
         for (was, now) in [
             ("in an earlier iteration", "on this iteration"),
-            ("a later iteration", "the same iteration"),
+            ("the next iteration", "the same iteration"),
             ("may have moved on L7", "moved on L7"),
             (
                 "Moving s here would break take(s) on L7.",
                 "You can move s here.",
             ),
-            ("old s, Entry only", "new s, Entry only"),
-            ("Back to 1", "Back to 2"),
-            ("Again 1", "Again 2"),
-            (">No</text>", ">Yes</text>"),
-            (">Assign s</text>", ">Move s</text>"),
-            ("Again · moved L7", "Again · caller"),
-            ("drop, set, move", "set, drop, move"),
-            (r#"data-rv-drop-ways="1""#, r#"data-rv-drop-ways="2""#),
-            (r#"data-rv-ways="1""#, r#"data-rv-ways="2""#),
+            (
+                "The old String is dropped here only in the first iteration.",
+                "The new String is dropped here.",
+            ),
+            (
+                "After that, s has already moved on L7.",
+                "After that, s still holds a String.",
+            ),
+            ("only if the loop has zero iterations", "at every exit"),
+            ("You can assign to s here.", "You can't assign to s here."),
+            ("move it or assign to it here.", "assign to it here."),
+            (r#"data-rv-drop="may""#, r#"data-rv-drop="true""#),
+            (r#"opacity="0.42""#, r#"opacity="0""#),
         ] {
             bad(was, &|s| *s = s.replace(was, now));
         }
@@ -137,12 +141,19 @@ fn a_verified_page_needs_its_ink_and_its_links() {
                 .unwrap()
                 .range()
         };
-        for kind in ["leave", "back", "move", "assign", "summary", "after"] {
+        for kind in ["leave", "back", "line"] {
             bad(kind, &|s| s.replace_range(by_kind(s, kind, ""), ""));
         }
-        bad("the table covers an edit", &|s| {
-            let part = by_kind(s, "leg", "Again comes");
-            let broken = s[part.clone()].replacen(r#"height="26""#, r#"height="34""#, 1);
+        bad("flipped arrowhead", &|s| {
+            let part = by_kind(s, "back", "");
+            let panel = Document::parse(s).unwrap();
+            let mark = panel.descendants().find(|x| x.range() == part).unwrap();
+            let head = mark.children().nth(2).unwrap();
+            let points = head.attribute("points").unwrap();
+            let [p, q, r] = points.split(' ').collect::<Vec<_>>().try_into().unwrap();
+            let (x, y) = q.split_once(',').unwrap();
+            let flipped = format!("{p} {},{y} {r}", x.parse::<usize>().unwrap() - 18);
+            let broken = s[part.clone()].replace(points, &flipped);
             s.replace_range(part, &broken);
         });
         bad("missing paint despite a working target", &|s| {
@@ -157,12 +168,12 @@ fn a_verified_page_needs_its_ink_and_its_links() {
             s.replace_range(part, &broken);
         });
         bad("move points at assignment", &|s| {
-            let part = by_kind(s, "move", "break take(s) on L7");
+            let part = by_kind(s, "line", "break take(s) on L7");
             let broken = s[part.clone()].replace("[7,", "[6,");
             s.replace_range(part, &broken);
         });
         bad("selection changes permission", &|s| {
-            let part = by_kind(s, "move", "later iteration");
+            let part = by_kind(s, "line", "next iteration");
             s.insert_str(part.start + 2, r#" data-rv-ways="1""#);
         });
     });

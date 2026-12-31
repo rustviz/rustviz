@@ -329,10 +329,9 @@ impl Plan {
             let mut x = vec![];
             for column in &body.columns {
                 let room = 8 * column.label.width() + 6;
-                x.push(edge + room.max(64));
-                edge = x.last().unwrap() + room.max(106);
+                x.push(edge + room.max(92));
+                edge = x.last().unwrap() + room.max(92);
             }
-            edge = edge.max(x[1] + chart.width());
             rows[body.top].header = true;
             for row in &mut rows[chart.syntax.outer.first..=body.bottom] {
                 row.fork = true;

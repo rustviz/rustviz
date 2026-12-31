@@ -2,7 +2,7 @@
 //! move and assignment separately, on exactly the same newline.
 use super::*;
 
-impl Reader<'_, '_> {
+impl<'doc> Reader<'_, 'doc> {
     fn connector(&mut self, slot: usize, from: Px, to: Px) -> Result<()> {
         ensure!(from <= to, "rail crosses another control interval");
         if from == to {
@@ -10,11 +10,12 @@ impl Reader<'_, '_> {
         }
         let mut rail = self.next("connector")?;
         rail.tag.expect("pointer-events", "none")?;
+        rail.tag.expect("opacity", "0.42")?;
         self.subject(&mut rail, Subject::Slot(slot))?;
         stroke(rail, self.x[slot], from, to, Access::Control)
     }
 
-    fn refusal(&self, q: &Question, moving: bool) -> Result<(String, Vec<Site>)> {
+    fn refusal(&self, q: &Question) -> Result<(String, Vec<Site>)> {
         let s = &self.program.syntax;
         let name = self.labels[1];
         let mut losses = BTreeSet::new();
@@ -46,27 +47,32 @@ impl Reader<'_, '_> {
             } else if loss.age == Age::Earlier {
                 ensure!(
                     q.failures.iter().all(|f| f.route.contains(&Leg::Back)),
-                    "no earlier trip"
+                    "no earlier iteration"
                 );
                 where_ = " in an earlier iteration";
                 links.push(s.keyword);
             }
-            let action = if moving { "move" } else { "use" };
             return Ok((
-                format!("{name} {tense} on L{date}{where_}, so you can't {action} {name} here."),
+                format!("{name} {tense} on L{date}{where_}. You can't read, borrow or move {name} here."),
                 links,
             ));
         }
-        ensure!(moving && q.failures.len() == 1, "unsupported refusal");
+        ensure!(q.failures.len() == 1, "unsupported refusal");
         let why = q.failures.first().context("missing reason")?;
         ensure!(why.lost == Demand::Edit, "wrong origin");
         let later = why.route.contains(&Leg::Back);
+        if later {
+            ensure!(
+                why.route == [Leg::Back, Leg::Enter] && why.when == Arrival::Again,
+                "not the next iteration"
+            );
+        }
         if why.needed == Demand::Edit {
             ensure!(
                 later && why.when == Arrival::Again && matches!(q.at, Point::Body(_)),
                 "no return to the insertion"
             );
-            return Ok((format!("You can't move {name} here. Rust checks a path back to this move in a later iteration with no new value for {name}."),
+            return Ok((format!("You can't move {name} here. Rust checks a path back to this move in the next iteration with no new value for {name}."),
                 vec![self.program.names[1].token,end(s.body),s.keyword]));
         }
         let t = s
@@ -79,7 +85,7 @@ impl Reader<'_, '_> {
         let callee = &self.helpers[&t.helper.start];
         let number = self.grid.visible(t.variable.first);
         if later {
-            Ok((format!("A later iteration can use {name} in {callee} on L{number}. You can't move {name} here."),
+            Ok((format!("You can't move {name} here. Rust checks a path where {callee}({name}) on L{number} needs it in the next iteration."),
                 vec![t.helper,t.variable,end(s.body),s.keyword]))
         } else {
             Ok((
@@ -89,84 +95,71 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn cells(&mut self, q: &Question, n: Newline, y: Px) -> Result<()> {
-        let name = self.labels[1];
-        let token = self.program.names[1].token;
-        let width = self.table.iter().sum::<Px>() / 2;
-        for (i, (kind, verb)) in [("move", "Move"), ("assign", "Assign")]
-            .into_iter()
-            .enumerate()
-        {
-            let allowed = q.cases.iter().all(|c| {
-                if i == 0 {
-                    c.slots[1].take == Some(true)
-                } else {
-                    c.slots[1].assign
-                }
-            });
-            let (sentence, sites) = if i == 1 {
-                ensure!(allowed, "mutable parameter");
-                (format!("You can assign to {name} here."), vec![token])
-            } else if allowed {
-                ensure!(q.failures.is_empty(), "lost cause");
-                (format!("You can move {name} here."), vec![token])
-            } else {
-                self.refusal(q, true)?
-            };
-            let mut cell = self.claim(
-                kind,
-                Some(Subject::Slot(1)),
-                (n.row - 1, n.row),
-                Fact::Gap(n.byte, 1),
-                &sentence,
-                &sites,
-            )?;
-            cell.tag.expect("data-rv-gap", n.byte.to_string())?;
-            cell.tag.finish()?;
-            let [rect, title, value] = children(cell.el)?;
-            let left = self.x[1] + 112 + width * i as Px;
+    fn permission(
+        &mut self,
+        q: &Question,
+        n: Newline,
+        slot: usize,
+    ) -> Result<(Mark<'doc>, Access)> {
+        let (name, token) = (self.labels[slot], self.program.names[slot].token);
+        let shared = q.cases.iter().all(|c| c.slots[slot].read);
+        let exclusive = q.cases.iter().all(|c| c.slots[slot].exclusive);
+        let mut claims = vec![];
+        let access = if slot == 0 {
             ensure!(
-                width >= 16 * name.width() as Px + 112,
-                "edit text collision"
+                shared
+                    && !exclusive
+                    && q.cases
+                        .iter()
+                        .all(|c| !c.slots[0].assign && c.slots[0].take.is_none()),
+                "invalid bool answers"
             );
-            leaf(
-                rect,
-                "rect",
-                &[
-                    ("x", &(left + 2).to_string()),
-                    ("y", &(y - 12).to_string()),
-                    ("width", &(width - 8).to_string()),
-                    ("height", "24"),
-                    ("rx", "5"),
-                    ("fill", "var(--rv-bg)"),
-                    (
-                        "stroke",
-                        if allowed {
-                            "var(--rv-struct-stroke)"
-                        } else {
-                            "var(--rv-code)"
-                        },
+            claims.push((format!("You can read or copy {name}. {name} isn't mut, so you can't borrow it mutably or assign to it."),vec![token]));
+            Access::Read
+        } else {
+            let take = q.cases.iter().all(|c| c.slots[1].take == Some(true));
+            ensure!(
+                q.cases.iter().all(|c| c.slots[1].assign)
+                    && shared == exclusive
+                    && take == q.failures.is_empty()
+                    && (!take || shared),
+                "invalid String answers"
+            );
+            if take {
+                claims.push((
+                    format!(
+                        "You can read {name}, borrow it mutably, move it or assign to it here."
                     ),
-                ],
-            )?;
-            self.label(
-                title,
-                left + 12,
-                y + 4,
-                &format!("{verb} {name}"),
-                "font-size:12px",
-                false,
-            )?;
-            self.label(
-                value,
-                left + width - 16,
-                y + 4,
-                if allowed { "Yes" } else { "No" },
-                "font-size:12px;font-weight:bold",
-                true,
-            )?;
-        }
-        Ok(())
+                    vec![token],
+                ));
+            } else {
+                if shared {
+                    claims.push((
+                        format!("You can read {name} here or borrow it mutably."),
+                        vec![token],
+                    ));
+                }
+                claims.push(self.refusal(q)?);
+                claims.push((format!("You can assign to {name} here."), vec![token]));
+            }
+            if shared {
+                Access::ReadWrite
+            } else {
+                Access::None
+            }
+        };
+        let mut mark = self.next("line")?;
+        self.subject(&mut mark, Subject::Slot(slot))?;
+        mark.dates(self.grid, n.row - 1, n.row)?;
+        mark.caption()?.linked(
+            self.grid,
+            Fact::Gap(n.byte, slot),
+            claims
+                .iter()
+                .map(|(text, sites)| (text.as_str(), sites.as_slice())),
+        )?;
+        mark.tag.expect("data-rv-gap", n.byte.to_string())?;
+        Ok((mark, access))
     }
 
     pub(super) fn questions(&mut self) -> Result<()> {
@@ -191,29 +184,7 @@ impl Reader<'_, '_> {
                 ensure!(bottom - top >= 54, "overlapping hits");
                 self.connector(slot, cursor[k], top)?;
                 cursor[k] = bottom;
-                let shared = q.cases.iter().all(|c| c.slots[slot].read);
-                let exclusive = q.cases.iter().all(|c| c.slots[slot].exclusive);
-                let name = self.labels[slot];
-                let token = self.program.names[slot].token;
-                let (claim,sites,access) = match (slot,shared,exclusive) {
-                    (0,true,false) if q.cases.iter().all(|c| !c.slots[0].assign && c.slots[0].take.is_none())
-                        => (format!("You can read or copy {name}. {name} isn't mut, so you can't borrow it mutably or assign to it."),vec![token],Access::Read),
-                    (1,true,true) => (format!("You can read {name} here or borrow it mutably."),vec![token],Access::ReadWrite),
-                    (1,false,false) => {
-                        let (text,sites) = self.refusal(q,false)?;
-                        (text,sites,Access::None)
-                    }
-                    _ => bail!("unaccounted permissions"),
-                };
-                let mut m = self.claim(
-                    "line",
-                    Some(Subject::Slot(slot)),
-                    (n.row - 1, n.row),
-                    Fact::Gap(n.byte, slot),
-                    &claim,
-                    &sites,
-                )?;
-                m.tag.expect("data-rv-gap", n.byte.to_string())?;
+                let (m, access) = self.permission(q, n, slot)?;
                 segment(
                     m.el,
                     m.tag,
@@ -222,9 +193,6 @@ impl Reader<'_, '_> {
                     (x, bottom),
                     access,
                 )?;
-                if slot == 1 {
-                    self.cells(q, n, (top + bottom) / 2)?;
-                }
             }
             self.connector(slot, cursor[0], self.dates.arrivals)?;
             self.connector(slot, self.dates.arrivals, self.dates.test)?;

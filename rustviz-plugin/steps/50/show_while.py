@@ -18,7 +18,7 @@ print("""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Who owns the String on the next trip? · RustViz</title>
+<title>Who owns the String in the next iteration? · RustViz</title>
 <style>
 * { box-sizing:border-box }
 :root { color-scheme:light dark; --paper:#f5f6f8; --ink:#202a37; --muted:#495c71; --rule:#d6dde5;
@@ -28,7 +28,7 @@ print("""<!doctype html>
          --accent:#ffbe95; --tint:#482d24; --key:#94d3ee }
 }
 body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
-header,main,footer { max-width:1352px; margin:auto; padding:0 20px }
+header,main,footer { max-width:946px; margin:auto; padding:0 20px }
 header { padding-block:22px 14px }
 h1 { margin:.25em 0; font-size:clamp(24px,3vw,36px); line-height:1.15; letter-spacing:-.035em }
 h2 { font-size:21px; margin:1em 0 .4em }
@@ -38,9 +38,9 @@ code,pre { font: .94em/1.5 "DejaVu Sans Mono",monospace }
 code { color:var(--accent) }
 .brand { color:var(--accent); font-size:14px; font-weight:bold; letter-spacing:.06em }
 .subtitle { font-weight:normal; margin-left:14px; color:var(--muted) }
-nav,.key,.smallnav { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px }
+nav,.key,.smallnav { display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px }
 nav { position:sticky; top:0; z-index:2; padding:10px 0; background:var(--paper) }
-button,a { font:600 14px/1.5 system-ui; color:var(--ink); text-decoration:none; padding:5px 10px;
+button,a { font:600 13px/1.45 system-ui; color:var(--ink); text-decoration:none; padding:5px 10px;
            background:var(--panel); border:1px solid var(--rule); border-radius:6px; cursor:pointer }
 button:hover,a:hover,button[aria-current] { background:var(--tint); color:var(--accent) }
 #diagram { display:flex; align-items:start; overflow-x:auto; background:var(--panel);
@@ -59,7 +59,7 @@ button:hover,a:hover,button[aria-current] { background:var(--tint); color:var(--
 pre { overflow:auto; padding:1em 0; margin:0 }
 footer { padding-block:24px; color:var(--muted); font-size:14px }
 .tooltip-trigger:focus-visible { outline:2px solid var(--rv-code) }
-@media(max-width:1340px) { .smallnav { display:flex } }
+@media(max-width:950px) { .smallnav { display:flex } }
 @media(max-width:760px) {
  nav { position:static; gap:5px } header,main,footer { padding-inline:12px }
  .smallnav { position:sticky; top:0; background:var(--paper); z-index:2 }
@@ -68,37 +68,33 @@ footer { padding-block:24px; color:var(--muted); font-size:14px }
  :root { color-scheme:light; --paper:white; --ink:black; --muted:#333; --accent:#732e12; --panel:white }
  nav,.smallnav,#svg_tooltip { display:none !important }
  header,main,footer { padding:0 }
- #diagram { overflow:visible; border:0; zoom:0.52 }
+ #diagram { overflow:visible; border:0; zoom:0.74 }
  article { break-inside:avoid }
 }
 </style>
 <header>
 <div class="brand">RustViz<span class="subtitle">Ownership in a while loop · Rust 2024</span></div>
-<h1>Who owns the String on the next trip?</h1>
-<p>Try moving <code>s</code> just above line 7. Its thick line lets you borrow it there.
-The <strong>Move s</strong> answer says why taking the String would break the call.</p>
+<h1>Who owns the String in the next iteration?</h1>
+<p>Hover or tap the line for <code>s</code> just above line 7.
+You can borrow the String there. See why moving it would break the call.</p>
 </header>
 <main>
 <nav aria-label="Examples">
-<button data-go="1" aria-current="true">All five</button>
+<button data-go="1" aria-current="true">All</button>
 <button data-go="4">Replace then take</button><button data-go="11">Take then replace</button>
-<button data-go="18">Empty body</button><button data-go="23">Replace once</button>
-<button data-go="29">Replace twice</button><a href="#refused">Two compiler errors</a>
+<button data-go="18">Empty</button><button data-go="23">Replace</button>
+<button data-go="29">Replace twice</button><a href="#refused">Two errors</a>
 </nav>
-<p>Hover or tap a mark to see the source it describes. Select <strong>Entry</strong> or
-<strong>Again</strong> to trace one arrival. Press Escape to clear the selection.
-Follow <strong>Back to 1</strong> to <strong>Again 1</strong> in both columns.
-Only <strong>Leave</strong> goes down to the end of the function.</p>
 <div class="key" aria-label="Key">
 <span><i></i>Read or borrow mutably</span><span><i class="double"></i>Read only</span>
-<span><i class="lost"></i>Neither borrow</span><span><b>←</b> Move or copy</span>
+<span><i class="lost"></i>Can’t use</span><span><b>←</b> Move or copy</span>
 <span><b>ƒ</b> Call</span><span><b>▼</b> Drop</span><span><b>▽</b> Possible drop</span>
 </div>
-<p class="aside">Rust checks both outcomes at every test, even when <code>c</code> stays the same.
-Each edit must work on every visit. A thin connecting rail offers no edit.</p>
+<p class="aside">In each column the left arrow goes back to the test.
+The right arrow leaves the loop. Rust checks both paths in every iteration.
+Faded lines offer no edit.</p>
 <div class="smallnav" aria-label="Scroll the drawing">
-<button data-x="0">Code</button><button data-x="455">c</button>
-<button data-x="638">s</button><button data-x="900">Edit answers</button>
+<button data-x="0">Code</button><button data-x="465">Columns</button>
 </div>
 <div id="diagram" role="region" aria-label="Rust source and ownership columns" tabindex="0">""")
 for field in ("code_panel", "timeline_panel"):
@@ -114,7 +110,7 @@ and cleanup during unwinding. The drawing assumes calls and drops return normall
 <p>Keep the same <code>take</code> helper. Rust reports <code>E0382</code> for both functions.
 Neither has a drawing.</p>
 <div class="examples">
-<article><h3>A later trip needs the value</h3>
+<article><h3>A later iteration needs the value</h3>
 <pre>fn take_only(c: bool, mut s: String) {
     while c {
         take(s);
@@ -129,7 +125,7 @@ without a new String for <code>s</code>.</p></article>
         take(s);
     }
 }</pre>
-<p>Even within one trip, the second call needs the String that the first call took.
+<p>Even within one iteration, the second call needs the String that the first call took.
 The path back to the first call also lacks a replacement.</p></article>
 </div></section>
 </main>

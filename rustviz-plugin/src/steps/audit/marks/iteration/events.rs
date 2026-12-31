@@ -92,10 +92,8 @@ impl Reader<'_, '_> {
         let support = usize::from(drops[0]) + 2 * usize::from(drops[1]);
         let frequency = (support != 0).then_some(support == 3);
         if let Some(always) = frequency {
-            m.tag.expect("data-rv-ways", "3")?;
             m.tag
                 .expect("data-rv-drop", if always { "true" } else { "may" })?;
-            m.tag.expect("data-rv-drop-ways", support.to_string())?;
         }
         m.tag.finish()?;
         let x = self.x[slot];
@@ -103,25 +101,6 @@ impl Reader<'_, '_> {
             dot(m.el, x, frequency, false)? == t.y,
             "wrong endpoint date"
         );
-        if frequency == Some(false) {
-            ensure!(support == 1, "unsupported conditional drop");
-            let label = self.marks.next().context("missing drop label")?;
-            let mut tag = Tag::open(label, "text")?;
-            tag.expect("class", "drop-label")?;
-            tag.expect("x", (x + 120).to_string())?;
-            tag.expect("y", (t.y + 4).to_string())?;
-            tag.expect("style", "font-size:12px")?;
-            tag.finish()?;
-            let old = if matches!(t.fact, Fact::End(_)) {
-                ""
-            } else {
-                "old "
-            };
-            ensure!(
-                text(label)? == format!("{old}{}, Entry only", self.labels[slot]),
-                "wrong dropped value"
-            );
-        }
         Ok(())
     }
 
@@ -215,9 +194,16 @@ impl Reader<'_, '_> {
             let func = Subject::Call(path);
             let (from, to, text, x) = if item.kind == Operation::Replace {
                 let description = match drops {
-                    [true, on_return] => {
-                        let how = if on_return { "" } else { " on Entry only" };
-                        format!("After {helper} returns, the old String in {s} is dropped{how}. The new String moves into {s}.")
+                    [true,true] => format!("After {helper} returns, the old String in {s} is dropped. The new String moves into {s}."),
+                    [true,false] => {
+                        let Holding::Lost(loss) = at(Point::Body(i))?[1].0.value else {
+                            bail!("expected absence on re-entry")
+                        };
+                        ensure!(loss.age == Age::Earlier, "wrong age at replacement");
+                        let lost = self.source(loss)?;
+                        let row = self.grid.visible(lost.first);
+                        sites.extend([lost,p.syntax.keyword]);
+                        format!("The old String is dropped here only in the first iteration. After that, {s} has already moved on L{row}. The String returned by {helper} moves into {s}.")
                     }
                     [false, false] => format!("The String returned by {helper} moves into {s}."),
                     _ => bail!("inconsistent support"),
@@ -298,9 +284,14 @@ impl Reader<'_, '_> {
         }
         let text = match drops {
             [true, true] => format!("{s} goes out of scope. Its String is dropped here."),
-            [true, false] => format!(
-                "{s} goes out of scope. Its String is dropped here only on Leave from Entry."
-            ),
+            [true, false] => {
+                let Holding::Lost(loss) = at(Point::After)?[1].0.value else {
+                    bail!("expected loss on leaving after the body")
+                };
+                let row = self.grid.visible(self.source(loss)?.first);
+                links.push(p.syntax.keyword);
+                format!("{s} goes out of scope. Its String is dropped here only if the loop has zero iterations. Otherwise {s} has moved on L{row}.")
+            }
             _ => bail!("missing closing payment"),
         };
         for (slot, claim, sites, due) in [

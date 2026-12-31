@@ -183,7 +183,7 @@ fn check_batch(
 }
 
 #[test]
-fn the_compiler_checks_the_same_insertion_on_every_trip() {
+fn the_compiler_checks_the_same_insertion_in_every_iteration() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let edits = [
         (1, "read", "let k=&s;"),
@@ -337,6 +337,64 @@ fn a_line_break_between_each_pair_of_tokens() {
         .iter()
         .all(|r| r["drawn"] == true));
     let svg = page["timeline_panel"].as_str().unwrap();
-    assert_eq!(svg.matches("data-rv-kind=\"move\"").count(), count);
-    assert_eq!(svg.matches("data-rv-kind=\"assign\"").count(), count);
+    assert_eq!(svg.matches("data-rv-kind=\"line\"").count(), 2 * count);
+    assert!(!svg.contains("data-rv-ways"));
+}
+
+#[test]
+fn read_the_move_and_assignment_on_the_same_line() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/50/while_examples.rs");
+    let page = output("page", "the line answers", &path);
+    let svg = page["timeline_panel"].as_str().unwrap();
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    for tag in doc.descendants().filter(|n| n.has_tag_name("text")) {
+        assert!(
+            matches!(tag.attribute("class"), Some("label" | "fn-sign")),
+            "{:?}",
+            tag.text()
+        );
+    }
+    let count = |kind| {
+        doc.descendants()
+            .filter(|n| n.attribute("data-rv-kind") == Some(kind))
+            .count()
+    };
+    for (kind, n) in [
+        ("line", 44),
+        ("leave", 10),
+        ("back", 10),
+        ("summary", 0),
+        ("leg", 0),
+        ("move", 0),
+        ("assign", 0),
+    ] {
+        assert_eq!(count(kind), n);
+    }
+    let line = |end: &str| {
+        let node = doc
+            .descendants()
+            .find(|m| {
+                m.attribute("data-rv-kind") == Some("line")
+                    && m.attribute("data-rv-line-end") == Some(end)
+                    && m.attribute("data-rv-label") == Some("s")
+            })
+            .unwrap();
+        node.attribute("data-tooltip-text").unwrap()
+    };
+    for (end, why) in [
+        ("6", "may have moved on L7 in an earlier iteration"),
+        ("7", "would break take(s) on L7"),
+        ("8", "s moved on L7"),
+        ("9", "may have moved on L7 in the loop"),
+        ("15", "take(s) on L13 needs it in the next iteration"),
+        ("20", "back to this move in the next iteration"),
+    ] {
+        assert!(line(end).contains(why), "{}", line(end));
+        assert!(line(end).contains("You can assign to s here."));
+    }
+    assert!(line("5").contains("move it or assign to it"));
+    assert_eq!(svg.matches("data-rv-drop=\"may\"").count(), 2);
+    assert!(svg.contains("The old String is dropped here only in the first iteration."));
+    assert!(svg.contains("After that, s has already moved on L7."));
+    assert!(svg.contains("only if the loop has zero iterations"));
 }
