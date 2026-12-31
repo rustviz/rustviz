@@ -1294,6 +1294,37 @@ fn the_unwritten_way_points_at_the_whole_keyword() {
 }
 
 #[test]
+fn one_exclusive_use_cannot_stand_in_for_another_on_a_result() {
+    with_compiler("36/two_changes", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(&file, &records, draw()).unwrap();
+        for (from, to) in [
+            (
+                "b was borrowed exclusively on L13",
+                "a was borrowed mutably on L14",
+            ),
+            (
+                "using q would keep a and b borrowed.",
+                "using q would keep b borrowed.",
+            ),
+            (
+                "by r (from either). The last of these borrows",
+                "by r and r. The last of these borrows",
+            ),
+        ] {
+            let mut page = draw();
+            assert!(page.timeline_panel.contains(from));
+            page.timeline_panel = page.timeline_panel.replace(from, to);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(&file, &records, page).is_err(), "{to}");
+        }
+    });
+}
+
+#[test]
 fn a_result_cannot_lose_one_input_or_certify_a_target() {
     with_compiler("30/longest", |tcx| {
         let mut file = File::select(tcx, None).unwrap();

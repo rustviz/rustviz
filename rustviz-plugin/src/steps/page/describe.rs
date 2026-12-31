@@ -46,6 +46,16 @@ fn held(f: &Function, slot: Slot) -> Brush {
     }
 }
 
+// A result can require several owners, with different first conflicts.
+// On equal dates the conflict list retains the order of the issues.
+fn lost_issue(reference: &history::Reference, loss: Loss) -> Id {
+    reference
+        .conflicts
+        .iter()
+        .find_map(|&(issue, cause)| (cause == loss).then_some(issue))
+        .expect("cause of a lost reference")
+}
+
 // A reference keeps the same supplier. Its column can nevertheless
 // become unusable at a dot on a different column, even within a row.
 fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
@@ -54,9 +64,7 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
         Loss::Close(owner) => Fact::End(owner),
         Loss::Move(id) | Loss::Borrow(id) => Fact::Event(id),
         Loss::Activation(call) => {
-            let Origin::Issue(issue) = reference.origin else {
-                unreachable!()
-            };
+            let issue = lost_issue(reference, Loss::Activation(call));
             let owner = h.shared.loans[&issue].owner;
             let release=h.shared.ends.iter().position(|e|
                 h.shared.loans[&e.issue].owner==owner &&
@@ -121,11 +129,7 @@ impl Book<'_> {
             };
             let reference = &h.shared.references[&receipt];
             let origin = reference.origin;
-            let (k, _) = *reference
-                .conflicts
-                .iter()
-                .find(|(_, cause)| *cause == loss)
-                .expect("cause of a lost reference");
+            let k = lost_issue(reference, loss);
             let owner = &f.bindings[h.shared.loans[&k].owner];
             let (cause, row, site) = match loss {
                 Loss::Move(i) => {

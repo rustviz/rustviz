@@ -162,9 +162,7 @@ impl Geometry {
         match loss {
             Move(k) | Replace(k) | Borrow(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
             Activation(call) => {
-                let history::Origin::Issue(k) = origin else {
-                    bail!("no local supplier")
-                };
+                let k = super::contract::Contract::conflict(h, origin, loss)?;
                 let owner = h.shared.loans[&k].owner;
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.

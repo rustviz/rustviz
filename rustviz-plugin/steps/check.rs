@@ -2024,6 +2024,7 @@ mod coercions;
 mod constraints;
 mod construction;
 mod exclusive;
+mod joined;
 mod results;
 mod slices;
 mod vectors;

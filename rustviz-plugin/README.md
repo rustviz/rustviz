@@ -42,7 +42,8 @@ Follow [inherent functions such as P::new](steps/33-associated.md),
 [shared String slices](steps/32-slices.md) and [conversions from
 `&String` to `&str`](steps/34-coercions.md).
 In bodies without borrows you can also explore the alternatives of an
-[if](steps/21-if.md) or [match](steps/22-match.md).
+[if](steps/21-if.md) or [match](steps/22-match.md). See how a caller can
+[borrow the result of a choice](steps/36-joined.md).
 
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal

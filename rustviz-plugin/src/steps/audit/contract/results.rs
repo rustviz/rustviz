@@ -228,14 +228,27 @@ impl Contract {
         }
     }
 
-    pub(super) fn conflict(h: &History, origin: Origin, loss: Loss) -> Result<Id> {
+    pub(in crate::steps::audit) fn conflict(h: &History, origin: Origin, loss: Loss) -> Result<Id> {
         for &issue in origin.issues(&h.shared.results) {
             let loan = &h.shared.loans[&issue];
             match loss {
                 Loss::Close(slot) if slot == loan.owner => return Ok(issue),
-                Loss::Borrow(k) if matches!(h.events[k].action, Action::Borrow { source, .. } if source.slot==loan.owner) => return Ok(issue),
-                Loss::Activation(k) if h.shared.ends.iter().any(|e| matches!(e.by,Holder::Argument {call,..} if call==k) &&
-                    matches!(h.events[e.issue].action,Action::Borrow {source,access,..} if source.slot==loan.owner && access.kind==BorrowKind::Reserved)) => return Ok(issue),
+                Loss::Borrow(k) => {
+                    if matches!(h.events[k].action, Action::Borrow { source, access, .. }
+                        if source.slot == loan.owner && access.kind == BorrowKind::Mutable)
+                    {
+                        return Ok(issue);
+                    }
+                }
+                Loss::Activation(k) => {
+                    if h.shared.ends.iter().any(|e| {
+                        matches!(e.by, Holder::Argument { call, .. } if call == k)
+                            && matches!(h.events[e.issue].action, Action::Borrow { source, access, .. }
+                                if source.slot == loan.owner && access.kind == BorrowKind::Reserved)
+                    }) {
+                        return Ok(issue);
+                    }
+                }
                 Loss::Move(k) | Loss::Replace(k) => match h.events[k].action {
                     Action::Read { receipt, .. } | Action::Drop { value: receipt, .. }
                         if receipt == loan.receipt =>

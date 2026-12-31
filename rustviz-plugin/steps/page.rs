@@ -1902,6 +1902,24 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
 }
 
 #[test]
+fn the_first_loss_names_the_conflicting_owner_and_keeps_both_links() {
+    let p = draw("36/two_changes");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let stroke = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+    for name in ["r", "q"] {
+        let lost = stroke("13", name);
+        assert_eq!(lost.attribute("data-tooltip-text").unwrap(),
+            format!("b was borrowed exclusively on L13, so you can’t use {name}. By either’s signature, using {name} would keep a and b borrowed."));
+        let link = details(lost);
+        assert_eq!(link["pieces"][2][0][0], 10);
+        assert_eq!(link["pieces"][4][0][0], 10);
+        assert_eq!(link["pieces"][5][0][0], 13);
+    }
+    let shared = stroke("18", "s").attribute("data-tooltip-text").unwrap();
+    assert!(shared.contains("by r (from either). The last of these borrows ends on L19."));
+}
+
+#[test]
 fn a_forwarded_and_a_discarded_reference_each_get_a_result_sign() {
     for (file,phrase) in [
         ("30/forward","The immutable reference that keep returns is passed to see. Using it keeps x and y borrowed."),

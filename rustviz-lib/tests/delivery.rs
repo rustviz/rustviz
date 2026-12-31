@@ -194,6 +194,21 @@ fn accounting(
             assert!(gap(r, "c", 36));
             assert!(!r.gaps.iter().any(|g| g.row == 35));
         }
+        "two_changes" => {
+            for name in ["r", "q"] {
+                assert!(gap(r, name, 12));
+                assert!(!gap(r, name, 13));
+            }
+            assert!(gap(r, "copy", 19) && !gap(r, "copy", 20));
+        }
+        "during_push" => {
+            assert!(gap(r, "first", 10) && !gap(r, "first", 12));
+            assert!(gap(r, "left", 20) && !gap(r, "left", 22));
+            assert!(gap(r, "right", 24));
+        }
+        "choose_then_borrow" => {
+            assert!(gap(r, "line", 20) && !gap(r, "line", 21));
+        }
         "branch_positions" => {
             assert!(gap(r, "u", 5) && gap(r, "x", 11));
             assert!(gap(r, "s", 18) && !gap(r, "s", 21) && gap(r, "a", 21));
@@ -583,6 +598,26 @@ fn moves_and_omissions_reach_the_library() {
             "waiting",
             include_str!("../../rustviz-plugin/steps/14/waiting.rs"),
             (6, 0, 0),
+        ),
+        (
+            "two_changes",
+            include_str!("../../rustviz-plugin/steps/36/two_changes.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "during_push",
+            include_str!("../../rustviz-plugin/steps/36/during_push.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "choose_then_borrow",
+            include_str!("../../rustviz-plugin/steps/36/choose_then_borrow.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "separate",
+            include_str!("../../rustviz-plugin/steps/36/separate.rs"),
+            (3, 0, 4),
         ),
         (
             "literals",
