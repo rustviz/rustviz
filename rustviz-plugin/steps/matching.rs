@@ -215,3 +215,55 @@ fn a_discriminant_only_blocks_taking_the_value_until_its_last_read() {
         }
     }
 }
+
+#[test]
+fn an_edit_can_join_two_frontier_points_in_the_same_block() {
+    let items = checked("24/redirect");
+    for (i, row) in [(0, 7), (1, 14)] {
+        let r = &items[i];
+        let histories = r["values"]["Ok"].as_array().unwrap();
+        let proofs = r["proof"]["Ok"].as_array().unwrap();
+        assert_eq!(histories.len(), 3);
+        let mut points = std::collections::BTreeSet::new();
+        for (j, (v, p)) in histories.iter().zip(proofs).take(2).enumerate() {
+            let h = &v["value"];
+            let z = &gap(h, row)[1];
+            assert_eq!(z["read"], false);
+            assert_eq!(z["assign"], false);
+            assert_eq!(z["state"].get("Full").is_some(), j == 0);
+            let index = h["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|g| g["first"] == row)
+                .unwrap();
+            let cut = &p["value"]["cuts"][index];
+            points.insert(cut.to_string());
+        }
+        assert_eq!(points.len(), if i == 0 { 2 } else { 1 });
+    }
+    let h = &items[2]["values"]["Ok"][0]["value"];
+    assert_eq!(gap(h, 19)[0]["read"], true);
+    assert_eq!(gap(h, 19)[1]["read"], true);
+}
+
+#[test]
+fn the_key_alone_does_not_admit_a_named_constant() {
+    let rows = checked("24/anchors");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("literal", "Inside"),
+            ("constant", "Outside"),
+            ("minus", "Inside")
+        ]
+    );
+    for (k, form) in [(0, "Case"), (2, "Let")] {
+        let h = &rows[k]["values"]["Ok"][0]["value"];
+        let label = &h["turns"][0]["fork"]["arms"][0]["label"][form];
+        assert_eq!(label["selector"]["Bits"], "ff");
+        let p = &label["pattern"];
+        let offsets = p["start"].as_u64().unwrap() as usize..p["end"].as_u64().unwrap() as usize;
+        assert_eq!(&include_str!("24/anchors.rs")[offsets], "-1");
+    }
+}

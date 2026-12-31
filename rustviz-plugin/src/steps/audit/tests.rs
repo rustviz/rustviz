@@ -1207,3 +1207,50 @@ fn a_let_leg_cannot_use_the_subject_as_its_pattern() {
         assert!(publish(&file, &records, p).is_err());
     });
 }
+
+#[test]
+fn a_target_must_not_claim_its_siblings_ink() {
+    for source in ["24/reach", "22/eight", "23/smaller_choice"] {
+        with_compiler(source, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            for upper in [true, false] {
+                let mut p = page::render(&file, &records);
+                let d = Document::parse(&p.timeline_panel).unwrap();
+                let leg = d
+                    .descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some("leg") && n.children().count() == 2
+                    })
+                    .unwrap();
+                let ring = leg
+                    .next_siblings()
+                    .find(|n| n.attribute("data-rv-kind") == Some("fork"))
+                    .unwrap();
+                let joint = ring.children().nth(usize::from(!upper)).unwrap();
+                let path = leg
+                    .children()
+                    .nth(usize::from(!upper))
+                    .unwrap()
+                    .first_child()
+                    .unwrap();
+                let span = path.attribute_node("points").unwrap();
+                let (a, b) = span.value().split_once(' ').unwrap();
+                let center = format!(
+                    "{},{}",
+                    joint.attribute("cx").unwrap(),
+                    joint.attribute("cy").unwrap()
+                );
+                let change = if upper {
+                    format!("{center} {b}")
+                } else {
+                    format!("{a} {center}")
+                };
+                p.timeline_panel.replace_range(span.range_value(), &change);
+                assert!(publish(&file, &records, p).is_err());
+            }
+        });
+    }
+}

@@ -87,7 +87,7 @@ pub(super) struct Caption {
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{
-        Assembly, BorrowKind, Change, Delivery, Exit, Ground, Product, Referent, Supply,
+        Assembly, BorrowKind, Change, Delivery, Exit, Ground, Product, Referent, Supply, To,
     };
     let verify_dates = |text: &str, lines: &[usize]| -> Result<()> {
         ensure!(
@@ -209,6 +209,43 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 }
             }
         }
+        Claim::Move(x, to) | Claim::Copy(x, to) => {
+            let suffix = match to {
+                To::Named(y) => format!("into {y}."),
+                To::Caller => "to the caller.".into(),
+            };
+            let how = if matches!(claim, Claim::Move(..)) {
+                "moves"
+            } else {
+                "is copied"
+            };
+            ensure!(text == format!("{x} {how} {suffix}"), "wrong transfer");
+        }
+        Claim::Result(call, ty, to) => match to {
+            To::Caller if ty == &Kind::STRING => ensure!(
+                text == format!("The String from {call} moves to the caller."),
+                "wrong String return"
+            ),
+            To::Named(y) if !ty.moves() => ensure!(
+                text == format!("The {} from {call} goes into {y}.", ty.spelling()),
+                "wrong result"
+            ),
+            _ => {
+                let Kind::Value(g) = ty else {
+                    bail!("nonground call result")
+                };
+                let end = match to {
+                    To::Named(y) => format!(" into {y}."),
+                    To::Caller => " to the caller.".into(),
+                };
+                let verb = if ty.moves() { "moves" } else { "returns" };
+                let noun = text
+                    .strip_prefix(&format!("{call} {verb} "))
+                    .and_then(|s| s.strip_suffix(&end))
+                    .context("wrong call transfer")?;
+                ensure!(ground(noun, g), "wrong result type");
+            }
+        },
         Claim::Then => ensure!(text == "The if block.", "wrong first alternative"),
         Claim::Else => ensure!(text == "The else branch.", "wrong second alternative"),
         Claim::Skip => ensure!(text == "Skip the block.", "wrong implicit alternative"),

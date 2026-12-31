@@ -15,6 +15,7 @@ struct Ring {
     a: Option<Px>,
     b: Px,
     shoulder: Px,
+    axes: Vec<Px>,
 }
 
 fn endpoints(node: Element<'_>) -> Result<[(Px, Px); 2]> {
@@ -107,6 +108,7 @@ impl Mark<'_> {
                 a,
                 b,
                 shoulder: 0,
+                axes: vec![],
             },
         ))
     }
@@ -366,7 +368,13 @@ impl<'a> Ink<'a> {
                 }
             }
             for &s in &fork.columns {
-                self.rings.get_mut(&(s, k)).unwrap().shoulder = 16 + 36 * extra;
+                let ring = self.rings.get_mut(&(s, k)).unwrap();
+                ring.shoulder = 16 + 36 * extra;
+                ring.axes = fork
+                    .choices
+                    .iter()
+                    .map(|&ways| self.legs[&(s, ways)].0)
+                    .collect();
             }
         }
         ensure!(

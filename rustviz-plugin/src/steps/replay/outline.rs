@@ -88,7 +88,12 @@ pub(super) struct Outline {
 }
 
 pub(super) fn site(file: &File, span: Span) -> Check<Site> {
-    file.written(span).map_err(|_| Error::Source)
+    // The raw bounds in HIR and MIR are evidence. No expression
+    // shortening or extension by the written reader applies here.
+    if span.from_expansion() {
+        return Err(Error::Source);
+    }
+    file.site(span).ok_or(Error::Source)
 }
 
 pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
@@ -162,8 +167,56 @@ impl<'tcx> Route<'tcx> {
             .any(|s| s.contains(at.source_callsite()))
     }
 
+    // A scalar table entry alone can't distinguish a literal
+    // from a constant path with the same value. Check the form
+    // against the recovered case, including the constructor ID
+    // when a named path is allowed.
+    fn pattern(
+        types: &rustc_middle::ty::TypeckResults<'tcx>,
+        p: &hir::Pat<'tcx>,
+        label: Label,
+    ) -> Check<()> {
+        use crate::steps::history::Selector;
+        use rustc_hir::def::{CtorKind, CtorOf, DefKind};
+        let (Label::Case { selector, .. } | Label::Let { selector, .. }) = label else {
+            return Err(Error::Choices);
+        };
+        let hir::PatKind::Expr(e) = p.kind else {
+            return if matches!(p.kind, hir::PatKind::Wild) && selector == Selector::Rest {
+                Ok(())
+            } else {
+                Err(Error::Choices)
+            };
+        };
+        match (e.kind, selector) {
+            (hir::PatExprKind::Lit { .. }, Selector::Bits(_)) => Ok(()),
+            (hir::PatExprKind::Path(path), Selector::Variant(i)) => {
+                let Res::Def(DefKind::Ctor(CtorOf::Variant, CtorKind::Const), id) =
+                    types.qpath_res(&path, e.hir_id)
+                else {
+                    return Err(Error::Choices);
+                };
+                let rustc_middle::ty::Adt(adt, _) = *types.node_type(p.hir_id).kind() else {
+                    return Err(Error::Choices);
+                };
+                if !adt.is_enum()
+                    || !adt
+                        .variants()
+                        .iter()
+                        .nth(i)
+                        .is_some_and(|v| v.ctor_def_id() == Some(id) && v.fields.is_empty())
+                {
+                    return Err(Error::Choices);
+                }
+                Ok(())
+            }
+            _ => Err(Error::Choices),
+        }
+    }
+
     fn read(
         file: &File,
+        types: &rustc_middle::ty::TypeckResults<'tcx>,
         syntax: &mut Syntax<'tcx>,
         via: &[Choice],
         program: &lowered::Program,
@@ -186,7 +239,9 @@ impl<'tcx> Route<'tcx> {
                     let (label, input) = match (cond.kind, table) {
                         (E::Let(l), Some(table)) => {
                             let at = site(file, l.pat.span)?;
-                            (table.accept(at).ok_or(Error::Choices)?, l.init)
+                            let label = table.accept(at).ok_or(Error::Choices)?;
+                            Self::pattern(types, l.pat, label)?;
+                            (label, l.init)
                         }
                         (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
                         (_, None) => (Label::Then, cond),
@@ -207,6 +262,10 @@ impl<'tcx> Route<'tcx> {
                         let at = site(file, a.pat.span)?;
                         let wildcard = matches!(a.pat.kind, hir::PatKind::Wild);
                         let label = table.label(index, at, wildcard).ok_or(Error::Choices)?;
+                        Self::pattern(types, a.pat, label)?;
+                        if a.guard.is_some() {
+                            return Err(Error::Choices);
+                        }
                         alternatives.push((label, Some(a.body)));
                     }
                     cond
@@ -360,6 +419,25 @@ fn enclosure(file: &File, after: usize, brace: usize, anchor: Site, finish: End)
     file.range(start, end).ok_or(Error::Source)
 }
 
+// A let extends through its *first* top-level semicolon.
+// Parenthesized operands, blocks and array types can contain
+// semicolons of their own. A following empty statement is separate.
+fn declaration(text: &str) -> bool {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let mut depth = 0usize;
+    let mut at = 0;
+    for t in tokenize(text, FrontmatterAllowed::No) {
+        at += t.len as usize;
+        match t.kind {
+            K::OpenBrace | K::OpenParen | K::OpenBracket => depth += 1,
+            K::CloseBrace | K::CloseParen | K::CloseBracket if depth > 0 => depth -= 1,
+            K::Semi if depth == 0 => return at == text.len(),
+            _ => (),
+        }
+    }
+    false
+}
+
 impl Outline {
     pub fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
@@ -378,7 +456,7 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let route = Route::read(file, &mut syntax, via, program)?;
+        let route = Route::read(file, types, &mut syntax, via, program)?;
         let returned = block.stmts.last().and_then(|s| match s.kind {
             S::Semi(hir::Expr {
                 kind: E::Ret(Some(arg)),
@@ -421,7 +499,7 @@ impl Outline {
                 let (anchor, finish) = match s.kind {
                     S::Let(l) => {
                         let local = site(file, l.span)?;
-                        if !file.snippet(local).ends_with(';') {
+                        if !declaration(file.snippet(local)) {
                             return Err(Error::Source);
                         }
                         (local, End::Complete)

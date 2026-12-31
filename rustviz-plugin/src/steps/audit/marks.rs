@@ -284,13 +284,20 @@ fn strokes(
 }
 fn stroke(m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
     let hit = m.kind == "line";
-    segment(m.el, m.tag, hit, (x, a), (x, b), state)
+    segment(
+        m.el,
+        m.tag,
+        hit.then_some([(x, a), (x, b)]),
+        (x, a),
+        (x, b),
+        state,
+    )
 }
 
 fn segment(
     el: Element<'_>,
     mut tag: Tag<'_>,
-    hit: bool,
+    hit: Option<[(Px, Px); 2]>,
     (x, a): (Px, Px),
     (y, b): (Px, Px),
     state: Access,
@@ -309,14 +316,14 @@ fn segment(
     let mut paths = el.children();
     let mut take = || paths.next().context("missing vertical stroke");
     let points = |u: Px| format!("{u},{a} {},{b}", y + (u - x));
-    if hit {
+    if let Some([(u, c), (v, d)]) = hit {
         leaf(
             take()?,
             "polyline",
             &[
                 ("class", "hit"),
                 ("stroke-width", "13"),
-                ("points", &points(x)),
+                ("points", &format!("{u},{c} {v},{d}")),
             ],
         )?;
     }

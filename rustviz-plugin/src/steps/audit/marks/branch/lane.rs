@@ -57,6 +57,57 @@ pub(super) struct Lines {
     slopes: BTreeMap<(Slot, Ways, bool), Paint>,
 }
 
+impl Ring {
+    // The 13px transparent target is allowed only where it cannot
+    // cover the ink of a sibling. Measure the *shortened* segment.
+    // All rays have the same rise. On an ideal ray, distance from
+    // its neighbour grows linearly from zero at the ring.
+    fn target(&self, node: Element<'_>, x: Px, top: bool) -> Result<[(Px, Px); 2]> {
+        let hit = endpoints(node.first_child().context("no slant target")?)?;
+        let (tip, knee) = if top {
+            (hit[0], hit[1])
+        } else {
+            (hit[1], hit[0])
+        };
+        let y = if top {
+            self.a.context("missing split")?
+        } else {
+            self.b
+        };
+        let dy = if top { 1 } else { -1 };
+        ensure!(knee == (x, y + dy * self.shoulder), "target misses knee");
+        let lift = (tip.1 - y) * dy;
+        ensure!(
+            lift > 0 && lift * 4 <= self.shoulder * 3,
+            "short or reversed leg target"
+        );
+        let dx = i128::from(x - self.x);
+        let h = i128::from(self.shoulder);
+        let t = i128::from(lift);
+        // At most half a pixel of rounding at the inner end.
+        ensure!(
+            (i128::from(tip.0 - self.x) * h - dx * t).abs() * 2 <= h,
+            "target off ray"
+        );
+        for &other in &self.axes {
+            if other == x {
+                continue;
+            }
+            let u = i128::from(other - self.x);
+            let lower = if u * dx + h * h <= 0 {
+                // The closest point on the other ray is its origin.
+                (dx * dx + h * h).isqrt()
+            } else {
+                // Determinant divided by an upper bound on length.
+                (dx - u).abs() * h / ((u * u + h * h).isqrt() + 1)
+            };
+            // Radius 6.5, ink within 4, rounding at most 0.5.
+            ensure!(lower * t > 11 * h, "leg target across a sibling");
+        }
+        Ok(hit)
+    }
+}
+
 impl Lines {
     pub fn follow(&mut self, bit: Ways, v: &mut Visit<'_>, centers: &[Px]) -> Result<()> {
         for (s, stops) in v.stops.iter_mut().enumerate() {
@@ -169,7 +220,7 @@ impl Lines {
             segment(
                 node,
                 Tag::open(node, "g")?,
-                true,
+                Some(ring.target(node, x, top)?),
                 u,
                 v,
                 p.access.context("empty slope")?,
@@ -276,7 +327,8 @@ impl Lines {
                 ensure!(m.kind == "connector", "hover outside break");
                 m.tag.expect("pointer-events", "none")?;
             }
-            segment(m.el, m.tag, m.kind != "connector", (x, a), (x, b), state)?;
+            let hit = (m.kind != "connector").then_some([(x, a), (x, b)]);
+            segment(m.el, m.tag, hit, (x, a), (x, b), state)?;
         }
         ensure!(pieces.is_empty(), "missing strokes");
         Ok(())

@@ -217,6 +217,18 @@ fn accounting(
             assert!(gap(r, "p", 4) && !gap(r, "s", 4));
             assert!(r.gaps.iter().all(|g| g.row < 7 || g.row > 21));
         }
+        "reach" => {
+            assert!(r.gaps.is_empty());
+            assert!(rv.timeline_panel_string().contains("Arm 3."));
+        }
+        "anchors" => {
+            assert!(gap(r, "x", 5) && gap(r, "x", 19));
+            assert!(r.gaps.iter().all(|g| g.row < 12 || g.row > 17));
+        }
+        "redirect" => {
+            assert!(!gap(r, "z", 6) && !gap(r, "z", 13));
+            assert!(gap(r, "x", 18) && gap(r, "x", 19));
+        }
         "choose_one" => {
             assert!(gap(r, "x", 4) && gap(r, "y", 4));
             assert!(!gap(r, "x", 9) && !gap(r, "y", 9) && gap(r, "z", 9));
@@ -411,6 +423,21 @@ fn moves_and_omissions_reach_the_library() {
             "if_boundaries",
             include_str!("../../rustviz-plugin/steps/24/if_boundaries.rs"),
             (2, 0, 4),
+        ),
+        (
+            "reach",
+            include_str!("../../rustviz-plugin/steps/24/reach.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "anchors",
+            include_str!("../../rustviz-plugin/steps/24/anchors.rs"),
+            (2, 0, 1),
+        ),
+        (
+            "redirect",
+            include_str!("../../rustviz-plugin/steps/24/redirect.rs"),
+            (3, 0, 0),
         ),
         (
             "choose_one",

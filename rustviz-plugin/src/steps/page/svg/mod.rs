@@ -311,10 +311,21 @@ impl Artist<'_> {
         for l in &j.legs {
             let attrs = self.leg("leg", l.ways);
             write!(self.out, r#"<g {attrs} {who}>"#).unwrap();
+            // Close to a ring the ink is its own target. Widen only
+            // the outer part, where no transparent stroke can cover
+            // another leg. A short central ray has the least room.
+            let offset = if x == l.x && j.shoulder == 16 {
+                12
+            } else {
+                j.shoulder / 2
+            };
+            let mid = x.midpoint(l.x);
             if let Some(before) = j.before {
-                self.segment("", before, (x, a), (l.x, a + j.shoulder), true);
+                let knee = (l.x, a + j.shoulder);
+                self.segment("", before, (x, a), knee, Some([(mid, a + offset), knee]));
             }
-            self.segment("", l.after, (l.x, b - j.shoulder), (x, b), true);
+            let knee = (l.x, b - j.shoulder);
+            self.segment("", l.after, knee, (x, b), Some([knee, (mid, b - offset)]));
             self.out.push_str("</g>");
         }
         let start = j.fork.test.start;
@@ -353,7 +364,7 @@ impl Artist<'_> {
             s.brush,
             (s.x, s.start),
             (s.x, s.end),
-            hit,
+            hit.then_some([(s.x, s.start), (s.x, s.end)]),
         );
     }
 
@@ -363,7 +374,7 @@ impl Artist<'_> {
         brush: Brush,
         (x, a): (usize, usize),
         (y, b): (usize, usize),
-        hit: bool,
+        hit: Option<[(usize, usize); 2]>,
     ) {
         let (state, dash) = match brush {
             Brush::Full => ("full_privilege", ""),
@@ -377,10 +388,10 @@ impl Artist<'_> {
             r#"<g {attrs}data-rv-state="{state}" stroke="var(--ink)" fill="none">"#
         )
         .unwrap();
-        if hit {
+        if let Some([(u, c), (v, d)]) = hit {
             write!(
                 self.out,
-                r#"<polyline class="hit" stroke-width="13" points="{x},{a} {y},{b}"/>"#
+                r#"<polyline class="hit" stroke-width="13" points="{u},{c} {v},{d}"/>"#
             )
             .unwrap();
         }
