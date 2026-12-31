@@ -189,14 +189,13 @@ impl<'tcx> Walk<'_, 'tcx> {
 #[test]
 fn each_formal_needs_its_own_edge_at_the_call() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    use crate::steps::{compiler_test::with_compiler, lowered};
     for (source, name, count) in [
         ("11/methods", "count", 1),
         ("11/holders", "literal", 2),
         ("11/holders", "repeated", 2),
     ] {
-        with_compiler(source, move |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler(source, move |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == name)

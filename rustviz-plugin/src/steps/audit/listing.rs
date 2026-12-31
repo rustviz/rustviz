@@ -2,21 +2,29 @@
 //! proposed inventory. Several rustc byte ranges can have one path
 //! and several modules can have one rustc byte range.
 use super::*;
-use crate::steps::{facts, Reason};
+use crate::steps::{facts, inputs::Identity, Reason};
 use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, Span};
 
 pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Result<()> {
     let sm = tcx.sess.source_map();
-    let selected = file.path.as_ref().map(std::fs::canonicalize).transpose()?;
+    let selected = file.path.as_deref().map(Identity::of).transpose()?;
+    let loads = match &selected {
+        Some(id) => file.inputs.iter().filter(|f| *f == id).count(),
+        None => 1,
+    };
+    ensure!(
+        loads > 0 && selected == file.identity,
+        "unknown source file"
+    );
     let root = tcx.def_span(CRATE_DEF_ID);
     let mut first = BTreeSet::new();
     for source in sm.files().iter().filter(|s| !s.is_imported()) {
         let matches = match (&selected, &source.name) {
             (Some(path), FileName::Real(name)) => {
                 name.local_path()
-                    .and_then(|n| std::fs::canonicalize(n).ok())
+                    .and_then(|n| Identity::of(n).ok())
                     .as_ref()
                     == Some(path)
             }
@@ -79,7 +87,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         }
         expected.push((top, def, written));
     }
-    let repeated = first.len() > 1 || entries > 1 || duplicate;
+    let repeated = loads > 1 || first.len() > 1 || entries > 1 || duplicate;
     expected.sort_by_key(|(s, d, _)| (s.start, d.local_def_index.as_u32()));
     ensure!(
         expected.len() == records.len(),

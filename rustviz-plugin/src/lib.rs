@@ -1,5 +1,6 @@
 //! Compile a single selected source and publish a verified page.
 #![feature(rustc_private)]
+#![cfg_attr(windows, feature(windows_by_handle))]
 // Stable iteration order is part of the output contract (#211).
 #![deny(clippy::disallowed_methods, clippy::iter_over_hash_type)]
 extern crate rustc_abi;
@@ -88,6 +89,7 @@ impl RustcPlugin for RVPlugin<'_> {
         let mut callbacks = RVCallbacks {
             args,
             library: false,
+            reads: Default::default(),
         };
         rustc_driver::run_compiler(&compiler_args, &mut callbacks);
         if callbacks.library {
@@ -100,6 +102,7 @@ impl RustcPlugin for RVPlugin<'_> {
 struct RVCallbacks {
     args: RVPluginArgs,
     library: bool,
+    reads: steps::inputs::Reads,
 }
 
 impl rustc_driver::Callbacks for RVCallbacks {
@@ -115,6 +118,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
             }];
             config.opts.incremental = None;
         }
+        self.reads = steps::inputs::Reads::observe(config);
         config.override_queries = Some(steps::facts::override_queries);
         if self.args.stage.is_some() {
             steps::selection::track(config);
@@ -154,7 +158,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
         tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
         let trace = self.args.lesson.unwrap_or(steps::Trace::Page);
-        match catch_plugin_panic(|| steps::emit(tcx, &self.args, trace)) {
+        match catch_plugin_panic(|| steps::emit(tcx, &self.args, trace, &self.reads)) {
             Ok(()) => rustc_driver::Compilation::Continue,
             Err(msg) => {
                 tcx.dcx().err(msg);

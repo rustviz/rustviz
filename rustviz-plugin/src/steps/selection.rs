@@ -1,6 +1,7 @@
 //! One Cargo invocation can run a driver per target. Wait for all of
 //! them before printing or exporting anything. Only a target which
 //! actually loaded the requested file can answer.
+use super::{inputs::Identity, File};
 use crate::{RVPlugin, RVPluginArgs};
 use rustc_middle::ty::TyCtxt;
 use rustc_session::config::CrateType;
@@ -82,9 +83,10 @@ pub(crate) fn track(config: &mut rustc_interface::Config) {
 pub(super) fn write(
     tcx: TyCtxt<'_>,
     args: &RVPluginArgs,
-    source: Option<&Path>,
+    file: &File,
     text: String,
 ) -> io::Result<()> {
+    let source = file.path.as_deref();
     let save = if args.write_to_cwd {
         let path =
             source.ok_or_else(|| io::Error::other("the selected source has no local path"))?;
@@ -107,26 +109,10 @@ pub(super) fn write(
     fs::create_dir(&path)?;
     fs::write(path.join("result"), text)?;
     if !args.snippet {
-        // A default library root can also be a module of a binary.
-        // Record all paths while each rustc still has its source map.
-        let selected = source.map(fs::canonicalize).transpose()?;
-        let mut inputs = vec![];
-        for s in tcx
-            .sess
-            .source_map()
-            .files()
-            .iter()
-            .filter(|s| !s.is_imported())
-        {
-            if let rustc_span::FileName::Real(name) = &s.name {
-                if let Some(p) = name.local_path().and_then(|p| fs::canonicalize(p).ok()) {
-                    inputs.push(p);
-                }
-            }
-        }
+        // The library root can be an input of a binary as well.
         fs::write(
             path.join("inputs"),
-            serde_json::to_vec(&(selected, inputs))?,
+            serde_json::to_vec(&(&file.identity, &file.inputs))?,
         )?;
     }
     if let Some(name) = save {
@@ -150,7 +136,7 @@ impl Request {
                     return Err(ambiguous());
                 }
                 if files.len() > 1 {
-                    let inputs = |dir: &Path| -> io::Result<(Option<PathBuf>, Vec<PathBuf>)> {
+                    let inputs = |dir: &Path| -> io::Result<(Option<Identity>, Vec<Identity>)> {
                         Ok(serde_json::from_slice(&fs::read(dir.join("inputs"))?)?)
                     };
                     let chosen = inputs(&file.path())?.0.ok_or_else(ambiguous)?;

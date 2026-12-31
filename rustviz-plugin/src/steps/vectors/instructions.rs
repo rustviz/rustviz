@@ -144,12 +144,11 @@ impl Program {
 #[cfg(test)]
 #[test]
 fn each_zero_input_call_must_belong_to_its_own_invocation() {
-    crate::steps::compiler_test::with_compiler("15/empty_vectors", |tcx| {
+    crate::steps::compiler_test::with_compiler("15/empty_vectors", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "two")
             .unwrap();
-        let file = File::select(tcx, None).unwrap();
         let chain = lowered::read(tcx, &file, def).unwrap();
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let original = &facts.body;

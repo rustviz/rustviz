@@ -228,8 +228,20 @@ fn every_use_of_the_selected_file_counts_against_a_single_edit() {
     )
     .unwrap();
     fs::write(root.join("src/shared.rs"), include_str!("5/shared.rs")).unwrap();
-    for spelling in ["shared.rs", "other/../shared.rs"] {
-        let src = include_str!("5/modules.rs").replacen("shared.rs", spelling, 1);
+    fs::hard_link(root.join("src/shared.rs"), root.join("src/linked.rs")).unwrap();
+    let first = r#"#[path="shared.rs"] pub mod m;"#;
+    let a = "a::m::relay";
+    let b = "b::m::relay";
+    for (spelling, expected) in [
+        (first, &[a, b][..]),
+        (r#"#[path="other/../shared.rs"] pub mod m;"#, &[a, b]),
+        (r#"#[path="linked.rs"] pub mod m;"#, &[a, b]),
+        // At a shared byte the tie-breaker is definition index.
+        // Here expansion creates a's functions after b's.
+        (r#"pub mod m { include!("./shared.rs"); }"#, &[b, a]),
+        (r#"const BYTES:&[u8] = include_bytes!("./shared.rs");"#, &[b]),
+    ] {
+        let src = include_str!("5/modules.rs").replacen(first, spelling, 1);
         fs::write(root.join("src/lib.rs"), src).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
             .current_dir(root)
@@ -245,8 +257,13 @@ fn every_use_of_the_selected_file_counts_against_a_single_edit() {
         );
         let page: Value = serde_json::from_slice(&out.stdout).unwrap();
         let inventory = page["inventory"].as_array().unwrap();
-        assert_eq!(inventory.len(), 6);
-        assert!(inventory.iter().all(|r| r["drawn"] == false));
+        assert_eq!(inventory.len(), expected.len() * 3);
+        let order = |r: &Value| (r["heading"]["start"].as_u64().unwrap(),r["owner"].as_u64().unwrap());
+        assert!(inventory.windows(2).all(|w| order(&w[0]) < order(&w[1])));
+        assert!(
+            inventory.iter().all(|r| r["drawn"] == false),
+            "{spelling}: {inventory:?}"
+        );
         let relays = inventory
             .iter()
             .filter(|r| r["name"].as_str().unwrap().ends_with("::relay"))
@@ -255,7 +272,7 @@ fn every_use_of_the_selected_file_counts_against_a_single_edit() {
                 r["name"].as_str().unwrap()
             })
             .collect::<Vec<_>>();
-        assert_eq!(relays, ["a::m::relay", "b::m::relay"]);
+        assert_eq!(relays, expected, "{spelling}");
         assert!(page["notes"][0]
             .as_str()
             .unwrap()

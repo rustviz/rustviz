@@ -295,7 +295,7 @@ fn statement<'tcx>(
             place(pair.0, at)?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
-                // operation and every projected payload on this path.
+                // operation and every projected field on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
                 Rvalue::Use(o) => operand(tcx, o, at),
@@ -853,7 +853,7 @@ mod tests {
     fn each_guard_must_use_the_right_scratch_and_the_right_values() {
         use crate::steps::{arithmetic, compiler_test::with_compiler};
         use mir::{AssertKind as A, BinOp as B, Operand as O, Rvalue as R};
-        with_compiler("9/arithmetic", |tcx| {
+        with_compiler("9/arithmetic", |tcx, _| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == "signed")

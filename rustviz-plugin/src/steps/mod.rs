@@ -16,6 +16,7 @@ pub(crate) mod facts;
 mod file;
 mod formatting;
 mod history;
+pub(crate) mod inputs;
 mod lowered;
 mod page;
 mod replay;
@@ -223,7 +224,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
         .collect();
     owners.sort_by_key(|&(d, s)| (s.start, d.local_def_index.as_u32()));
     let mut headings = std::collections::BTreeSet::new();
-    let repeated = file.reused(tcx)
+    let repeated = file.reused()
         || owners.iter().any(|(d, site)| {
             tcx.expn_that_defined(d.to_def_id()) == rustc_span::ExpnId::root()
                 && !headings.insert(site.start)
@@ -286,11 +287,16 @@ fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) 
     }
 }
 
-pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
+pub(super) fn emit(
+    tcx: TyCtxt<'_>,
+    args: &crate::RVPluginArgs,
+    trace: Trace,
+    reads: &inputs::Reads,
+) {
     if tcx.dcx().has_errors().is_some() {
         return;
     }
-    let Some(mut file) = File::select(tcx, args.file.as_deref()) else {
+    let Some(mut file) = File::select(tcx, args.file.as_deref(), reads) else {
         if args.stage.is_some() {
             return;
         }
@@ -306,7 +312,7 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
     };
     match json {
         Ok(text) => {
-            if let Err(e) = selection::write(tcx, args, file.path.as_deref(), text) {
+            if let Err(e) = selection::write(tcx, args, &file, text) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
         }

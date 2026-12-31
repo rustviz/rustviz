@@ -1,6 +1,9 @@
 //! Addresses always refer to the same normalized file rustc compiled.
 //! Row numbers start at one. Byte ranges are half-open UTF-8 offsets.
-use super::*;
+use super::{
+    inputs::{Identity, Reads},
+    *,
+};
 use rustc_hir::{
     def_id::CRATE_DEF_ID,
     intravisit::{self, Visitor},
@@ -11,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct File {
     starts: Vec<BytePos>,
+    pub inputs: Vec<Identity>,
+    pub identity: Option<Identity>,
     pub path: Option<std::path::PathBuf>,
     pub text: String,
     pub lines: Vec<usize>,
@@ -29,12 +34,12 @@ pub(super) struct Site {
 }
 
 impl File {
-    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>) -> Option<Self> {
+    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, reads: &Reads) -> Option<Self> {
         let map = tcx.sess.source_map();
         let file = match wanted {
             None => map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo()),
             Some(path) => {
-                let path = std::fs::canonicalize(path).ok()?;
+                let path = Identity::of(path.as_ref()).ok()?;
                 map.files()
                     .iter()
                     .find(|f| {
@@ -45,7 +50,7 @@ impl File {
                             return false;
                         };
                         real.local_path()
-                            .and_then(|p| std::fs::canonicalize(p).ok())
+                            .and_then(|p| Identity::of(p).ok())
                             .as_ref()
                             == Some(&path)
                     })?
@@ -63,7 +68,12 @@ impl File {
         // the same bytes. Normalize every matching range. Refuse a
         // selection whose contents changed between those readings.
         let mut starts = vec![file.start_pos];
-        if let Some(selected) = path.as_ref().and_then(|p| std::fs::canonicalize(p).ok()) {
+        let inputs = reads.inputs();
+        let identity = path.as_deref().map(Identity::of).transpose().ok()?;
+        if let Some(selected) = &identity {
+            if !inputs.contains(selected) {
+                return None;
+            }
             for other in map.files().iter() {
                 if other.start_pos == file.start_pos || other.is_imported() {
                     continue;
@@ -71,9 +81,9 @@ impl File {
                 if let FileName::Real(real) = &other.name {
                     if real
                         .local_path()
-                        .and_then(|p| std::fs::canonicalize(p).ok())
+                        .and_then(|p| Identity::of(p).ok())
                         .as_ref()
-                        == Some(&selected)
+                        == Some(selected)
                     {
                         if other.src.as_deref() != Some(&text) {
                             return None;
@@ -87,6 +97,8 @@ impl File {
         let mut selected = Self {
             starts,
             path,
+            inputs,
+            identity,
             text,
             lines,
             hidden: BTreeSet::new(),
@@ -135,19 +147,15 @@ impl File {
         self.range(start, end)
     }
 
-    // rustc can also reuse one SourceFile for several modules.
-    // Count entries into this file, excluding inline modules.
-    pub fn reused(&self, tcx: TyCtxt<'_>) -> bool {
-        if self.starts.len() > 1 {
-            return true;
-        }
-        let root = usize::from(self.site(tcx.def_span(CRATE_DEF_ID)).is_some());
-        let modules = tcx.hir_free_items().filter(|&id| {
-            let item = tcx.hir_item(id);
-            matches!(item.kind, rustc_hir::ItemKind::Mod(_, m)
-                if self.site(m.spans.inner_span).is_some() && self.site(item.span).is_none())
-        });
-        root + modules.take(2).count() > 1
+    pub fn reused(&self) -> bool {
+        self.starts.len() > 1
+            || self.identity.as_ref().is_some_and(|selected| {
+                self.inputs
+                    .iter()
+                    .filter(|id| *id == selected)
+                    .nth(1)
+                    .is_some()
+            })
     }
 
     // XML 1.0 cannot carry every source character. A substitution
@@ -480,8 +488,7 @@ impl File {
 
 #[test]
 fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
-    compiler_test::with_compiler("12/formatting", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    compiler_test::with_compiler("12/formatting", |tcx, mut file| {
         // The cursor now includes the newline and indentation up to
         // each brace. For the unit tail this loses a valid insertion.
         // For the String result no line changes. Both extents are wrong.

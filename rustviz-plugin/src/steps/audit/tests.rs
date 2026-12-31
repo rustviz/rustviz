@@ -10,8 +10,7 @@ fn first(s: &mut String, old: &str, new: &str) {
 
 #[test]
 fn only_a_checked_pair_can_be_published() {
-    with_compiler("5/receipts", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("5/receipts", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -164,8 +163,7 @@ fn only_a_checked_pair_can_be_published() {
 
 #[test]
 fn a_second_receipt_cannot_hide_on_the_first_dot() {
-    with_compiler("4/tokens", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("4/tokens", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
@@ -216,8 +214,7 @@ fn a_second_receipt_cannot_hide_on_the_first_dot() {
 
 #[test]
 fn a_forwarding_sentence_dates_the_result() {
-    with_compiler("5/forward", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("5/forward", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut page = page::render(&file, &records);
@@ -253,8 +250,7 @@ fn a_forwarding_sentence_dates_the_result() {
 
 #[test]
 fn numbering_by_activation_is_wrong_even_if_every_label_agrees() {
-    with_compiler("8/names", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("8/names", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let f = records
@@ -278,8 +274,7 @@ fn numbering_by_activation_is_wrong_even_if_every_label_agrees() {
 
 #[test]
 fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
-    with_compiler("8/names", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("8/names", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -318,8 +313,7 @@ fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
 
 #[test]
 fn an_omission_requires_a_distinct_operand() {
-    with_compiler("9/contributions", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("9/contributions", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let h = records
@@ -366,8 +360,7 @@ fn an_omission_requires_a_distinct_operand() {
 
 #[test]
 fn a_continued_underline_must_skip_indentation() {
-    with_compiler("9/arithmetic", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("9/arithmetic", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
@@ -382,8 +375,7 @@ fn the_checked_loan_reaches_the_page_even_if_the_drawing_input_changes() {
     // Change only the source-side proposal *after* replay has succeeded.
     // The serialized page is now internally consistent with the wrong
     // history. A checker using that same history would publish it.
-    with_compiler("10/copies", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("10/copies", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = page::render(&file, &records);
@@ -406,8 +398,7 @@ fn the_checked_loan_reaches_the_page_even_if_the_drawing_input_changes() {
 
 #[test]
 fn every_return_arrow_owes_an_issue_and_a_last_reader() {
-    with_compiler("10/copies", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("10/copies", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         for (old, new) in [
@@ -444,8 +435,7 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
 
 #[test]
 fn two_copies_in_one_call_need_both_argument_links() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
@@ -482,8 +472,7 @@ fn two_copies_in_one_call_need_both_argument_links() {
 
 #[test]
 fn a_joint_return_cannot_restore_access_between_two_arguments() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut page = page::render(&file, &records);
@@ -530,8 +519,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
 
 #[test]
 fn simultaneous_ends_keep_their_own_issues() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let h = records
@@ -556,8 +544,7 @@ fn simultaneous_ends_keep_their_own_issues() {
 
 #[test]
 fn a_simultaneous_end_is_different_from_a_later_one() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         for (old, new) in [
@@ -596,8 +583,7 @@ fn a_simultaneous_end_is_different_from_a_later_one() {
 
 #[test]
 fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
-    with_compiler("12/borrowed", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("12/borrowed", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
@@ -636,8 +622,7 @@ fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
 
 #[test]
 fn losing_a_value_and_dropping_one_have_distinct_evidence() {
-    with_compiler("13/shelves", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("13/shelves", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -665,8 +650,7 @@ fn losing_a_value_and_dropping_one_have_distinct_evidence() {
 
 #[test]
 fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
-    with_compiler("14/variants", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("14/variants", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -733,8 +717,7 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
 
 #[test]
 fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
-    with_compiler("14/replace_whole", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("14/replace_whole", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -801,8 +784,7 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
 
 #[test]
 fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
-    with_compiler("14/ingredients", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("14/ingredients", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -841,8 +823,7 @@ fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
 
 #[test]
 fn empty_is_owed_only_for_the_checked_list() {
-    with_compiler("15/empty_vectors", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("15/empty_vectors", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -862,8 +843,7 @@ fn empty_is_owed_only_for_the_checked_list() {
 
 #[test]
 fn even_matching_notes_and_inventory_need_the_actual_reason() {
-    with_compiler("15/notices", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("15/notices", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
