@@ -205,7 +205,7 @@ fn a_qualified_path_is_visible_in_both_hovers() {
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for (kind, caption) in [
         ("fn", "<Text>::from"),
-        ("arrow", "<Text>::from moves a String to the caller."),
+        ("arrow", "The String from <Text>::from moves to the caller."),
     ] {
         let mark = marks(&timeline, kind)
             .find(|&n| at(n, "12", "<Text>::from"))
