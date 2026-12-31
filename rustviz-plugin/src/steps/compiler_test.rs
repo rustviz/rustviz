@@ -29,7 +29,7 @@ pub(super) fn with_compiler(source: &str, test: impl FnOnce(TyCtxt<'_>) + Send) 
         "rustc",
         &src,
         "--crate-type=lib",
-        "--edition=2021",
+        "--edition=2024",
         "-Zmir-opt-level=0",
         "-Zmaximal-hir-to-mir-coverage",
         "-Zidentify-regions",

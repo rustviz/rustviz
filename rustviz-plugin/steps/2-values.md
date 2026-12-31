@@ -22,6 +22,25 @@ Induct on the expression. A literal leaves slots alone. A read requires a full s
 
 **The answers describe inserting one well-typed statement while preserving the rest of the body.** Consider the rows from the one after the preceding statement or opening brace through the next statement's first row. Insertion is just above the row. Split this interval at every excluded break inside a block comment, where the inserted text would itself be comment. Each remaining run is a gap. A quoted `/*` has no effect on tokenization. Include the tail as a statement. Only a unit result permits insertion before the closing brace after the last statement, adding a semicolon to a unit tail. For a direct unit tail this last cut follows evaluation and precedes outward delivery. Empty intervals give no question. Repeat the rule inside [each block](8-scopes.md), with no final insertion after an explicit return.
 
+**The block supplies the boundaries.** The [file reader](../src/steps/file.rs)
+advances from the opening brace over the written statements, including
+a semicolon when present. An explicit return has its own statement.
+For an implicit tail HIR supplies only the fact that it exists. Take
+the first remaining token after trivia and empty statements, and the
+last non-trivia token before this block's closing brace. Those are
+the two limits of the tail. Lexing the file once gives the latter
+token for each brace. A brace in a string or comment is never a
+boundary. No expression kind chooses a place for an insertion.
+
+The [instruction reader](../src/steps/replay/outline.rs) additionally
+checks that this whole extent surrounds the compiled tail anchor
+with at most balanced grouping and trivia. It refuses a proposed gap
+containing any token except trivia and empty statements. This checks
+both directions. No part of the expression can become a gap and no
+line outside its written delimiters can be swallowed by the tail.
+A call or a move still has the date of the supplying operation.
+See the [grouped invocation](12-formatting.md) for the distinction.
+
 At each cut, save all slots in scope. The questions below apply to the selected binding. A hidden one keeps its state and allows none of these actions by that name. A backward pass retains just the first later read or write per slot. No alias or branch can change that answer. For [gaps](2/gaps.rs) on line 11, try these four questions.
 
 These conditions apply without references. [Shared borrows](10-shared.md) add restrictions on access to the owner and on extending a reference.

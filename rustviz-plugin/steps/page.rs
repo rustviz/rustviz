@@ -223,7 +223,7 @@ fn two_readings_of_one_module_have_separate_columns_and_shared_source_tokens() {
     fs::create_dir(root.join("src")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname='twice'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
+        "[package]\nname='twice'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
     )
     .unwrap();
     fs::write(root.join("src/lib.rs"), include_str!("5/modules.rs")).unwrap();

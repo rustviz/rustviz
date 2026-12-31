@@ -3,6 +3,9 @@
 use serde_json::{json, Value};
 use std::{path::Path, process::Command, sync::OnceLock};
 
+// Use the same edition for reading a lesson and testing an edit.
+const EDITION: &str = "--edition=2024";
+
 fn sysroot() -> &'static str {
     static ROOT: OnceLock<String> = OnceLock::new();
     ROOT.get_or_init(|| {
@@ -50,7 +53,7 @@ fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Valu
     let output = Command::new(env!("CARGO_BIN_EXE_rv-plugin-driver"))
         .arg(format!("-Cextra-filename=-{}-{unique}", std::process::id()))
         .args([
-            "--edition=2021",
+            EDITION,
             "--crate-type=lib",
             "--emit=metadata",
             "--crate-name",
@@ -232,7 +235,7 @@ fn cargo_answers_once_for_the_selected_file_even_on_a_repeat() {
     fs::write(root.join("build.rs"), "fn main() {}").unwrap();
     fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname='two'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
+        "[package]\nname='two'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
     )
     .unwrap();
     for (name, code) in [
@@ -754,7 +757,7 @@ fn rustc_judges_one_inserted_statement_at_a_time() {
             std::fs::write(&file, lines.join("\n")).unwrap();
             let output = Command::new(&rustc)
                 .args([
-                    "--edition=2021",
+                    EDITION,
                     "--crate-type=lib",
                     "--emit=metadata",
                     "--color=never",
@@ -1453,7 +1456,7 @@ fn check_edit(
     std::fs::write(&file, lines.join("\n")).unwrap();
     let out = Command::new(&rustc)
         .args([
-            "--edition=2024",
+            EDITION,
             "--crate-type=lib",
             "--emit=metadata",
             "--error-format=json",
@@ -1800,6 +1803,129 @@ fn printing_a_reference_can_keep_two_loans_until_one_return() {
         .unwrap()
         .values()
         .all(|a| a.get("through").is_none()));
+}
+
+#[test]
+fn group_the_tail_for_edits_and_keep_the_invocation_for_the_call() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("grouped.rs");
+    let text = r#"#![allow(unused)]
+fn tail(x: i32) {
+    (
+        println!("{x}")
+    )
+}
+fn string(x: i32) -> String {
+    ; /* ( */
+    ((  // )
+        format!("{x}")
+    ))
+}
+fn nested(x: i32) {
+    let unit = {
+        ((
+            println!("{x}")
+        ))
+    };
+}
+fn explicit(x: i32) -> String {
+    return (
+        format!("{x}")
+    );
+}
+fn statement(x: i32) {
+    (
+        format!("{x}")
+    );
+}
+"#;
+    std::fs::write(&path, text).unwrap();
+    let rows = trace_path("checked", "grouped", &path);
+    assert_eq!(rows.len(), 5);
+    for (r, want) in rows.iter().zip([
+        json!([[3, 3], [6, 6]]),
+        json!([[8, 9]]),
+        json!([[14, 14], [15, 15], [18, 18], [19, 19]]),
+        json!([[21, 21]]),
+        json!([[26, 26], [29, 29]]),
+    ]) {
+        assert_eq!(r["decision"], "Inside", "{r}");
+        assert!(r["proof"]["Ok"].is_object(), "{r}");
+        let h = &r["values"]["Ok"];
+        let actual: Vec<_> = h["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| json!([g["first"], g["last"]]))
+            .collect();
+        assert_eq!(json!(actual), want, "{r}");
+    }
+    let tail = &rows[0]["values"]["Ok"];
+    assert!(ops(tail).contains(&("Call", 4)));
+    assert!(ops(&rows[4]["values"]["Ok"]).contains(&("Drop", 28)));
+    check_edit(text, tail, 3, 0, "read", "&x;", &[]);
+    check_edit(
+        &text.replacen("    )\n}", "    );\n}", 1),
+        tail,
+        6,
+        0,
+        "read",
+        "&x;",
+        &[],
+    );
+    let page = output("page", "grouped", &path);
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["drawn"] == true));
+}
+
+#[test]
+fn a_block_supplies_its_entire_tail_regardless_of_the_producer() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("block_tails.rs");
+    let text = r#"#![allow(unused)]
+fn plain(x:i32) -> i32 { ; ; /* } */ ((x)) /* ) */ }
+fn call(x:i32) -> i32 { let y = x; ((plain(y))) }
+fn add(x:i32) -> i32 { ((x + 1)) // }
+}
+fn block(x:i32) -> i32 { (({ x })) /* text } */ }
+fn show(x:i32) -> String { ((format!("{x}"))) /* ( */ }
+fn unit(x:i32) { ((println!("{x}"))) // )
+}
+macro_rules! wrap { ($x:expr) => { $x }; }
+fn hidden(x:i32) -> i32 { wrap!(x) }
+fn after(x:i32) -> i32 { x }
+"#;
+    std::fs::write(&path, text).unwrap();
+    let rows = trace_path("checked", "block_tails", &path);
+    assert_eq!(rows.len(), 8);
+    for (i, expected) in [
+        "((x))",
+        "((plain(y)))",
+        "((x + 1))",
+        "(({ x }))",
+        r#"((format!("{x}")))"#,
+        r#"((println!("{x}")))"#,
+        "",
+        "x",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let r = &rows[i];
+        if expected.is_empty() {
+            assert_eq!(r["decision"], "Outside");
+            continue;
+        }
+        assert_eq!(r["decision"], "Inside", "{r}");
+        assert!(r["proof"]["Ok"].is_object(), "{r}");
+        let extent = &r["written"]["Ok"]["tail_statement"];
+        let lo = extent["start"].as_u64().unwrap() as usize;
+        let hi = extent["end"].as_u64().unwrap() as usize;
+        assert_eq!(&text[lo..hi], *expected);
+    }
 }
 
 mod construction;

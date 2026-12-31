@@ -41,11 +41,31 @@ pub(super) struct Scope {
     pub block: Site,
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub terminal: Option<Site>,
+    #[serde(flatten)]
+    pub enclosure: Option<Enclosure>,
+}
+
+// A statement cut refers to the entire return or grouping. The
+// delivered value still has the date and links of its own producer.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Enclosure {
+    Terminal(Site),
+    TailStatement(Site),
 }
 
 impl Scope {
+    pub fn ends_in_return(&self) -> bool {
+        matches!(self.enclosure, Some(Enclosure::Terminal(_)))
+    }
+
+    pub fn tail_extent(&self) -> Option<Site> {
+        match self.enclosure {
+            Some(Enclosure::Terminal(s) | Enclosure::TailStatement(s)) => Some(s),
+            None => None,
+        }
+    }
+
     pub fn result(&self) -> Option<&Expr> {
         let mut e = self.tail.as_ref()?;
         while let Form::Block(body) = &e.form {
@@ -663,9 +683,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         if block.targeted_by_break || !matches!(block.rules, hir::BlockCheckMode::DefaultBlock) {
             return Err((Block, block.span));
         }
-        let site = self.file.written(block.span)?;
+        let mut ranges = self.file.statements(block.span)?;
+        let site = ranges.block;
         let mut statements = Vec::new();
-        let mut terminal = None;
+        let mut enclosure = None;
         let mut tail = block.expr;
         for (i, stmt) in block.stmts.iter().enumerate() {
             let here = match stmt.kind {
@@ -677,9 +698,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 _ => stmt.span,
             };
             source(self.cx, stmt.hir_id, here)?;
-            let statement = self
-                .file
-                .statement(stmt.span, matches!(stmt.kind, S::Semi(_)))?;
+            let statement = ranges.next(stmt)?;
             let action = match stmt.kind {
                 S::Let(l)
                     if l.els.is_none()
@@ -710,7 +729,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // The never-typed control node has no value. Preserve
                     // its own boundary and check the actual operand below.
                     source(self.cx, e.hir_id, e.span)?;
-                    terminal = Some(statement);
+                    enclosure = Some(Enclosure::Terminal(statement));
                     tail = Some(*operand);
                     break;
                 }
@@ -744,6 +763,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
 
         let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
+        if block.expr.is_some() {
+            enclosure = Some(Enclosure::TailStatement(ranges.tail()?));
+        }
         for s in statements.iter().rev() {
             if let Action::Let { slot, .. } = s.action {
                 self.visible
@@ -756,7 +778,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             block: site,
             statements,
             tail,
-            terminal,
+            enclosure,
         })
     }
 
@@ -999,7 +1021,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         [Coercion {
             kind: Adjust::NeverToAny,
             target,
-        }] if scope.terminal.is_some()
+        }] if scope.ends_in_return()
             && r.types.expr_ty(e).is_never()
             && kind(tcx, def, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),
