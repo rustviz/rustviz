@@ -230,7 +230,7 @@ impl Outline {
                 }
             }
             if let Some(e) = frame.expr {
-                let next = site(file, e.span.source_callsite())?;
+                let next = file.tail(scope, start, e.span).map_err(|_| Error::Source)?;
                 intervals.push(Between { start, row, next });
                 if !types.expr_ty(e).is_unit() {
                     continue;

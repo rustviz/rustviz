@@ -1775,3 +1775,71 @@ fn printing_a_reference_can_keep_two_loans_until_one_return() {
         .values()
         .all(|a| a.get("through").is_none()));
 }
+
+#[test]
+fn group_the_tail_for_edits_and_keep_the_invocation_for_the_call() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("grouped.rs");
+    let text = r#"#![allow(unused)]
+fn tail(x: i32) {
+    (
+        println!("{x}")
+    )
+}
+fn string(x: i32) -> String {
+    ; /* ( */
+    ((  // )
+        format!("{x}")
+    ))
+}
+fn nested(x: i32) {
+    let unit = {
+        ((
+            println!("{x}")
+        ))
+    };
+}
+fn explicit(x: i32) -> String {
+    return (
+        format!("{x}")
+    );
+}
+fn statement(x: i32) {
+    (
+        format!("{x}")
+    );
+}
+"#;
+    std::fs::write(&path, text).unwrap();
+    let rows = trace_path("checked", "grouped", &path);
+    assert_eq!(rows.len(), 5);
+    for (r, want) in rows.iter().zip([
+        json!([[3, 3], [6, 6]]),
+        json!([[8, 9]]),
+        json!([[14, 14], [15, 15], [18, 18], [19, 19]]),
+        json!([[21, 21]]),
+        json!([[26, 26], [29, 29]]),
+    ]) {
+        assert_eq!(r["decision"], "Inside", "{r}");
+        assert!(r["proof"]["Ok"].is_object(), "{r}");
+        let h = &r["values"]["Ok"];
+        let actual: Vec<_> = h["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| json!([g["first"], g["last"]]))
+            .collect();
+        assert_eq!(json!(actual), want, "{r}");
+    }
+    let tail = &rows[0]["values"]["Ok"];
+    assert!(ops(tail).contains(&("Call", 4)));
+    assert!(ops(&rows[4]["values"]["Ok"]).contains(&("Drop", 28)));
+    assert_eq!(gap(tail, 3)[0]["read"], true);
+    assert_eq!(gap(tail, 6)[0]["read"], true);
+    let page = output("page", "grouped", &path);
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["drawn"] == true));
+}

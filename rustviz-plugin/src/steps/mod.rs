@@ -282,7 +282,7 @@ mod tests {
                 block: site,
                 statements: vec![],
                 tail: None,
-                terminal: None,
+                enclosure: None,
             },
             discards: vec![],
             in_comment: Default::default(),

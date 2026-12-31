@@ -113,6 +113,50 @@ impl File {
         Ok(site)
     }
 
+    // A macro call site can lose all surrounding parentheses.
+    // The last expression has no statement span to put them back.
+    // Account for the entire suffix up to the block's closing brace.
+    pub fn tail(&self, block: Site, start: usize, span: Span) -> Check<Site> {
+        if !span.from_expansion() {
+            return self.written(span);
+        }
+        let mut site = self.written(span.source_callsite())?;
+        let error = (Reason::MissingSource, span);
+        let prefix = self.text.get(start..site.start).ok_or(error)?;
+        let suffix = self.text.get(site.end..block.end - 1).ok_or(error)?;
+        let mut depth = 0;
+        let mut at = start;
+        for t in tokenize(prefix, FrontmatterAllowed::No) {
+            match t.kind {
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+                K::Semi if depth == 0 => (),
+                K::OpenParen => {
+                    if depth == 0 {
+                        site.start = at;
+                        site.first = self.line(at);
+                    }
+                    depth += 1;
+                }
+                _ => return Err(error),
+            }
+            at += t.len as usize;
+        }
+        at = site.end;
+        for t in tokenize(suffix, FrontmatterAllowed::No) {
+            at += t.len as usize;
+            match t.kind {
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+                K::CloseParen if depth > 0 => {
+                    depth -= 1;
+                    site.end = at;
+                    site.last = self.line(at - 1);
+                }
+                _ => return Err(error),
+            }
+        }
+        (depth == 0).then_some(site).ok_or(error)
+    }
+
     // Read the actual MIR operand. Its enclosing parentheses have been
     // kept in the span. For an identifier or a literal we need just the
     // first meaningful token. For a callee retain the whole path.
