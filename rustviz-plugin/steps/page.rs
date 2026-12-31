@@ -135,8 +135,14 @@ fn self_loops_get_distinct_heights_and_neighbors_get_separate_columns() {
 fn two_unit_writes_have_distinct_evidence_and_utf16_ranges_ignore_the_gutter() {
     let page = draw("4/tokens");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let dot = details(marks(&timeline, "dot").find(|&n| at(n, "6", "u")).unwrap());
-    let items = dot["items"].as_array().unwrap();
+    let items = marks(&timeline, "dot")
+        .filter(|&n| at(n, "6", "u"))
+        .map(|n| {
+            let detail = details(n);
+            assert_eq!(detail["items"].as_array().unwrap().len(), 1);
+            detail["items"][0].clone()
+        })
+        .collect::<Vec<_>>();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["text"], items[1]["text"]);
     assert_ne!(items[0]["fact"], items[1]["fact"]);
@@ -232,4 +238,84 @@ fn all_review_files_have_both_panels_and_a_complete_inventory() {
             }
         }
     }
+}
+
+#[test]
+fn following_an_arrow_chain_follows_one_value() {
+    let page = draw("4/order");
+    assert!(page.get("notes").is_none());
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let heights = |line: &str, name: &str| {
+        marks(&tl, "dot")
+            .filter(|&n| at(n, line, name))
+            .map(|n| {
+                n.first_element_child()
+                    .unwrap()
+                    .attribute("cy")
+                    .unwrap()
+                    .parse::<i32>()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    for (line, name) in [
+        ("4", "b"),
+        ("8", "b"),
+        ("14", "b"),
+        ("15", "b"),
+        ("26", "x"),
+    ] {
+        let ys = heights(line, name);
+        assert_eq!(ys.len(), 2, "{name} on {line}");
+        assert!(ys[0] < ys[1]);
+    }
+    // Old b reaches c before a takes its place. New b is a's
+    // value, so there is a single readable path a -> b -> c.
+    assert_eq!(heights("8", "c"), [heights("8", "b")[0]]);
+    assert_eq!(heights("8", "a"), [heights("8", "b")[1]]);
+    let chain = heights("11", "b");
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain, heights("11", "a"));
+    assert_eq!(chain, heights("11", "c"));
+    assert_eq!(heights("15", "d"), [heights("15", "b")[1]]);
+    for (line, name) in [("4", "b"), ("26", "x")] {
+        let key = marks(&tl, "dot")
+            .find(|&n| at(n, line, name))
+            .unwrap()
+            .attribute("data-rv-var");
+        let ys = heights(line, name);
+        assert!(
+            marks(&tl, "connector").any(|n| {
+                let segment = n.first_element_child().unwrap();
+                let path = segment.attribute("points").unwrap();
+                let ends: Vec<i32> = path
+                    .split_whitespace()
+                    .map(|p| p.split_once(',').unwrap().1.parse().unwrap())
+                    .collect();
+                n.attribute("data-rv-var") == key
+                    && n.attribute("data-rv-state") == Some("full_privilege_uninit")
+                    && ends == ys
+            }),
+            "missing moved interval for {name} on {line}"
+        );
+    }
+}
+
+#[test]
+fn a_tail_call_returning_unit_shows_only_the_argument_transfer() {
+    let page = draw("4/order");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let on_tail = |n: &Node<'_, '_>| n.attribute("data-rv-line") == Some("21");
+    let arrows: Vec<_> = marks(&tl, "arrow").filter(on_tail).collect();
+    assert_eq!(arrows.len(), 1);
+    assert_eq!(
+        arrows[0].attribute("data-tooltip-text"),
+        Some("s moves into take.")
+    );
+    assert_eq!(marks(&tl, "fn").filter(on_tail).count(), 1);
+    let unused = marks(&tl, "dot").find(|&n| at(n, "20", "n")).unwrap();
+    assert_eq!(
+        unused.attribute("data-tooltip-text"),
+        Some("n is copied, but the copy isn't used.")
+    );
 }

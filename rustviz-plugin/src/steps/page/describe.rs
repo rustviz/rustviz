@@ -195,6 +195,7 @@ pub(super) fn body(
         let claim = Claim::Leaves(f.bindings[slot].label.clone(), reason);
         ends.push(Dot {
             slot,
+            installs: false,
             words: vec![Word::new(Fact::End(slot), claim, last_byte(f.block))],
             drop: dropped[slot],
             after: None,
@@ -210,6 +211,7 @@ impl Book<'_> {
     fn named(&self, slot: Slot, word: Word, after: Brush) -> Dot {
         Dot {
             slot,
+            installs: false,
             words: vec![word],
             drop: None,
             after: Some(after),
@@ -240,6 +242,7 @@ impl Book<'_> {
     fn receipt(&self, write: Id, target: Place, word: Word) -> Dot {
         let slot = target.slot;
         let mut dot = self.named(slot, word, held(self.f, slot));
+        dot.installs = true;
         if let Some(prev) = write.checked_sub(1) {
             if let Drop {
                 cause: Cause::Replace(_),
@@ -346,12 +349,17 @@ impl Book<'_> {
         let row = self.h.events[id].row;
         let moved = ty == Kind::String;
         let receiver = self.to[id];
+        // An argument transfer still has its own sign. A final
+        // call returning () needs no additional result or arrow.
+        if ty == Kind::Unit
+            && matches!(from, Port::Function(_))
+            && matches!(receiver, Destination::Caller)
+        {
+            return;
+        }
         if let Destination::Unused = receiver {
             if let Port::Column(slot) = from {
-                let claim = Claim::Copy(
-                    self.body.columns[slot].label.clone(),
-                    To::Named(temporary(ty, 1)),
-                );
+                let claim = Claim::UnusedCopy(self.body.columns[slot].label.clone());
                 let dot = self.named(
                     slot,
                     Word::new(Fact::Event(id), claim, token),
@@ -475,6 +483,7 @@ impl Book<'_> {
                         .expect("each unkept String ends at a statement");
                     Dot {
                         slot,
+                        installs: false,
                         words: vec![Word::new(fact, end, token)],
                         drop: Some(id),
                         after: None,

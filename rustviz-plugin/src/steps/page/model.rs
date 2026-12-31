@@ -51,6 +51,8 @@ pub(super) enum Brush {
 
 pub(super) struct Dot {
     pub slot: Slot,
+    // The first dot of a value must not merge into an older value.
+    pub installs: bool,
     pub words: Vec<Word>,
     pub drop: Option<Id>,
     pub after: Option<Brush>,

@@ -168,8 +168,13 @@ impl Track {
         }
         dots.iter().any(|d| {
             let at = x[d.slot];
+            // A receipt can lead a chain but cannot join one in
+            // progress. This includes literal writes without arrows.
             crosses(at, at)
-                || (d.drop.is_some() && self.dots.get(&at).is_some_and(|old| old.drop.is_some()))
+                || self
+                    .dots
+                    .get(&at)
+                    .is_some_and(|old| d.installs || (d.drop.is_some() && old.drop.is_some()))
         })
     }
 

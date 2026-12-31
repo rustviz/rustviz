@@ -69,6 +69,7 @@ pub enum Claim {
     Assigned(String, Kind),
     Move(String, To),
     Copy(String, To),
+    UnusedCopy(String),
     Result(String, To),
     Return(Kind),
     Replaced(String),
@@ -115,6 +116,7 @@ impl Claim {
             }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
+            UnusedCopy(x) => format!("{x} is copied, but the copy isn't used."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
             Result(f, to) => format!("{f} moves a String {}.", to.phrase()),
             Return(ty) => {
