@@ -1,6 +1,8 @@
 //! Demand independently reconstructed on the actual analysis MIR.
 //! A reaching value tells us which issue a variable holds. A region
 //! path and a real use tell us why rustc still requires that issue.
+mod relations;
+
 use super::{Check, Error, Machine, Outline};
 use crate::steps::{
     history::{Action::*, *},
@@ -126,16 +128,16 @@ struct Walk<'a, 'tcx> {
 }
 
 pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
-    if !m.outline.vars.iter().any(|v| v.kind.is_reference())
-        && m.facts.borrow_set.location_map().is_empty()
-    {
-        return Ok(Evidence::default());
-    }
     if !matches!(
         m.tcx.sess.opts.unstable_opts.polonius,
         rustc_session::config::Polonius::Off
     ) {
         return Err(bad(0, "requires default NLL"));
+    }
+    if !m.body.local_decls.iter().any(|d| d.ty.is_ref())
+        && m.facts.borrow_set.location_map().is_empty()
+    {
+        return Ok(Evidence::default());
     }
     let input = m
         .facts
@@ -176,7 +178,12 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(0, "unrenumbered reference"));
         };
         let index = v.as_usize();
-        if !regions.locals.contains(&(l, index)) {
+        if !regions
+            .locals
+            .range((l, 0)..=(l, usize::MAX))
+            .copied()
+            .eq([(l, index)])
+        {
             return Err(bad(0, "missing use region"));
         }
         Ok(index)
@@ -189,6 +196,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .location_table
             .as_ref()
             .ok_or(bad(0, "locations"))?;
+        relations::locations(self, input, table)?;
         let regions = Regions::new(input);
         let map = self.facts.borrow_set.location_map();
         let issues: BTreeSet<_> = input
@@ -216,10 +224,27 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
 
+        let mut parameters = BTreeSet::new();
         for l in b.args_iter().filter(|&l| b.local_decls[l].ty.is_ref()) {
             let slot = self.outline.named(l).ok_or(Error::Binding)?;
             let origin = Origin::Parameter(slot);
             let region = self.region(l, &regions)?;
+            // The signature ties the local to one fresh universal
+            // region in both directions. Never infer the tie from
+            // equal live ranges of two unrelated parameters.
+            let mut sources = input
+                .universal_region
+                .iter()
+                .map(|v| v.as_usize())
+                .filter(|v| {
+                    regions.edges.get(v).is_some_and(|s| s.contains(&region))
+                        && regions.edges.get(&region).is_some_and(|s| s.contains(v))
+                });
+            let source = sources.next().ok_or(bad(0, "missing input region"))?;
+            if sources.next().is_some() || !parameters.insert(source) {
+                return Err(bad(0, "shared input region"));
+            }
+            self.evidence.flows.insert(l.index(), vec![source, region]);
             self.carriers.insert(
                 l,
                 Carrier {
@@ -283,7 +308,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         return Err(bad(i, "reborrow constraints"));
                     }
                     base = Some(source.region);
-                    (source.origin, Some(via))
+                    (source.origin, via)
                 }
                 Rvalue::Ref(r, mir::BorrowKind::Shared, place) => {
                     let (index, _, loan) = map.get_full(&loc).ok_or(bad(i, "borrow set"))?;
@@ -320,10 +345,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                             last: position(loc),
                         },
                     );
-                    (Origin::Issue(k), Some(vid.as_usize()))
+                    (Origin::Issue(k), vid.as_usize())
                 }
-                Rvalue::Use(Operand::Constant(_)) if matches!(b.local_decls[dest].ty.kind(),ty::Ref(_,t,_) if t.is_str()) => {
-                    (Origin::Literal, None)
+                Rvalue::Use(Operand::Constant(c)) => {
+                    let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
+                        return Err(bad(i, "literal reference"));
+                    };
+                    let ty::ReVar(v) = r.kind() else {
+                        return Err(bad(i, "literal region"));
+                    };
+                    if !t.is_str() {
+                        return Err(bad(i, "literal type"));
+                    }
+                    (Origin::Literal, v.as_usize())
                 }
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty()
@@ -335,19 +369,17 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .carriers
                         .get(&p.local)
                         .ok_or(bad(i, "missing supplier"))?;
-                    (source.origin, Some(source.region))
+                    (source.origin, source.region)
                 }
                 _ => return Err(bad(i, "unsupported supplier")),
             };
-            if let Some(from) = from {
-                let mut path = regions
-                    .path(from, region)
-                    .ok_or(bad(i, "unconnected regions"))?;
-                if let Some(r) = base {
-                    path.insert(0, r);
-                }
-                self.evidence.flows.insert(dest.index(), path);
+            let mut path = regions
+                .path(from, region)
+                .ok_or(bad(i, "unconnected regions"))?;
+            if let Some(r) = base {
+                path.insert(0, r);
             }
+            self.evidence.flows.insert(dest.index(), path);
             if self
                 .carriers
                 .insert(
@@ -384,6 +416,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "issue inventory"));
         }
+        relations::origins(self, input, &regions)?;
         for (&l, a) in &mut self.carriers {
             if let Some(&(first, last)) = uses.get(&l) {
                 // No intervening definition is allowed, even a storage
