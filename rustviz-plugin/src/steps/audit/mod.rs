@@ -21,6 +21,7 @@ mod captions;
 mod code;
 mod contract;
 mod listing;
+pub(super) use listing::DropHint;
 mod marks;
 mod speech;
 #[cfg(test)]

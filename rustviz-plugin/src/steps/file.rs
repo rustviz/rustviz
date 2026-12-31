@@ -1,9 +1,6 @@
 //! Addresses always refer to the same normalized file rustc compiled.
 //! Row numbers start at one. Byte ranges are half-open UTF-8 offsets.
-use super::{
-    inputs::{Identity, Reads},
-    *,
-};
+use super::{inputs::Identity, *};
 use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::{BytePos, FileName};
@@ -31,7 +28,7 @@ pub(super) struct Site {
 }
 
 impl File {
-    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, reads: &Reads) -> Option<Self> {
+    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, inputs: Vec<Identity>) -> Option<Self> {
         let map = tcx.sess.source_map();
         let file = match wanted {
             None => map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo()),
@@ -65,7 +62,6 @@ impl File {
         // the same bytes. Normalize every matching range. Refuse a
         // selection whose contents changed between those readings.
         let mut starts = vec![file.start_pos];
-        let inputs = reads.inputs();
         let identity = path.as_deref().map(Identity::of).transpose().ok()?;
         if let Some(selected) = &identity {
             if !inputs.contains(selected) {

@@ -10,6 +10,34 @@ use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, Span};
 
+// Borrowck will consume this MIR before normal publication. Retain
+// a witness only for the actual compatibility instruction, naming
+// its body as well as the source of the suggested drop.
+#[derive(Clone, Copy)]
+pub(in crate::steps) struct DropHint {
+    body: rustc_hir::def_id::LocalDefId,
+    span: Span,
+}
+
+impl DropHint {
+    pub(in crate::steps) fn capture(
+        body: rustc_hir::def_id::LocalDefId,
+        s: &rustc_middle::mir::Statement<'_>,
+    ) -> Option<Self> {
+        use rustc_middle::mir::{BackwardIncompatibleDropReason, StatementKind};
+        match s.kind {
+            StatementKind::BackwardIncompatibleDropHint {
+                reason: BackwardIncompatibleDropReason::Edition2024,
+                ..
+            } => Some(Self {
+                body,
+                span: s.source_info.span,
+            }),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Result<()> {
     let sm = tcx.sess.source_map();
     ensure!(
@@ -158,7 +186,19 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
             if changed {
                 Some(Reason::Substitution)
             } else {
-                facts::drop_hint(tcx, def).map(|_| Reason::DropHint)
+                let root = tcx.typeck_root_def_id_local(def);
+                if let Some(proof) = facts::evidence(root) {
+                    let at = locate(proof.span.source_callsite());
+                    ensure!(
+                        tcx.typeck_root_def_id_local(proof.body) == root
+                            && r.written.as_ref().is_err_and(|e| e.site == at)
+                            && r.lowered.as_ref().is_err_and(|e| e.site == at),
+                        "drop hint for another body or location"
+                    );
+                    Some(Reason::DropHint)
+                } else {
+                    None
+                }
             }
         };
         if let Some(why) = boundary {

@@ -291,7 +291,15 @@ pub(super) fn emit(
     if tcx.dcx().has_errors().is_some() {
         return;
     }
-    let Some(mut file) = File::select(tcx, args.file.as_deref(), reads) else {
+    let inputs = match reads.inputs() {
+        Ok(list) => list,
+        Err(e) => {
+            tcx.dcx()
+                .err(format!("rustviz: cannot identify the source inputs: {e}"));
+            return;
+        }
+    };
+    let Some(mut file) = File::select(tcx, args.file.as_deref(), inputs) else {
         if args.stage.is_some() {
             return;
         }
@@ -309,6 +317,14 @@ pub(super) fn emit(
     };
     match json {
         Ok(text) => {
+            if tcx.dcx().has_errors().is_some() {
+                return;
+            }
+            if let Err(e) = reads.verify(&file.inputs) {
+                tcx.dcx()
+                    .err(format!("rustviz: cannot verify the source inputs: {e}"));
+                return;
+            }
             if let Err(e) = selection::write(tcx, args, &file, text) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
