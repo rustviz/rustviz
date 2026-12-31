@@ -25,6 +25,17 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
     let mut spans: Vec<(usize, usize)> = vec![];
     let mut offset = 0;
     for token in tokenize(between, FrontmatterAllowed::No) {
+        // A gap may span trivia and empty statements. A delimiter
+        // in it would put a claimed insertion inside an expression.
+        if !matches!(
+            token.kind,
+            TokenKind::Whitespace
+                | TokenKind::Semi
+                | TokenKind::LineComment { .. }
+                | TokenKind::BlockComment { .. }
+        ) {
+            return Err(Error::Source);
+        }
         let end = offset + token.len as usize;
         for _ in between[offset..end].matches('\n') {
             row += 1;
