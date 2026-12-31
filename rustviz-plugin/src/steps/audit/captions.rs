@@ -67,13 +67,10 @@ pub(super) struct Caption {
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{Assembly, Change, Delivery, Product, Referent, Supply};
-    let product = |p: &Product| {
-        let suffix = p
-            .variant
-            .as_ref()
-            .map(|s| format!(" ({s})"))
-            .unwrap_or_default();
-        format!("{}{suffix}", p.ty.spelling())
+    let product = |p: &Product| match p {
+        Product::Plain(t) => t.spelling(),
+        Product::Variant(t, name) => format!("{} ({name})", t.spelling()),
+        Product::EmptyVector(t) => format!("empty {}", t.spelling()),
     };
     let ending = |owner: &str, still: bool| {
         if still {
@@ -108,12 +105,14 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             let (target, annotation) = match assembly {
                 Assembly::Binding(x) => (
                     x.clone(),
-                    p.variant
-                        .as_ref()
-                        .map(|v| format!(" of {v}"))
-                        .unwrap_or_default(),
+                    match p {
+                        Product::Variant(_, v) => format!(" of {v}"),
+                        _ => String::new(),
+                    },
                 ),
-                Assembly::Number(n) => (format!("◇{n}, a new {}", p.ty.spelling()), String::new()),
+                Assembly::Number(n) => {
+                    (format!("◇{n}, a new {}", p.ty().spelling()), String::new())
+                }
             };
             ensure!(
                 destination == format!(" into {target} ({position}{annotation})."),
@@ -121,7 +120,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             )
         }
         Claim::Fresh(name, p) => {
-            let verb = if p.ty.needs_drop() { "owns" } else { "holds" };
+            let verb = if p.ty().needs_drop() { "owns" } else { "holds" };
             ensure!(
                 text.starts_with(&format!("{name} now {verb} "))
                     && text.ends_with(&format!(" {}.", product(p))),

@@ -298,9 +298,19 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else if at != site || self.replacement.is_some() {
             return Err(Error::Order);
         }
+        Ok(self.product(site, shape, fields, result))
+    }
+
+    pub(super) fn product(
+        &mut self,
+        site: Site,
+        shape: Shape,
+        fields: Vec<Contribution>,
+        result: Kind,
+    ) -> Value {
         let id = self.record(
             site.end,
-            row,
+            site.last,
             Build {
                 site,
                 shape,
@@ -308,10 +318,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                 result,
             },
         );
-        Ok(Value {
+        Value {
             input: Input::From(id),
-            row: Some(row),
+            row: Some(site.last),
             constant: None,
-        })
+        }
     }
 }

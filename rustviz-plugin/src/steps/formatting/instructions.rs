@@ -486,7 +486,7 @@ impl Program {
         file: &File,
         b: &Body<'tcx>,
         normal: &[usize],
-        mut bangs: BTreeSet<rustc_span::BytePos>,
+        bangs: &mut BTreeSet<rustc_span::BytePos>,
     ) -> Check<Self> {
         let mut program = Self::default();
         if bangs.is_empty() {
@@ -568,9 +568,6 @@ impl Program {
                 }
             }
             program.calls.push(expansion);
-        }
-        if !bangs.is_empty() {
-            return Err((Expansion, b.span));
         }
         program.storage(b, &path)?;
         Ok(program)

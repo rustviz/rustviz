@@ -1516,3 +1516,30 @@ fn literal_fields_have_no_track_of_their_own() {
             .unwrap()
             .contains("◇1 is a Reply (No).")));
 }
+
+#[test]
+fn an_empty_list_can_use_its_fresh_binding_directly() {
+    let page = draw("15/empty_vectors");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = |n: &Node<'_, '_>, k: &str| n.attribute("data-rv-line") == Some(k);
+    for kind in ["build", "fn", "arrow"] {
+        assert!(!marks(&doc, kind).any(|n| line(&n, "6")));
+    }
+    let mut fresh = marks(&doc, "dot").filter(|n| line(n, "6"));
+    assert_eq!(
+        fresh.next().unwrap().attribute("data-tooltip-text"),
+        Some("bag now owns an empty Vec<Ticket>.")
+    );
+    assert!(fresh.next().is_none());
+    assert!(marks(&doc, "fn").any(|n| line(&n, "11")));
+    assert!(marks(&doc, "dot").filter(|n| line(n, "17")).any(|n| {
+        let text = n.attribute("data-tooltip-text").unwrap();
+        text == "◇1 moves into bag. The old value of bag is dropped first."
+    }));
+    assert!(marks(&doc, "build").any(|n| line(&n, "17")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("◇1 is an empty Vec<String>.")));
+    draw("15/which_vec");
+    draw("15/empty_arguments");
+}

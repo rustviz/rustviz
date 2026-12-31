@@ -9,16 +9,25 @@ use crate::steps::{
 };
 
 fn product(h: &History, id: Id) -> Result<Product> {
-    let Action::Build { shape, result, .. } = &h.events[id].action else {
+    let Action::Build {
+        shape,
+        fields,
+        result,
+        ..
+    } = &h.events[id].action
+    else {
         bail!("no product")
     };
-    let variant = match &shape.constructor {
-        Constructor::Variant { name, .. } => Some(name.clone()),
-        Constructor::Tuple | Constructor::Struct => None,
-    };
-    Ok(Product {
-        ty: result.clone(),
-        variant,
+    Ok(match &shape.constructor {
+        Constructor::Variant { name, .. } => Product::Variant(result.clone(), name.clone()),
+        Constructor::EmptyVector => {
+            ensure!(
+                fields.is_empty() && result.needs_drop(),
+                "invalid empty vector"
+            );
+            Product::EmptyVector(result.clone())
+        }
+        Constructor::Tuple | Constructor::Struct => Product::Plain(result.clone()),
     })
 }
 
@@ -309,12 +318,12 @@ impl Contract {
     pub(super) fn unused(&mut self, h: &History, id: Id) -> Result<()> {
         let port = self.subject(id)?;
         let e = &h.events[id];
-        let Action::Build { shape, .. } = &e.action else {
+        let Action::Build { shape, result, .. } = &e.action else {
             bail!("not a construction")
         };
         let claim = Claim::Finish {
             number: self.builds[&id].number,
-            ty: product(h, id)?.ty,
+            ty: result.clone(),
             to: Delivery::Unused,
         };
         let word = Sentence::event(id, claim, shape.head);

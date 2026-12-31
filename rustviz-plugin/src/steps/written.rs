@@ -2,6 +2,10 @@
 //! This walk reads neither the MIR nor the other decision.
 mod construction;
 mod format;
+mod vector;
+
+use super::expansion::Invocation;
+use rustc_hir::def_id::DefId;
 
 use super::history::{Constant, Field, Shape};
 use super::words::Ground;
@@ -520,6 +524,22 @@ impl<'tcx> Reader<'_, 'tcx> {
         Err((MissingSource, span))
     }
 
+    fn generated_call(
+        &self,
+        e: &hir::Expr<'tcx>,
+    ) -> Check<(DefId, &'tcx hir::Expr<'tcx>, &'tcx [hir::Expr<'tcx>])> {
+        let E::Call(f, args) = e.kind else {
+            return Err((Call, e.span));
+        };
+        let E::Path(ref path) = f.kind else {
+            return Err((Call, f.span));
+        };
+        let Res::Def(_, id) = self.types.qpath_res(path, f.hir_id) else {
+            return Err((Call, f.span));
+        };
+        Ok((id, f, args))
+    }
+
     fn method(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
         use ty::adjustment::{Adjust, Adjustment as Step, AutoBorrow, AutoBorrowMutability};
         let E::MethodCall(segment, receiver, [], _) = e.kind else {
@@ -574,6 +594,44 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
+    // The ordinary and expanded spellings of the same library
+    // call have the same instantiated signature obligation.
+    fn container(
+        &self,
+        e: &hir::Expr<'tcx>,
+        f: &hir::Expr<'tcx>,
+        args: &[hir::Expr<'tcx>],
+        id: DefId,
+    ) -> Check<()> {
+        let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
+            return Err((Call, f.span));
+        };
+        let boxed = self.cx.is_diagnostic_item(rustc_span::sym::box_new, id);
+        // The closed result grammar has already checked the
+        // allocator. Match this call's own type argument too.
+        let ty::Adt(container, types) = *self.types.expr_ty(e).kind() else {
+            return Err((Call, f.span));
+        };
+        let expected = if boxed {
+            Some(container.did()) == self.cx.lang_items().owned_box()
+        } else {
+            self.cx
+                .is_diagnostic_item(rustc_span::sym::Vec, container.did())
+        };
+        if def != id
+            || !expected
+            || params.len() != 1
+            || args.len() != usize::from(boxed)
+            || types.first() != params.first()
+            || args
+                .first()
+                .is_some_and(|arg| Some(self.types.expr_ty(arg)) != params[0].as_type())
+        {
+            return Err((Call, f.span));
+        }
+        Ok(())
+    }
+
     fn call(
         &mut self,
         e: &hir::Expr<'tcx>,
@@ -622,36 +680,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             DefKind::AssocFn
                 if !id.is_local()
                     && (self.cx.is_diagnostic_item(rustc_span::sym::box_new, id)
-                        || self
-                            .cx
-                            .is_diagnostic_item(rustc_span::Symbol::intern("vec_new"), id)) =>
+                        || super::vectors::is_new(self.cx, id)) =>
             {
-                let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
-                    return Err((Call, f.span));
-                };
-                let boxed = self.cx.is_diagnostic_item(rustc_span::sym::box_new, id);
-                // The closed result grammar has already checked the
-                // allocator. Match this call's own type argument too.
-                let ty::Adt(container, types) = *self.types.expr_ty(e).kind() else {
-                    return Err((Call, f.span));
-                };
-                let expected = if boxed {
-                    Some(container.did()) == self.cx.lang_items().owned_box()
-                } else {
-                    self.cx
-                        .is_diagnostic_item(rustc_span::sym::Vec, container.did())
-                };
-                if def != id
-                    || !expected
-                    || params.len() != 1
-                    || args.len() != usize::from(boxed)
-                    || types.first() != params.first()
-                    || args
-                        .first()
-                        .is_some_and(|arg| Some(self.types.expr_ty(arg)) != params[0].as_type())
-                {
-                    return Err((Call, f.span));
-                }
+                self.container(e, f, args, id)?;
                 let values = args
                     .iter()
                     .map(|arg| self.expr(arg, Use::Argument))
@@ -707,7 +738,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 S::Semi(e) | S::Expr(e)
                     if stmt.span.from_expansion() && e.span.from_expansion() =>
                 {
-                    super::formatting::Invocation::read(self.cx, e.span)?.span
+                    Invocation::read(self.cx, e.span)?.span()
                 }
                 _ => stmt.span,
             };
@@ -906,7 +937,10 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         if e.span.from_expansion() {
-            return self.format(e);
+            return match Invocation::read(self.cx, e.span)? {
+                Invocation::Format(inv) => self.format(e, inv),
+                Invocation::Vector(inv) => self.vector(e, inv),
+            };
         }
         let base = self.pending.len();
         let site = self.plain(e)?;

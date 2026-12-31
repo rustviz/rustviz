@@ -3,7 +3,7 @@
 pub(super) mod instructions;
 use super::{Check, File, Reason::*, Site};
 use rustc_hir::{def::DefKind, def_id::DefId};
-use rustc_lexer::{tokenize, FrontmatterAllowed, LiteralKind, TokenKind as K};
+use rustc_lexer::{LiteralKind, TokenKind as K};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::{BytePos, DesugaringKind, ExpnId, ExpnKind, Span, Symbol, SyntaxContext};
 use serde::Serialize;
@@ -200,48 +200,12 @@ pub(super) struct Tokens {
 impl Tokens {
     pub fn read(file: &File, inv: Invocation) -> Check<Self> {
         let span = inv.span;
-        let range = file.written(span)?;
-        let mut at = span.lo();
-        let mut words = Vec::new();
-        for t in tokenize(file.snippet(range), FrontmatterAllowed::No) {
-            let start = at;
-            at = at + BytePos(t.len);
-            if !matches!(
-                t.kind,
-                K::Whitespace
-                    | K::LineComment { doc_style: None }
-                    | K::BlockComment {
-                        doc_style: None,
-                        ..
-                    }
-            ) {
-                words.push((t.kind, span.with_lo(start).with_hi(at)));
-            }
-        }
+        let header = super::expansion::Tokens::read(file, span)?;
+        let rest = header.body.as_slice();
         let error = (Expansion, span);
-        let i = words.iter().position(|(k, _)| *k == K::Bang).ok_or(error)?;
-        let (path, tail) = words.split_at(i);
-        if !matches!(path.last(), Some((K::Ident | K::RawIdent, _)))
-            || path
-                .iter()
-                .any(|(k, _)| !matches!(k, K::Ident | K::RawIdent | K::Colon))
-        {
-            return Err(error);
-        }
-        let [(_, bang), (open, _), rest @ .., (close, _)] = tail else {
-            return Err(error);
-        };
-        if !matches!(
-            (open, close),
-            (K::OpenParen, K::CloseParen)
-                | (K::OpenBrace, K::CloseBrace)
-                | (K::OpenBracket, K::CloseBracket)
-        ) {
-            return Err(error);
-        }
         let mut parsed = Self {
-            path: file.written(path[0].1.to(*bang))?,
-            bang: bang.lo(),
+            path: header.path,
+            bang: header.bang,
             template: None,
             explicit: vec![],
         };

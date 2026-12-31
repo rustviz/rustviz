@@ -86,12 +86,10 @@ pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
 }
 
 fn product(shape: &Shape, ty: &Kind) -> Product {
-    Product {
-        ty: ty.clone(),
-        variant: match &shape.constructor {
-            Constructor::Variant { name, .. } => Some(name.clone()),
-            _ => None,
-        },
+    match &shape.constructor {
+        Constructor::Variant { name, .. } => Product::Variant(ty.clone(), name.clone()),
+        Constructor::EmptyVector => Product::EmptyVector(ty.clone()),
+        Constructor::Tuple | Constructor::Struct => Product::Plain(ty.clone()),
     }
 }
 

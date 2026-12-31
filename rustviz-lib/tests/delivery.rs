@@ -351,6 +351,21 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "empty_vectors",
+            include_str!("../../rustviz-plugin/steps/15/empty_vectors.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "empty_arguments",
+            include_str!("../../rustviz-plugin/steps/15/empty_arguments.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "which_vec",
+            include_str!("../../rustviz-plugin/steps/15/which_vec.rs"),
+            (3, 0, 3),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),

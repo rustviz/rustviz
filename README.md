@@ -324,6 +324,9 @@ give every field once. In `let p = Pair(a, b);` both arrows go to p.
 A numbered diamond keeps the inputs and result together when another
 action comes between them or the result has no new binding. Hover over
 the [examples](rustviz-plugin/steps/14/fields.rs) to follow each input.
+An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
+`vec![]` needs no inputs. Lists with elements and repeat counts are
+outside the lesson.
 
 Functions using mutable borrows, projections, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same

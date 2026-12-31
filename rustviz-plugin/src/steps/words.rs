@@ -235,21 +235,28 @@ pub enum Change {
     End,
 }
 
-/// A variant is part of the result, including when the written
-/// constructor is an alias. Never guess it from a token.
+/// Only a construction with checked contents can claim a particular
+/// variant or an empty vector. An arbitrary call result has just a type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Product {
-    pub ty: Kind,
-    pub variant: Option<String>,
+pub enum Product {
+    Plain(Kind),
+    Variant(Kind, String),
+    EmptyVector(Kind),
 }
 
 impl Product {
-    fn noun(&self) -> String {
-        let mut noun = self.ty.noun();
-        if let Some(name) = &self.variant {
-            noun.push_str(&format!(" ({name})"));
+    pub fn ty(&self) -> &Kind {
+        match self {
+            Self::Plain(t) | Self::Variant(t, _) | Self::EmptyVector(t) => t,
         }
-        noun
+    }
+
+    fn noun(&self) -> String {
+        match self {
+            Self::Plain(t) => t.noun(),
+            Self::Variant(t, v) => format!("{} ({v})", t.noun()),
+            Self::EmptyVector(t) => format!("an empty {}", t.spelling()),
+        }
     }
 }
 
@@ -379,12 +386,12 @@ impl Claim {
                 assembly,
             } => {
                 let recipient = match assembly {
-                    Assembly::Binding(name) => match &product.variant {
-                        Some(v) => format!("{name} ({position} of {v})"),
-                        None => format!("{name} ({position})"),
+                    Assembly::Binding(name) => match product {
+                        Product::Variant(_, v) => format!("{name} ({position} of {v})"),
+                        _ => format!("{name} ({position})"),
                     },
                     Assembly::Number(n) => {
-                        format!("◇{n}, a new {} ({position})", product.ty.spelling())
+                        format!("◇{n}, a new {} ({position})", product.ty().spelling())
                     }
                 };
                 let verb = |ty: &Kind| if ty.moves() { "moves" } else { "goes" };
@@ -399,7 +406,7 @@ impl Claim {
                 };
                 format!("{action} into {recipient}.")
             }
-            Fresh(x, p) => format!("{x} now {} {}.", p.ty.possession(), p.noun()),
+            Fresh(x, p) => format!("{x} now {} {}.", p.ty().possession(), p.noun()),
             ResultType(n, p) => format!("◇{n} is {}.", p.noun()),
             Finish { number, ty, to } => {
                 let complete = format!("◇{number} is complete.");
@@ -962,16 +969,37 @@ mod tests {
     }
 
     #[test]
+    fn only_a_checked_empty_list_says_empty() {
+        let ty = Kind::Value(Ground::Whole(Rc::new(Whole {
+            name: "Vec<Ticket>".into(),
+            definitions: vec![],
+            transfer: Transfer::MoveWithDrop,
+        })));
+        assert_eq!(
+            Claim::Fresh("bag".into(), Product::EmptyVector(ty.clone())).say(),
+            "bag now owns an empty Vec<Ticket>."
+        );
+        assert_eq!(
+            Claim::ResultType(2, Product::EmptyVector(ty.clone())).say(),
+            "◇2 is an empty Vec<Ticket>."
+        );
+        assert_eq!(
+            Claim::Full("bag".into(), ty).say(),
+            "bag owns a Vec<Ticket>."
+        );
+    }
+
+    #[test]
     fn a_contribution_names_the_product_and_the_field() {
         use Claim::*;
-        let some = Product {
-            ty: Kind::Value(Ground::Whole(Rc::new(Whole {
+        let some = Product::Variant(
+            Kind::Value(Ground::Whole(Rc::new(Whole {
                 name: "Option<String>".into(),
                 definitions: vec![],
                 transfer: Transfer::MoveWithDrop,
             }))),
-            variant: Some("Some".into()),
-        };
+            "Some".into(),
+        );
         let part = |from, assembly| Contribute {
             from,
             position: "field 0".into(),
@@ -980,7 +1008,7 @@ mod tests {
         };
         let finish = |to| Finish {
             number: 3,
-            ty: some.ty.clone(),
+            ty: some.ty().clone(),
             to,
         };
         for (claim, text) in [
@@ -1000,7 +1028,7 @@ mod tests {
                 "The result of get moves into ◇3, a new Option<String> (field 0).",
             ),
             (
-                part(Supply::Built(4, some.ty.clone()), Assembly::Number(3)),
+                part(Supply::Built(4, some.ty().clone()), Assembly::Number(3)),
                 "◇4 is complete. It moves into ◇3, a new Option<String> (field 0).",
             ),
             (

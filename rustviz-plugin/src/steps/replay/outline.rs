@@ -194,8 +194,9 @@ impl Outline {
         file: &File,
         def: LocalDefId,
         b: &Body<'tcx>,
-        formats: &crate::steps::formatting::instructions::Program,
+        chain: &crate::steps::lowered::Chain,
     ) -> Check<Self> {
+        let formats = &chain.formats;
         let body = tcx.hir_body_owned_by(def);
         let E::Block(block, _) = body.value.kind else {
             return Err(Error::Scope);
@@ -417,6 +418,15 @@ impl Outline {
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
+        let mut vectors = chain
+            .vectors
+            .calls
+            .values()
+            .map(|v| (v.site.start, v))
+            .collect::<BTreeMap<_, _>>();
+        if vectors.len() != chain.vectors.calls.len() {
+            return Err(Error::Operand);
+        }
         let mut generated = formats
             .calls
             .iter()
@@ -425,6 +435,23 @@ impl Outline {
         for e in syntax.calls {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
+                if let Some(v) = vectors.remove(&outer.start) {
+                    let E::Call(f, []) = e.kind else {
+                        return Err(Error::Operand);
+                    };
+                    let annotation = b
+                        .user_type_annotations
+                        .get(v.annotation)
+                        .ok_or(Error::Operand)?;
+                    if outer != v.site
+                        || e.span.ctxt().outer_expn() != v.invocation.id
+                        || f.span != annotation.span
+                        || types.user_provided_types().get(f.hir_id) != Some(&*annotation.user_ty)
+                    {
+                        return Err(Error::Operand);
+                    }
+                    continue;
+                }
                 let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
                 let wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
                 if op.site != outer
@@ -481,7 +508,7 @@ impl Outline {
                 return Err(Error::Operand);
             }
         }
-        if !generated.is_empty() {
+        if !generated.is_empty() || !vectors.is_empty() {
             return Err(Error::Operand);
         }
         let mut builds = vec![];

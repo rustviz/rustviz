@@ -826,3 +826,24 @@ fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
         }
     });
 }
+
+#[test]
+fn empty_is_owed_only_for_the_checked_list() {
+    with_compiler("15/empty_vectors", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert_eq!(good.inventory.iter().filter(|r| r.drawn).count(), 6);
+        publish(&file, &records, good).unwrap();
+        let mut changed = draft();
+        let panel = &mut changed.timeline_panel;
+        assert!(panel.contains("an empty Vec"));
+        // Keep the joined tooltip and each individual sentence
+        // consistent with one another while changing their claim.
+        *panel = panel.replace("an empty Vec", "a full Vec");
+        Document::parse(panel).unwrap();
+        assert!(publish(&file, &records, changed).is_err());
+    });
+}

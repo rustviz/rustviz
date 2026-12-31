@@ -11,6 +11,7 @@ mod arithmetic;
 mod audit;
 #[cfg(test)]
 mod compiler_test;
+mod expansion;
 mod file;
 mod formatting;
 mod history;
@@ -21,6 +22,7 @@ pub(crate) mod selection;
 mod style;
 mod themes;
 mod values;
+mod vectors;
 mod whole;
 mod written;
 use file::{File, Site};
@@ -313,6 +315,7 @@ mod tests {
             let chain = lowered::Chain {
                 arithmetic: Default::default(),
                 formats: Default::default(),
+                vectors: Default::default(),
                 roots: vec![lowered::Root {
                     name: "n".into(),
                     token: site,

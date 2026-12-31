@@ -86,6 +86,7 @@ pub(super) struct Shape {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Constructor {
+    EmptyVector,
     Tuple,
     Struct,
     Variant { index: usize, name: String },

@@ -617,6 +617,29 @@ impl<'tcx> Machine<'_, 'tcx> {
                 bb = next;
                 continue;
             }
+            if let Some(op) = self.program.vectors.calls.get(&loc) {
+                let T::Call {
+                    destination,
+                    target: Some(next),
+                    ..
+                } = t.kind
+                else {
+                    return Err(Error::Order);
+                };
+                if destination.as_local() != Some(op.to)
+                    || t.source_info.span.ctxt().outer_expn() != op.invocation.id
+                {
+                    return Err(Error::Destination);
+                }
+                let shape = Shape {
+                    head: op.path,
+                    constructor: Constructor::EmptyVector,
+                };
+                let value = self.product(op.site, shape, vec![], op.result.clone());
+                self.store(op.to, value, op.invocation.span)?;
+                bb = next;
+                continue;
+            }
             bb = match &t.kind {
                 T::Goto { target } => *target,
                 T::Assert { target, .. }
@@ -827,7 +850,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
     ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body, &program.formats)?;
+        let outline = Outline::read(tcx, file, def, body, program)?;
         let retained = runtime::drops(tcx, body)?;
         Ok(Self {
             tcx,

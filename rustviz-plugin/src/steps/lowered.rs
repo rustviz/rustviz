@@ -3,6 +3,7 @@
 mod aggregate;
 
 use super::formatting::instructions::Program as Formats;
+use super::vectors::instructions::Program as Vectors;
 use super::words::Ground;
 use super::{Check, DefKind, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
@@ -19,6 +20,8 @@ pub(super) struct Chain {
     pub arithmetic: super::arithmetic::Program,
     #[serde(skip)]
     pub formats: Formats,
+    #[serde(skip)]
+    pub vectors: Vectors,
     pub normal: Vec<usize>,
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
@@ -343,7 +346,7 @@ fn construction<'tcx>(
 
 // The actual instantiated signature must consume exactly the element
 // (Box) or nothing (Vec), and return this particular global container.
-fn container<'tcx>(
+pub(super) fn container<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     id: DefId,
@@ -531,6 +534,7 @@ fn instructions<'tcx>(
     normal: &[usize],
     cleanup: &BTreeSet<usize>,
     forms: &Formats,
+    vectors: &Vectors,
 ) -> Check<()> {
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut string_borrows = BTreeSet::new();
@@ -545,7 +549,10 @@ fn instructions<'tcx>(
                 block: bb,
                 statement_index,
             };
-            if forms.steps.contains_key(&loc) || forms.support.contains(&loc) {
+            if forms.steps.contains_key(&loc)
+                || forms.support.contains(&loc)
+                || vectors.storage.contains(&loc)
+            {
                 continue;
             }
             statement(tcx, b, s, cleanup)?;
@@ -577,7 +584,10 @@ fn instructions<'tcx>(
             }
         }
         let last = b.terminator_loc(bb);
-        if forms.steps.contains_key(&last) || forms.support.contains(&last) {
+        if forms.steps.contains_key(&last)
+            || forms.support.contains(&last)
+            || vectors.calls.contains_key(&last)
+        {
             continue;
         }
         if at.from_expansion() {
@@ -681,8 +691,12 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     }
 
     let (normal, cleanup) = blocks(b)?;
-    let formats = Formats::read(tcx, file, b, &normal, bangs)?;
-    instructions(tcx, b, &normal, &cleanup, &formats)?;
+    let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
+    let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
+    if !bangs.is_empty() {
+        return Err((Expansion, b.span));
+    }
+    instructions(tcx, b, &normal, &cleanup, &formats, &vectors)?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -723,7 +737,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             continue;
         }
         let at = d.source_info.span;
-        if at.from_expansion() && !formats.results.contains(&l) {
+        if at.from_expansion() && !formats.results.contains(&l) && !vectors.scratch.contains(&l) {
             return Err((Expansion, at));
         }
         let named = d.is_user_variable() || (1..=b.arg_count).contains(&l.index());
@@ -762,6 +776,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Chain {
         formats,
+        vectors,
         arithmetic,
         normal,
         cleanup,
@@ -848,7 +863,15 @@ mod tests {
                 let Ok((normal, cleanup)) = blocks(body) else {
                     return false;
                 };
-                instructions(tcx, body, &normal, &cleanup, &Formats::default()).is_ok()
+                instructions(
+                    tcx,
+                    body,
+                    &normal,
+                    &cleanup,
+                    &Formats::default(),
+                    &Vectors::default(),
+                )
+                .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
             }
             assert!(accepts(tcx, &facts.body));

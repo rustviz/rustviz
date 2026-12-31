@@ -19,6 +19,9 @@ the number and from it, within the same function. A field label or
 position appears on the transfer. Read written constants in the
 source. The receipt or outgoing diamond names the resolved variant.
 
+An [empty vector list](15-vectors.md) has no incoming elements.
+With a fresh name, its receipt alone shows the construction.
+
 ## Which marks are owed?
 
 **Only a member with an agreed history contributes a drawing.** The [schedule](../src/steps/page/mod.rs) visits the entire inventory. An author's omission is silent. Other refusals keep their evidence and contribute one qualified name to a group for their reason. In [neighbors](4/neighbors.rs), two functions share a notice, one gets its own capacity notice, and only the supported neighbor contributes marks. Its dates count visible rows. The comment between its statements has no insertion inside it.
