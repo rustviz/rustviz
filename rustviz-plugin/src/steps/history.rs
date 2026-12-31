@@ -22,6 +22,16 @@ pub(super) struct History {
 }
 
 impl History {
+    /// A whole temporary originates at a named use or at the return
+    /// of a call. This lookup never asks which value the name has now.
+    pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
+        match &self.events.get(id)?.action {
+            Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
+            Action::Call { result, .. } => Some(result),
+            _ => None,
+        }
+    }
+
     /// Every written block has a close. Only a declaration leaving
     /// scope requires its own closing dot.
     pub fn departures(&self) -> impl Iterator<Item = &Close> {
@@ -113,6 +123,11 @@ pub(super) enum Action {
     Write {
         target: Place,
         input: Input,
+    },
+    /// A discarded whole whose temporary goes dead without drop glue.
+    /// Its producer still has exactly one consumer.
+    Unused {
+        value: Id,
     },
     Drop {
         /// A named occupant has an Enter or Write receipt.
@@ -228,6 +243,8 @@ pub(super) enum Origin {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Loss {
     Move(Id),
+    /// First conflicting operation. A retained replacing drop when
+    /// present, otherwise the write itself. Both use the same dot.
     Replace(Id),
     Close(Slot),
 }

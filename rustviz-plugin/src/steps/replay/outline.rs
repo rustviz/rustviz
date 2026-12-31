@@ -213,7 +213,9 @@ impl Outline {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
-                    S::Semi(e) | S::Expr(e) if types.expr_ty(e).is_adt() => discards.push(next),
+                    S::Semi(e) | S::Expr(e) if super::whole_value(types.expr_ty(e)) => {
+                        discards.push(next)
+                    }
                     _ => {}
                 }
             }

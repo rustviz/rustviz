@@ -64,6 +64,27 @@ fn accounting(
                 assert!(!r.gaps.iter().any(|g| g.row == 9 && g.name == "delivered"));
             }
         }
+        "tickets" => {
+            assert!(gap(r, "a", 11));
+            assert!(!gap(r, "a", 12));
+            assert!(gap(r, "a", 13));
+            assert!(!gap(r, "first", 14));
+            assert!(gap(r, "p", 20));
+        }
+        "shelves" => {
+            assert!(gap(r, "slot", 13));
+            assert!(!gap(r, "shelf", 20));
+            assert!(gap(r, "shelf", 21));
+            assert!(!gap(r, "previous", 22));
+            assert!(gap(r, "before", 37));
+            assert!(!gap(r, "before", 38));
+        }
+        "parcels" => {
+            assert!(gap(r, "x", 19));
+            assert!(!gap(r, "next", 34));
+            assert!(gap(r, "p", 39));
+            assert!(!gap(r, "p", 40));
+        }
         "expiry" => {
             assert!(gap(r, "r", 7));
             assert!(!gap(r, "r", 8));
@@ -231,6 +252,26 @@ fn moves_and_omissions_reach_the_library() {
             "returns",
             include_str!("../../rustviz-plugin/steps/11/returns.rs"),
             (8, 0, 0),
+        ),
+        (
+            "tickets",
+            include_str!("../../rustviz-plugin/steps/13/tickets.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "parcels",
+            include_str!("../../rustviz-plugin/steps/13/parcels.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "shelves",
+            include_str!("../../rustviz-plugin/steps/13/shelves.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "whole_limits",
+            include_str!("../../rustviz-plugin/steps/13/whole_limits.rs"),
+            (3, 0, 12),
         ),
         (
             "tokens",

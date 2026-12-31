@@ -192,6 +192,11 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
     {
         return Ok(Kind::STRING);
     }
+    if matches!(t.kind(), ty::Tuple(_) | ty::Adt(..)) {
+        // No early-bound parameters or predicates. Compare the
+        // post-analysis answers to the source reader's builder answers.
+        return super::whole::classify(tcx, ty::TypingEnv::fully_monomorphized(), t, at);
+    }
     if let ty::Ref(_, inner, rustc_hir::Mutability::Not) = *t.kind() {
         if inner.is_str() {
             return Ok(Kind::STR);
@@ -326,6 +331,54 @@ fn construction<'tcx>(
     };
     let shared = |t: Ty<'tcx>| matches!(t.kind(),ty::Ref(_,r,m) if !m.is_mut() && matches!(r.kind(),ty::Str));
     shared(kind) && generics[1].as_type().is_some_and(shared)
+}
+
+// The actual instantiated signature must consume exactly the element
+// (Box) or nothing (Vec), and return this particular global container.
+fn container<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    id: DefId,
+    params: ty::GenericArgsRef<'tcx>,
+    args: &[rustc_span::Spanned<Operand<'tcx>>],
+    dest: Ty<'tcx>,
+) -> bool {
+    if id.is_local() || params.len() != 1 || tcx.def_kind(id) != DefKind::AssocFn {
+        return false;
+    }
+    let Some(element) = params[0].as_type() else {
+        return false;
+    };
+    let ty::Adt(adt, actual) = *dest.kind() else {
+        return false;
+    };
+    if actual.len() != 2
+        || actual[0].as_type() != Some(element)
+        || !matches!(actual[1].as_type().map(|a| a.kind()),
+            Some(ty::Adt(a,p)) if Some(a.did()) == tcx.lang_items().global_alloc_ty() && p.is_empty())
+    {
+        return false;
+    }
+    let sig = tcx
+        .fn_sig(id)
+        .instantiate(tcx, params)
+        .skip_norm_wip()
+        .skip_binder();
+    sig.output() == dest
+        && match args {
+            [arg] => {
+                Some(id) == tcx.get_diagnostic_item(rustc_span::sym::box_new)
+                    && Some(adt.did()) == tcx.lang_items().owned_box()
+                    && sig.inputs() == [element]
+                    && arg.node.ty(&b.local_decls, tcx) == element
+            }
+            [] => {
+                Some(id) == tcx.get_diagnostic_item(rustc_span::Symbol::intern("vec_new"))
+                    && tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
+                    && sig.inputs().is_empty()
+            }
+            _ => false,
+        }
 }
 
 // The resolved MIR callee and its substitution determine which
@@ -463,7 +516,16 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                         return Err((Call, at));
                     };
                     place(*destination, at)?;
-                    if params.is_empty() && signature(tcx, id, at).is_ok() {
+                    if (params.is_empty() && signature(tcx, id, at).is_ok())
+                        || container(
+                            tcx,
+                            b,
+                            id,
+                            params,
+                            args,
+                            b.local_decls[destination.local].ty,
+                        )
+                    {
                         for arg in args.iter() {
                             operand(tcx, &arg.node, arg.span)?;
                         }
@@ -591,7 +653,6 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     if roots.windows(2).any(|p| p[0].token.end > p[1].token.start) {
         return Err((Name, b.span));
     }
-    let mut candidates = vec![];
     for (l, d) in b.local_decls.iter_enumerated() {
         let at = d.source_info.span;
         if at.from_expansion() {
@@ -614,22 +675,24 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
                 }
             }
         }
-        if !named
-            && matches!(d.ty.kind(),ty::Tuple(parts) if parts.len()==2 && parts[0].is_integral() && parts[1]==tcx.types.bool)
-        {
-            candidates.push(l);
-        } else if named || !d.ty.is_never() {
-            classify(tcx, d.ty, at)?;
+        // An (integer, bool) temporary is also a perfectly good public
+        // value. Only the complete checked arithmetic sequence may
+        // use a projection of an overflow pair.
+        if named || !d.ty.is_never() {
+            let kind = classify(tcx, d.ty, at)?;
+            if kind.marked_result() {
+                let env = ty::TypingEnv::post_analysis(tcx, id);
+                if d.ty.needs_drop(tcx, env) != kind.needs_drop()
+                    || tcx.type_is_copy_modulo_regions(env, d.ty) == kind.moves()
+                {
+                    return Err((Type, at));
+                }
+            }
         }
     }
     let (normal, cleanup) = blocks(tcx, b)?;
     let (size, counts) = size(facts, snippet.lines().count())?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
-    for l in candidates {
-        if !arithmetic.pairs.contains(&l) {
-            return Err((Type, b.local_decls[l].source_info.span));
-        }
-    }
     Ok(Chain {
         arithmetic,
         normal,

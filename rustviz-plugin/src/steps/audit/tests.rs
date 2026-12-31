@@ -541,3 +541,32 @@ fn a_simultaneous_end_is_different_from_a_later_one() {
         assert!(publish(&file, &records, joined).is_err());
     })
 }
+
+#[test]
+fn losing_a_value_and_dropping_one_have_distinct_evidence() {
+    with_compiler("13/shelves", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|v| v.drawn));
+        publish(&file, &records, good).unwrap();
+        for (old, new) in [
+            ("Its value isn’t kept.", "Its value is dropped here."),
+            (
+                "The old value of items is dropped here.",
+                "The old value of label is dropped here.",
+            ),
+            ("items was reassigned on L38", "items was reassigned on L39"),
+            ("Option&lt;Book&gt;", "Option&lt;String&gt;"),
+            ("Vec&lt;Box&lt;Book&gt;&gt;", "Vec&lt;Book&gt;"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(old), "absent target {old}");
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "published {new}");
+        }
+    });
+}

@@ -120,7 +120,7 @@ pub(super) enum Form {
     },
 }
 
-fn kind(tcx: TyCtxt<'_>, t: Ty<'_>, span: Span) -> Check<Kind> {
+fn kind<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, t: Ty<'tcx>, span: Span) -> Check<Kind> {
     match t.kind() {
         ty::Int(ty::IntTy::I8) => Ok(Kind::Value(Ground::I8)),
         ty::Int(ty::IntTy::I16) => Ok(Kind::Value(Ground::I16)),
@@ -139,11 +139,16 @@ fn kind(tcx: TyCtxt<'_>, t: Ty<'_>, span: Span) -> Check<Kind> {
         ty::Char => Ok(Kind::Value(Ground::Char)),
         ty::Bool => Ok(Kind::Value(Ground::Bool)),
         ty::Tuple(fields) if fields.is_empty() => Ok(Kind::UNIT),
-        ty::Adt(a, _) if tcx.is_lang_item(a.did(), hir::LangItem::String) => Ok(Kind::STRING),
+        ty::Adt(a, args) if args.is_empty() && tcx.is_lang_item(a.did(), hir::LangItem::String) => {
+            Ok(Kind::STRING)
+        }
+        ty::Tuple(_) | ty::Adt(..) => {
+            super::whole::classify(tcx, ty::TypingEnv::non_body_analysis(tcx, owner), t, span)
+        }
         ty::Ref(_, inner, m) if !m.is_mut() => match inner.kind() {
             ty::Str => Ok(Kind::STR),
             ty::Ref(..) => Err((Type, span)),
-            _ => match kind(tcx, *inner, span)? {
+            _ => match kind(tcx, owner, *inner, span)? {
                 Kind::Value(ground) => Ok(Kind::Shared(ground)),
                 Kind::Shared(_) => Err((Type, span)),
             },
@@ -288,7 +293,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
         return Err((Header, sig.span));
     }
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        if kind(tcx, t, sig.span)?.is_reference() {
+        if kind(tcx, d, t, sig.span)?.is_reference() {
             reference_type(syntax)?;
             let ty::Ref(r, _, _) = *t.kind() else {
                 return Err((Type, syntax.span));
@@ -304,7 +309,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
     if regions.len() != generics.params.len() {
         return Err((Generic, sig.span));
     }
-    let result = kind(tcx, signature.output(), sig.decl.output.span())?;
+    let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
     if result.is_reference() {
         return Err((Type, sig.decl.output.span()));
     }
@@ -376,7 +381,12 @@ impl<'tcx> Reader<'_, 'tcx> {
             label: ident.to_string(),
             spelling: ident.to_string(),
             token: self.file.written(ident.span)?,
-            ty: kind(self.cx, self.types.pat_ty(p), p.span)?,
+            ty: kind(
+                self.cx,
+                self.types.hir_owner.def_id,
+                self.types.pat_ty(p),
+                p.span,
+            )?,
             mutable: mode == hir::Mutability::Mut,
         });
         Ok(slot)
@@ -470,7 +480,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // A single shared autoref of the owned String itself. In
         // particular no autoderef to str and no method on a reference.
-        if kind(self.cx, t, receiver.span)? != Kind::STRING
+        if kind(self.cx, self.types.hir_owner.def_id, t, receiver.span)? != Kind::STRING
             || !matches!(target.kind(),ty::Ref(_,inner,hir::Mutability::Not) if *inner==t)
         {
             return Err((Type, receiver.span));
@@ -505,7 +515,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    fn call(&mut self, f: &hir::Expr<'tcx>, args: &[hir::Expr<'tcx>], ty: Kind) -> Check<Form> {
+    fn call(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        f: &hir::Expr<'tcx>,
+        args: &[hir::Expr<'tcx>],
+        ty: Kind,
+    ) -> Check<Form> {
         self.plain(f)?;
         let E::Path(ref q) = f.kind else {
             return Err((Call, f.span));
@@ -531,7 +547,49 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (args, text) = match role {
             DefKind::Fn => {
                 let local = id.as_local().ok_or((Call, f.span))?;
-                signature(self.cx, local, false).map_err(|_| (Call, f.span))?;
+                signature(self.cx, local, false).map_err(|(reason, _)| match reason {
+                    TypeLimit(..) => (reason, f.span),
+                    _ => (Call, f.span),
+                })?;
+                let values = args
+                    .iter()
+                    .map(|arg| self.expr(arg, Use::Argument))
+                    .collect::<Check<Vec<_>>>()?;
+                (values, None)
+            }
+            DefKind::AssocFn
+                if !id.is_local()
+                    && (self.cx.is_diagnostic_item(rustc_span::sym::box_new, id)
+                        || self
+                            .cx
+                            .is_diagnostic_item(rustc_span::Symbol::intern("vec_new"), id)) =>
+            {
+                let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
+                    return Err((Call, f.span));
+                };
+                let boxed = self.cx.is_diagnostic_item(rustc_span::sym::box_new, id);
+                // The closed result grammar has already checked the
+                // allocator. Match this call's own type argument too.
+                let ty::Adt(container, types) = *self.types.expr_ty(e).kind() else {
+                    return Err((Call, f.span));
+                };
+                let expected = if boxed {
+                    Some(container.did()) == self.cx.lang_items().owned_box()
+                } else {
+                    self.cx
+                        .is_diagnostic_item(rustc_span::sym::Vec, container.did())
+                };
+                if def != id
+                    || !expected
+                    || params.len() != 1
+                    || args.len() != usize::from(boxed)
+                    || types.first() != params.first()
+                    || args
+                        .first()
+                        .is_some_and(|arg| Some(self.types.expr_ty(arg)) != params[0].as_type())
+                {
+                    return Err((Call, f.span));
+                }
                 let values = args
                     .iter()
                     .map(|arg| self.expr(arg, Use::Argument))
@@ -630,7 +688,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                             return Err((Expression, e.span));
                         }
                     }
-                    if value.ty == Kind::STRING {
+                    if value.ty.marked_result() {
                         self.discards.push(self.file.written(stmt.span)?);
                     }
                     Action::Evaluate(value)
@@ -722,17 +780,24 @@ impl<'tcx> Reader<'_, 'tcx> {
             _ => return Err((Expression, e.span)),
         };
         let comparison = matches!(op, O::Eq | O::Ne | O::Lt | O::Le | O::Gt | O::Ge);
-        let input = kind(self.cx, self.types.expr_ty(left), left.span)?;
+        let input = kind(
+            self.cx,
+            self.types.hir_owner.def_id,
+            self.types.expr_ty(left),
+            left.span,
+        )?;
         let expected = if comparison {
             Kind::Value(Ground::Bool)
         } else if compound {
             Kind::UNIT
         } else {
-            input
+            input.clone()
         };
         if ty != expected
             || self.types.expr_ty(left) != self.types.expr_ty(right)
-            || matches!(input, Kind::UNIT | Kind::STRING | Kind::Shared(_))
+            || input.marked_result()
+            || input.is_reference()
+            || input == Kind::UNIT
             || (!comparison
                 && matches!(input, Kind::Value(Ground::Char) | Kind::Value(Ground::Bool)))
         {
@@ -764,7 +829,12 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         let base = self.pending.len();
         let site = self.plain(e)?;
-        let ty = kind(self.cx, self.types.expr_ty(e), e.span)?;
+        let ty = kind(
+            self.cx,
+            self.types.hir_owner.def_id,
+            self.types.expr_ty(e),
+            e.span,
+        )?;
         let form = match e.kind {
             E::Path(_) => {
                 let place = self.place(e)?;
@@ -793,9 +863,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Form::Literal(self.file.written(self.start(e.span)?.to(arg.span))?)
             }
             E::Unary(hir::UnOp::Neg, _) | E::Binary(..) | E::AssignOp(..) => {
-                self.calculation(e, ty)?
+                self.calculation(e, ty.clone())?
             }
-            // Replacement of a String after an inner close cannot
+            // Replacement of a value after an inner close cannot
             // share a row with a move made before that close.
             E::Assign(_, rhs, _) if matches!(rhs.kind, E::Block(..)) => {
                 return Err((Block, rhs.span))
@@ -807,8 +877,8 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.changes[target.slot] += 1;
                 Form::Assign { value, target }
             }
-            E::Call(f, args) => self.call(f, args, ty)?,
-            E::MethodCall(..) => self.method(e, ty)?,
+            E::Call(f, args) => self.call(e, f, args, ty.clone())?,
+            E::MethodCall(..) => self.method(e, ty.clone())?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(..)
@@ -819,9 +889,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             | E::Ret(..) => return Err((Branch, e.span)),
             _ => return Err((Expression, e.span)),
         };
-        // A String result has a transfer even when forwarded to another
+        // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
-        if usage == Use::Finish || ty == Kind::STRING {
+        if usage == Use::Finish || ty.marked_result() {
             self.finish(base)?;
         }
         Ok(Expr { site, ty, form })
@@ -870,7 +940,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
             target,
         }] if scope.terminal.is_some()
             && r.types.expr_ty(e).is_never()
-            && kind(tcx, *target, e.span)? == result => {}
+            && kind(tcx, def, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),
     }
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {

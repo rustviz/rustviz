@@ -799,10 +799,10 @@ fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
         line("10", "x₁").attribute("data-rv-state"),
         Some("full_privilege")
     );
-    assert!(line("30", "r#type₁")
-        .attribute("data-tooltip-text")
-        .unwrap()
-        .contains("until it is assigned"));
+    assert_eq!(
+        line("30", "r#type₁").attribute("data-tooltip-text"),
+        Some("r#type₁ moved on L27, so you can’t use r#type₁ until you assign it a new value.")
+    );
     assert_eq!(
         line("6", "x₁")
             .last_element_child()
@@ -1179,4 +1179,42 @@ fn an_end_names_just_its_own_borrow_and_never_hides_a_block() {
     assert!(on("29")
         .iter()
         .all(|(_, text, _)| !text.contains("still borrowed")));
+}
+
+#[test]
+fn whole_values_keep_all_moves_and_only_the_retained_drops() {
+    let page = draw("13/tickets");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(!marks(&doc, "dot").any(|n| n.has_attribute("data-rv-drop")));
+    assert!(marks(&doc, "dot").any(
+        |n| n.attribute("data-tooltip-text") == Some("first moves here. Its value isn’t kept.")
+    ));
+    assert!(marks(&doc, "fn").any(|n| n.attribute("data-tooltip-text")
+        == Some("The value of type Ticket from pass isn’t kept.")));
+    for text in [
+        "a moved on L12, so you can’t use a until you assign it a new value.",
+        "a moved on L15, so you can’t use a until you assign it a new value.",
+        "b moved on L13, so you can’t use b.",
+    ] {
+        assert!(
+            marks(&doc, "line").any(|n| n.attribute("data-tooltip-text") == Some(text)),
+            "{text}"
+        );
+    }
+    assert!(marks(&doc, "arrow")
+        .any(|n| at(n, "19", "p") && n.attribute("data-rv-event") == Some("copy")));
+    let page = draw("13/parcels");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        marks(&doc, "dot")
+            .filter(|n| n.has_attribute("data-rv-drop"))
+            .count(),
+        8
+    );
+    assert_eq!(marks(&doc, "temporary").count(), 2);
+    assert!(marks(&doc, "dot").any(|n| n
+        .attribute("data-tooltip-text")
+        .is_some_and(|s| s.starts_with("The old value of x is dropped here."))));
+    draw("13/whole_limits");
+    draw("13/shelves");
 }

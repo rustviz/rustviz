@@ -232,3 +232,39 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
         }
     });
 }
+
+#[test]
+fn first_conflict_is_the_destruction_even_when_the_write_is_on_the_same_line() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("13/shelves", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "refill")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut h = values::evaluate(&f).unwrap();
+        let run = |h: &History| check(tcx, &file, def, &f, h, &chain.arithmetic);
+        assert_eq!(run(&h).unwrap().drops.len(), 2);
+        let holder = h.shared.references.values_mut().next().unwrap();
+        let Some(Loss::Replace(k)) = holder.lost else {
+            panic!("no loss")
+        };
+        assert!(matches!(
+            h.events[k].action,
+            Drop {
+                value: 0,
+                cause: Cause::Replace(0)
+            }
+        ));
+        assert!(matches!(h.events[k + 1].action, Write { .. }));
+        holder.lost = Some(Loss::Replace(k + 1));
+        for a in h.gaps.iter_mut().flat_map(|g| &mut g.slots) {
+            if a.invalid == Some(Loss::Replace(k)) {
+                a.invalid = holder.lost;
+            }
+        }
+        assert!(matches!(run(&h), Err(Error::Different { .. })));
+    });
+}

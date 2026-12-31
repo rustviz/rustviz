@@ -39,7 +39,7 @@ pub(super) struct Geometry {
     // Calls with a result sign, keyed independently of the incoming
     // arrows. A free sign can be adjacent to a later result sign.
     results: BTreeMap<(Id, usize), Point>,
-    free: Vec<(Id, Id, usize, Point)>,
+    free: Vec<(Id, Option<Id>, usize, Point)>,
 }
 
 impl Geometry {
@@ -123,6 +123,11 @@ impl Geometry {
                     "split closure"
                 );
             } else {
+                if let Some(k) = effect.destruction {
+                    // The first conflict and installation are at one
+                    // height, even if the loan ended much earlier.
+                    self.date(k, y)?;
+                }
                 self.date(effect.order, y)?;
             }
             for sentence in &effect.words {
@@ -150,7 +155,7 @@ impl Geometry {
         Ok(self.pending.remove(&(x, y)))
     }
 
-    pub fn forward(&mut self, call: Id, dest: Id, row: usize, x: Px, y: Px) {
+    pub fn forward(&mut self, call: Id, dest: Option<Id>, row: usize, x: Px, y: Px) {
         self.results.insert((call, row), (x, y));
         self.free.push((call, dest, row, (x, y)));
     }
@@ -324,10 +329,9 @@ impl Geometry {
             }
         }
         for (call, consumer, row, (x, y)) in self.free {
-            if let Some(&(u, v)) = self
-                .results
-                .get(&(consumer, row))
-                .filter(|_| consumer == call + 1 && !self.barriers.contains(&consumer))
+            if let Some(&(u, v)) = consumer
+                .filter(|&dest| dest == call + 1 && !self.barriers.contains(&dest))
+                .and_then(|dest| self.results.get(&(dest, row)))
             {
                 let previous = self.signs[&y]
                     .range(..x)

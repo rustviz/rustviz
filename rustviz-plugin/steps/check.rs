@@ -1410,9 +1410,6 @@ fn take_and_assignment_have_their_own_questions() {
     // or a *current* loan. Once q has been inspected, it can succeed.
     let records = checked("10/expiry");
     let src = include_str!("10/expiry.rs");
-    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let file = dir.path().join("edit.rs");
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     for (body, row, slot, edit, denial) in [
         (1usize, 12u64, 0usize, "x;", Some(("E0382", 13, 12))),
         (1, 13, 0, "x;", Some(("E0505", 13, 12))),
@@ -1425,47 +1422,76 @@ fn take_and_assignment_have_their_own_questions() {
         // A stale but mutable reference can receive an independent value.
         (5, 41, 1, "r = &0;", None),
     ] {
-        let h = &records[body]["values"]["Ok"];
         let key = if edit == "x;" { "take" } else { "assign" };
-        let permitted = gap(h, row)[slot][key].as_bool().unwrap();
-        let mut lines: Vec<_> = src.lines().collect();
-        lines.insert(row as usize - 1, edit);
-        std::fs::write(&file, lines.join("\n")).unwrap();
-        let out = Command::new(&rustc)
-            .args([
-                "--edition=2024",
-                "--crate-type=lib",
-                "--emit=metadata",
-                "--error-format=json",
-                "--out-dir",
-            ])
-            .arg(dir.path())
-            .arg(&file)
-            .output()
-            .unwrap();
-        let diagnostics = String::from_utf8(out.stderr).unwrap();
-        assert_eq!(denial.is_none(), permitted, "{edit} on {row}");
-        assert_eq!(out.status.success(), permitted, "{diagnostics}");
-        if let Some((code, primary, other)) = denial {
-            assert_eq!(out.status.code(), Some(1));
-            let mut count = 0;
-            for line in diagnostics.lines() {
-                let d: Value = serde_json::from_str(line).unwrap();
-                if d["level"] != "error" || d["spans"] == json!([]) {
-                    continue;
-                }
-                assert_eq!(d["code"]["code"], code, "{diagnostics}");
-                let spans = d["spans"].as_array().unwrap();
-                assert!(spans
-                    .iter()
-                    .any(|s| s["is_primary"] == true && s["line_start"] == primary));
-                assert!(spans
-                    .iter()
-                    .any(|s| s["is_primary"] == false && s["line_start"] == other));
-                count += 1;
+        check_edit(
+            src,
+            &records[body]["values"]["Ok"],
+            row,
+            slot,
+            key,
+            edit,
+            denial.as_slice(),
+        );
+    }
+}
+
+fn check_edit(
+    src: &str,
+    h: &Value,
+    row: u64,
+    slot: usize,
+    key: &str,
+    edit: &str,
+    denials: &[(&str, u64, u64)],
+) {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("edit.rs");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
+    let mut lines: Vec<_> = src.lines().collect();
+    lines.insert(row as usize - 1, edit);
+    std::fs::write(&file, lines.join("\n")).unwrap();
+    let out = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "--crate-type=lib",
+            "--emit=metadata",
+            "--error-format=json",
+            "--out-dir",
+        ])
+        .arg(dir.path())
+        .arg(&file)
+        .output()
+        .unwrap();
+    let diagnostics = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
+    assert_eq!(out.status.success(), permitted, "{diagnostics}");
+    if !denials.is_empty() {
+        assert_eq!(out.status.code(), Some(1));
+        let mut required = denials.to_vec();
+        for line in diagnostics.lines() {
+            let d: Value = serde_json::from_str(line).unwrap();
+            if d["level"] != "error" || d["spans"] == json!([]) {
+                continue;
             }
-            assert_eq!(count, 1, "{diagnostics}");
+            let spans = d["spans"].as_array().unwrap();
+            let matching = required
+                .iter()
+                .position(|&(code, primary, other)| {
+                    d["code"]["code"] == code
+                        && spans
+                            .iter()
+                            .any(|s| s["is_primary"] == true && s["line_start"] == primary)
+                        && spans
+                            .iter()
+                            .any(|s| s["is_primary"] == false && s["line_start"] == other)
+                })
+                .unwrap_or_else(|| {
+                    panic!("unexpected diagnostic on L{row} for {edit}: {diagnostics}")
+                });
+            required.swap_remove(matching);
         }
+        assert!(required.is_empty(), "missing {required:?} in {diagnostics}");
     }
 }
 
@@ -1606,3 +1632,5 @@ fn the_default_checker_is_required_even_for_an_unnamed_literal() {
         );
     }
 }
+
+mod wholes;

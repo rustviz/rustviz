@@ -20,6 +20,7 @@ pub(crate) mod selection;
 mod style;
 mod themes;
 mod values;
+mod whole;
 mod written;
 use file::{File, Site};
 
@@ -43,6 +44,7 @@ pub(super) enum Reason {
     Expansion,
     Attribute,
     Type,
+    TypeLimit(usize, usize),
     Name,
     Pattern,
     Block,
@@ -144,6 +146,13 @@ fn decide(
         return Decision::Author { line, hidden };
     }
     let written = match source {
+        Err((Reason::TypeLimit(measured, limit), _)) => {
+            return Decision::TooLarge {
+                dimension: "type",
+                measured: *measured,
+                limit: *limit,
+            };
+        }
         Err((Reason::MissingSource, _)) => return Decision::Unchecked,
         Err(_) => return Decision::Outside,
         Ok(f) => f,

@@ -86,8 +86,8 @@ impl Frame<'_> {
             return Err(Error::MissingReceipt(slot));
         };
         let row = source.token.first;
-        let owned = self.f.bindings[slot].ty == Kind::STRING;
-        let mode = if owned { Mode::Move } else { Mode::Copy };
+        let moved = self.f.bindings[slot].ty.moves();
+        let mode = if moved { Mode::Move } else { Mode::Copy };
         let id = self.emit(
             row,
             Read {
@@ -96,7 +96,7 @@ impl Frame<'_> {
                 mode,
             },
         );
-        if owned {
+        if moved {
             self.slots[slot] = State::Moved(id);
         }
         Ok(Pending {
@@ -106,7 +106,7 @@ impl Frame<'_> {
     }
 
     fn destroy(&mut self, slot: Slot, row: usize, cause: Cause) {
-        if self.f.bindings[slot].ty == Kind::STRING {
+        if self.f.bindings[slot].ty.needs_drop() {
             if let State::Full(value) = self.slots[slot] {
                 self.emit(row, Drop { value, cause });
             }
@@ -155,9 +155,9 @@ impl Frame<'_> {
             Compute {
                 site: e.site,
                 operator,
-                kind: args[0].ty,
+                kind: args[0].ty.clone(),
                 args: inputs,
-                result: e.ty,
+                result: e.ty.clone(),
             },
         );
         Ok(Pending {
@@ -192,9 +192,9 @@ impl Frame<'_> {
             Compute {
                 site: e.site,
                 operator,
-                kind: value.ty,
+                kind: value.ty.clone(),
                 args: vec![Input::From(left), right],
-                result: value.ty,
+                result: value.ty.clone(),
             },
         );
         self.install(
@@ -219,7 +219,7 @@ impl Frame<'_> {
     fn expression(&mut self, e: &Expr, unit_end: Option<usize>) -> Check<Pending> {
         match &e.form {
             Form::Block(b) => self
-                .scope(b, e.ty, Destination::Operand, false)?
+                .scope(b, &e.ty, Destination::Operand, false)?
                 .ok_or(Error::MissingResult),
             Form::Literal(_) => Ok(Pending {
                 input: Input::Constant,
@@ -282,7 +282,7 @@ impl Frame<'_> {
                         path: *path,
                         definition: definition.clone(),
                         args: inputs,
-                        result: e.ty,
+                        result: e.ty.clone(),
                     },
                 );
                 Ok(Pending {
@@ -305,7 +305,7 @@ impl Frame<'_> {
                         ty,
                         ..
                     }) => {
-                        self.scope(inner, *ty, Destination::Local(target), false)?;
+                        self.scope(inner, ty, Destination::Local(target), false)?;
                     }
                     Some(e) => {
                         let value = self.eval(e)?;
@@ -331,17 +331,19 @@ impl Frame<'_> {
             }
             Statement::Evaluate(e) => {
                 let result = self.eval(e)?;
-                if e.ty == Kind::STRING {
+                if e.ty.marked_result() {
                     let Input::From(value) = result.input else {
                         return Err(Error::MissingResult);
                     };
-                    self.emit(
-                        last,
+                    let end = if e.ty.needs_drop() {
                         Drop {
                             value,
                             cause: Cause::Discard,
-                        },
-                    );
+                        }
+                    } else {
+                        Unused { value }
+                    };
+                    self.emit(last, end);
                 }
             }
         }
@@ -351,7 +353,7 @@ impl Frame<'_> {
     fn scope(
         &mut self,
         body: &Scope,
-        ty: Kind,
+        ty: &Kind,
         dest: Destination,
         outer: bool,
     ) -> Check<Option<Pending>> {
@@ -363,7 +365,7 @@ impl Frame<'_> {
             last = s.site.last;
         }
         let end = body.block.last;
-        let after = ty == Kind::UNIT && body.terminal.is_none();
+        let after = *ty == Kind::UNIT && body.terminal.is_none();
         if let Some(tail) = &body.tail {
             self.gap(last, body.terminal.unwrap_or(tail.site).first);
             last = tail.site.last;
@@ -381,7 +383,7 @@ impl Frame<'_> {
             }
             pending
         } else {
-            let unit_end = (ty == Kind::UNIT && !outer).then_some(end);
+            let unit_end = (*ty == Kind::UNIT && !outer).then_some(end);
             let mut result = match &body.tail {
                 Some(e) => self.expression(e, unit_end)?,
                 None => Pending {
@@ -410,7 +412,7 @@ impl Frame<'_> {
                     None
                 }
                 Destination::Caller => {
-                    if ty != Kind::UNIT || result.input != Input::Constant {
+                    if *ty != Kind::UNIT || result.input != Input::Constant {
                         let row = result.row.ok_or(Error::MissingResult)?;
                         self.emit(
                             row,
@@ -455,7 +457,7 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
         let id = frame.emit(f.bindings[slot].token.first, Enter { slot });
         frame.slots[slot] = State::Full(id);
     }
-    frame.scope(&f.body, f.result, Destination::Caller, true)?;
+    frame.scope(&f.body, &f.result, Destination::Caller, true)?;
     let shared = carriers::predict(f, &frame.events, &frame.closes)?;
     Ok(History {
         gaps: answer(f, &frame.events, frame.cuts, &shared),
@@ -491,6 +493,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 | Complete { .. }
                 | Call { .. }
                 | Return { .. }
+                | Unused { .. }
                 | Drop { .. } => {}
             }
         }
@@ -554,7 +557,9 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     hidden_by: (!visible).then_some(current),
                     read,
                     exclusive: free && read && binding.mutable,
-                    take: (binding.ty == Kind::STRING)
+                    take: binding
+                        .ty
+                        .moves()
                         .then_some(free && read && next[slot] != Some(Next::Demand)),
                     assign: free
                         && visible

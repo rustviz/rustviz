@@ -92,7 +92,6 @@ impl Book<'_> {
         gap_id: usize,
         slot: Slot,
         answer: &history::Answer,
-        last: Option<Id>,
     ) -> Word {
         let (f, h, body) = (self.f, self.h, &self.body);
         let var = &f.bindings[slot];
@@ -119,9 +118,13 @@ impl Book<'_> {
                     (Change::Move, h.events[i].row, source.token)
                 }
                 Loss::Replace(i) => {
-                    let Write { target, .. } = h.events[i].action else {
-                        unreachable!()
-                    };
+                    let target = h.events[i..]
+                        .iter()
+                        .find_map(|e| match e.action {
+                            Write { target, .. } => Some(target),
+                            _ => None,
+                        })
+                        .expect("a replacement has an installation");
                     (Change::Assignment, h.events[i].row, target.token)
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope)),
@@ -194,21 +197,21 @@ impl Book<'_> {
                         }
                         Origin::Parameter(s) => {
                             links.push(f.bindings[s].token);
-                            let Kind::Shared(kind) = var.ty else {
+                            let Kind::Shared(kind) = &var.ty else {
                                 unreachable!()
                             };
-                            Referent::External(kind)
+                            Referent::External(kind.clone())
                         }
                         Origin::Literal => Referent::Literal,
                     };
                     Claim::Reference(name, target)
                 }
-                State::Full(_) => Claim::Holds(name, var.ty),
+                State::Full(_) => Claim::Holds(name, var.ty.clone()),
                 State::Empty => Claim::Empty(name),
                 State::Moved(id) => Claim::Lost {
                     name,
                     line: lines.number(h.events[id].row),
-                    refilled: last.is_some_and(|k| k >= h.gaps[gap_id].cut),
+                    mutable: var.mutable,
                 },
             }
         };
@@ -260,7 +263,7 @@ pub(super) fn body(
         let label = var.label.clone();
         let mut heading = vec![Word::new(
             Fact::Heading(slot),
-            Claim::Heading(label.clone(), var.ty),
+            Claim::Heading(label.clone(), var.ty.clone()),
             var.token,
         )];
         if !var.mutable {
@@ -292,7 +295,6 @@ pub(super) fn body(
     // A consumer occurs after the operation that supplies it, sometimes
     // many steps after. Record the relation once, then walk in producer order.
     let mut to = vec![Destination::Unused; h.events.len()];
-    let mut last_write = vec![None; f.bindings.len()];
     let mut dropped = vec![None; f.bindings.len()];
     for (id, e) in h.events.iter().enumerate() {
         match &e.action {
@@ -325,7 +327,6 @@ pub(super) fn body(
                 if let Input::From(i) = input {
                     to[*i] = Destination::Store(id, *target);
                 }
-                last_write[target.slot] = Some(id);
                 if target.token != f.bindings[target.slot].token {
                     b.tokens.push((target.token, Port::Column(target.slot)));
                 }
@@ -342,7 +343,10 @@ pub(super) fn body(
                 cause: Cause::Discard,
             } => {
                 let slot = b.columns.len();
-                let label = temporary(Kind::STRING, slot - f.bindings.len() + 1);
+                let label = temporary(
+                    h.supplied(f, *value).expect("discarded operand"),
+                    slot - f.bindings.len() + 1,
+                );
                 to[*value] = Destination::Temporary(slot);
                 b.columns.push(Column {
                     label,
@@ -370,7 +374,7 @@ pub(super) fn body(
     };
     for (i, gap) in h.gaps.iter().enumerate() {
         for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
-            let word = book.explanation(lines, i, slot, answer, last_write[slot]);
+            let word = book.explanation(lines, i, slot, answer);
             let brush = if answer.invalid.is_some() {
                 Brush::Missing
             } else if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
@@ -437,7 +441,10 @@ impl Book<'_> {
                 ..
             } = self.h.events[prev].action
             {
-                let old = Claim::Replaced(self.body.columns[slot].label.clone());
+                let old = Claim::Replaced(
+                    self.body.columns[slot].label.clone(),
+                    self.f.bindings[slot].ty.clone(),
+                );
                 dot.words
                     .insert(0, Word::new(Fact::Event(prev), old, target.token));
                 dot.drop = Some(prev);
@@ -521,7 +528,9 @@ impl Book<'_> {
                 continue;
             }
             let Destination::Argument(consumer) = self.to[call] else {
-                unreachable!()
+                // An unkept result can receive a forwarded argument.
+                anchor.insert(key, i);
+                continue;
             };
             if let Some(&at) = anchor
                 .get(&(consumer, m.row))
@@ -671,30 +680,48 @@ impl Book<'_> {
         self.transfer(row, from, Port::Column(owner), false, word, dots);
     }
 
-    fn supply(&mut self, id: Id, from: Port, token: Site, ty: Kind) {
+    fn supply(&mut self, id: Id, from: Port, token: Site, ty: &Kind) {
         let row = self.h.events[id].row;
-        let moved = ty == Kind::STRING;
+        let moved = ty.moves();
         let receiver = self.to[id];
         if matches!(receiver, Destination::Calculation) {
             return;
         }
         // An argument transfer still has its own sign. A final
         // call returning () needs no additional result or arrow.
-        if ty == Kind::UNIT
+        if *ty == Kind::UNIT
             && matches!(from, Port::Function(_))
             && matches!(receiver, Destination::Caller)
         {
             return;
         }
         if let Destination::Unused = receiver {
-            if let Port::Column(slot) = from {
-                let claim = Claim::UnusedCopy(self.body.columns[slot].label.clone());
-                let dot = self.named(
-                    slot,
-                    Word::new(Fact::Event(id), claim, token),
-                    self.access(slot, (id, None)),
-                );
-                self.body.moments.push(Moment::dots(row, vec![dot]));
+            match from {
+                Port::Column(slot) => {
+                    let name = self.body.columns[slot].label.clone();
+                    let (claim, after) = if moved {
+                        (Claim::UnusedMove(name), Brush::Missing)
+                    } else {
+                        (Claim::UnusedCopy(name), self.access(slot, (id, None)))
+                    };
+                    let dot = self.named(slot, Word::new(Fact::Event(id), claim, token), after);
+                    self.body.moments.push(Moment::dots(row, vec![dot]));
+                }
+                Port::Function(i) if ty.marked_result() => {
+                    let (name, path) = &self.body.calls[&i];
+                    let word = Word::new(
+                        Fact::Event(i),
+                        Claim::UnusedResult(name.clone(), ty.clone()),
+                        *path,
+                    );
+                    let mut m = Moment::dots(row, vec![]);
+                    m.signs.push(Sign {
+                        call: i,
+                        words: vec![word],
+                    });
+                    self.body.moments.push(m);
+                }
+                _ => {}
             }
             return;
         }
@@ -708,10 +735,12 @@ impl Book<'_> {
                     Claim::Copy(name, to)
                 }
             }
-            Port::Function(i) if moved => Claim::Result(self.body.calls[&i].0.clone(), to),
+            Port::Function(i) if ty.marked_result() => {
+                Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
+            }
             Port::Function(_) => match to {
-                To::Caller => Claim::Return(ty),
-                To::Named(name) => Claim::Assigned(name, ty),
+                To::Caller => Claim::Return(ty.clone()),
+                To::Named(name) => Claim::Assigned(name, ty.clone()),
             },
             _ => unreachable!("only reads and calls supply a pending result"),
         };
@@ -720,7 +749,7 @@ impl Book<'_> {
             word = word.also(site);
         }
         if let (Port::Function(_), Port::Function(_)) = (from, dest) {
-            if moved {
+            if ty.marked_result() {
                 self.forward(id, row, word);
             }
             return;
@@ -762,7 +791,11 @@ impl Book<'_> {
                         _ if dropped[slot].is_some() => Exit::Dropped,
                         _ => Exit::Plain,
                     };
-                    let claim = Claim::Leaves(f.bindings[slot].label.clone(), reason);
+                    let claim = Claim::Leaves(
+                        f.bindings[slot].label.clone(),
+                        f.bindings[slot].ty.clone(),
+                        reason,
+                    );
                     dots.push(Dot {
                         slot,
                         installs: false,
@@ -779,14 +812,17 @@ impl Book<'_> {
             let dot = match &e.action {
                 Enter { slot } => {
                     let var = &f.bindings[*slot];
-                    let word =
-                        Word::new(fact, Claim::Parameter(var.label.clone(), var.ty), var.token);
+                    let word = Word::new(
+                        fact,
+                        Claim::Parameter(var.label.clone(), var.ty.clone()),
+                        var.token,
+                    );
                     let dot = self.named(*slot, word.clone(), held(f, *slot));
                     self.transfer(
                         row,
                         Port::Caller,
                         Port::Column(*slot),
-                        var.ty == Kind::STRING,
+                        var.ty.moves(),
                         word,
                         vec![dot],
                     );
@@ -845,12 +881,12 @@ impl Book<'_> {
                         id,
                         Port::Column(source.slot),
                         source.token,
-                        f.bindings[source.slot].ty,
+                        &f.bindings[source.slot].ty,
                     );
                     continue;
                 }
                 Call { path, result, .. } => {
-                    self.supply(id, Port::Function(id), *path, *result);
+                    self.supply(id, Port::Function(id), *path, result);
                     continue;
                 }
                 Write {
@@ -860,10 +896,16 @@ impl Book<'_> {
                     let var = &f.bindings[target.slot];
                     let word = Word::new(
                         fact,
-                        Claim::Assigned(var.label.clone(), var.ty),
+                        Claim::Assigned(var.label.clone(), var.ty.clone()),
                         target.token,
                     );
                     self.receipt(id, *target, word)
+                }
+                Unused { .. } => {
+                    discarded
+                        .next()
+                        .expect("each unused whole ends at a statement");
+                    continue;
                 }
                 Drop {
                     value,
@@ -872,10 +914,13 @@ impl Book<'_> {
                     let Destination::Temporary(slot) = self.to[*value] else {
                         unreachable!("discard has a column")
                     };
-                    let end = Claim::TemporaryEnd(slot - f.bindings.len() + 1);
+                    let end = Claim::TemporaryEnd(
+                        h.supplied(f, *value).unwrap().clone(),
+                        slot - f.bindings.len() + 1,
+                    );
                     let token = discarded
                         .next()
-                        .expect("each unkept String ends at a statement");
+                        .expect("each discarded value ends at a statement");
                     Dot {
                         slot,
                         installs: false,
@@ -893,7 +938,7 @@ impl Book<'_> {
                         Form::Calculate { .. } => result.site,
                         _ => unreachable!("value without a named source"),
                     };
-                    let word = Word::new(fact, Claim::Return(f.result), site);
+                    let word = Word::new(fact, Claim::Return(f.result.clone()), site);
                     self.transfer(row, Port::Literal, Port::Caller, false, word, vec![]);
                     continue;
                 }

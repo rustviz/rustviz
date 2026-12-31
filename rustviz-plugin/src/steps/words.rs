@@ -2,8 +2,27 @@
 //! and the reason it is true. This crate cannot ask for a compiler
 //! fact, search the other marks, or infer a cause from positioning.
 use serde::Serialize;
+use std::rc::Rc;
 
+/// A by-value read and the possibility of a later destruction are
+/// separate questions. Only a checked Drop event licenses a triangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Transfer {
+    Copy,
+    Move,
+    MoveWithDrop,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Whole {
+    pub name: String,
+    /// Local definition indices in type order. Two visible names
+    /// alone are never evidence of the same compiler type.
+    pub definitions: Vec<u32>,
+    pub transfer: Transfer,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Ground {
     I8,
     I16,
@@ -24,10 +43,11 @@ pub enum Ground {
     Unit,
     String,
     Str,
+    Whole(Rc<Whole>),
 }
 
 impl Ground {
-    pub fn spelling(self) -> &'static str {
+    pub fn spelling(&self) -> &str {
         match self {
             Self::I8 => "i8",
             Self::I16 => "i16",
@@ -48,10 +68,11 @@ impl Ground {
             Self::Unit => "()",
             Self::String => "String",
             Self::Str => "str",
+            Self::Whole(w) => &w.name,
         }
     }
 
-    fn noun(self) -> &'static str {
+    fn noun(&self) -> String {
         match self {
             Self::I8 => "an i8",
             Self::I16 => "an i16",
@@ -72,11 +93,13 @@ impl Ground {
             Self::Unit => "a unit value",
             Self::String => "a String",
             Self::Str => "a string slice",
+            Self::Whole(w) => return format!("a value of type {}", w.name),
         }
+        .into()
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Kind {
     Shared(Ground),
     // Keep the representation of all earlier value types.
@@ -89,20 +112,42 @@ impl Kind {
     pub const UNIT: Self = Self::Value(Ground::Unit);
     pub const STR: Self = Self::Shared(Ground::Str);
 
-    pub fn is_reference(self) -> bool {
+    fn transfer(&self) -> Transfer {
+        match self {
+            Self::Value(Ground::String) => Transfer::MoveWithDrop,
+            Self::Value(Ground::Whole(w)) => w.transfer,
+            _ => Transfer::Copy,
+        }
+    }
+
+    pub fn moves(&self) -> bool {
+        self.transfer() != Transfer::Copy
+    }
+
+    pub fn needs_drop(&self) -> bool {
+        self.transfer() == Transfer::MoveWithDrop
+    }
+
+    /// Unlike a scalar, this result has a mark even when forwarded
+    /// directly to another call or left unkept.
+    pub fn marked_result(&self) -> bool {
+        matches!(self, Self::Value(Ground::String | Ground::Whole(_)))
+    }
+
+    pub fn is_reference(&self) -> bool {
         matches!(self, Self::Shared(_))
     }
 
-    pub fn spelling(self) -> String {
+    pub fn spelling(&self) -> String {
         match self {
             Self::Value(t) => t.spelling().into(),
             Self::Shared(t) => format!("&{}", t.spelling()),
         }
     }
 
-    fn noun(self) -> String {
+    fn noun(&self) -> String {
         match self {
-            Self::Value(t) => t.noun().into(),
+            Self::Value(t) => t.noun(),
             Self::Shared(t) => format!("an immutable reference to {}", t.noun()),
         }
     }
@@ -203,18 +248,20 @@ pub enum Claim {
     Lost {
         name: String,
         line: usize,
-        refilled: bool,
+        mutable: bool,
     },
     Assigned(String, Kind),
     Move(String, To),
     Copy(String, To),
     UnusedCopy(String),
-    Result(String, To),
+    UnusedMove(String),
+    UnusedResult(String, Kind),
+    Result(String, Kind, To),
     Return(Kind),
-    Replaced(String),
-    Leaves(String, Exit),
+    Replaced(String, Kind),
+    Leaves(String, Kind, Exit),
     Function(String),
-    TemporaryEnd(usize),
+    TemporaryEnd(Kind, usize),
 }
 
 fn end_of_borrow(owner: &str, still: bool) -> String {
@@ -231,20 +278,12 @@ impl Claim {
         use Claim::*;
         match self {
             Heading(x, ty) => {
-                let action = if *ty == Kind::STRING {
-                    "moved"
-                } else {
-                    "copied"
-                };
+                let action = if ty.moves() { "moved" } else { "copied" };
                 format!("{x}: {}, which can be {action}.", ty.spelling())
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             Parameter(x, ty) => {
-                let action = if *ty == Kind::STRING {
-                    "moves"
-                } else {
-                    "copies"
-                };
+                let action = if ty.moves() { "moves" } else { "copies" };
                 format!("The caller {action} {} into {x}.", ty.noun())
             }
             Borrow { name, owner } => format!("{name} borrows {owner} immutably."),
@@ -260,9 +299,9 @@ impl Claim {
             }
             Reference(name, referent) => {
                 let object = match referent {
-                    Referent::Local(x) => x,
+                    Referent::Local(x) => x.clone(),
                     Referent::External(ty) => ty.noun(),
-                    Referent::Literal => "a string literal",
+                    Referent::Literal => "a string literal".into(),
                 };
                 format!("{name} is an immutable reference to {object}.")
             }
@@ -325,10 +364,10 @@ impl Claim {
             Lost {
                 name,
                 line,
-                refilled,
+                mutable,
             } => {
-                let end = if *refilled {
-                    " until it is assigned a new value"
+                let end = if *mutable {
+                    " until you assign it a new value"
                 } else {
                     ""
                 };
@@ -354,34 +393,52 @@ impl Claim {
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
-            Result(f, To::Caller) => format!("The String from {f} moves to the caller."),
-            Result(f, to) => format!("{f} moves a String {}.", to.phrase()),
+            UnusedMove(x) => format!("{x} moves here. Its value isn’t kept."),
+            UnusedResult(f, ty) => {
+                format!("The value of type {} from {f} isn’t kept.", ty.spelling())
+            }
+            Result(f, Kind::STRING, To::Caller) => {
+                format!("The String from {f} moves to the caller.")
+            }
+            Result(f, ty, to) if ty.moves() => format!("{f} moves {} {}.", ty.noun(), to.phrase()),
+            Result(f, ty, To::Named(x)) => format!("{f} supplies {} to {x}.", ty.noun()),
+            Result(f, ty, To::Caller) => format!("{f} returns {} to the caller.", ty.noun()),
             Return(ty) => {
                 let mut noun = ty.noun();
                 noun[..1].make_ascii_uppercase();
                 format!("{noun} is returned to the caller.")
             }
-            Replaced(x) => format!("The String that {x} owned is dropped here."),
-            Leaves(x, why) => {
+            Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
+            Replaced(x, _) => format!("The old value of {x} is dropped here."),
+            Leaves(x, ty, why) => {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
-                    Exit::Dropped => format!("{end} The String it owns is dropped here."),
-                    Exit::Moved(n) => {
+                    Exit::Dropped if *ty == Kind::STRING => {
+                        format!("{end} The String it owns is dropped here.")
+                    }
+                    Exit::Dropped => format!("{end} Its value is dropped here."),
+                    Exit::Moved(n) if *ty == Kind::STRING => {
                         format!("{end} Its String moved on L{n}, so it owns nothing to drop.")
                     }
+                    Exit::Moved(n) => format!("{end} Its value moved on L{n}."),
                 }
             }
             Function(f) => f.clone(),
-            TemporaryEnd(n) => format!(
+            TemporaryEnd(Kind::STRING, n) => format!(
                 "The temporary String{} goes out of scope. The String it owns is dropped here.",
+                suffix(*n)
+            ),
+            TemporaryEnd(ty, n) => format!(
+                "The temporary {}{} goes out of scope. Its value is dropped here.",
+                ty.spelling(),
                 suffix(*n)
             ),
         }
     }
 }
 
-pub fn temporary(kind: Kind, n: usize) -> String {
+pub fn temporary(kind: &Kind, n: usize) -> String {
     format!("the temporary {}{}", kind.spelling(), suffix(n))
 }
 
@@ -437,7 +494,10 @@ mod tests {
         let r = || "r".to_owned();
         let x = || "x".to_owned();
         let kind = Kind::Shared(Ground::String);
-        assert_eq!(Heading(r(), kind).say(), "r: &String, which can be copied.");
+        assert_eq!(
+            Heading(r(), kind.clone()).say(),
+            "r: &String, which can be copied."
+        );
         assert_eq!(
             Parameter(r(), kind).say(),
             "The caller copies an immutable reference to a String into r."
@@ -607,10 +667,10 @@ mod tests {
         ] {
             assert_eq!(
                 [
-                    Heading(x(), ty).say(),
-                    Parameter(x(), ty).say(),
+                    Heading(x(), ty.clone()).say(),
+                    Parameter(x(), ty.clone()).say(),
                     state.say(),
-                    Assigned(x(), ty).say(),
+                    Assigned(x(), ty.clone()).say(),
                     Return(ty).say(),
                 ],
                 expected
@@ -628,7 +688,7 @@ mod tests {
                 Lost {
                     name: x(),
                     line: 3,
-                    refilled: false,
+                    mutable: false,
                 },
                 "x moved on L3, so you can’t use x.",
             ),
@@ -636,9 +696,9 @@ mod tests {
                 Lost {
                     name: x(),
                     line: 3,
-                    refilled: true,
+                    mutable: true,
                 },
-                "x moved on L3, so you can’t use x until it is assigned a new value.",
+                "x moved on L3, so you can’t use x until you assign it a new value.",
             ),
             (Copy(x(), into_y()), "x is copied into y."),
             (Copy(x(), To::Caller), "x is copied to the caller."),
@@ -646,38 +706,98 @@ mod tests {
             (Move(x(), into_y()), "x moves into y."),
             (Move(x(), To::Caller), "x moves to the caller."),
             (
-                Result("choose".into(), into_y()),
+                Result("choose".into(), Kind::STRING, into_y()),
                 "choose moves a String into y.",
             ),
             (
-                Result("choose".into(), To::Caller),
+                Result("choose".into(), Kind::STRING, To::Caller),
                 "The String from choose moves to the caller.",
             ),
-            (Replaced(x()), "The String that x owned is dropped here."),
-            (Leaves(x(), Exit::Plain), "x goes out of scope."),
             (
-                Leaves(x(), Exit::Dropped),
+                Replaced(x(), Kind::STRING),
+                "The String that x owned is dropped here.",
+            ),
+            (
+                Leaves(x(), Kind::STRING, Exit::Plain),
+                "x goes out of scope.",
+            ),
+            (
+                Leaves(x(), Kind::STRING, Exit::Dropped),
                 "x goes out of scope. The String it owns is dropped here.",
             ),
             (
-                Leaves(x(), Exit::Moved(3)),
+                Leaves(x(), Kind::STRING, Exit::Moved(3)),
                 "x goes out of scope. Its String moved on L3, so it owns nothing to drop.",
             ),
             (Function("m::take".into()), "m::take"),
             (
-                TemporaryEnd(1),
+                TemporaryEnd(Kind::STRING, 1),
                 "The temporary String goes out of scope. The String it owns is dropped here.",
             ),
             (
-                TemporaryEnd(2),
+                TemporaryEnd(Kind::STRING, 2),
                 "The temporary String₂ goes out of scope. The String it owns is dropped here.",
             ),
         ] {
             assert_eq!(claim.say(), expected, "{claim:?}");
         }
-        assert_eq!(temporary(Kind::STRING, 1), "the temporary String");
-        assert_eq!(temporary(Kind::STRING, 2), "the temporary String₂");
-        assert_eq!(temporary(Kind::STRING, 10), "the temporary String₁₀");
+        assert_eq!(temporary(&Kind::STRING, 1), "the temporary String");
+        assert_eq!(temporary(&Kind::STRING, 2), "the temporary String₂");
+        assert_eq!(temporary(&Kind::STRING, 10), "the temporary String₁₀");
+    }
+
+    #[test]
+    fn whole_value_words_distinguish_move_and_drop() {
+        use Claim::*;
+        let whole = |name: &str, transfer| {
+            Kind::Value(Ground::Whole(Rc::new(Whole {
+                name: name.into(),
+                definitions: vec![],
+                transfer,
+            })))
+        };
+        let t = whole("Ticket", Transfer::Move);
+        let p = whole("Option<Parcel>", Transfer::MoveWithDrop);
+        let pair = whole("(i32, bool)", Transfer::Copy);
+        let x = || "x".to_owned();
+        assert!(t.moves() && !t.needs_drop());
+        assert!(p.moves() && p.needs_drop());
+        assert!(!pair.moves() && !pair.needs_drop());
+        for (claim, text) in [
+            (Heading(x(), t.clone()), "x: Ticket, which can be moved."),
+            (
+                Parameter(x(), pair.clone()),
+                "The caller copies a value of type (i32, bool) into x.",
+            ),
+            (Holds(x(), t.clone()), "x holds a value of type Ticket."),
+            (UnusedMove(x()), "x moves here. Its value isn’t kept."),
+            (
+                UnusedResult("pass".into(), t.clone()),
+                "The value of type Ticket from pass isn’t kept.",
+            ),
+            (
+                Leaves(x(), t, Exit::Moved(4)),
+                "x goes out of scope. Its value moved on L4.",
+            ),
+            (
+                Result("pair".into(), pair, To::Named(x())),
+                "pair supplies a value of type (i32, bool) to x.",
+            ),
+            (
+                Replaced(x(), p.clone()),
+                "The old value of x is dropped here.",
+            ),
+            (
+                Leaves(x(), p.clone(), Exit::Dropped),
+                "x goes out of scope. Its value is dropped here.",
+            ),
+            (
+                TemporaryEnd(p, 2),
+                "The temporary Option<Parcel>₂ goes out of scope. Its value is dropped here.",
+            ),
+        ] {
+            assert_eq!(claim.say(), text);
+        }
     }
 
     #[test]

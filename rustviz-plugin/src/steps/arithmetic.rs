@@ -9,15 +9,14 @@ use rustc_middle::{
     },
     ty::{self, Ty, TyCtxt},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Program {
     pub steps: HashMap<Location, Step>,
-    pub pairs: HashSet<Local>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Step {
     Diagnostic,
     Compute {
@@ -49,7 +48,7 @@ struct Group<'tcx> {
     operator: Op,
     input: Ty<'tcx>,
     result: Ty<'tcx>,
-    pair: Option<Local>,
+    checked_pair: bool,
 }
 
 fn field<'tcx>(op: &O<'tcx>, pair: Local, index: usize, ty: Ty<'tcx>) -> bool {
@@ -206,7 +205,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator,
             input: t,
             result: t,
-            pair: Some(pair),
+            checked_pair: true,
         })
     }
 
@@ -227,7 +226,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator: Op::Neg,
             input: t,
             result: t,
-            pair: None,
+            checked_pair: false,
         })
     }
 
@@ -265,7 +264,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator,
             input: t,
             result: t,
-            pair: None,
+            checked_pair: false,
         })
     }
 
@@ -320,7 +319,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator,
             input,
             result,
-            pair: None,
+            checked_pair: false,
         })
     }
 }
@@ -367,9 +366,6 @@ pub(super) fn read<'tcx>(
                     if body.local_decls[last.dst].ty != g.result {
                         return Err(invalid);
                     }
-                    if let Some(pair) = g.pair {
-                        plan.pairs.insert(pair);
-                    }
                     let last_point = d.path[g.len - 1];
                     for &p in &d.path[..g.len - 1] {
                         plan.steps.insert(p, Step::Diagnostic);
@@ -377,7 +373,7 @@ pub(super) fn read<'tcx>(
                     plan.steps.insert(
                         last_point,
                         Step::Compute {
-                            source: if g.pair.is_some() { point } else { last_point },
+                            source: if g.checked_pair { point } else { last_point },
                             operator: g.operator,
                             kind: lowered::classify(tcx, g.input, at)?,
                             result: lowered::classify(tcx, g.result, at)?,

@@ -1,5 +1,5 @@
 //! Answer insertions from complete per-local histories. There is no
-//! backwards search. Each live String generation can be taken at most
+//! backwards search. Each non-Copy receipt can be taken at most
 //! once, and a fixed binding can be initialized at most once.
 use super::{
     outline::{Between, Outline},
@@ -8,7 +8,6 @@ use super::{
 use crate::steps::{
     file::File,
     history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State},
-    Kind,
 };
 
 // Read only the text *between* successive compiled items. A newline
@@ -59,7 +58,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
             Action::Compute { args, .. } => (args, boundary[i]),
             Action::Call { args, result, .. } => (
                 args,
-                if *result == Kind::STRING {
+                if result.marked_result() {
                     i
                 } else {
                     boundary[i]
@@ -157,7 +156,9 @@ pub(super) fn finish(
                 let winner = current[&var.name];
                 let hidden_by = (winner != slot).then_some(winner);
                 let read = hidden_by.is_none() && matches!(state, State::Full(_));
-                let take = (var.kind == Kind::STRING)
+                let take = var
+                    .kind
+                    .moves()
                     .then(|| read && matches!(state,State::Full(id) if !used[id]));
                 slots.push(Answer {
                     state,

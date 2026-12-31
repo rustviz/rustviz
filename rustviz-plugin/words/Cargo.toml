@@ -10,4 +10,4 @@ publish = false
 path = "../src/steps/words.rs"
 
 [dependencies]
-serde = {version = "1", features = ["derive"]}
+serde = {version = "1", features = ["derive", "rc"]}

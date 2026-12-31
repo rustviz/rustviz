@@ -629,7 +629,28 @@ impl<'tcx> Walk<'_, 'tcx> {
                         loss = Some(Loss::Move(j));
                         break;
                     }
+                    Drop {
+                        value: old,
+                        cause: Cause::Replace(s),
+                    } if s == owner => {
+                        let at = self.points[j] - 1;
+                        let loc = self.path[at];
+                        let block = &self.facts.body[loc.block];
+                        if old != h.shared.loans[&k].receipt
+                            || loc.statement_index != block.statements.len()
+                            || !matches!(block.terminator().kind,
+                                mir::TerminatorKind::Drop {place,replace: true, ..}
+                                if place.as_local() == Some(a.local))
+                        {
+                            return Err(bad(at, "missing first conflict at replacing drop"));
+                        }
+                        loss = Some(Loss::Replace(j));
+                        break;
+                    }
                     Write { target, .. } if target.slot == owner => {
+                        if a.kind.needs_drop() {
+                            return Err(bad(j, "write without replacing live value"));
+                        }
                         loss = Some(Loss::Replace(j));
                         break;
                     }

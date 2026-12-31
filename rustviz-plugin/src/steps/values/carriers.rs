@@ -53,6 +53,16 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 }
                 continue;
             }
+            Drop {
+                cause: Cause::Replace(slot),
+                value,
+            } => {
+                if latest[*slot].take() != Some(*value) {
+                    return Err(Error::Carrier);
+                }
+                losses.insert(*value, Loss::Replace(id));
+                continue;
+            }
             Enter { slot }
             | Write {
                 target: Place { slot, .. },
@@ -60,7 +70,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             } => {
                 let slot = *slot;
                 if let Some(old) = latest[slot].replace(id) {
-                    if f.bindings[slot].ty.is_reference() {
+                    if f.bindings[slot].ty.is_reference() || f.bindings[slot].ty.needs_drop() {
                         return Err(Error::Carrier);
                     }
                     losses.insert(old, Loss::Replace(id));

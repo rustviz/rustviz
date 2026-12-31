@@ -65,9 +65,23 @@ pub(super) struct Proof {
     pub(super) observed: History,
 }
 
+// Distinguish public aggregates from the unit result of a statement.
+// Private arithmetic pairs never enter scratch in this machine.
+fn whole_value(ty: rustc_middle::ty::Ty<'_>) -> bool {
+    ty.is_adt() || matches!(ty.kind(), rustc_middle::ty::Tuple(fields) if !fields.is_empty())
+}
+
 struct Value {
     input: Input,
     row: Option<usize>,
+}
+
+struct Replacement {
+    slot: Slot,
+    value: Id,
+    next: Id,
+    // Path length just after the actual Drop terminator.
+    point: usize,
 }
 
 struct Machine<'a, 'tcx> {
@@ -88,7 +102,7 @@ struct Machine<'a, 'tcx> {
     scratch: Vec<Option<Value>>,
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
-    replacement: Option<(Slot, Id, usize)>,
+    replacement: Option<Replacement>,
     retained: VecDeque<BasicBlock>,
     last_store: Option<(Site, usize)>,
 }
@@ -130,7 +144,13 @@ impl<'tcx> Machine<'_, 'tcx> {
         let token = token(self.file, span, false)?;
         let part = token.end;
         let receipt = self.named[slot].ok_or(Error::Ownership)?;
-        let mode = if matches!(operand, Operand::Move(_)) {
+        // A move from anonymous storage can carry a copy. Only this
+        // first read of the *named* place decides how it left the name.
+        let moved = matches!(operand, Operand::Move(_));
+        if moved != self.outline.vars[slot].kind.moves() {
+            return Err(Error::Ownership);
+        }
+        let mode = if moved {
             self.named[slot] = None;
             Mode::Move
         } else {
@@ -150,6 +170,27 @@ impl<'tcx> Machine<'_, 'tcx> {
             input: Input::From(id),
             row: Some(token.first),
         })
+    }
+
+    // The right side dates the receipt on the page. Keep the earlier
+    // instruction point of a replacing drop, which is already a write
+    // for borrow checking.
+    fn replace(&mut self, slot: Slot, part: usize, row: usize) -> Check<()> {
+        if let Some(prior) = self.replacement.take() {
+            if prior.slot != slot || prior.next != self.events.len() {
+                return Err(Error::Order);
+            }
+            let id = self.record(
+                part,
+                row,
+                Drop {
+                    value: prior.value,
+                    cause: Cause::Replace(slot),
+                },
+            );
+            self.points[id] = prior.point;
+        }
+        Ok(())
     }
 
     fn store(&mut self, dst: Local, value: Value, span: Span) -> Check<()> {
@@ -177,20 +218,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
                 _ => value.row.unwrap_or(target.token.first),
             };
-            if let Some((prior, old, at)) = self.replacement.take() {
-                if prior != slot || at != self.events.len() {
-                    return Err(Error::Order);
-                }
-                self.record(
-                    part,
-                    row,
-                    Drop {
-                        value: old,
-                        cause: Cause::Replace(slot),
-                    },
-                );
-            }
-            if self.named[slot].is_some() && self.outline.vars[slot].kind == Kind::STRING {
+            self.replace(slot, part, row)?;
+            if self.named[slot].is_some() && self.outline.vars[slot].kind.needs_drop() {
                 return Err(Error::Ownership);
             }
             let receipt = self.record(
@@ -352,10 +381,18 @@ impl<'tcx> Machine<'_, 'tcx> {
                 }
             }
             S::StorageDead(local) => {
-                if self.scratch[local.index()].take().is_some()
-                    && self.body.local_decls[*local].ty.is_adt()
-                {
-                    return Err(Error::Ownership);
+                if let Some(value) = self.scratch[local.index()].take() {
+                    let ty = self.body.local_decls[*local].ty;
+                    if whole_value(ty) {
+                        let env = rustc_middle::ty::TypingEnv::post_analysis(
+                            self.tcx,
+                            self.body.source.def_id(),
+                        );
+                        if ty.needs_drop(self.tcx, env) {
+                            return Err(Error::RuntimeDrop);
+                        }
+                        self.discard(value, false)?;
+                    }
                 }
             }
             S::FakeRead(pair) => {
@@ -397,7 +434,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if replace {
                     if self
                         .replacement
-                        .replace((slot, value, self.events.len()))
+                        .replace(Replacement {
+                            slot,
+                            value,
+                            next: self.events.len(),
+                            point: self.path.len(),
+                        })
                         .is_some()
                     {
                         return Err(Error::Order);
@@ -420,25 +462,29 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Err(Error::RuntimeDrop);
             }
             if let Some(value) = temp {
-                let Input::From(value) = value.input else {
-                    return Err(Error::Ownership);
-                };
-                let stmt = self.outline.discards.pop_front().ok_or(Error::Scope)?;
-                if self.parts[value] < stmt.start || self.parts[value] > stmt.end {
-                    return Err(Error::Scope);
-                }
-                let part = stmt.end;
-                let row = stmt.last;
-                self.record(
-                    part,
-                    row,
-                    Drop {
-                        value,
-                        cause: Cause::Discard,
-                    },
-                );
+                self.discard(value, true)?;
             }
         }
+        Ok(())
+    }
+
+    fn discard(&mut self, temp: Value, dropped: bool) -> Check<()> {
+        let Input::From(value) = temp.input else {
+            return Err(Error::Ownership);
+        };
+        let stmt = self.outline.discards.pop_front().ok_or(Error::Scope)?;
+        if self.parts[value] < stmt.start || self.parts[value] > stmt.end {
+            return Err(Error::Scope);
+        }
+        let action = if dropped {
+            Drop {
+                value,
+                cause: Cause::Discard,
+            }
+        } else {
+            Unused { value }
+        };
+        self.record(stmt.end, stmt.last, action);
         Ok(())
     }
 
@@ -463,7 +509,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     statement_index,
                 };
                 self.path.push(loc);
-                if let Some(&step) = self.program.steps.get(&loc) {
+                if let Some(step) = self.program.steps.get(&loc).cloned() {
                     self.arithmetic(loc, step)?;
                 } else {
                     self.statement(s)?;
@@ -576,12 +622,12 @@ impl<'tcx> Machine<'_, 'tcx> {
             .named
             .iter()
             .zip(&self.outline.vars)
-            .any(|(value, var)| value.is_some() && var.kind == Kind::STRING)
+            .any(|(value, var)| value.is_some() && var.kind.needs_drop())
             || self
                 .scratch
                 .iter()
                 .zip(self.body.local_decls.iter())
-                .any(|(value, local)| value.is_some() && local.ty.is_adt())
+                .any(|(value, local)| value.is_some() && whole_value(local.ty))
         {
             return Err(Error::Ownership);
         }
