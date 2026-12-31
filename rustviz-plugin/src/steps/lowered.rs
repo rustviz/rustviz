@@ -172,7 +172,7 @@ fn size(
 pub(super) fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
     let types = &tcx.types;
     [
-        (types.unit, Kind::UNIT),
+        (types.unit, Kind::Value(Ground::Unit)),
         (types.bool, Kind::Value(Ground::Bool)),
         (types.i8, Kind::Value(Ground::I8)),
         (types.i16, Kind::Value(Ground::I16)),
@@ -200,7 +200,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
     }
     if matches!(t.kind(),ty::Adt(d,args) if args.is_empty() && Some(d.did())==tcx.lang_items().string())
     {
-        return Ok(Kind::STRING);
+        return Ok(Kind::Value(Ground::String));
     }
     if matches!(t.kind(), ty::Tuple(_) | ty::Adt(..)) {
         // No early-bound parameters or predicates. Compare the
@@ -209,7 +209,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
     }
     if let ty::Ref(_, inner, rustc_hir::Mutability::Not) = *t.kind() {
         if inner.is_str() {
-            return Ok(Kind::STR);
+            return Ok(Kind::Shared(Ground::Str));
         }
         if !inner.is_ref() {
             if let Kind::Value(ground) = classify(tcx, file, inner, at)? {
@@ -577,7 +577,8 @@ fn instructions<'tcx>(
                             || (1..=b.arg_count).contains(&p.local.index()))
                     {
                         return Err((UnsupportedValue, s.source_info.span));
-                    } else if classify(tcx, file, decl.ty, s.source_info.span) == Ok(Kind::STRING)
+                    } else if classify(tcx, file, decl.ty, s.source_info.span)
+                        == Ok(Kind::Value(Ground::String))
                         && !b.local_decls[dst].is_user_variable()
                     {
                         string_borrows.insert(dst);

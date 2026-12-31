@@ -328,7 +328,7 @@ impl Contract {
                 } else {
                     match dest {
                         Call(_) => return Ok(()), // directly forwarded scalar
-                        Caller if *result == Kind::UNIT => return Ok(()),
+                        Caller if *result == Kind::Value(Ground::Unit) => return Ok(()),
                         Caller => Claim::Return(result.clone()),
                         _ => Claim::Assigned(self.name(dest).into(), result.clone()),
                     }
@@ -1053,7 +1053,7 @@ impl Contract {
                         };
                         ensure!(
                             supplied == *kind
-                                && supplied != Kind::UNIT
+                                && supplied != Kind::Value(Ground::Unit)
                                 && !whole(&supplied)
                                 && !reference(&supplied),
                             "wrong operand type"

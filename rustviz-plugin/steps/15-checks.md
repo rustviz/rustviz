@@ -27,6 +27,17 @@ with identical representations. A public type carries its identity
 through every enclosing type constructor. Comparing the printed word
 alone would lose this property.
 
+For a primitive, [the source reader](../src/steps/written.rs)
+matches the typed syntax's type constructor and width.
+[The instruction reader](../src/steps/lowered.rs) compares a
+local's interned type to the compiler's primitive types. For `String`
+it checks the identity and arguments of the actual ADT. For `&str`
+it checks the reference and its referent. It builds the variants
+directly, including unit, without the writer's shorthand constants.
+The declaration and result comparison requires equality of these
+variants. Copy and drop behavior alone cannot distinguish `()` from
+`bool`, or `&str` from `&String`.
+
 For a whole value [the written walk](../src/steps/whole.rs) builds
 a graph. [The MIR walk](../src/steps/lowered/types.rs) instead forms
 clauses over the types encountered starting with actual declarations,

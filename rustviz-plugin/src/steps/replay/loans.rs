@@ -8,6 +8,7 @@ mod relations;
 use super::{Check, Error, Machine, Outline};
 use crate::steps::{
     history::{Action::*, *},
+    words::Ground,
     written::Slot,
     Kind,
 };
@@ -773,7 +774,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             // very same edge. No reference is received there.
             match events[g.cut].action {
                 Write { target, .. }
-                    if self.outline.vars[target.slot].kind == Kind::UNIT
+                    if self.outline.vars[target.slot].kind == Kind::Value(Ground::Unit)
                         && !g.active.contains(&target.slot) => {}
                 Return { .. } if self.facts.body.return_ty().is_unit() => {}
                 _ => return Err(bad(lo, "an operation straddles this gap")),

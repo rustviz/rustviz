@@ -7,6 +7,7 @@ use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
     lowered,
+    words::Ground,
     written::{Place, Slot},
     Kind,
 };
@@ -388,7 +389,7 @@ impl Outline {
                 return Err(Error::Binding);
             }
             if let Some(rhs) = init {
-                let (point, brace) = receipt(file, rhs, kind == Kind::UNIT, None)?;
+                let (point, brace) = receipt(file, rhs, kind == Kind::Value(Ground::Unit), None)?;
                 stores.push(Store {
                     place: Place { slot: index, token },
                     point,
