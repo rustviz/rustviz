@@ -34,8 +34,8 @@ token with the write.
 
 ## When can a read have no mark?
 
-**At the delivery of a calculation's result each silent operand still
-has its original value in its original slot.** In `earlier` on line 35
+**Between a silent read and delivery of its result, that variable
+receives no other value.** In `earlier` on line 35
 this fails. With x initially 1 the expression adds 1 and 5. Showing
 only the assignment of 5 and then the receipt of y would suggest 5
 and 5. The function therefore gets the usual notice. In `two`, only y
@@ -55,26 +55,33 @@ Define the boundary on the resolved source, before laying out a page.
   tail inherits its destination. A receipt directly into a let can
   therefore precede the inner close. Every statement inside the block
   has its own destination.
-* Check just before that boundary. A write to the same slot in between
-  or the slot's own close puts the function outside. Equal numerical
-  values do not identify two receipts. A shadow uses a different slot.
-  The boundary itself can be a write to the source, as in `x = x + 1`.
+* Check just before that boundary. Only an intervening write to the
+  same slot changes its last receipt. Even writing an equal number
+  gives a new receipt. A shadow uses a different slot. The boundary
+  itself can be a write to the source, as in `x = x + 1`.
+
+In [through_close](9/checks/waiting.rs), `inc({ let y = 3; y + 1 })`
+receives a calculation made with the final value in y's column. After
+its brace y cannot receive another value. That makes the old receipt
+sufficient evidence even though y itself can no longer be used.
 
 The source walk saves the slot and its revision at each silent read.
 On returning from a nested statement it checks and removes exactly the
 reads introduced for that statement. An argument or enclosing operator
-passes its remaining reads up to the parent. Every write and close
+passes its remaining reads up to the parent. Every assignment
 increments its own slot's revision. Thus by induction, equality of the
-two revisions excludes exactly those intervening actions. The implicit
+two revisions excludes exactly those intervening writes. The implicit
 read in a compound assignment comes after the right side, immediately
-before its own update, so it cannot cross either action.
+before its own update, so it cannot cross another write.
 
 The [compiler walk](../src/steps/replay/questions.rs) works backwards
 from actual consumers. Each operand has one consumer or ends at its
 own operation. Its boundary is the consumer's boundary unless the
 consumer itself completes the transfer. Reverse induction gives the
 same stop. At that cut the compiler's recorded receipt must still be
-the last installation and the declaration must still be open. This
+the last installation in that slot. In `g(id(x + 1), x = 5)` the
+[compiler alone](../src/steps/replay/tests.rs) must follow the result
+past `id` to `g`, where the new x disqualifies the silent read. This
 argument concerns which value contributes. It gives no license to
 reorder a call or an assertion.
 

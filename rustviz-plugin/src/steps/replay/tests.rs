@@ -163,3 +163,27 @@ fn the_instructions_alone_find_the_intervening_write() {
         ));
     });
 }
+
+#[test]
+fn the_instructions_follow_silent_reads_through_scalar_calls() {
+    crate::steps::compiler_test::with_compiler("9/checks/waiting", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        // Enter x, read x, add, optionally call id, write 5, call g.
+        // Stopping at id in e would miss the write in g's second argument.
+        for (name, stop) in [("c", 4), ("e", 5)] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let machine = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+            assert!(
+                matches!(
+                    machine.walk(),
+                    Err(Error::ChangedOperand { read: 1, at }) if at == stop
+                ),
+                "{name}"
+            );
+        }
+    });
+}

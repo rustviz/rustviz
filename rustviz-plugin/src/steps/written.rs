@@ -473,9 +473,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
         for s in statements.iter().rev() {
             if let Action::Let { slot, .. } = s.action {
-                // A pending operand must not outlast its declaration.
-                // A shadow alone changes no receipt.
-                self.changes[slot] += 1;
                 self.visible
                     .get_mut(&self.bindings[slot].name)
                     .unwrap()

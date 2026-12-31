@@ -1138,27 +1138,8 @@ fn an_operation_ending_with_a_block_follows_its_close() {
 }
 
 #[test]
-fn a_silent_read_needs_its_receipt_at_the_result() {
-    let rows = membership(
-        "waiting",
-        r#"
-fn set(u: ()) -> i32 { 10 }
-fn id(n: i32) -> i32 { n }
-fn g(n: i32, u: ()) -> i32 { n }
-fn a(mut x: i32) { x = x + set(x = 5); }
-fn b(mut x: i32) { x += set(x = 5); }
-fn c(mut x: i32) { g(x + 1, x = 5); }
-fn d(mut x: i32) { (x + 1) * { x = 5; x }; }
-fn e(mut x: i32) { g(id(x + 1), x = 5); }
-fn f(mut x: i32) { x += x + set(x = 5); }
-fn visible(mut x: i32) { g(x, x = 5); }
-fn local(mut x: i32) { let v = x + 1; g(v, x = 5); }
-fn direct(mut x: i32) { x = x + 1; }
-fn shadow(x: i32) -> i32 { x + { let mut x = 4; x = 5; 1 } }
-fn expired() -> i32 { ({ let x = 4; x + 1 }) * 2 }
-fn before_close() -> i32 { let y = { let x = 4; x + 1 }; y }
-"#,
-    );
+fn only_an_intervening_write_changes_the_last_value_of_a_silent_input() {
+    let rows = checked("9/checks/waiting");
     assert_eq!(
         ledger(&rows),
         [
@@ -1175,8 +1156,10 @@ fn before_close() -> i32 { let y = { let x = 4; x + 1 }; y }
             ("local", "Inside"),
             ("direct", "Inside"),
             ("shadow", "Inside"),
-            ("expired", "Outside"),
-            ("before_close", "Inside")
+            ("expired", "Inside"),
+            ("before_close", "Inside"),
+            ("inc", "Inside"),
+            ("through_close", "Inside")
         ]
     );
     for r in rows.iter().filter(|r| r["decision"] == "Outside") {

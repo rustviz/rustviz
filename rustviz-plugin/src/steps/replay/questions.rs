@@ -43,21 +43,15 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
     Ok(spans)
 }
 
-// A silent read must still name the same receipt at the first
-// transfer of its result. Work back from the consumers of actual
-// MIR operands. Unconsumed calculations end at their own operation.
-fn silent_reads(events: &[Event], closes: &[Close], revisions: &[Vec<(Id, State)>]) -> Check<()> {
+// No later value may have replaced a silent read's input when the
+// result arrives. A closed declaration keeps its final receipt in
+// the history. Work back from the consumers of actual MIR operands.
+fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
     if !events
         .iter()
         .any(|e| matches!(e.action, Action::Compute { .. }))
     {
         return Ok(());
-    }
-    let mut close = vec![0; revisions.len()];
-    for end in closes {
-        for &slot in &end.slots {
-            close[slot] = end.cut;
-        }
     }
     let mut boundary: Vec<_> = (0..events.len()).collect();
     for (i, event) in events.iter().enumerate().rev() {
@@ -95,7 +89,7 @@ fn silent_reads(events: &[Event], closes: &[Close], revisions: &[Vec<(Id, State)
                 let slot = source.slot;
                 let changes = &revisions[slot];
                 let n = changes.partition_point(|&(id, _)| id < at);
-                if at >= close[slot] || n == 0 || changes[n - 1].1 != State::Full(*receipt) {
+                if n == 0 || changes[n - 1].1 != State::Full(*receipt) {
                     return Err(Error::ChangedOperand { read: k, at });
                 }
             }
@@ -200,7 +194,7 @@ pub(super) fn finish(
             .push(slot);
     }
     let closes: Vec<_> = by_end.into_values().collect();
-    silent_reads(&events, &closes, &revisions)?;
+    silent_reads(&events, &revisions)?;
     let exit = revisions
         .into_iter()
         .map(|changes| changes.last().map(|&(_, state)| state).ok_or(Error::Scope))
