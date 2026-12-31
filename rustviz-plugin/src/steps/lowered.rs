@@ -2,11 +2,12 @@
 //! ordinary walks are ordered by successors, never by block number.
 mod aggregate;
 mod interface;
-pub(super) use interface::signature;
-mod borrowing;
 pub(super) use borrowing::access;
+mod borrowing;
 mod flow;
+use super::{Interfaces, Lifetime, Signature};
 use flow::blocks;
+use interface::signature;
 
 use super::formatting::instructions::Program as Formats;
 use super::vectors::instructions::Program as Vectors;
@@ -22,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize)]
 pub(super) struct Program {
+    pub interfaces: Interfaces,
     #[serde(skip)]
     pub arithmetic: super::arithmetic::Program,
     #[serde(skip)]
@@ -480,7 +482,8 @@ fn instructions<'tcx>(
     forms: &Formats,
     vectors: &Vectors,
     controls: &BTreeSet<mir::Location>,
-) -> Check<()> {
+) -> Check<Interfaces> {
+    let mut interfaces = Interfaces::new();
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut receivers = BTreeMap::new();
     for &n in normal.iter().chain(cleanup) {
@@ -563,11 +566,17 @@ fn instructions<'tcx>(
                 {
                     return Err((Call, at));
                 }
-            } else if (params.iter().all(|arg| arg.as_region().is_some())
-                && signature(tcx, id, at).is_ok())
+            } else if id.is_local()
                 || container(tcx, b, id, params, args, result)
                 || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
             {
+                if id.is_local() {
+                    if params.iter().any(|arg| arg.as_region().is_none()) {
+                        return Err((Call, at));
+                    }
+                    let declared = signature(tcx, id, at).map_err(|_| (Call, at))?;
+                    interfaces.insert(id.index.as_u32(), declared);
+                }
                 for arg in args.iter() {
                     operand(tcx, &arg.node, arg.span)?;
                 }
@@ -576,11 +585,11 @@ fn instructions<'tcx>(
             }
         }
     }
-    Ok(())
+    Ok(interfaces)
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Program> {
-    signature(tcx, id.to_def_id(), tcx.def_span(id))?;
+    let own = signature(tcx, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {
@@ -714,7 +723,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     }
     let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts)?;
-    instructions(
+    let mut interfaces = instructions(
         tcx,
         b,
         &normal,
@@ -723,8 +732,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &vectors,
         &routes.controls,
     )?;
+    interfaces.insert(id.local_def_index.as_u32(), own);
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Program {
+        interfaces,
         formats,
         vectors,
         arithmetic,

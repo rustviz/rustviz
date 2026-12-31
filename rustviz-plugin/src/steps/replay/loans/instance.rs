@@ -272,3 +272,107 @@ fn the_qualified_path_needs_all_three_layers_of_regions() {
         ));
     });
 }
+
+#[test]
+fn ground_calls_and_permanent_inputs_still_need_their_edges() {
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    for (case, name) in [
+        ("35/ground_bounds", "pair"),
+        ("35/ground_bounds", "plain"),
+        ("35/ground_bounds", "also"),
+        ("35/static_bounds", "uses"),
+    ] {
+        with_compiler(case, move |tcx| {
+            let file = File::select(tcx, None).unwrap();
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let inspect = |alter: &dyn Fn(&mut PoloniusInput)| {
+                let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+                let mut h = m.trace().unwrap();
+                let mut input = m.facts.input_facts.as_deref().unwrap().clone();
+                alter(&mut input);
+                prove(&m, &input, &mut h)
+            };
+            let proof = inspect(&|_| {}).unwrap();
+            if name == "pair" {
+                assert_eq!(proof.assumptions, [[1, 2]]);
+                assert!(matches!(
+                    inspect(&|raw| {
+                        raw.known_placeholder_subset
+                            .retain(|(a, b)| [a.as_usize(), b.as_usize()] != [1, 2]);
+                    }),
+                    Err(Error::Loan {
+                        reason: "universal outlives assumptions",
+                        ..
+                    })
+                ));
+                return;
+            }
+            let mut missing = 0;
+            let mut implicit = 0;
+            for app in proof.instances {
+                let &[bound] = app.outlives.as_slice() else {
+                    unreachable!()
+                };
+                // Transport a qualified bound to the path annotation.
+                let mut edge = bound;
+                for (i, &[_, written]) in app.annotation.iter().enumerate() {
+                    for v in &mut edge {
+                        if *v == app.early[i] {
+                            *v = written;
+                        }
+                    }
+                }
+                if bound[0] == STATIC && !app.annotation.is_empty() {
+                    implicit += 1;
+                    // This tautology is absent. Adding an incidence we
+                    // did not expect must also be detected.
+                    assert!(matches!(
+                        inspect(&|raw| {
+                            let zero = raw.universal_region[0];
+                            let target = raw
+                                .subset_base
+                                .iter()
+                                .find(|(_, r, _)| r.as_usize() == edge[1])
+                                .unwrap()
+                                .1;
+                            raw.subset_base.push((zero, target, raw.cfg_edge[0].0));
+                        }),
+                        Err(Error::Loan {
+                            reason: "shared call instance",
+                            ..
+                        })
+                    ));
+                } else {
+                    missing += 1;
+                    assert!(matches!(
+                        inspect(&|raw| {
+                            let n = raw
+                                .subset_base
+                                .iter()
+                                .rposition(|(a, b, _)| [a.as_usize(), b.as_usize()] == edge)
+                                .unwrap();
+                            raw.subset_base.remove(n);
+                        }),
+                        Err(Error::Loan {
+                            reason: "missing call constraint",
+                            ..
+                        })
+                    ));
+                }
+            }
+            assert_eq!(
+                (missing, implicit),
+                match name {
+                    "plain" => (2, 0),
+                    "also" => (1, 0),
+                    "uses" => (2, 2),
+                    _ => unreachable!(),
+                }
+            );
+        });
+    }
+}

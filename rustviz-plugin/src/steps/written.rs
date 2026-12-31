@@ -14,6 +14,7 @@ use rustc_hir::def_id::DefId;
 use super::history::{Access, BorrowKind, Constant, Field, Shape};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
+use super::{Interfaces, Signature};
 use rustc_hir::{
     self as hir,
     def::{DefKind, Res},
@@ -33,6 +34,7 @@ pub(super) type Slot = usize;
 pub(super) struct Function {
     #[serde(skip)]
     pub ways: usize,
+    pub interfaces: Interfaces,
     #[serde(flatten)]
     pub body: Scope,
     #[serde(skip)]
@@ -353,6 +355,7 @@ enum Use {
 }
 
 struct Reader<'a, 'tcx> {
+    interfaces: Interfaces,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -607,8 +610,26 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if segment.args().span_ext().is_some() && !segment.args().args.is_empty() {
                     return Err((Call, f.span));
                 }
+                // A projection in the qualifier can survive even a
+                // type alias. It must have no parameters of its own
+                // to instantiate when we check the annotation.
+                if let Some(annotation) = self.types.user_provided_types().get(f.hir_id) {
+                    if let ty::UserTypeKind::TypeOf(_, user) = annotation.value.kind {
+                        if let Some(owner) = user.user_self_ty {
+                            use ty::TypeVisitableExt;
+                            let t = owner.self_ty;
+                            if !t.is_global()
+                                || t.has_bound_vars()
+                                || t.has_free_regions()
+                                || t.has_type_flags(ty::TypeFlags::HAS_CANONICAL_BOUND)
+                            {
+                                return Err((Type, f.span));
+                            }
+                        }
+                    }
+                }
                 let local = id.as_local().ok_or((Call, f.span))?;
-                let (output, positions) =
+                let (output, interface) =
                     signature(self.cx, local, None).map_err(|(reason, _)| match reason {
                         TypeLimit(..) => (reason, f.span),
                         _ => (Call, f.span),
@@ -628,7 +649,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 {
                     return Err((Call, f.span));
                 }
-                selected = positions;
+                selected = interface.selected.clone();
+                self.interfaces
+                    .insert(local.local_def_index.as_u32(), interface);
                 let values = args
                     .iter()
                     .map(|arg| self.argument(arg))
@@ -1099,12 +1122,13 @@ impl<'tcx> Reader<'_, 'tcx> {
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
     let mut bangs = BTreeSet::new();
-    let (result, _) = signature(tcx, def, Some(&mut bangs))?;
+    let (result, interface) = signature(tcx, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
     if let ControlFlow::Break(at) = WrittenTypes.visit_body(body) {
         return Err((Type, at));
     }
     let mut r = Reader {
+        interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
         bangs,
         branching: false,
         cx: tcx,
@@ -1187,6 +1211,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     }
     Ok(Function {
         ways,
+        interfaces: r.interfaces,
         body: scope,
         discards: r.discards,
         in_comment,

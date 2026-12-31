@@ -585,6 +585,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "literals",
+            include_str!("../../rustviz-plugin/steps/35/literals.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "first_or_second",
+            include_str!("../../rustviz-plugin/steps/35/first_or_second.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "static_bounds",
+            include_str!("../../rustviz-plugin/steps/35/static_bounds.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "ground_bounds",
+            include_str!("../../rustviz-plugin/steps/35/ground_bounds.rs"),
+            (4, 0, 0),
+        ),
+        (
             "coerced_inputs",
             include_str!("../../rustviz-plugin/steps/34/coerced_inputs.rs"),
             (1, 0, 1),

@@ -9,11 +9,19 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Actual {
+    Local(usize),
+    Literal(usize),
+}
+
+#[derive(Debug, Serialize)]
 pub(super) struct Formal {
     call: Id,
     argument: usize,
     at: [usize; 2],
-    local: usize,
+    #[serde(flatten)]
+    from: Actual,
     region: usize,
 }
 
@@ -158,6 +166,24 @@ impl Edges {
             return Err(bad_path());
         };
         let owner = user.user_self_ty.ok_or_else(bad_path)?;
+        // The path can name an associated type that normalizes to
+        // the impl type. Check that normalizing a closed qualifier
+        // has no lifetime to erase and introduces no substitution.
+        use ty::TypeVisitableExt;
+        let qualifier = owner.self_ty;
+        if !qualifier.is_global()
+            || qualifier.has_bound_vars()
+            || qualifier.has_free_regions()
+            || qualifier.has_type_flags(ty::TypeFlags::HAS_CANONICAL_BOUND)
+        {
+            return Err(bad_path());
+        }
+        let actual = tcx
+            .try_normalize_erasing_regions(
+                ty::TypingEnv::post_analysis(tcx, b.source.def_id()),
+                ty::Unnormalized::new_wip(qualifier),
+            )
+            .map_err(|_| bad_path())?;
         if item != def
             || written != def
             || tcx.inherent_impl_of_assoc(def) != Some(owner.impl_def_id)
@@ -165,7 +191,7 @@ impl Edges {
                 .type_of(owner.impl_def_id)
                 .instantiate_identity()
                 .skip_norm_wip()
-                != owner.self_ty
+                != actual
             || args.len() != instance.early.len()
             || args.len() != user.args.len()
         {
@@ -205,6 +231,12 @@ impl Edges {
             instance.annotation.push([inferred, placeholder]);
         }
         for &[a, b] in &instance.outlives {
+            // The annotation proves predicates with the actual
+            // 'static. make_subregion discards 'static: 'a there.
+            // A bound in the opposite direction is still required.
+            if a == 0 {
+                continue;
+            }
             needed.everywhere.push([
                 *names.get(&a).ok_or_else(bad_path)?,
                 *names.get(&b).ok_or_else(bad_path)?,
@@ -310,20 +342,23 @@ impl<'tcx> Walk<'_, 'tcx> {
         let end = self
             .events(i)
             .find(|&k| matches!(h.events[k].action, Complete { call: j } if j == call));
-        if end.is_none() && !result.is_reference() {
+        let ty::FnDef(def, params) = *func.const_.ty().kind() else {
+            return Err(bad(i, "direct call"));
+        };
+        if !def.is_local() && end.is_none() && !result.is_reference() {
             return Ok(None); // includes String::from with a direct literal
         }
         if end.is_some_and(|k| k + 1 != call) || inputs.len() != args.len() {
             return Err(bad(i, "return edge"));
         }
-        let ty::FnDef(def, params) = *func.const_.ty().kind() else {
-            return Err(bad(i, "direct call"));
-        };
         let sig = tcx
             .fn_sig(def)
             .instantiate(tcx, params)
             .skip_norm_wip()
             .skip_binder();
+        if end.is_some() != sig.inputs().iter().any(|t| t.is_ref()) {
+            return Err(bad(i, "reference arguments"));
+        }
         if inputs.len() != sig.inputs().len() {
             return Err(bad(i, "argument count"));
         }
@@ -335,33 +370,51 @@ impl<'tcx> Walk<'_, 'tcx> {
             if !formal.is_ref() {
                 continue;
             }
-            let (Operand::Move(p) | Operand::Copy(p)) = arg.node else {
-                return Err(bad(i, "argument temporary"));
+            // A literal can occupy the operand directly. It has its
+            // own region, but no variable access and no owner.
+            let (actual, origin, from, carrier) = match &arg.node {
+                Operand::Constant(c) => {
+                    let v = super::literal(c, i)?;
+                    if *input != Input::Constant || !instance.private.insert(v) {
+                        return Err(bad(i, "literal operand"));
+                    }
+                    (v, Origin::Literal, Actual::Literal(v), None)
+                }
+                Operand::Move(p) | Operand::Copy(p) => {
+                    let c = self
+                        .carriers
+                        .get(&p.local)
+                        .ok_or(bad(i, "argument carrier"))?;
+                    if !p.projection.is_empty()
+                        || self.outline.named(p.local).is_some()
+                        || c.last != Some(i)
+                    {
+                        return Err(bad(i, "argument lifetime"));
+                    }
+                    (
+                        c.region,
+                        c.origin,
+                        Actual::Local(p.local.index()),
+                        Some((p.local, c)),
+                    )
+                }
+                _ => return Err(bad(i, "argument operand")),
             };
-            let c = self
-                .carriers
-                .get(&p.local)
-                .ok_or(bad(i, "argument carrier"))?;
-            if !p.projection.is_empty()
-                || self.outline.named(p.local).is_some()
-                || c.last != Some(i)
-            {
-                return Err(bad(i, "argument lifetime"));
-            }
-            let region = edges.target(c.region, mid, i)?;
+            let region = edges.target(actual, mid, i)?;
             instance.bind(formal, region, i)?;
-            required.here.push([c.region, region]);
-            actuals.push((argument, region, c.origin));
+            required.here.push([actual, region]);
+            actuals.push((argument, region, origin));
             self.evidence.formals.push(Formal {
                 call,
                 argument,
                 at: position(loc),
-                local: p.local.index(),
+                from,
                 region,
             });
-            if *input == Input::Constant && c.origin == Origin::Literal {
+            if *input == Input::Constant && origin == Origin::Literal {
                 continue;
             }
+            let (local, c) = carrier.ok_or(bad(i, "expected argument carrier"))?;
             let Input::From(operand) = *input else {
                 return Err(bad(i, "lost argument"));
             };
@@ -392,13 +445,13 @@ impl<'tcx> Walk<'_, 'tcx> {
             };
             if self
                 .saved
-                .insert(p.local, Holder::Argument { operand, call })
+                .insert(local, Holder::Argument { operand, call })
                 .is_some()
                 || h.shared.arguments.insert(operand, pending).is_some()
             {
                 return Err(bad(i, "reused argument"));
             }
-            self.evidence.arguments.insert(operand, p.local.index());
+            self.evidence.arguments.insert(operand, local.index());
         }
 
         let output = if result.is_reference() {
@@ -498,8 +551,11 @@ fn each_formal_needs_its_own_edge_at_the_call() {
                         ..
                     })
                 ));
+                let Actual::Local(local) = f.from else {
+                    unreachable!()
+                };
                 let unused = inspect(&|raw| {
-                    raw.var_used_at.retain(|(l, _)| l.index() != f.local);
+                    raw.var_used_at.retain(|(l, _)| l.index() != local);
                 });
                 assert!(matches!(
                     unused,
@@ -534,7 +590,12 @@ fn a_join_requires_both_input_edges_and_the_output_edge_on_this_call() {
         let evidence = check(&|_, _| {}).unwrap();
         let join = evidence.formals[0].region;
         assert_eq!(join, evidence.formals[1].region);
-        let from = |i: usize| *evidence.flows[&evidence.formals[i].local].last().unwrap();
+        let from = |i: usize| {
+            let Actual::Local(local) = evidence.formals[i].from else {
+                unreachable!()
+            };
+            *evidence.flows[&local].last().unwrap()
+        };
         for source in [from(0), from(1), join] {
             assert!(check(&|input, _| {
                 let other = input.cfg_edge[0].0;
@@ -615,6 +676,55 @@ fn check_promises_separately_from_the_constraints_at_each_call() {
                 shortcut,
                 Err(super::Error::Loan {
                     reason: "missing call constraint",
+                    ..
+                })
+            ));
+        }
+    });
+}
+
+#[test]
+fn a_direct_literal_needs_its_own_edge_even_for_a_statement() {
+    use super::{prove, Machine};
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    with_compiler("35/literals", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "show")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let inspect = |change: &dyn Fn(&mut PoloniusInput)| {
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut raw = m.facts.input_facts.as_deref().unwrap().clone();
+            change(&mut raw);
+            prove(&m, &raw, &mut h)
+        };
+        let proof = inspect(&|_| {}).unwrap();
+        assert_eq!(proof.formals.len(), 3);
+        let mut seen = BTreeSet::new();
+        for f in proof.formals {
+            let Actual::Literal(v) = f.from else {
+                unreachable!()
+            };
+            assert_eq!(f.region, 0);
+            assert!(seen.insert(v));
+            // Only the date changes. Demand in the undated graph
+            // still reaches static.
+            assert!(matches!(
+                inspect(&|raw| {
+                    let at = raw.cfg_edge[0].0;
+                    let edge = raw
+                        .subset_base
+                        .iter_mut()
+                        .find(|(a, b, _)| a.as_usize() == v && b.as_usize() == 0)
+                        .unwrap();
+                    assert_ne!(at, edge.2);
+                    edge.2 = at;
+                }),
+                Err(super::Error::Loan {
+                    reason: "call constraint",
                     ..
                 })
             ));

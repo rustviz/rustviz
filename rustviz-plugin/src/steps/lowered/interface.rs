@@ -38,7 +38,7 @@ pub(in crate::steps) fn signature<'tcx>(
     tcx: TyCtxt<'tcx>,
     id: DefId,
     at: Span,
-) -> Check<Vec<usize>> {
+) -> Check<Signature> {
     if !id.is_local() {
         return Err((FunctionItem, at));
     }
@@ -72,11 +72,8 @@ pub(in crate::steps) fn signature<'tcx>(
     }) {
         return Err((Generic, at));
     }
-    let sig = tcx
-        .fn_sig(id)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .skip_binder();
+    let binder = tcx.fn_sig(id).instantiate_identity().skip_norm_wip();
+    let sig = binder.skip_binder();
     if !sig.is_fn_trait_compatible() || tcx.is_const_fn(id) {
         return Err((Header, at));
     }
@@ -125,17 +122,54 @@ pub(in crate::steps) fn signature<'tcx>(
             return Err((Generic, at));
         }
     }
-    let Some(output) = lifetime(sig.output())? else {
-        return Ok(vec![]);
+    let output = lifetime(sig.output())?;
+    let mut selected = vec![];
+    if let Some(output) = output {
+        let permanent = suppliers(&incoming, Formal::Static);
+        let demand = suppliers(&incoming, output);
+        for (index, r) in inputs.iter().enumerate() {
+            if r.is_some_and(|r| demand.contains(&r) && !permanent.contains(&r)) {
+                selected.push(index);
+            }
+        }
+    }
+
+    // Read the declaration index from the item arguments and from
+    // the binder. No compiler region number is a declaration index.
+    let mut names = BTreeMap::from([(Formal::Static, Lifetime::Static)]);
+    let mut parameters = BTreeSet::new();
+    let mut declare = |key, id: DefId| {
+        let name = Lifetime::Parameter(id.index.as_u32());
+        if !id.is_local() || !parameters.insert(name) {
+            return Err((Generic, at));
+        }
+        names.insert(key, name);
+        Ok(())
     };
-    let permanent = suppliers(&incoming, Formal::Static);
-    let demand = suppliers(&incoming, output);
-    Ok(inputs
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, r)| {
-            let r = r?;
-            (demand.contains(&r) && !permanent.contains(&r)).then_some(index)
-        })
-        .collect())
+    for i in 0..g.count() {
+        declare(Formal::Early(i as u32), g.param_at(i, tcx).def_id)?;
+    }
+    for (i, var) in binder.bound_vars().iter().enumerate() {
+        let ty::BoundVariableKind::Region(ty::BoundRegionKind::Named(def)) = var else {
+            return Err((Generic, at));
+        };
+        declare(Formal::Late(i as u32), def)?;
+    }
+    let name = |v| names.get(&v).copied().ok_or((Generic, at));
+    let mut bounds = BTreeSet::new();
+    for (to, longer) in incoming {
+        for from in longer {
+            bounds.insert([name(from)?, name(to)?]);
+        }
+    }
+    Ok(Signature {
+        inputs: inputs
+            .into_iter()
+            .map(|v| v.map(name).transpose())
+            .collect::<Check<_>>()?,
+        output: output.map(name).transpose()?,
+        parameters,
+        bounds,
+        selected,
+    })
 }

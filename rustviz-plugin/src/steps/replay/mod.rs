@@ -823,8 +823,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         let selected = if slice_of.is_some() {
                             vec![0]
                         } else {
-                            lowered::signature(self.tcx, id, t.source_info.span)
-                                .map_err(|_| Error::Operand)?
+                            let local = id.as_local().ok_or(Error::Operand)?;
+                            self.program
+                                .interfaces
+                                .get(&local.local_def_index.as_u32())
+                                .ok_or(Error::Operand)?
+                                .selected
+                                .clone()
                         };
                         for position in selected {
                             let site = *call.sites.get(position).ok_or(Error::Operand)?;

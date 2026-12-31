@@ -57,9 +57,11 @@ order. At the call, rustc relates actual to inferred in both
 directions. At every point, including the entry before any call,
 rustc relates inferred to written in both directions. Thus the
 unique outgoing edge of the inferred variable at entry identifies
-the written one. Check both directions everywhere. Require every
-declared bound between the written instances everywhere. Static
-keeps its shared identity. All other variables must be private to
+the written one. Check both directions everywhere. Require the
+non-reflexive bounds between written instances everywhere, except
+when the longer lifetime is static. The [two compiler routes](35-constraints.md)
+explain why the annotation omits this implication. A bound in the
+opposite direction is still required. Static keeps its shared identity. All other variables must be private to
 this application, with exactly the required incidence.
 
 At the call these equalities transport the declared bounds to the

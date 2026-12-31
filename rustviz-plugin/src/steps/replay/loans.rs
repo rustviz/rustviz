@@ -209,12 +209,8 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
     ) {
         return Err(bad(0, "requires default NLL"));
     }
-    if !m.body.local_decls.iter().any(|d| d.ty.is_ref())
-        && m.facts.borrow_set.location_map().is_empty()
-        && m.program.formats.calls.is_empty()
-    {
-        return Ok(Evidence::default());
-    }
+    // A definition or call can carry bounds even when every
+    // value is ground. Always visit the universal and call edges.
     let input = m
         .facts
         .input_facts
@@ -223,10 +219,32 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
     prove(m, input, h)
 }
 
+fn literal(c: &mir::ConstOperand<'_>, i: usize) -> Check<usize> {
+    let mir::Const::Val(mir::ConstValue::Slice { .. }, kind) = c.const_ else {
+        return Err(bad(i, "literal constant"));
+    };
+    let ty::Ref(r, t, mir::Mutability::Not) = *kind.kind() else {
+        return Err(bad(i, "literal reference"));
+    };
+    let ty::ReVar(v) = r.kind() else {
+        return Err(bad(i, "literal region"));
+    };
+    if !t.is_str() {
+        return Err(bad(i, "literal type"));
+    }
+    Ok(v.as_usize())
+}
+
 fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<Evidence> {
-    // The interval proof below requires a single linear continuation.
-    // No loan may enter the ground frontier check by this route.
-    if !m.program.switches.is_empty() {
+    // A choice may visit a ground function with lifetime bounds.
+    // It cannot carry a loan, even on just one of its alternatives.
+    let choices = !m.program.switches.is_empty();
+    if choices
+        && (m.body.local_decls.iter().any(|d| d.ty.is_ref())
+            || !m.facts.borrow_set.location_map().is_empty()
+            || !m.program.formats.calls.is_empty()
+            || !m.slices.is_empty())
+    {
         return Err(bad(0, "loan across a choice"));
     }
     let mut walk = Walk {
@@ -244,6 +262,11 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         evidence: Evidence::default(),
     };
     walk.suppliers(m.tcx, h, input)?;
+    if choices {
+        // The definition and each application on this visit have
+        // been checked. The interval proof needs one continuation.
+        return Ok(walk.evidence);
+    }
     walk.activations(h)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h)?;
@@ -636,18 +659,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     trail.push(index);
                     (Origin::Issue(k), region)
                 }
-                Rvalue::Use(Operand::Constant(c)) => {
-                    let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
-                        return Err(bad(i, "literal reference"));
-                    };
-                    let ty::ReVar(v) = r.kind() else {
-                        return Err(bad(i, "literal region"));
-                    };
-                    if !t.is_str() {
-                        return Err(bad(i, "literal type"));
-                    }
-                    (Origin::Literal, v.as_usize())
-                }
+                Rvalue::Use(Operand::Constant(c)) => (Origin::Literal, literal(c, i)?),
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty()
                         || (self.outline.named(p.local).is_some() && !matches!(o, Operand::Copy(_)))

@@ -38,7 +38,7 @@ a later argument to see what you can still do with the receiver.
 
 Follow [inherent functions such as P::new](steps/33-associated.md),
 [functions returning shared references](steps/30-results.md) with
-[lifetime bounds](steps/31-bounds.md), plus
+[lifetime bounds](steps/31-bounds.md) and [static inputs](steps/35-constraints.md), plus
 [shared String slices](steps/32-slices.md) and [conversions from
 `&String` to `&str`](steps/34-coercions.md).
 In bodies without borrows you can also explore the alternatives of an

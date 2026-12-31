@@ -519,6 +519,24 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 owners_on_page(kept, owners)?;
             }
         }
+        Claim::Parameter(name, Kind::Shared(ty)) => {
+            let object = text
+                .strip_prefix("The caller copies an immutable reference to ")
+                .and_then(|s| s.strip_suffix(&format!(" into {name}.")))
+                .context("wrong parameter transfer")?;
+            ensure!(ground(object, ty), "wrong shared referent");
+        }
+        Claim::Reference(name, Referent::External(ty)) => {
+            let object = text
+                .strip_prefix(&format!("{name} is an immutable reference to "))
+                .and_then(|s| s.strip_suffix('.'))
+                .context("wrong shared parameter")?;
+            ensure!(ground(object, ty), "wrong shared referent");
+        }
+        Claim::Reference(name, Referent::Literal) => ensure!(
+            text == format!("{name} is an immutable reference to a string literal."),
+            "wrong literal"
+        ),
         Claim::Reference(name, Referent::Result(call)) => ensure!(
             text == format!("{name} holds the immutable reference returned by {call}."),
             "wrong result"
@@ -796,4 +814,32 @@ fn arm_names_can_be_checked_without_the_writer() {
         assert!(names(claim, "Move x.").is_err());
     }
     assert!(names(&Claim::Arm(0), "Arm 0.").is_err());
+}
+
+#[test]
+fn read_parameter_and_referent_without_using_the_writer() {
+    use crate::steps::words::{Ground, Referent};
+    let x = "x".to_string();
+    let claims = [
+        Claim::Parameter(x.clone(), Kind::Shared(Ground::String)),
+        Claim::Reference(x.clone(), Referent::External(Ground::String)),
+        Claim::Reference(x.clone(), Referent::External(Ground::Str)),
+        Claim::Reference(x, Referent::Literal),
+    ];
+    for (i, line) in [
+        "The caller copies an immutable reference to a String into x.",
+        "x is an immutable reference to a String.",
+        "x is an immutable reference to a string slice.",
+        "x is an immutable reference to a string literal.",
+        "The caller moves an immutable reference to a String into x.",
+        "The caller copies an immutable reference to a String into y.",
+        "The caller copies an immutable reference to a string literal into x.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, claim) in claims.iter().enumerate() {
+            assert_eq!(names(claim, line).is_ok(), i == j, "{claim:?} / {line}");
+        }
+    }
 }
