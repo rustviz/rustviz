@@ -359,6 +359,11 @@ pub(super) struct Shared {
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
+    /// At a public reservation, earlier shared references still
+    /// needed on that place. List their receipts in binding order.
+    /// Two receipts can have the same origin.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub at_reservation: std::collections::BTreeMap<Id, Vec<Id>>,
     /// Dereferences, and ordinary uses whose contents no longer
     /// follow just from the slot receipt. A Store observes the old
     /// contents and starts a new version on normal completion.
@@ -409,6 +414,7 @@ impl Shared {
             && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.arguments.is_empty()
+            && self.at_reservation.is_empty()
             && self.contents.is_empty()
             && self.writable.is_empty()
     }

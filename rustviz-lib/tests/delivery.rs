@@ -656,6 +656,16 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "activation",
+            include_str!("../../rustviz-plugin/steps/19/activation.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "earlier",
+            include_str!("../../rustviz-plugin/steps/19/earlier.rs"),
+            (7, 0, 0),
+        ),
+        (
             "braces",
             include_str!("../../rustviz-plugin/steps/19/braces.rs"),
             (6, 0, 0),

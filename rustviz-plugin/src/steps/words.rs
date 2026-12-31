@@ -410,6 +410,14 @@ pub enum WriteFrom {
     Saved(String),
 }
 
+/// The names holding shared references and the number of
+/// distinct borrows they keep. Copies need not add a borrow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Readers {
+    pub holders: Vec<String>,
+    pub loans: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     IndirectCopy(Pointee, ReadFor),
@@ -439,6 +447,7 @@ pub enum Claim {
     },
     CallBorrow {
         access: Borrowing,
+        readers: Option<Readers>,
         /// The base of this loan closes before the call.
         closes: bool,
         weakened: bool,
@@ -678,6 +687,7 @@ impl Claim {
                 format!("{name} {}.", access.action(owner))
             }
             CallBorrow {
+                readers,
                 closes,
                 weakened,
                 call,
@@ -702,7 +712,20 @@ impl Claim {
                     return format!("{call} {}.", access.action(owner));
                 }
                 if access.kind == BorrowKind::Reserved && !joined {
-                    return format!("{call} reserves a mutable borrow of {target}. The reservation still allows reads.");
+                    let mut text = format!("{call} reserves a mutable borrow of {target}.");
+                    if let Some(earlier) = readers {
+                        let who = names(&earlier.holders);
+                        let verb = if earlier.holders.len()==1 {"borrows"} else {"borrow"};
+                        let finish = match earlier.loans {
+                            1 => "the shared borrow ends".to_owned(),
+                            2 => "both shared borrows end".to_owned(),
+                            n => format!("all {n} shared borrows end"),
+                        };
+                        text.push_str(&format!(" That’s allowed while {who} {verb} {target}, because {finish} before {call} uses its mutable borrow."));
+                    } else {
+                        text.push_str(" The reservation still allows reads.");
+                    }
+                    return text;
                 }
                 let mut text = format!("{call} {} until it returns.", access.action(owner));
                 if *still {
@@ -1066,6 +1089,7 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                readers: None,
                 closes: false,
                 weakened: false,
                 access: Borrowing::SHARED,

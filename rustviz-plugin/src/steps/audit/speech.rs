@@ -676,6 +676,7 @@ impl Reader<'_> {
                 }
             }
             CallBorrow {
+                readers,
                 closes,
                 call,
                 owner,
@@ -684,6 +685,16 @@ impl Reader<'_> {
                 still,
                 weakened,
             } => {
+                if readers.is_some() {
+                    ensure!(
+                        access.kind == BorrowKind::Reserved
+                            && !*closes
+                            && !*weakened
+                            && !*joined
+                            && !*still,
+                        "coexistence requires a distinct reservation"
+                    );
+                }
                 self.take(call)?;
                 if *weakened {
                     self.take(" receives an immutable reference. ")?;
@@ -698,7 +709,31 @@ impl Reader<'_> {
                 } else if matches!(access.kind, BorrowKind::Reserved) && !joined {
                     self.take(" reserves a mutable borrow of ")?;
                     self.target(owner, access.through)?;
-                    self.take(". The reservation still allows reads")?;
+                    if let Some(group) = readers {
+                        self.take(". That’s allowed while ")?;
+                        self.list(&group.holders)?;
+                        self.take(if group.holders.len() == 1 {
+                            " borrows "
+                        } else {
+                            " borrow "
+                        })?;
+                        self.target(owner, access.through)?;
+                        self.take(", because ")?;
+                        ensure!(
+                            (1..=group.holders.len()).contains(&group.loans),
+                            "loan count"
+                        );
+                        match group.loans {
+                            1 => self.take("the shared borrow ends")?,
+                            2 => self.take("both shared borrows end")?,
+                            count => self.take(format!("all {count} shared borrows end"))?,
+                        }
+                        self.take(" before ")?;
+                        self.take(call)?;
+                        self.take(" uses its mutable borrow")?;
+                    } else {
+                        self.take(". The reservation still allows reads")?;
+                    }
                 } else {
                     self.take(" ")?;
                     self.borrowing(owner, *access)?;

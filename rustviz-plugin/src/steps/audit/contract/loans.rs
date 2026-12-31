@@ -2,6 +2,7 @@
 //! that relation once from the actual suppliers. Then read the
 //! releases and the intervals between them as separate obligations.
 use super::*;
+use crate::steps::words::Readers;
 
 struct Loans<'a> {
     h: &'a History,
@@ -70,7 +71,9 @@ impl Contract {
         loans.arguments(self)?;
         loans.releases(self)?;
         loans.gaps(self)?;
-        loans.storage(self)
+        let last = loans.last_reads();
+        loans.reservations(self, &last)?;
+        loans.storage(self, &last)
     }
 }
 
@@ -196,10 +199,136 @@ impl Loans<'_> {
         })
     }
 
+    // Last use of each installed pointer, before considering any
+    // copies already saved as arguments. A delayed installation
+    // cannot turn a future receipt into a current holder.
+    fn last_reads(&self) -> BTreeMap<Id, Id> {
+        let mut last = BTreeMap::new();
+        for (at, event) in self.h.events.iter().enumerate() {
+            if let Action::Read { receipt, .. }
+            | Action::Borrow { receipt, .. }
+            | Action::Load { receipt, .. }
+            | Action::Store { receipt, .. }
+            | Action::DropThrough { receipt, .. }
+            | Action::Inspect { receipt, .. } = event.action
+            {
+                last.insert(receipt, at);
+            }
+        }
+        last
+    }
+
+    // Two backwards questions. Which *loans* still have an end
+    // after the reservation? Which earlier *receipts* still have
+    // a use? A copied address can change only the second answer.
+    fn reservations(&self, c: &mut Contract, last: &BTreeMap<Id, Id>) -> Result<()> {
+        let (f, h) = (self.f, self.h);
+        let mut expected = BTreeMap::new();
+        for (&id, loan) in &h.shared.loans {
+            let Action::Borrow { access, .. } = h.events[id].action else {
+                bail!("missing loan")
+            };
+            if access.kind != BorrowKind::Reserved {
+                continue;
+            }
+            let call = h
+                .shared
+                .arguments
+                .get(&id)
+                .context("reservation without call")?
+                .call;
+            let use_at = call.checked_sub(1).context("missing activation boundary")?;
+            ensure!(
+                matches!(h.events[use_at].action,Action::Complete{call:k} if k==call),
+                "missing call completion"
+            );
+            let mut earlier = BTreeMap::new();
+            for end in &h.shared.ends {
+                if end.issue >= id || end.after < id {
+                    continue;
+                }
+                let prior = &h.shared.loans[&end.issue];
+                if prior.owner != loan.owner {
+                    continue;
+                }
+                ensure!(
+                    prior.receipt == loan.receipt
+                        && matches!(h.events[end.issue].action,
+                    Action::Borrow{access:a,..} if a.through == access.through && a.kind==BorrowKind::Shared),
+                    "wrong loan at reservation"
+                );
+                ensure!(
+                    id < end.after && end.after < use_at,
+                    "reservation must outlast the shared borrow"
+                );
+                earlier.insert(end.issue, end.after);
+            }
+            let mut seen = BTreeSet::new();
+            let mut by_slot = BTreeMap::new();
+            for (&receipt, r) in h.shared.references.range(..id) {
+                let Origin::Issue(issue) = r.origin else {
+                    continue;
+                };
+                let Some(&at) = last.get(&receipt) else {
+                    continue;
+                };
+                if at <= id || h.shared.loans[&issue].owner != loan.owner {
+                    continue;
+                }
+                ensure!(
+                    earlier.get(&issue).is_some_and(|&end| at <= end)
+                        && matches!(f.bindings[r.slot].ty, Kind::Shared(_))
+                        && by_slot.insert(r.slot, receipt).is_none(),
+                    "wrong reader at reservation"
+                );
+                seen.insert(issue);
+            }
+            ensure!(
+                seen.iter().eq(earlier.keys()),
+                "loan without a reader at reservation"
+            );
+            if by_slot.is_empty() {
+                continue;
+            }
+            let names = Readers {
+                holders: by_slot
+                    .keys()
+                    .map(|&s| f.bindings[s].label.clone())
+                    .collect(),
+                loans: earlier.len(),
+            };
+            let tr = c.transfers.get_mut(&id).context("missing reservation")?;
+            let dot = c.columns[loan.owner]
+                .changes
+                .iter_mut()
+                .find(|d| d.order == id)
+                .context("missing reservation dot")?;
+            for word in [&mut tr.word, &mut dot.words[0]] {
+                let Claim::CallBorrow {
+                    readers,
+                    joined: false,
+                    ..
+                } = &mut word.claim
+                else {
+                    bail!("missing separate reservation")
+                };
+                *readers = Some(names.clone());
+                word.sites
+                    .extend(by_slot.keys().map(|&s| f.bindings[s].token));
+            }
+            expected.insert(id, by_slot.into_values().collect::<Vec<_>>());
+        }
+        ensure!(
+            h.shared.at_reservation == expected,
+            "incomplete group of readers at reservation"
+        );
+        Ok(())
+    }
+
     // Storage kills do not restore a permission on a later line.
     // Charge a whole run to the one close at this brace. Derive
     // surviving names from actual uses of the installed receipts.
-    fn storage(&self, c: &Contract) -> Result<BTreeMap<Slot, Sentence>> {
+    fn storage(&self, c: &Contract, last: &BTreeMap<Id, Id>) -> Result<BTreeMap<Slot, Sentence>> {
         let (h, f) = (self.h, self.f);
         let mut runs = BTreeMap::<Slot, Vec<Id>>::new();
         for (id, end) in h.shared.ends.iter().enumerate() {
@@ -210,17 +339,6 @@ impl Loans<'_> {
         let mut out = BTreeMap::new();
         if runs.is_empty() {
             return Ok(out);
-        }
-        let mut last = BTreeMap::new();
-        for (at, event) in h.events.iter().enumerate() {
-            if let Action::Read { receipt, .. }
-            | Action::Borrow { receipt, .. }
-            | Action::Load { receipt, .. }
-            | Action::Store { receipt, .. }
-            | Action::DropThrough { receipt, .. } = event.action
-            {
-                last.insert(receipt, at);
-            }
         }
         for (s, ids) in runs {
             let first = ids[0];

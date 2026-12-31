@@ -493,6 +493,7 @@ impl Contract {
                             bail!("missing loan")
                         };
                         Claim::CallBorrow {
+                            readers: None,
                             closes: h.shared.ends.iter().find(|e| e.issue == id).is_some_and(
                                 |end| end.after < i && matches!(end.by, Holder::Storage { .. }),
                             ),

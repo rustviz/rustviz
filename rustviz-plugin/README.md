@@ -48,6 +48,11 @@ the place r points to. The triangle inside that dot means Rust drops
 the previous value first. Compare [two replacements](steps/18/through.rs)
 and try [a copy through r](steps/18/copy_out.rs).
 
+The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
+`r.len()` and `println!("{r}")`. Compare [passing r and passing {r}](steps/19/braces.rs)
+in a call that takes a mutable reference. In `let r = &v; v.push(r.len());`,
+hover over the reservation to see [why r can still be used](steps/19/activation.rs).
+
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
 return. A body using field access, branches or other features beyond

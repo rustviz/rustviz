@@ -849,6 +849,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if before != demand {
                 return Err(bad(i, "live carriers and loans"));
             }
+            self.phases(h, i, &before)?;
             if let Some((index, _, _)) = self.facts.borrow_set.location_map().get_full(&loc) {
                 demand.insert(index);
             }

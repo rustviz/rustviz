@@ -328,16 +328,18 @@ An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
 `vec![]` needs no inputs. Lists with elements and repeat counts are
 outside the lesson.
 
-Follow a [mutable borrow](rustviz-plugin/steps/16-exclusive.md) into a
-call, or [lend through a reference](rustviz-plugin/steps/17-reborrows.md)
-and see how long the original borrow lasts. A star by a dot marks
-a [read or write through a reference](rustviz-plugin/steps/18-dereference.md).
-In `*r = y;` the dot is on r's column, but the value goes into the
-place r points to.
-
 A thick dashed arrow shows a [mutable borrow in a call](rustviz-plugin/steps/16-exclusive.md).
 In `v.push(v.len())` follow the reservation, the read and the return
 of exclusive access. Try [the same question with an explicit `&mut`](rustviz-plugin/steps/16/reservations.rs).
+You can also [lend through a reference](rustviz-plugin/steps/17-reborrows.md)
+and see how long the original borrow lasts.
+
+A star by a dot marks a [read or write through a reference](rustviz-plugin/steps/18-dereference.md).
+In `*r = y;` the dot is on r's column. The value goes into the
+place r points to. What if you pass r itself? Compare
+[passing r and passing {r}](rustviz-plugin/steps/19-pointers.md).
+Or try `let r = &v; v.push(r.len());` and hover over the
+[reservation](rustviz-plugin/steps/19/activation.rs).
 
 Functions using field access, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same

@@ -5,8 +5,8 @@ mod indirect;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, Change, Claim, Exit, Hidden, Pointee, ReadFor, Referent, Restriction,
-    To, WriteFrom,
+    temporary, BorrowKind, Change, Claim, Exit, Hidden, Pointee, ReadFor, Readers, Referent,
+    Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
@@ -1248,8 +1248,27 @@ impl Book<'_> {
                 Borrow { source, access, .. } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
+                        let mut links = Vec::new();
+                        let readers = h.shared.at_reservation.get(&id).map(|earlier| {
+                            let mut distinct = std::collections::BTreeSet::new();
+                            let mut holders = Vec::new();
+                            for receipt in earlier {
+                                let r = &h.shared.references[receipt];
+                                if let Origin::Issue(k) = r.origin {
+                                    distinct.insert(k);
+                                }
+                                let b = &f.bindings[r.slot];
+                                links.push(b.token);
+                                holders.push(b.label.clone());
+                            }
+                            Readers {
+                                holders,
+                                loans: distinct.len(),
+                            }
+                        });
                         let claim =
                             Claim::CallBorrow {
+                                readers,
                                 access: *access,
                                 closes: h.shared.ends.iter().any(|e| {
                                     e.issue == id && matches!(e.by, Holder::Storage { .. })
@@ -1260,7 +1279,10 @@ impl Book<'_> {
                                 call: name.clone(),
                                 owner: f.bindings[source.slot].label.clone(),
                             };
-                        let word = Word::new(fact, claim, source.token).also(*path);
+                        let mut word = Word::new(fact, claim, source.token).also(*path);
+                        for link in links {
+                            word = word.also(link);
+                        }
                         let dot = self.named(
                             source.slot,
                             word.clone(),

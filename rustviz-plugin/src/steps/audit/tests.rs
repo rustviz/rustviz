@@ -1480,3 +1480,53 @@ fn even_two_matching_texts_must_explain_the_right_loan() {
         });
     }
 }
+
+#[test]
+fn the_reservation_needs_the_other_readers_even_on_matching_histories() {
+    with_compiler("19/activation", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        assert!(page.inventory.iter().all(|r| r.drawn));
+        publish(tcx, &file, &records, page).unwrap();
+        for (before, after) in [
+            ("both shared borrows end", "the shared borrow ends"),
+            ("q and r borrow v", "r and q borrow v"),
+            ("ends before push uses", "ends after push uses"),
+        ] {
+            let mut p = page::render(&file, &records);
+            let s = &mut p.timeline_panel;
+            assert!(s.matches(before).count() >= 2);
+            *s = s.replace(before, after);
+            assert!(publish(tcx, &file, &records, p).is_err(), "{before}");
+        }
+        let record = records.iter_mut().find(|r| r.name == "copied").unwrap();
+        let proposed = record
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut();
+        let observed = &mut record
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        // Losing the second carrier leaves the *set of loans* intact.
+        for h in [proposed, observed] {
+            let earlier = h.shared.at_reservation.values_mut().next().unwrap();
+            assert_eq!(earlier.len(), 2);
+            earlier.pop();
+        }
+        let p = page::render(&file, &records);
+        let err = publish(tcx, &file, &records, p).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("incomplete group of readers"),
+            "{err:#}"
+        );
+    });
+}

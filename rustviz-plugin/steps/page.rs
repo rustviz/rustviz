@@ -2180,3 +2180,99 @@ fn the_two_halves_of_a_saved_copy_cross_the_excerpt_cut_together() {
         .collect::<Vec<_>>();
     assert_eq!(stars, [("source", "8"), ("target", "8")]);
 }
+
+#[test]
+fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
+    for (example, expected) in [
+        (
+            "19/activation",
+            vec![
+                (5, "r borrows v, because the shared borrow ends", vec![4]),
+                (
+                    11,
+                    "r and q borrow v, because both shared borrows end",
+                    vec![9, 10],
+                ),
+                (
+                    18,
+                    "q and r borrow v, because the shared borrow ends",
+                    vec![15, 16],
+                ),
+                (
+                    23,
+                    "view borrows what p points to, because the shared borrow ends",
+                    vec![22],
+                ),
+            ],
+        ),
+        (
+            "19/earlier",
+            vec![
+                (
+                    9,
+                    "r borrows what p points to, because the shared borrow ends",
+                    vec![8],
+                ),
+                (
+                    15,
+                    "next borrows v, because the shared borrow ends",
+                    vec![14],
+                ),
+                (21, "a borrows v, because the shared borrow ends", vec![19]),
+                (
+                    28,
+                    "a, b, and c borrow v, because all 3 shared borrows end",
+                    vec![25, 26, 27],
+                ),
+                (31, "r borrows v, because the shared borrow ends", vec![31]),
+                (35, "r borrows v, because the shared borrow ends", vec![34]),
+            ],
+        ),
+    ] {
+        let p = draw(example);
+        let svg = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        for kind in ["dot", "arrow"] {
+            let hits = marks(&svg, kind)
+                .filter(|n| {
+                    n.attribute("data-tooltip-text")
+                        .unwrap()
+                        .contains("That’s allowed while ")
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(hits.len(), expected.len(), "{example} {kind}");
+            for (line, why, links) in &expected {
+                let mark = hits
+                    .iter()
+                    .find(|n| n.attribute("data-rv-line").unwrap() == line.to_string())
+                    .unwrap();
+                let title = mark.attribute("data-tooltip-text").unwrap();
+                let call = if *line == 9 { "add" } else { "push" };
+                assert!(
+                    title.ends_with(&format!(
+                        "That’s allowed while {why} before {call} uses its mutable borrow."
+                    )),
+                    "{title}"
+                );
+                let d = details(*mark);
+                // On one line the dot can also say where the earlier
+                // borrow started. Follow only the reservation's links.
+                let items = d["items"].as_array().unwrap();
+                let mut claims = items.iter().filter(|item| {
+                    item["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("That’s allowed while ")
+                });
+                let sites = claims.next().unwrap()["pieces"].as_array().unwrap();
+                assert!(claims.next().is_none());
+                assert_eq!(sites.len(), 2 + links.len());
+                for (index, &row) in sites[2..].iter().zip(links) {
+                    let start = if row == 31 { 33 } else { 8 };
+                    let width = if matches!(row, 14 | 22) { 4 } else { 1 };
+                    let site = &d["pieces"][index.as_u64().unwrap() as usize - 1];
+                    assert_eq!(*site, json!([[row, start, start + width]]), "{title}");
+                }
+            }
+        }
+    }
+}

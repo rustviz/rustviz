@@ -34,9 +34,13 @@ enum Destination {
     Operand,
 }
 
+enum Observation {
+    Break { first: usize, last: usize },
+    Reservation(Slot),
+}
+
 struct Cut {
-    first: usize,
-    last: usize,
+    why: Observation,
     at: usize,
     active: Vec<Slot>,
     states: Vec<State>,
@@ -59,27 +63,33 @@ impl Frame<'_> {
         id
     }
 
+    fn observe(&mut self, why: Observation) {
+        self.cuts.push(Cut {
+            why,
+            at: self.events.len(),
+            active: self.active.clone(),
+            states: self.active.iter().map(|&slot| self.slots[slot]).collect(),
+        });
+    }
+
     fn gap(&mut self, previous: usize, next: usize) {
         if previous >= next {
             return;
         }
-        let mut push = |first, last| {
-            if first <= last {
-                self.cuts.push(Cut {
+        let f = self.f;
+        let mut first = previous + 1;
+        for &row in f.in_comment.range(first..=next) {
+            if first < row {
+                self.observe(Observation::Break {
                     first,
-                    last,
-                    at: self.events.len(),
-                    active: self.active.clone(),
-                    states: self.active.iter().map(|&slot| self.slots[slot]).collect(),
+                    last: row - 1,
                 });
             }
-        };
-        let mut first = previous + 1;
-        for &row in self.f.in_comment.range(first..=next) {
-            push(first, row - 1);
             first = row + 1;
         }
-        push(first, next);
+        if first <= next {
+            self.observe(Observation::Break { first, last: next });
+        }
     }
 
     fn read(&mut self, source: Place, mode: Mode) -> Check<Pending> {
@@ -364,6 +374,9 @@ impl Frame<'_> {
                     return Err(Error::MissingReceipt(place.slot));
                 };
                 let row = place.token.first;
+                if access.kind == BorrowKind::Reserved {
+                    self.observe(Observation::Reservation(place.slot));
+                }
                 let id = self.emit(
                     row,
                     Borrow {
@@ -681,7 +694,7 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
     shared.forwarded = frame.forwarded;
     carriers::contents(f, &frame.events, &mut shared)?;
     Ok(Paths::straight(History {
-        gaps: answer(f, &frame.events, frame.cuts, &shared),
+        gaps: answer(f, &frame.events, frame.cuts, &mut shared)?,
         shared,
         exit: frame.slots,
         closes: frame.closes,
@@ -691,7 +704,7 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
 
 // Scan each suffix only as far as the following cut. A write erases
 // dependency on the old value. A later drop is never a demand for it.
-fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Vec<Gap> {
+fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -> Check<Vec<Gap>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Next {
         Demand,
@@ -764,6 +777,32 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 }
             }
         }
+        // Ask the same question just before the receiver is
+        // evaluated, even on one line with no editable break.
+        let (first, last) = match cut.why {
+            Observation::Break { first, last } => (first, last),
+            Observation::Reservation(owner) => {
+                if let Some(readers) = waiting.remove(&owner) {
+                    let mut receipts = Vec::new();
+                    for d in readers {
+                        // An older pending argument would need this
+                        // place through the activation, which conflicts.
+                        let Holder::Named { receipt, .. } = d.by else {
+                            return Err(Error::Carrier);
+                        };
+                        if shared.references[&receipt].origin != Origin::Issue(d.issue)
+                            || !matches!(events[d.issue].action,Borrow{access,..}
+                                if access.kind==BorrowKind::Shared)
+                        {
+                            return Err(Error::Carrier);
+                        }
+                        receipts.push(receipt);
+                    }
+                    shared.at_reservation.insert(cut.at, receipts);
+                }
+                continue;
+            }
+        };
         let slots = cut
             .active
             .iter()
@@ -785,7 +824,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     | Loss::SharedBorrow(k)
                     | Loss::Reservation(k)
                     | Loss::Update(k) => k < cut.at,
-                    Loss::Close(owner) => f.bindings[owner].scope.last < cut.first,
+                    Loss::Close(owner) => f.bindings[owner].scope.last < first,
                 });
                 let demands = waiting.remove(&slot).unwrap_or_default();
                 let free = demands.is_empty();
@@ -825,13 +864,13 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
             })
             .collect();
         gaps.push(Gap {
-            first: cut.first,
-            last: cut.last,
+            first,
+            last,
             cut: cut.at,
             active: cut.active,
             slots,
         });
     }
     gaps.reverse();
-    gaps
+    Ok(gaps)
 }

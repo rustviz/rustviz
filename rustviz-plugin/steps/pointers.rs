@@ -320,3 +320,68 @@ fn a_long_private_chain_has_a_limit_of_its_own() {
     let n = row["lowered"]["Ok"]["size"]["rows"].as_u64().unwrap();
     assert_eq!(row["measured"], 24 * 26 * n);
 }
+
+#[test]
+fn earlier_shared_loans_leave_before_activation() {
+    let examples = examples("19/activation");
+    for (index, slots, count) in [
+        (0, vec![1], 1),
+        (1, vec![1, 2], 2),
+        (2, vec![1, 2], 1),
+        (3, vec![1], 1),
+        (4, vec![], 0),
+        (5, vec![], 0),
+    ] {
+        let r = &examples[index];
+        let h = &r["values"]["Ok"];
+        let loans = &r["proof"]["Ok"]["loans"];
+        let reserve = h["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|e| e["access"]["kind"] == "Reserved")
+            .unwrap();
+        let issue = loans["issues"][reserve.to_string()]["index"]
+            .as_u64()
+            .unwrap();
+        assert!(loans["activations"][issue.to_string()].is_array());
+        let s = &h["shared"];
+        if slots.is_empty() {
+            assert!(s.get("at_reservation").is_none());
+            continue;
+        }
+        let receipts = s["at_reservation"][reserve.to_string()].as_array().unwrap();
+        let mut earlier = std::collections::BTreeSet::new();
+        let holders = receipts
+            .iter()
+            .map(|id| {
+                let id = id.as_u64().unwrap();
+                let value = &s["references"][id.to_string()];
+                let old = value["origin"]["Issue"].as_u64().unwrap();
+                assert!(old < id && id < reserve as u64);
+                earlier.insert(old);
+                value["slot"].as_u64().unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(holders, slots);
+        assert_eq!(earlier.len(), count);
+        let call = s["arguments"][reserve.to_string()]["call"]
+            .as_u64()
+            .unwrap();
+        for k in earlier {
+            let end = s["ends"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["issue"] == k)
+                .unwrap();
+            let after = end["after"].as_u64().unwrap();
+            assert!((reserve as u64) < after && after < call - 1);
+        }
+    }
+    let src = include_str!("19/activation.rs");
+    let one = &examples[0]["values"]["Ok"];
+    check_edit(src, one, 5, 0, "exclusive", "&mut v;", &[("E0502", 5, 4)]);
+    check_edit(src, one, 6, 1, "read", "r.len();", &[("E0502", 5, 4)]);
+    check_edit(src, one, 6, 0, "exclusive", "&mut v;", &[]);
+}
