@@ -1002,14 +1002,14 @@ fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
     let page = draw("11/holders");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let shared = marks(&doc, "line").find(|&n| at(n, "8", "x")).unwrap();
-    assert_eq!(shared.attribute("data-tooltip-text"),Some("x is borrowed immutably by pair. Until L10, you can only read x or borrow it immutably."));
+    assert_eq!(shared.attribute("data-tooltip-text"),Some("x is borrowed immutably by pair. This borrow ends on L10. While it’s borrowed, you can only read x or borrow it immutably."));
     // Both occurrences of r and the path of the one waiting call.
     assert_eq!(
         details(shared)["pieces"],
         json!([[[6, 16, 17]], [[8, 9, 10]], [[8, 4, 8]], [[8, 12, 13]]])
     );
     let both = marks(&doc, "line").find(|&n| at(n, "18", "x")).unwrap();
-    assert_eq!(both.attribute("data-tooltip-text"),Some("x is borrowed immutably by r and pair. Until L23, you can only read x or borrow it immutably."));
+    assert_eq!(both.attribute("data-tooltip-text"),Some("x is borrowed immutably by r and pair. The last of these borrows ends on L23. While it’s borrowed, you can only read x or borrow it immutably."));
 }
 
 #[test]
@@ -1043,4 +1043,17 @@ fn cloning_for_replacement_ends_the_borrow_before_the_old_string_drops() {
     );
     assert!(!dots[0].2 && !dots[1].2 && dots[2].2);
     assert!(dots[2].1.ends_with("clone moves a String into s."));
+}
+
+#[test]
+fn an_end_does_not_promise_access_after_its_row() {
+    let page = draw("11/holders");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, holder, last) in [("40", "r", 41), ("41", "q", 42)] {
+        let line = marks(&doc, "line").find(|&n| at(n, row, "x")).unwrap();
+        assert_eq!(line.attribute("data-rv-state"), Some("partial_privilege"));
+        assert_eq!(details(line)["items"][0]["text"], format!("x is borrowed immutably by {holder}. This borrow ends on L{last}. While it’s borrowed, you can only read x or borrow it immutably."));
+    }
+    let line = marks(&doc, "line").find(|&n| at(n, "42", "x")).unwrap();
+    assert_eq!(line.attribute("data-rv-state"), Some("full_privilege"));
 }

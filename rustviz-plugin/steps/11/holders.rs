@@ -35,3 +35,9 @@ fn literal(s: &str) {
     text(s);
     text("also");
 }
+
+fn renew(mut x: i32) {
+    let r = &x;
+    r; let q = &x;
+    q;
+}

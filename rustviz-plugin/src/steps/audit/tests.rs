@@ -405,7 +405,8 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
             ("stroke-dasharray=\"5 3\"", "stroke-dasharray=\"4 3\""),
             ("&quot;Release&quot;:0", "&quot;Release&quot;:1"),
             ("last isn’t used after this", "s isn’t used after this"),
-            ("Until L9,", "Until L8,"),
+            ("ends on L9.", "ends on L8."),
+            ("The last of these borrows ends", "This borrow ends"),
         ] {
             let mut p = page::render(&file, &records);
             assert!(p.timeline_panel.contains(old), "no {old}");

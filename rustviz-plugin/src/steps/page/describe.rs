@@ -163,6 +163,10 @@ impl Book<'_> {
             Claim::Borrowed {
                 owner: name,
                 holders,
+                several: answer
+                    .demands
+                    .iter()
+                    .any(|d| d.issue != answer.demands[0].issue),
                 until: lines.number(h.events[last].row),
                 hidden,
             }

@@ -458,9 +458,22 @@ impl Contract {
             "wrong set of releases"
         );
         for (i, gap) in h.gaps.iter().enumerate() {
+            // Derive the number of loans from the transitions. Two
+            // holders can carry one and one call can hold several.
+            let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
+            for (&issue, loan) in h.shared.loans.range(..gap.cut) {
+                if gap.cut <= until[&issue] {
+                    open.entry(loan.owner).or_default().insert(issue);
+                }
+            }
             for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
                 let b = &f.bindings[slot];
                 let name = b.label.clone();
+                let due = open.remove(&slot).unwrap_or_default();
+                ensure!(
+                    due == answer.demands.iter().map(|d| d.issue).collect(),
+                    "incomplete loan set"
+                );
                 let other = answer.hidden_by.map(|s| &f.bindings[s]);
                 let hidden = other.map(|v| (b.spelling.clone(), v.label.clone()));
                 let mut links = vec![];
@@ -561,6 +574,7 @@ impl Contract {
                     Claim::Borrowed {
                         owner: name,
                         holders,
+                        several: due.len() > 1,
                         until: grid.visible(h.events[last].row),
                         hidden,
                     }
@@ -616,6 +630,7 @@ impl Contract {
                     word,
                 });
             }
+            ensure!(open.is_empty(), "loan without a live owner");
         }
         Ok(())
     }

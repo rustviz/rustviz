@@ -53,6 +53,8 @@ fn accounting(
             } else if name == "holders" {
                 assert!(!exclusive("x", 8));
                 assert!(exclusive("x", 10));
+                assert!(!exclusive("x", 40) && !exclusive("x", 41));
+                assert!(exclusive("x", 42));
                 assert!(!exclusive("x", 20) && exclusive("y", 20));
             } else {
                 assert!(exclusive("x", 9));
@@ -215,7 +217,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "holders",
             include_str!("../../rustviz-plugin/steps/11/holders.rs"),
-            (7, 0, 0),
+            (8, 0, 0),
         ),
         (
             "methods",

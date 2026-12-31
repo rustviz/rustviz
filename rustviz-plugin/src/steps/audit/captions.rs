@@ -111,6 +111,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
         Claim::Borrowed {
             owner,
             holders,
+            several,
             until,
             hidden,
         } => {
@@ -122,7 +123,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             } else {
                 (
                     String::new(),
-                    format!(" Until L{until}, you can only read {owner} or borrow it immutably."),
+                    format!(" {} ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.",if *several{"The last of these borrows"}else{"This borrow"}),
                 )
             };
             let list = text

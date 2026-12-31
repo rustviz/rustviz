@@ -169,6 +169,7 @@ pub enum Claim {
     Borrowed {
         owner: String,
         holders: Vec<String>,
+        several: bool,
         until: usize,
         hidden: Option<(String, String)>,
     },
@@ -251,6 +252,7 @@ impl Claim {
             Borrowed {
                 owner,
                 holders,
+                several,
                 until,
                 hidden,
             } => {
@@ -264,9 +266,12 @@ impl Claim {
                 if let Some((spelling, by)) = hidden {
                     format!("{owner} still has its value, but here {spelling} means {by}. {loan}")
                 } else {
-                    format!(
-                        "{loan} Until L{until}, you can only read {owner} or borrow it immutably."
-                    )
+                    let end = if *several {
+                        "The last of these borrows"
+                    } else {
+                        "This borrow"
+                    };
+                    format!("{loan} {end} ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.")
                 }
             }
             Release { last, owner } => format!(
@@ -454,26 +459,28 @@ mod tests {
             .say(),
             "see has returned, so the immutable borrow of x ends here."
         );
-        let active = |holders, hidden| {
+        let active = |holders, several| {
             Borrowed {
                 owner: x(),
                 holders,
                 until: 7,
-                hidden,
+                several,
+                hidden: None,
             }
             .say()
         };
         assert_eq!(
-            active(vec![r()], None),
-            "x is borrowed immutably by r. Until L7, you can only read x or borrow it immutably."
+            active(vec![r()],false),
+            "x is borrowed immutably by r. This borrow ends on L7. While it’s borrowed, you can only read x or borrow it immutably."
         );
-        assert_eq!(active(vec![r(),"q".into()],None),"x is borrowed immutably by r and q. Until L7, you can only read x or borrow it immutably.");
-        assert_eq!(active(vec![r(),"q".into(),"s".into()],None),"x is borrowed immutably by r, q, and s. Until L7, you can only read x or borrow it immutably.");
+        assert_eq!(active(vec![r(),"q".into()],true),"x is borrowed immutably by r and q. The last of these borrows ends on L7. While it’s borrowed, you can only read x or borrow it immutably.");
+        assert_eq!(active(vec![r(),"q".into(),"s".into()],false),"x is borrowed immutably by r, q, and s. This borrow ends on L7. While it’s borrowed, you can only read x or borrow it immutably.");
         assert_eq!(
             Borrowed {
                 owner: "x₁".into(),
                 holders: vec![r()],
                 until: 7,
+                several: false,
                 hidden: Some((x(), "x₂".into()))
             }
             .say(),
