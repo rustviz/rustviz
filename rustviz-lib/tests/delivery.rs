@@ -385,7 +385,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "joins",
             include_str!("../../rustviz-plugin/steps/15/joins.rs"),
-            (21, 0, 0),
+            (23, 0, 0),
         ),
         (
             "page_order",

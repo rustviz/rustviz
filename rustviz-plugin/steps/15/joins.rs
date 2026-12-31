@@ -163,3 +163,22 @@ fn same(mut name: String) -> String {
     ;
     name
 }
+
+fn later(mut name: String) {
+    let view;
+    view =
+        &name
+    ;
+    let day = 1;
+}
+
+fn lent(name: String) {
+    let first =
+        &name
+    ;
+    let view;
+    view =
+        &name
+    ;
+    let day = 1;
+}

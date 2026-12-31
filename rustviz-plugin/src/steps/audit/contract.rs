@@ -1025,7 +1025,7 @@ impl Contract {
                             rows.push((change.row, finish(target.token)?));
                         }
                     }
-                    // The end of a loan by an initializer.
+                    // The end of a loan by an assignment or an initializer.
                     Action::Write { target, .. } if b.mutable => {
                         rows.push((change.row, finish(target.token)?));
                     }
