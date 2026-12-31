@@ -250,7 +250,10 @@ impl Links {
                             .or_insert(Subject::Call(id).color());
                         let mut at = path.start;
                         let mut count = 0;
-                        for token in tokenize(file.snippet(path), FrontmatterAllowed::No) {
+                        for token in tokenize(
+                            fragment(file, path).context("call name")?,
+                            FrontmatterAllowed::No,
+                        ) {
                             if matches!(token.kind, K::Ident | K::RawIdent) {
                                 add(at, Subject::Call(id));
                                 count += 1;

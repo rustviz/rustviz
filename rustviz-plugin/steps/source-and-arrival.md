@@ -94,11 +94,31 @@ requires the entry signature and regards `main` as used.
 An actual Cargo target retains its declared kind and edition,
 including a library that exports a function named `main`. Preserve
 the project's lint levels, including command-line denials supplied
-by Cargo. The compiler options added by the driver request region
-identities, source coverage, unoptimized MIR and diagnostic tracking.
-The claim is for metadata checking under the stated flags. It makes
-no assertion about code generation, linking or running the program.
-In particular `cargo check` can succeed without a successful build.
+by Cargo. The compiler options added by the driver request source
+coverage and unoptimized MIR. Region identities for the loan check
+come from the compiler objects. Revealing their internal numbers
+or tracking diagnostic construction sites in student messages
+is unnecessary.
+
+**Which bodies receive the late MIR checks?** On this pin a metadata
+check can finish without drop elaboration on ordinary functions.
+RustViz needs a private elaboration for the drop proof. The same
+pass sequence diagnoses known panics. Running it only for a drawing
+would make the verdict on `1/0` depend on whether the lesson covers
+the containing function.
+
+Use the compiler's own set of bodies for this phase of a build
+(`rustc_interface/src/passes.rs` at `MIR_borrow_checking`). The
+[query hook](../src/steps/facts.rs) requests
+`mir_drops_elaborated_and_const_checked` on every nontrivial body
+when a metadata check would not require it on all of them.
+Perform this before the compiler assesses lint expectations so
+that an expected lint also counts in an omitted body. The usual
+lint levels still apply. An error precludes publication. This is
+a stronger check than ordinary `cargo check` for these diagnostics.
+It makes no assertion about code generation, instantiating generic
+code, later constant evaluation, linking or running the program.
+
 The [edit experiment](../../rustviz-lib/tests/common/rustc.rs) uses
 an independent choice on ordinary entry examples. It first asks the
 pin to check an executable and retries as a library on E0601. It
@@ -108,8 +128,24 @@ never retries an ill-typed entry as a library merely because it failed.
 could affect two copies of a function. Equal byte offsets in one
 listing would not show which copy constrained the answer. Identify
 the input at the [loader](../src/steps/inputs.rs) before source map
-interning, logging each successful text or binary read without
-altering its result. On Unix identity is the device and inode, on
+interning. Register each request before passing control to the
+loader. Text and binary reads pass through the same operation.
+A request has a position independent of its path, so neither a
+repeated path nor a change in completion order loses a read.
+Every position must have an answer. A failed open contributes
+nothing, a successful open contributes one identity. Before
+sending an answer, traverse the request paths again, obtaining
+each successful file's identity anew and consuming the list used
+for admission in order. Require both sequences to end together.
+Thus omitting a reply, changing a successful identity or counting
+a repeated read just once cannot justify publication.
+
+There is a trust boundary here. We assume rustc makes the relevant
+reads via the installed loader, both entry points route them to
+this observer, and the observer faithfully registers the requested
+path and success or failure. There is no independent way to recover
+all invocations from the interned source map. On Unix identity is
+the device and inode, on
 Windows the volume and file index. Elsewhere use canonical paths
 with the premise that distinct canonical paths do not name the
 same file. A hard link is therefore detected on Unix. Distinct

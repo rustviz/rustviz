@@ -332,7 +332,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             {
                 return None;
             }
-            let token = self.file.site(self.body.source_info(loc).span)?;
+            let token = self.file.original_site(self.body.source_info(loc).span)?;
             inputs.push((
                 loc,
                 Address {

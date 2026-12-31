@@ -1021,3 +1021,46 @@ fn a_projection_must_be_exact_even_with_complete_consistent_panels() {
         assert!(publish(tcx, &file, &records, missing).is_err());
     });
 }
+
+#[test]
+fn the_field_and_the_entire_input_have_independent_source_witnesses() {
+    for name in ["pair", "calculate"] {
+        with_compiler("15/field_words", move |tcx, mut file| {
+            use history::Action;
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|entry| entry.drawn));
+            for field in ["_a", "a", "r#type", "_type", "cafe\u{301}"] {
+                assert!(
+                    good.timeline_panel.contains(&format!("(field {field}")),
+                    "{field}"
+                );
+            }
+            publish(tcx, &file, &records, good).unwrap();
+            let record = records.iter_mut().find(|r| r.name == name).unwrap();
+            let values = record.values.as_mut().unwrap().as_mut().unwrap();
+            let proof = record.proof.as_mut().unwrap().as_mut().unwrap();
+            // Let both walks and the writer agree on the altered input.
+            for h in [values, &mut proof.observed] {
+                for event in &mut h.events {
+                    match &mut event.action {
+                        Action::Build { fields, .. } if name == "pair" => {
+                            assert_eq!(fields[1].field.name.as_deref(), Some("_a"));
+                            fields[1].field.name = Some("a".into());
+                        }
+                        Action::Build { fields, .. } => fields[0].field.expression.start += 2,
+                        Action::Compute { site, .. } => site.start += 2,
+                        _ => (),
+                    }
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(
+                format!("{err:#}").contains(&format!("inputs for {name}")),
+                "{err:#}"
+            );
+        });
+    }
+}

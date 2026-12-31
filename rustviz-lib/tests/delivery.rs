@@ -371,6 +371,11 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "field_words",
+            include_str!("../../rustviz-plugin/steps/15/field_words.rs"),
+            (5, 0, 0),
+        ),
+        (
             "fields",
             include_str!("../../rustviz-plugin/steps/14/fields.rs"),
             (5, 0, 0),

@@ -192,10 +192,10 @@ pub(in crate::steps) struct Tokens {
 impl Tokens {
     fn parse(file: &File, span: Span, empty: bool) -> Check<Self> {
         let err = (Expansion, span);
-        let site = file.site(span).ok_or(err)?;
+        let site = file.original_site(span).ok_or(err)?;
         let mut at = site.start;
         let mut words = Vec::new();
-        for token in tokenize(file.snippet(site), FrontmatterAllowed::No) {
+        for token in tokenize(file.original_text(site).ok_or(err)?, FrontmatterAllowed::No) {
             let from = at;
             at += token.len as usize;
             match token.kind {
@@ -293,7 +293,7 @@ impl Tokens {
 
     pub fn record(&self, file: &File, index: usize, op: Symbol, span: Span) -> Check<Record> {
         let literal = self.template.ok_or((Call, span))?;
-        let placeholder = match file.site(span) {
+        let placeholder = match file.original_site(span) {
             Some(s) if s.start >= literal.start && s.end <= literal.end => s,
             _ => literal,
         };

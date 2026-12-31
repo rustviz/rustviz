@@ -35,6 +35,12 @@ use xml::{children, leaf, number, text, Element, Tag};
 
 type Px = i64;
 
+// Always read from the exact normalized bytes that must appear
+// on the page, independently of either producer's token helper.
+fn fragment(file: &File, site: Site) -> Option<&str> {
+    file.text.get(site.start..site.end)
+}
+
 #[derive(Serialize)]
 struct Verified<'a> {
     code_panel: String,

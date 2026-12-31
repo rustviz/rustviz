@@ -220,7 +220,10 @@ fn spelling(raw: &str) -> String {
 
 fn end_token(file: &File, s: Site, expected: &str) -> Result<Site> {
     let end = s.end;
-    ensure!(file.snippet(s).ends_with(expected), "missing {expected}");
+    ensure!(
+        fragment(file, s).is_some_and(|text| text.ends_with(expected)),
+        "missing {expected}"
+    );
     Ok(Site {
         first: s.last,
         last: s.last,
@@ -1058,7 +1061,10 @@ impl Contract {
                     }
                 }
                 Call { args, path, .. } => {
-                    c.calls.insert(i, (spelling(file.snippet(*path)), *path));
+                    c.calls.insert(
+                        i,
+                        (spelling(fragment(file, *path).context("call path")?), *path),
+                    );
                     for arg in args {
                         if let Input::From(k) = arg {
                             c.use_input(h, *k, Destination::Argument(i), &mut seen)?;

@@ -3,6 +3,7 @@
 //! and several modules can have one rustc byte range.
 mod authors;
 mod cost;
+mod fields;
 mod names;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
@@ -144,8 +145,9 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 && r.heading == top,
             "wrong definition or source interval"
         );
-        cost::inspect(tcx, file, r).with_context(|| format!("limits for {}", r.name))?;
-        expression(tcx, file, r)?;
+        cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
+        expression(tcx, file, r, &locate)?;
+        fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
             for b in &f.bindings {
                 // Debug names and symbols are NFC. A leading r# is
@@ -154,7 +156,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 let reserved = rustc_span::Ident::new(sym, tcx.def_span(def)).is_reserved();
                 if reserved {
                     ensure!(
-                        file.snippet(b.token).starts_with("r#")
+                        fragment(file, b.token).is_some_and(|s| s.starts_with("r#"))
                             && b.spelling.strip_prefix("r#") == Some(b.name.as_str()),
                         "reserved binding name"
                     );
@@ -179,10 +181,9 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 span.contains(tcx.hir_body_owned_by(def).value.span),
                 "function span does not cover body"
             );
-            let changed = locate(span).is_some_and(|s| {
-                let input = file.snippet(s);
-                code::visible_text(input) != input
-            });
+            let changed = locate(span)
+                .and_then(|s| fragment(file, s))
+                .is_some_and(|input| code::visible_text(input) != input);
             if changed {
                 Some(Reason::Substitution)
             } else {
@@ -272,7 +273,12 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
 // A construct-specific notice must have a witness at the exact
 // interval where the source reader stopped. Grouping can surround
 // the keyword. Neither a comment nor a generated match will do.
-fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
+fn expression(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    r: &Record,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
     use rustc_hir::{
         self as hir,
         intravisit::{self, Visitor},
@@ -288,13 +294,16 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
     }
     struct Find<'a> {
         file: &'a File,
+        locate: &'a dyn Fn(Span) -> Option<Site>,
         site: Site,
         reason: Reason,
         found: bool,
     }
     impl Find<'_> {
         fn keyword(&self, keyword: &str) -> bool {
-            let text = self.file.snippet(self.site);
+            let Some(text) = fragment(self.file, self.site) else {
+                return false;
+            };
             let mut i = 0;
             tokenize(text, FrontmatterAllowed::No).any(|t| {
                 let start = i;
@@ -303,7 +312,7 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
             })
         }
         fn at(&self, e: &hir::Expr<'_>) -> bool {
-            !e.span.from_expansion() && self.file.site(e.span) == Some(self.site)
+            !e.span.from_expansion() && (self.locate)(e.span) == Some(self.site)
         }
     }
     impl<'tcx> Visitor<'tcx> for Find<'_> {
@@ -322,8 +331,10 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
                 {
                     if let E::Block(b, _) = rhs.kind {
                         !b.span.from_expansion()
-                            && self.file.site(b.span).is_some_and(|at| {
-                                let s = self.file.snippet(at);
+                            && (self.locate)(b.span).is_some_and(|at| {
+                                let Some(s) = fragment(self.file, at) else {
+                                    return false;
+                                };
                                 at.start >= self.site.start
                                     && at.end <= self.site.end
                                     && s.starts_with('{')
@@ -342,6 +353,7 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
     }
     let mut finder = Find {
         file,
+        locate,
         site: e.site.context("no construct site")?,
         reason: e.reason,
         found: false,
