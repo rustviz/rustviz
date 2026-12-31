@@ -318,6 +318,38 @@ struct Witnesses {
     seen: bool,
     used: bool,
     installed: bool,
+    // Direct arguments can wait through other arguments, never a
+    // choice. Require the same sites on every visit to that break.
+    arguments: Option<Vec<(Site, Site, BorrowKind)>>,
+}
+
+impl Witnesses {
+    fn holds(&mut self, h: &History, a: &Answer) -> Check<()> {
+        let mut saved = Vec::new();
+        for d in &a.demands {
+            let Holder::Argument { operand, call } = d.by else {
+                return Err(Error::Binding);
+            };
+            let Borrow { source, access, .. } = h.events[d.issue].action else {
+                return Err(Error::Operand);
+            };
+            let Call { path, .. } = h.events[call].action else {
+                return Err(Error::Operand);
+            };
+            if operand != d.issue || access.through || !matches!(a.state, State::Full(_)) {
+                return Err(Error::Ownership);
+            }
+            saved.push((source.token, path, access.kind));
+        }
+        if let Some(expected) = &self.arguments {
+            if *expected != saved {
+                return Err(Error::Choices);
+            }
+        } else {
+            self.arguments = Some(saved);
+        }
+        Ok(())
+    }
 }
 
 /// The compiler joins absence and prior installation. Later uses
@@ -362,9 +394,13 @@ pub(super) fn join(
                 *prior |= a.state != State::Empty;
                 // Replay has already checked this receipt's last use
                 // and this declaration's installations on the walk.
-                // For a full value a refused take needs a future use.
-                // For an empty fixed slot a refusal needs a future write.
-                w.used |= matches!(a.state, State::Full(_)) && a.take == Some(false);
+                // For a full, unborrowed value only a future use
+                // prevents a take. The waiting inputs are checked
+                // separately and themselves prevent a take.
+                w.holds(h, a)?;
+                w.used |= matches!(a.state, State::Full(_))
+                    && a.demands.is_empty()
+                    && a.take == Some(false);
                 w.installed |= a.state == State::Empty && !a.assign;
             }
         }
@@ -398,10 +434,19 @@ pub(super) fn join(
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let w = &slots[&slot];
                 let binding = &program.roots[slot];
-                a.read = a.hidden_by.is_none() && !w.missing;
-                a.exclusive = a.read && binding.mutable;
-                a.take = binding.ty.moves().then_some(a.read && !w.used);
-                a.assign = a.hidden_by.is_none() && (binding.mutable || (!w.seen && !w.installed));
+                let saved = w.arguments.as_ref().ok_or(Error::Scope)?;
+                let locked = saved
+                    .iter()
+                    .any(|&(_, _, kind)| kind == BorrowKind::Mutable);
+                a.read = a.hidden_by.is_none() && !w.missing && !locked;
+                a.exclusive = a.read && binding.mutable && saved.is_empty();
+                a.take = binding
+                    .ty
+                    .moves()
+                    .then_some(a.read && saved.is_empty() && !w.used);
+                a.assign = a.hidden_by.is_none()
+                    && saved.is_empty()
+                    && (binding.mutable || (!w.seen && !w.installed));
             }
         }
     }

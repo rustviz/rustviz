@@ -191,7 +191,7 @@ impl Track {
     fn releases(dots: &[Dot]) -> bool {
         dots.iter()
             .flat_map(|d| &d.words)
-            .any(|w| matches!(w.fact, Fact::Release(_)))
+            .any(|w| matches!(w.fact, Fact::Release(_) | Fact::ReleaseAt(..)))
     }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
@@ -276,6 +276,37 @@ impl Track {
     }
 }
 
+// A sign needs room beside the *lane it belongs to*, including
+// on a branch of the outermost column. A group of result signs
+// can extend still farther to the right.
+#[derive(Clone, Copy)]
+struct Room {
+    side: usize,
+    extra: usize,
+}
+
+impl Room {
+    const MIN: Self = Self { side: 52, extra: 0 };
+
+    fn include(all: &mut [Self], m: &Moment) {
+        use Port::*;
+        let Some(a) = &m.arrow else { return };
+        if let (Column(s), p @ (Build(..) | Function(_)))
+        | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
+        {
+            all[s].side = all[s].side.max(arm(p, a) + radius(p) + 4);
+        }
+        if let (Function(_), Column(s)) = (a.from, a.to) {
+            all[s].extra = all[s].extra.max((m.signs.len() - 1) * NEXT_SIGN);
+        }
+    }
+
+    fn half(&self, col: &Column) -> usize {
+        // Allow a 16px cell for bold fallback fonts at 14px.
+        (8 * col.label.width() + 4).max(self.side)
+    }
+}
+
 impl Plan {
     fn build(mut body: Body, rows: &mut [Row], left: usize) -> (Self, usize) {
         if body.branches.is_some() {
@@ -286,33 +317,14 @@ impl Plan {
             right += 16 * name.width() + 16;
         }
         let mut x = vec![];
-        // A same-row argument stands to the right of the consuming
-        // call's result sign. Reserve the largest group in each column.
-        let mut extra = vec![0; body.columns.len()];
-        let mut arms = vec![52; body.columns.len()];
+        let mut space = vec![Room::MIN; body.columns.len()];
         for m in &body.moments {
-            if let Some(a) = &m.arrow {
-                use Port::*;
-                if let (Column(s), p @ (Build(..) | Function(_)))
-                | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
-                {
-                    arms[s] = arms[s].max(arm(p, a) + radius(p) + 4);
-                }
-            }
-            if let Some(Arrow {
-                from: Port::Function(_),
-                to: Port::Column(s),
-                ..
-            }) = &m.arrow
-            {
-                extra[*s] = extra[*s].max((m.signs.len() - 1) * NEXT_SIGN);
-            }
+            Room::include(&mut space, m);
         }
-        for ((col, pad), space) in body.columns.iter().zip(extra).zip(arms) {
-            // Allow a 16px cell for bold fallback fonts at 14px.
-            let half = (8 * col.label.width() + 4).max(space);
+        for (col, room) in body.columns.iter().zip(space) {
+            let half = room.half(col);
             x.push(right + half);
-            right += 2 * half + pad;
+            right += 2 * half + room.extra;
         }
         let end = right;
         rows[body.top].header |= !x.is_empty() || body.instance.is_some();

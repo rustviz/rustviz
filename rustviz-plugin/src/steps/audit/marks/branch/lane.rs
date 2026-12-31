@@ -6,6 +6,7 @@ use super::*;
 
 pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
+    Return(Px),
     Open(Px, Px, Px, Ways, Option<Px>),
     Close(Px, Px, Px, Ways, Px),
 }
@@ -13,7 +14,7 @@ pub(super) enum Stop {
 impl Stop {
     fn y(&self) -> Px {
         match *self {
-            Stop::Dot(y, ..) | Stop::Open(y, ..) | Stop::Close(y, ..) => y,
+            Stop::Dot(y, ..) | Stop::Return(y) | Stop::Open(y, ..) | Stop::Close(y, ..) => y,
         }
     }
 }
@@ -115,6 +116,28 @@ impl Lines {
                 continue;
             }
             let plain = s == v.c.columns.len();
+            // The end of a combined direct borrow can be at the
+            // last call input on another leg. Reconstruct the split
+            // of the stroke from the actual input heights.
+            let mut changes = BTreeMap::new();
+            for stop in stops.iter() {
+                if let Stop::Dot(y, _, after) = *stop {
+                    ensure!(changes.insert(y, after).is_none(), "two states on a row");
+                }
+            }
+            v.geo.joined_loans(s, &mut changes)?;
+            for stop in stops.iter_mut() {
+                if let Stop::Dot(y, _, after) = stop {
+                    *after = changes.remove(y).context("undated state")?;
+                }
+            }
+            for (y, state) in changes {
+                ensure!(
+                    state == Some(Access::ReadWrite),
+                    "wrong end of direct borrow"
+                );
+                stops.push(Stop::Return(y));
+            }
             let origin = centers[s];
             let mut active = None;
             let mut x = origin;
@@ -150,6 +173,13 @@ impl Lines {
                     Stop::Dot(_, axis, after) => {
                         ensure!(!plain && x == axis, "dot off its leg");
                         active = after.map(|state| (at, state));
+                    }
+                    Stop::Return(_) => {
+                        ensure!(
+                            active.is_some_and(|(_, a)| a == Access::Read),
+                            "unexpected return"
+                        );
+                        active = Some((at, Access::ReadWrite));
                     }
                     Stop::Open(_, ring, chosen, ways, dy) => {
                         ensure!(ring == x && ways & bit != 0, "split off column");

@@ -189,8 +189,8 @@ impl Geometry {
         .context("missing cause of invalidation")
     }
 
-    pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
-        let key = if let Some(end) = index.checked_sub(self.count) {
+    fn stamp(&self, index: Id) -> Result<Stamp> {
+        Ok(if let Some(end) = index.checked_sub(self.count) {
             (
                 *self.releases.get(end).context("unaccounted release")?,
                 usize::MAX,
@@ -198,7 +198,11 @@ impl Geometry {
             )
         } else {
             (index, usize::MAX, Phase::Event)
-        };
+        })
+    }
+
+    pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
+        let key = self.stamp(index)?;
         ensure!(
             self.order.insert(key, y).is_none_or(|old| old == y),
             "inconsistent tracks"
@@ -228,7 +232,7 @@ impl Geometry {
 
     pub fn event_height(&self, id: Id) -> Result<Px> {
         self.order
-            .get(&(id, usize::MAX, Phase::Event))
+            .get(&self.stamp(id)?)
             .copied()
             .context("undated transfer")
     }
@@ -507,7 +511,7 @@ impl Geometry {
             }
         }
         if let Call(call) = t.from {
-            if !matches!(t.word.fact, Fact::Release(_))
+            if !matches!(t.word.fact, Fact::Release(_) | Fact::ReleaseAt(..))
                 && !matches!(t.word.claim, Claim::Contribute { .. })
             {
                 self.results.insert((call, t.row), (a, y));

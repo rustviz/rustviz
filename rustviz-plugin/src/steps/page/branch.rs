@@ -76,7 +76,8 @@ fn steps(h: &History, f: &Function, moments: Vec<Moment>) -> VecDeque<Next> {
                 let c = closes.next().unwrap();
                 (c.cut, c.block.end, 0)
             }
-            Fact::Event(k) => (k, usize::MAX, 0),
+            Fact::Event(k) | Fact::Direct(k, _) => (k, usize::MAX, 0),
+            Fact::Release(r) => (h.shared.ends[r].after, usize::MAX, 1),
             _ => unreachable!("no other producers in a branch"),
         };
         let mut word = |w: &mut Word| {
@@ -84,6 +85,14 @@ fn steps(h: &History, f: &Function, moments: Vec<Moment>) -> VecDeque<Next> {
             w.fact = match w.fact {
                 Fact::Event(_) if matches!(w.claim, Claim::Replaced(..)) => Fact::Prior(at),
                 Fact::Event(_) => Fact::At(at),
+                Fact::Direct(..) => Fact::DirectAt(at),
+                Fact::Release(r) => {
+                    let Action::Borrow { source, .. } = h.events[h.shared.ends[r].issue].action
+                    else {
+                        unreachable!("end without a borrow")
+                    };
+                    Fact::ReleaseAt(source.token.start, at)
+                }
                 Fact::Function(_) => Fact::Function(at),
                 other => other,
             };
@@ -158,6 +167,12 @@ impl States {
     }
 
     fn answer(&self, lines: &Lines, s: Slot, f: &Function, interval: &mut Interval) {
+        // A direct call can be waiting here on every visit. Its
+        // holder names, links and last use are already in the word.
+        if matches!(interval.word.claim, Claim::Borrowed { .. }) {
+            interval.word.fact = Fact::Gap(interval.first, s);
+            return;
+        }
         let b = &f.bindings[s];
         let name = b.label.clone();
         let claim = if !self.losses.is_empty() {

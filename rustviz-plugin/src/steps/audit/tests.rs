@@ -1254,3 +1254,43 @@ fn a_target_must_not_claim_its_siblings_ink() {
         });
     }
 }
+
+#[test]
+fn every_issue_on_a_leg_has_its_own_return() {
+    with_compiler("25/reserved_in_arm", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for (before, after) in [
+            ("&quot;ReleaseAt&quot;:", "&quot;DirectAt&quot;:"),
+            ("&quot;DirectAt&quot;:", "&quot;At&quot;:"),
+            (
+                "becomes exclusive for the call",
+                "is exclusive while waiting",
+            ),
+        ] {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            assert!(text.contains(before));
+            *text = text.replace(before, after);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{before}");
+        }
+        let mut p = draft();
+        let text = &mut p.timeline_panel;
+        let doc = Document::parse(text).unwrap();
+        let at = doc
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-event") == Some("end_borrow")
+                    && n.attribute("data-rv-ways") == Some("1")
+            })
+            .unwrap();
+        let mark = at.range();
+        text.replace_range(mark, "");
+        Document::parse(text).unwrap();
+        assert!(publish(&file, &records, p).is_err());
+    });
+}

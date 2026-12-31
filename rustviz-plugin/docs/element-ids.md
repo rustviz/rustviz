@@ -90,6 +90,15 @@ The first leg links that pattern. The second label is `Else` or
 `Skip`. In both a match and a refutable let the test site belongs
 to the subject, so on `if let` it follows the pattern.
 
+For [direct arguments](../steps/25-calls.md) in a branching
+function, `DirectAt(offset)` identifies a borrow and its return
+together. A separate return gets `ReleaseAt(offset, anchor)`. Use
+the start byte of the borrowing occurrence for both. The second
+offset is the start of the end anchor. The proof under each
+`via` lists just the loans issued on that visit, with the compiler's
+indices for the whole body. Two visits can agree on an occurrence
+and have different local event or end numbers.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

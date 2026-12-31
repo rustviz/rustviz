@@ -54,6 +54,9 @@ impl Walk<'_, '_> {
         // Check both directions of BorrowSet's index, including the
         // absence of any activation on an immediate loan.
         for (index, loan) in set.location_map().values().enumerate() {
+            if !self.reserved.contains(&index) {
+                continue;
+            }
             let activation = match loan.kind() {
                 mir::BorrowKind::Mut {
                     kind: mir::MutBorrowKind::TwoPhaseBorrow,
@@ -78,6 +81,18 @@ impl Walk<'_, '_> {
                 }
             }
         }
+        // An activation belongs to a walk precisely when its reserve
+        // belongs to that walk. Check both ends, including a stray
+        // activation on a different arm or after the join.
+        let visited: std::collections::BTreeSet<_> = self.path.iter().copied().collect();
+        for (&index, at) in &actual {
+            if index >= set.location_map().len()
+                || self.reserved.contains(&index) != visited.contains(at)
+            {
+                return Err(bad(0, "activation outside the call's visit"));
+            }
+        }
+        actual.retain(|index, _| self.reserved.contains(index));
         if actual != expected {
             return Err(bad(0, "activation inventory"));
         }

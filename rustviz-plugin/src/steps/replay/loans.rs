@@ -172,6 +172,8 @@ struct Walk<'a, 'tcx> {
     saved: BTreeMap<Local, Holder>,
     /// First place outside each local's storage on the ordinary path.
     dead: &'a BTreeMap<Local, usize>,
+    /// The compiler's public and private issues on this ordinary walk.
+    reserved: BTreeSet<usize>,
     issued: BTreeMap<usize, Id>,
     evidence: Evidence,
 }
@@ -197,11 +199,44 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
     prove(m, input, h)
 }
 
+// Every entry of BorrowSet must have a witness on an ordinary
+// visit. Each walk also accounts for its exact subset in suppliers.
+// The branching rule has no private formatting array.
+pub(super) fn coverage(
+    facts: &BodyWithBorrowckFacts<'_>,
+    paths: &super::Paths<super::Proof>,
+) -> Check<()> {
+    let map = facts.borrow_set.location_map();
+    let mut covered = BTreeSet::new();
+    for path in paths.iter() {
+        let loans = &path.value.loans;
+        for w in loans
+            .issues
+            .values()
+            .chain(loans.forwarded.values().flatten())
+        {
+            let (loc, _) = map.get_index(w.index).ok_or(bad(0, "unknown issue"))?;
+            if position(*loc) != w.reserve {
+                return Err(bad(0, "wrong issue site"));
+            }
+            covered.insert(w.index);
+        }
+    }
+    if covered.len() != map.len() {
+        return Err(bad(0, "unvisited issue"));
+    }
+    Ok(())
+}
+
 fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<Evidence> {
-    // The interval proof below requires a single linear continuation.
-    // No loan may enter the ground frontier check by this route.
-    if !m.program.switches.is_empty() {
-        return Err(bad(0, "loan across a choice"));
+    let map = m.facts.borrow_set.location_map();
+    let reserved: BTreeSet<_> = m
+        .path
+        .iter()
+        .filter_map(|loc| map.get_full(loc).map(|(i, _, _)| i))
+        .collect();
+    if m.program.switches.is_empty() && reserved.len() != map.len() {
+        return Err(bad(0, "issue outside the walk"));
     }
     let mut walk = Walk {
         facts: m.facts,
@@ -213,6 +248,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         carriers: BTreeMap::new(),
         saved: BTreeMap::new(),
         dead: &m.dead,
+        reserved,
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
@@ -628,7 +664,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
         let forwarded: usize = self.evidence.forwarded.values().map(Vec::len).sum();
-        if map.len() != self.issued.len() + hidden + forwarded
+        if self.reserved.len() != self.issued.len() + hidden + forwarded
             || issues.len() != map.len()
             || self.evidence.issues.len() != self.issued.len()
             || h.shared.loans.len() != self.issued.len()
@@ -683,6 +719,17 @@ impl<'tcx> Walk<'_, 'tcx> {
             cursor.seek_before_primary_effect(loc);
             let read = |loan: rustc_borrowck::consumers::BorrowIndex| loan.as_usize();
             let before: BTreeSet<_> = cursor.get().iter().map(read).collect();
+            // No saved reference, public or private, spans a choice.
+            // Each sibling begins with the very same empty loan set.
+            if loc == b.terminator_loc(loc.block)
+                && matches!(
+                    b[loc.block].terminator().kind,
+                    mir::TerminatorKind::SwitchInt { .. }
+                )
+                && !before.is_empty()
+            {
+                return Err(bad(i, "loan at dispatch"));
+            }
             if before != demand {
                 return Err(bad(i, "live carriers and loans"));
             }

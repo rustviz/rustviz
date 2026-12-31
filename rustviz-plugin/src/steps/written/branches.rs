@@ -207,6 +207,8 @@ impl Cost {
 
 // A result position passes the same destination to every tail.
 // Computations, tests and saved call inputs remain straight.
+// An address can be a direct call input. Every such input is
+// consumed before the next choice or enclosing join.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Operand,
@@ -244,7 +246,13 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, crate::steps::Reason
         Form::Block(block) => scope(block, position),
         Form::Calculate { args, .. } | Form::Call { args, .. } => {
             for arg in args {
-                expression(arg, Position::Operand)?;
+                if matches!(e.form, Form::Call { .. }) && arg.ty.is_reference() {
+                    if !matches!(arg.form, Form::Borrow { .. } | Form::Literal(_)) {
+                        return Err(Branch);
+                    }
+                } else {
+                    expression(arg, Position::Operand)?;
+                }
             }
             Ok(Cost::ONE)
         }

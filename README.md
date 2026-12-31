@@ -343,6 +343,10 @@ arm supply a new binding or return a value to the caller.
 [A single `if let`](rustviz-plugin/steps/24-if-let.md) can use
 one such pattern. [A test for `None`](rustviz-plugin/steps/24/is_none.rs)
 leaves the Option in place.
+[Calls in a choice](rustviz-plugin/steps/25-calls.md) can borrow
+a variable for the call. In [waiting](rustviz-plugin/steps/25/wait_in_arm.rs),
+compare the two arms. Can you read `s` while the next argument
+is being evaluated? Both borrows end above the join.
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

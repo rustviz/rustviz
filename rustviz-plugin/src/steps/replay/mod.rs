@@ -926,6 +926,7 @@ pub(super) fn check(
     })?;
     let verified = census.verify(tcx, &facts.body)?;
     if proofs.len() > 1 {
+        loans::coverage(&facts, &proofs)?;
         control::join(&verified, program, &mut proofs)?;
     }
     for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {

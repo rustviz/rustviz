@@ -8,7 +8,7 @@ use branch::{Stage, Trail};
 const KNEE: usize = 16;
 const LANE: usize = 66;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Tick {
     row: usize,
     track: usize,
@@ -182,6 +182,32 @@ impl Drawing<'_> {
                 },
             )
         };
+        // A direct return can be attached to a later input on
+        // another column of this call. Draw double up to that track.
+        if let Some(r) = &route {
+            for &s in &r.arrow.returns {
+                let Some(pen) = self.pen[s] else { continue };
+                if pen.brush == Brush::Full
+                    && pen.when != when
+                    && !m.dots.iter().any(|d| d.slot == s)
+                {
+                    self.edge(
+                        s,
+                        Pen {
+                            brush: Brush::Double,
+                            ..pen
+                        },
+                        when,
+                        0,
+                    );
+                    self.pen[s] = Some(Pen {
+                        when,
+                        shoulder: 0,
+                        ..pen
+                    });
+                }
+            }
+        }
         for d in &m.dots {
             if let Some(pen) = self.pen[d.slot] {
                 self.edge(d.slot, pen, when, 0);
@@ -326,19 +352,10 @@ impl Drawing<'_> {
     }
 }
 
-fn space(trail: &Trail, pad: &mut [usize]) {
+fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
-            Stage::Point(m) => {
-                if let Some(Arrow {
-                    from: Port::Function(_),
-                    to: Port::Column(s),
-                    ..
-                }) = &m.arrow
-                {
-                    pad[*s] = pad[*s].max((m.signs.len() - 1) * NEXT_SIGN);
-                }
-            }
+            Stage::Point(m) => Room::include(pad, m),
             Stage::Split { arms, .. } => {
                 for arm in arms {
                     space(arm, pad);
@@ -353,23 +370,21 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     let mut right = left + body.instance.as_ref().map_or(0, |s| 16 * s.width() + 16);
     rows[body.top].header |= no_variable > 0 || body.instance.is_some();
     let branches = body.branches.as_mut().unwrap();
-    let mut pad = vec![0; no_variable + 1];
+    let mut pad = vec![Room::MIN; no_variable + 1];
     space(&branches.root, &mut pad);
-    let pitch: Vec<_> = pad.iter().map(|extra| LANE + extra).collect();
+    // An adjacent stroke has its own hit width. Reserve eight
+    // pixels past the sign's padded box on either side.
+    let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8) + r.extra).collect();
     let mut x = vec![];
-    for (s, &extra) in pad.iter().enumerate() {
+    for (s, room) in pad.iter().enumerate() {
         let Some(&count) = branches.root.widths.get(&s) else {
             debug_assert_eq!(s, no_variable);
             break;
         };
-        let core = if let Some(c) = body.columns.get(s) {
-            (8 * c.label.width() + 4).max(52)
-        } else {
-            52
-        };
+        let core = body.columns.get(s).map_or(room.side, |c| room.half(c));
         let half = core + (count - 1) * pitch[s] / 2;
         x.push(right + half);
-        right += 2 * half + extra;
+        right += 2 * half + room.extra;
     }
     let mut d = Drawing {
         rows,

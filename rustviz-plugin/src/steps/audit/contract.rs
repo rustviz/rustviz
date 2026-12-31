@@ -221,7 +221,7 @@ impl Contract {
         }
     }
 
-    pub fn project(&mut self) -> Result<()> {
+    pub fn project(&mut self, h: &History) -> Result<()> {
         for (&id, (_, s)) in &self.calls {
             ensure!(
                 self.printed.insert(Fact::Function(s.start), id).is_none(),
@@ -236,7 +236,12 @@ impl Contract {
         {
             let before = word.fact;
             *word = word.printed();
-            if let Fact::Event(id) = before {
+            let event = match before {
+                Fact::Event(id) | Fact::Direct(id, _) => Some(id),
+                Fact::Release(end) => Some(h.events.len() + end),
+                _ => None,
+            };
+            if let Some(id) = event {
                 ensure!(
                     self.printed.insert(word.fact, id).is_none_or(|k| k == id),
                     "ambiguous transfer"

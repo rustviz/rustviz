@@ -722,3 +722,47 @@ fn the_tested_literal_controls_which_edge_is_the_candidate() {
         }
     });
 }
+
+#[test]
+fn only_the_actual_waiting_operand_can_hold_the_owner() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("25/wait_in_arm", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "waiting")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mir = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let original = values::evaluate(&f).unwrap();
+        assert_eq!(
+            check(tcx, &file, def, &f, &original, &mir).unwrap().len(),
+            2
+        );
+        let edits: &[fn(&mut History)] = &[
+            |h| h.shared.ends[0].after -= 1,
+            |h| h.shared.ends.clear(),
+            |h| h.shared.loans.clear(),
+            |h| h.shared.arguments.clear(),
+            |h| h.gaps.iter_mut().find(|g| g.first == 14).unwrap().slots[1].read = true,
+            |h| h.gaps.iter_mut().find(|g| g.first == 14).unwrap().slots[1].assign = true,
+            |h| {
+                h.gaps.iter_mut().find(|g| g.first == 14).unwrap().slots[1]
+                    .demands
+                    .clear()
+            },
+            |h| h.gaps.iter_mut().find(|g| g.first == 18).unwrap().slots[1].exclusive = false,
+        ];
+        for (i, edit) in edits.iter().enumerate() {
+            let mut proposed = values::evaluate(&f).unwrap();
+            edit(proposed.values_mut().nth(1).unwrap());
+            assert!(
+                matches!(
+                    check(tcx, &file, def, &f, &proposed, &mir),
+                    Err(Error::Different { .. })
+                ),
+                "edit {i}"
+            );
+        }
+    });
+}

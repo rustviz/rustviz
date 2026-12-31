@@ -11,6 +11,10 @@ pub(super) enum Fact {
     /// A branching page identifies the marked occurrence in each
     /// participating visit, never a receipt taken from another visit.
     At(usize),
+    /// The borrow occurrence, with its return on the same mark.
+    DirectAt(usize),
+    /// The borrowing occurrence and the anchor of this return.
+    ReleaseAt(usize, usize),
     Prior(usize),
     Way(usize, usize),
     Element(Id, usize),

@@ -192,6 +192,58 @@ fn accounting(
             assert_eq!(rv.notes().len(), 3);
             assert!(rv.code_panel_string().contains("choose"));
         }
+        "call_on_one" => {
+            assert!(gap(r, "s", 8) && !gap(r, "s", 9));
+            assert!(gap(r, "s", 14) && !gap(r, "s", 17));
+        }
+        "call_before_choice" => {
+            assert!(gap(r, "s", 8) && !gap(r, "s", 11));
+            assert!(gap(r, "s", 18) && !gap(r, "s", 19));
+        }
+        "wait_in_arm" => {
+            for (row, can_read, can_write) in [
+                (8, true, false),
+                (9, true, false),
+                (11, true, true),
+                (13, false, false),
+                (14, false, false),
+                (16, true, true),
+                (17, true, true),
+            ] {
+                let g = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.name == "s" && g.row == row)
+                    .unwrap();
+                assert_eq!((g.full, g.exclusive), (can_read, can_write));
+            }
+        }
+        "reserved_in_arm" => {
+            assert!(gap(r, "v", 8) && gap(r, "v", 16));
+            let v = r
+                .gaps
+                .iter()
+                .find(|g| g.name == "v" && g.row == 16)
+                .unwrap();
+            assert!(!v.exclusive);
+            assert!(gap(r, "v", 20) && !gap(r, "word", 20));
+        }
+        "borrow_result" => {
+            assert!(gap(r, "x", 9) && !gap(r, "y", 9) && gap(r, "z", 9));
+            assert!(!gap(r, "x", 10) && !gap(r, "z", 11));
+        }
+        "shared_again" => {
+            assert!(gap(r, "x", 8) && gap(r, "y", 8));
+            assert!(gap(r, "x", 9) && !gap(r, "x", 10) && gap(r, "s", 19));
+        }
+        "later_uses" => {
+            assert!(!gap(r, "s", 11) && gap(r, "s", 12));
+            assert!(gap(r, "z", 17) && gap(r, "z", 18));
+        }
+        "short_cases" => {
+            assert!(gap(r, "s", 6) && gap(r, "s", 21));
+            assert!(r.gaps.iter().all(|g| g.row < 10 || g.row >= 20));
+        }
         "is_none" => {
             assert!(gap(r, "p", 7) && !gap(r, "s", 7));
             assert!(!gap(r, "p", 8) && gap(r, "after", 8));
@@ -395,6 +447,46 @@ fn moves_and_omissions_reach_the_library() {
             "parallel_calls",
             include_str!("../../rustviz-plugin/steps/21/parallel_calls.rs"),
             (2, 0, 0),
+        ),
+        (
+            "call_on_one",
+            include_str!("../../rustviz-plugin/steps/25/call_on_one.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "call_before_choice",
+            include_str!("../../rustviz-plugin/steps/25/call_before_choice.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "wait_in_arm",
+            include_str!("../../rustviz-plugin/steps/25/wait_in_arm.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "reserved_in_arm",
+            include_str!("../../rustviz-plugin/steps/25/reserved_in_arm.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "borrow_result",
+            include_str!("../../rustviz-plugin/steps/25/borrow_result.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "shared_again",
+            include_str!("../../rustviz-plugin/steps/25/shared_again.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "later_uses",
+            include_str!("../../rustviz-plugin/steps/25/later_uses.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "short_cases",
+            include_str!("../../rustviz-plugin/steps/25/short_cases.rs"),
+            (4, 0, 2),
         ),
         (
             "is_none",

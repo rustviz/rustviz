@@ -28,6 +28,7 @@ fn trace(mode: &str, example: &str) -> Vec<Value> {
 mod branches;
 mod conditions;
 mod delivery;
+mod direct;
 mod matching;
 mod page;
 mod results;

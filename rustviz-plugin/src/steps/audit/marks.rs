@@ -376,7 +376,9 @@ fn arrows(
     for mut mark in arrows {
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
-            fact @ Fact::At(_) => *c.printed.get(&fact).context("unknown occurrence")?,
+            fact @ (Fact::At(_) | Fact::DirectAt(_) | Fact::ReleaseAt(..)) => {
+                *c.printed.get(&fact).context("unknown occurrence")?
+            }
             Fact::Release(k) => geo.release(k)?,
             _ => bail!("arrow without event"),
         };
@@ -391,7 +393,7 @@ fn arrows(
             "data-rv-event",
             if t.from == Subject::Caller {
                 "init_ref_param"
-            } else if matches!(t.word.fact, Fact::Release(_)) {
+            } else if matches!(t.word.fact, Fact::Release(_) | Fact::ReleaseAt(..)) {
                 "end_borrow"
             } else if matches!(
                 t.word.claim,

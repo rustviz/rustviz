@@ -250,10 +250,15 @@ pub(super) struct Gap {
     pub last: usize,
     pub state: Access,
     loss: Losses,
+    borrowed: Option<Sentence>,
 }
 
 impl Gap {
     pub fn word(&self, grid: &Grid, f: &Function, slot: Slot) -> Sentence {
+        if let Some(mut held) = self.borrowed.clone() {
+            held.fact = Fact::Gap(self.first, slot);
+            return held;
+        }
         let b = &f.bindings[slot];
         let name = b.label.clone();
         let loss = &self.loss;
@@ -292,7 +297,7 @@ impl<'a> Family<'a> {
             let bit = 1 << v;
             let mut c = Contract::derive(file, f, h, grid)?;
             let geo = Geometry::new(width, h, &c)?;
-            c.project()?;
+            c.project(h)?;
             for k in c.printed.keys() {
                 *family.glyphs.entry(*k).or_default() |= bit;
             }
@@ -374,11 +379,24 @@ impl<'a> Family<'a> {
                         last: g.last,
                         state: g.state,
                         loss: Losses::default(),
+                        borrowed: (!cut.slots[index].demands.is_empty()).then(|| g.word.clone()),
                     });
                     ensure!(
                         group.ways & bit == 0 && group.last == g.last && group.state == g.state,
                         "inconsistent edits"
                     );
+                    ensure!(
+                        group.borrowed.is_some() == !cut.slots[index].demands.is_empty(),
+                        "a saved argument on only some arrivals"
+                    );
+                    if let Some(held) = &group.borrowed {
+                        ensure!(
+                            held.claim == g.word.claim
+                                && held.sites == g.word.sites
+                                && matches!(held.claim, Claim::Borrowed { .. }),
+                            "different held arguments"
+                        );
+                    }
                     group.ways |= bit;
                     group.loss.observe(bit, h, s, cut.slots[index].state)?;
                 }

@@ -2004,3 +2004,92 @@ fn the_first_leg_of_if_let_points_to_the_pattern() {
     let end = marks(&tl, "dot").find(|&n| at(n, "9", "s")).unwrap();
     assert_eq!(end.attribute("data-rv-drop-ways"), Some("2"));
 }
+
+#[test]
+fn the_inner_read_leaves_the_reservation_live_on_the_same_leg() {
+    let page = draw("25/reserved_in_arm");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut dots = marks(&doc, "dot")
+        .filter(|&n| at(n, "5", "v"))
+        .collect::<Vec<_>>();
+    dots.sort_by_key(|&n| center(n));
+    assert_eq!(dots.len(), 3);
+    assert!(dots
+        .iter()
+        .all(|n| n.attribute("data-rv-ways") == Some("1")));
+    let axis = |n: Node<'_, '_>| {
+        n.first_element_child()
+            .unwrap()
+            .attribute("cx")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let x = axis(dots[0]);
+    assert!(dots.iter().all(|&d| axis(d) == x));
+    let owner = dots[0].attribute("data-rv-var").unwrap();
+    assert!(dots
+        .iter()
+        .all(|d| d.attribute("data-rv-var") == Some(owner)));
+    let mut rails = marks(&doc, "rail").filter(|n| {
+        n.attribute("data-rv-label") == Some("v")
+            && n.attribute("data-rv-var") == Some(owner)
+            && n.attribute("data-rv-ways") == Some("1")
+            && n.attribute("data-rv-state") == Some("partial_privilege")
+    });
+    for pair in dots.windows(2) {
+        let (a, b) = (center(pair[0]), center(pair[1]));
+        let rail = rails.next().unwrap();
+        assert_eq!(rail.attribute("data-tooltip-text"), Some("The if block."));
+        let points = |x: usize| format!("{x},{a} {x},{b}");
+        assert!(rail.children().map(|n| n.attribute("points").unwrap()).eq([
+            points(x),
+            points(x - 2),
+            points(x + 2)
+        ]));
+    }
+    assert!(rails.next().is_none());
+    assert!(details(dots[1])["items"][0]["fact"]["DirectAt"].is_number());
+    let end = marks(&doc, "arrow").find(|&n| at(n, "5", "push")).unwrap();
+    assert_eq!(end.attribute("data-rv-event"), Some("end_borrow"));
+    assert_eq!(end.attribute("data-rv-ways"), Some("1"));
+    let fact = &details(end)["items"][0]["fact"];
+    let release = fact["ReleaseAt"].as_array().unwrap();
+    assert_eq!(release.len(), 2);
+    assert_eq!(details(dots[0])["items"][0]["fact"]["At"], release[0]);
+    let src = include_str!("25/reserved_in_arm.rs");
+    assert_eq!(
+        src.find("v.push").unwrap(),
+        release[0].as_u64().unwrap() as usize
+    );
+    assert_eq!(
+        src.find("push").unwrap(),
+        release[1].as_u64().unwrap() as usize
+    );
+    assert_eq!(details(dots[2])["items"][0]["fact"], *fact);
+}
+
+#[test]
+fn two_borrows_of_one_owner_after_the_join_still_have_two_sites() {
+    let page = draw("25/shared_again");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrows = marks(&doc, "arrow")
+        .filter(|&n| at(n, "9", "x"))
+        .collect::<Vec<_>>();
+    assert_eq!(arrows.len(), 2);
+    assert!(arrows
+        .iter()
+        .all(|n| n.attribute("data-rv-ways") == Some("3")));
+    let distinct = arrows
+        .iter()
+        .map(|&n| details(n)["items"][0]["fact"]["DirectAt"].as_u64().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(distinct.len(), 2);
+    let mut dots = marks(&doc, "dot")
+        .filter(|&n| at(n, "9", "x"))
+        .map(center)
+        .collect::<Vec<_>>();
+    dots.sort_unstable();
+    assert_eq!(dots.len(), 2);
+    read_only_between(&doc, "x", dots[0], dots[1]);
+}
