@@ -154,6 +154,14 @@ impl Kind {
         }
     }
 
+    fn possession(&self) -> &'static str {
+        if self.needs_drop() {
+            "owns"
+        } else {
+            "holds"
+        }
+    }
+
     // A gap has a linked binding and a heading spelling out the
     // whole type. Abbreviate a long repeated name only there.
     fn at_gap(&self) -> String {
@@ -227,8 +235,75 @@ pub enum Change {
     End,
 }
 
+/// A variant is part of the result, including when the written
+/// constructor is an alias. Never guess it from a token.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Product {
+    pub ty: Kind,
+    pub variant: Option<String>,
+}
+
+impl Product {
+    fn noun(&self) -> String {
+        let mut noun = self.ty.noun();
+        if let Some(name) = &self.variant {
+            noun.push_str(&format!(" ({name})"));
+        }
+        noun
+    }
+
+    fn name(&self) -> String {
+        let mut name = self.ty.spelling();
+        if let Some(variant) = &self.variant {
+            name.push_str(&format!("::{variant}"));
+        }
+        name
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Supply {
+    Move(String),
+    Copy(String),
+    Call(String),
+    Calculation,
+    Literal,
+    Unit,
+    Built(usize, Product),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Assembly {
+    Binding(String),
+    Number(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Delivery {
+    Named(String),
+    BeforeDrop(String),
+    AfterDrop(String),
+    Call(String),
+    Caller,
+    Unused,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    Contribute {
+        from: Supply,
+        position: String,
+        product: Product,
+        assembly: Assembly,
+    },
+    Fresh(String, Product),
+    Made(usize, Product),
+    Receives(String, usize),
+    Finish {
+        number: usize,
+        product: Product,
+        to: Delivery,
+    },
     Borrow {
         name: String,
         owner: String,
@@ -307,6 +382,51 @@ impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
         match self {
+            Contribute {
+                from,
+                position,
+                product,
+                assembly,
+            } => {
+                let field = format!("{position} of {}", product.name());
+                let (target, part) = match assembly {
+                    Assembly::Binding(name) => (
+                        format!("into {field} for {name}"),
+                        format!("{field} for {name}"),
+                    ),
+                    Assembly::Number(n) => {
+                        (format!("to ◇{n} for {field}"), format!("{field} at ◇{n}"))
+                    }
+                };
+                match from {
+                    Supply::Move(x) => format!("{x} moves {target}."),
+                    Supply::Copy(x) => format!("{x} is copied {target}."),
+                    Supply::Call(f) => format!("{f} supplies {part}."),
+                    Supply::Calculation => format!("This calculation supplies {part}."),
+                    Supply::Literal => format!("This literal supplies {part}."),
+                    Supply::Unit => format!("This expression supplies () as {part}."),
+                    Supply::Built(n, p) => format!("◇{n} makes {}. It supplies {part}.", p.noun()),
+                }
+            }
+            Fresh(x, p) => format!("{x} now {} {}.", p.ty.possession(), p.noun()),
+            Made(n, p) => format!("◇{n} makes {}.", p.noun()),
+            Receives(x, n) => format!("{x} receives the result of ◇{n}."),
+            Finish {
+                number,
+                product,
+                to,
+            } => {
+                let noun = product.noun();
+                let mark = format!("◇{number}");
+                match to {
+                    Delivery::Named(x) => format!("{mark} makes {noun} for {x}."),
+                    Delivery::BeforeDrop(x) => format!("{mark} makes {noun} before the old value of {x} drops. Then {x} receives it."),
+                    Delivery::AfterDrop(x) => format!("After the old value of {x} drops, {mark} makes {noun} for {x}."),
+                    Delivery::Call(f) => format!("{mark} makes {noun} and passes it to {f}."),
+                    Delivery::Caller => format!("{mark} makes {noun} for the caller."),
+                    Delivery::Unused => format!("{mark} makes {noun}. Its value isn’t kept."),
+                }
+            }
             Heading(x, ty) => {
                 let action = if ty.moves() { "moved" } else { "copied" };
                 format!("{x}: {}, which can be {action}.", ty.spelling())
@@ -389,10 +509,7 @@ impl Claim {
                 sentence
             }
             Empty(x) => format!("{x} has no value yet."),
-            Full(x, ty) => {
-                let action = if ty.needs_drop() { "owns" } else { "holds" };
-                format!("{x} {action} {}.", ty.at_gap())
-            }
+            Full(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
             Lost {
                 name,
                 line,
@@ -852,6 +969,42 @@ mod tests {
                 TemporaryEnd(p, 2),
                 "The temporary Option<Parcel>₂ goes out of scope. Its value is dropped here.",
             ),
+        ] {
+            assert_eq!(claim.say(), text);
+        }
+    }
+
+    #[test]
+    fn a_contribution_names_the_product_and_the_field() {
+        use Claim::*;
+        let some = Product {
+            ty: Kind::Value(Ground::Whole(Rc::new(Whole {
+                name: "Option<String>".into(),
+                definitions: vec![],
+                transfer: Transfer::MoveWithDrop,
+            }))),
+            variant: Some("Some".into()),
+        };
+        let part = |from, assembly| Contribute {
+            from,
+            position: "field 0".into(),
+            product: some.clone(),
+            assembly,
+        };
+        let finish = |to| Finish {
+            number: 3,
+            product: some.clone(),
+            to,
+        };
+        for (claim, text) in [
+            (part(Supply::Move("s".into()), Assembly::Binding("x".into())), "s moves into field 0 of Option<String>::Some for x."),
+            (part(Supply::Move("s".into()), Assembly::Number(3)), "s moves to ◇3 for field 0 of Option<String>::Some."),
+            (part(Supply::Call("get".into()), Assembly::Number(3)), "get supplies field 0 of Option<String>::Some at ◇3."),
+            (Fresh("x".into(), some.clone()), "x now owns an Option<String> (Some)."),
+            (Made(3, some.clone()), "◇3 makes an Option<String> (Some)."),
+            (Receives("x".into(), 3), "x receives the result of ◇3."),
+            (finish(Delivery::BeforeDrop("x".into())), "◇3 makes an Option<String> (Some) before the old value of x drops. Then x receives it."),
+            (finish(Delivery::Caller), "◇3 makes an Option<String> (Some) for the caller."),
         ] {
             assert_eq!(claim.say(), text);
         }

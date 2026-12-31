@@ -70,6 +70,7 @@ pub(super) struct Outline {
     pub tail: Option<usize>,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
+    pub builds: VecDeque<super::construction::SiteOfBuild>,
     pub stores: VecDeque<Store>,
     pub borrows: VecDeque<Place>,
     pub calculations: VecDeque<Calculation>,
@@ -92,6 +93,7 @@ struct Syntax<'tcx> {
     addresses: Vec<&'tcx hir::Expr<'tcx>>,
     calculations: Vec<(&'tcx hir::Expr<'tcx>, &'tcx hir::Expr<'tcx>)>,
     calls: Vec<&'tcx hir::Expr<'tcx>>,
+    potential: Vec<&'tcx hir::Expr<'tcx>>,
 }
 
 impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
@@ -113,6 +115,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
                 self.addresses.push(receiver);
                 self.calls.push(e);
             }
+            E::Tup([_, ..]) | E::Struct(..) | E::Path(..) => self.potential.push(e),
             E::Call(..) => self.calls.push(e),
             _ => {}
         }
@@ -310,6 +313,7 @@ impl Outline {
             borrows.push_back(Place { slot, token });
         }
         let mut updates = HashMap::new();
+        let mut direct = HashMap::new();
         for e in syntax.assignments {
             let left = match e.kind {
                 E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
@@ -325,6 +329,23 @@ impl Outline {
             let token = token(file, left.span, false)?;
             if matches!(e.kind, E::AssignOp(..)) {
                 updates.insert(e.hir_id, Place { slot, token });
+            } else if let E::Assign(
+                _,
+                rhs @ hir::Expr {
+                    kind: E::Tup([_, ..]),
+                    ..
+                },
+                _,
+            ) = e.kind
+            {
+                direct.insert(
+                    rhs.hir_id,
+                    (
+                        Place { slot, token },
+                        site(file, left.span)?,
+                        site(file, e.span)?,
+                    ),
+                );
             }
             stores.push(Store {
                 place: Place { slot, token },
@@ -357,6 +378,13 @@ impl Outline {
         let mut calls = BTreeMap::new();
         for e in syntax.calls {
             let (callee, args) = match e.kind {
+                E::Call(f, _)
+                    if matches!(*types.expr_ty(f).kind(),
+                    rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
+                {
+                    syntax.potential.push(e);
+                    continue;
+                }
                 E::Call(f, args) => (f.span, args),
                 E::MethodCall(s, _, args, _) => (s.ident.span, args),
                 _ => return Err(Error::Operand),
@@ -384,7 +412,28 @@ impl Outline {
                 return Err(Error::Operand);
             }
         }
+        let mut builds = vec![];
+        for e in syntax.potential {
+            if let E::Path(ref q) = e.kind {
+                if !matches!(
+                    types.qpath_res(q, e.hir_id),
+                    Res::Def(hir::def::DefKind::Ctor(_, hir::def::CtorKind::Const), _)
+                ) {
+                    continue;
+                }
+            }
+            builds.push(super::construction::locate(
+                file,
+                e,
+                direct.remove(&e.hir_id),
+            )?);
+        }
+        if !direct.is_empty() {
+            return Err(Error::Destination);
+        }
+        builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
         Ok(Self {
+            builds: builds.into(),
             block: outer,
             blocks,
             intervals,

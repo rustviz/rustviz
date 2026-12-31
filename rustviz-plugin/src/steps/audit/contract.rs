@@ -2,6 +2,8 @@
 //! or discard names the exact value it consumes. Look up its producer
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
+mod construction;
+
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
     words::{temporary, Change as Why, Exit, Hidden, Referent, To},
@@ -15,6 +17,7 @@ use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 pub(super) enum Subject {
     Slot(Slot),
     Call(Id),
+    Build(Id, usize),
     Caller,
     Literal,
 }
@@ -24,6 +27,7 @@ impl Subject {
         match self {
             Self::Slot(slot) => format!("v{owner}-{slot}"),
             Self::Call(id) => format!("f{owner}-{id}"),
+            Self::Build(id, _) => format!("d{owner}-{id}"),
             Self::Caller => "caller".into(),
             Self::Literal => "literal".into(),
         }
@@ -33,6 +37,7 @@ impl Subject {
         match self {
             Self::Slot(s) => s % 12 + 1,
             Self::Call(id) => (id + 3) % 12 + 1,
+            Self::Build(_, n) => [6, 12, 4, 5][(n - 1) % 4],
             _ => 1,
         }
     }
@@ -131,6 +136,10 @@ pub(super) struct Contract {
     pub transfers: BTreeMap<Id, Transfer>,
     pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
     pub calls: BTreeMap<Id, (String, Site)>,
+    pub builds: BTreeMap<Id, (usize, String)>,
+    pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
+    pub groups: BTreeMap<Fact, Fact>,
+    fresh: BTreeMap<Id, (Id, written::Place)>,
 }
 
 fn spelling(raw: &str) -> String {
@@ -181,6 +190,7 @@ impl Contract {
         match p {
             Subject::Slot(s) => &self.columns[s].label,
             Subject::Call(i) => &self.calls[&i].0,
+            Subject::Build(i, _) => &self.builds[&i].1,
             Subject::Caller => "caller",
             Subject::Literal => "literal",
         }
@@ -195,6 +205,9 @@ impl Contract {
     ) -> Result<()> {
         use Subject::*;
         ensure!(seen.insert(id), "reused operand {id}");
+        if matches!(h.events[id].action, Action::Build { .. }) {
+            return self.deliver(h, id, to);
+        }
         let e = &h.events[id];
         let row = e.row;
         let (from, origin, moves) = match e.action {
@@ -673,6 +686,10 @@ impl Contract {
             .keys()
             .chain(self.free.keys())
             .copied()
+            .chain(self.loose.keys().filter_map(|fact| match fact {
+                Fact::Event(k) => Some(*k),
+                _ => None,
+            }))
             .chain(
                 self.columns
                     .iter()
@@ -846,9 +863,10 @@ impl Contract {
         let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f)?;
+        c.constructions(f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
-        let mut replacement = None;
+        let mut replacement: Option<(Slot, Id)> = None;
         let mut exit = vec![None; f.bindings.len()];
         for (i, e) in h.events.iter().enumerate() {
             let row = e.row;
@@ -934,10 +952,17 @@ impl Contract {
                         }
                     }
                 }
+                Build { .. } => c.fields(h, i, &mut seen)?,
                 Write { target, input } => {
                     let slot = target.slot;
                     let dropped = if let Some((s, j)) = replacement.take() {
-                        ensure!(s == slot && j + 1 == i, "replacement without store");
+                        let tuple = j + 2 == i
+                            && matches!(input,Input::From(k) if *k==j+1)
+                            && matches!(&h.events[j+1].action,Build{shape,..} if shape.constructor==history::Constructor::Tuple);
+                        ensure!(
+                            s == slot && (j + 1 == i || tuple) && h.events[j].row == row,
+                            "replacement without store"
+                        );
                         Some(j)
                     } else {
                         None
@@ -997,6 +1022,7 @@ impl Contract {
                             );
                             c.free.insert(id, (e.row, None, word));
                         }
+                        Build { .. } => c.unused(h, id)?,
                         _ => bail!("unrecognized unused value"),
                     }
                 }
@@ -1092,6 +1118,7 @@ impl Contract {
                 }
                 Borrow { .. } => bail!("borrow without a consumer"),
                 Read { .. } => bail!("move without a consumer"),
+                Build { .. } => bail!("construction without a consumer"),
                 Call { result, .. } if result.marked_result() => bail!("result without a consumer"),
                 _ => {}
             }

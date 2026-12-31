@@ -1,5 +1,7 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
+mod construction;
+
 use super::{model::*, *};
 use crate::steps::words::{temporary, Change, Claim, Exit, Hidden, Referent, To};
 use crate::steps::written::{Form, Place};
@@ -225,6 +227,7 @@ impl Book<'_> {
 enum Destination {
     Store(Id, Place),
     Argument(Id),
+    Field(Id, usize),
     Calculation,
     Caller,
     Temporary(Slot),
@@ -236,6 +239,7 @@ struct Book<'a> {
     h: &'a History,
     body: Body,
     to: Vec<Destination>,
+    builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
 }
 
@@ -322,6 +326,13 @@ pub(super) fn body(
                     }
                 }
             }
+            Build { fields, .. } => {
+                for (n, field) in fields.iter().enumerate() {
+                    if let history::Element::Produced(k) = field.element {
+                        to[k] = Destination::Field(id, n);
+                    }
+                }
+            }
             Write { target, input } => {
                 if let Input::From(i) = input {
                     to[*i] = Destination::Store(id, *target);
@@ -368,6 +379,7 @@ pub(super) fn body(
         f,
         h,
         body: b,
+        builds: construction::mounts(f, h, &to),
         to,
         until,
     };
@@ -426,28 +438,44 @@ impl Book<'_> {
                 (Port::Function(i), To::Named(name.clone()), Some(*site))
             }
             Destination::Caller => (Port::Caller, To::Caller, None),
-            Destination::Unused | Destination::Calculation => unreachable!("no transfer"),
+            Destination::Unused | Destination::Calculation | Destination::Field(..) => {
+                unreachable!("no ordinary transfer")
+            }
         }
+    }
+
+    fn replaced(&self, write: Id) -> Option<Id> {
+        let previous = write
+            .checked_sub(1)
+            .and_then(|i| match &self.h.events[i].action {
+                Build { shape, .. } if shape.constructor == history::Constructor::Tuple => {
+                    i.checked_sub(1)
+                }
+                _ => Some(i),
+            });
+        previous.filter(|&p| {
+            matches!(
+                self.h.events[p].action,
+                Drop {
+                    cause: Cause::Replace(_),
+                    ..
+                }
+            )
+        })
     }
 
     fn receipt(&self, write: Id, target: Place, word: Word) -> Dot {
         let slot = target.slot;
         let mut dot = self.named(slot, word, held(self.f, slot));
         dot.installs = true;
-        if let Some(prev) = write.checked_sub(1) {
-            if let Drop {
-                cause: Cause::Replace(_),
-                ..
-            } = self.h.events[prev].action
-            {
-                let old = Claim::Replaced(
-                    self.body.columns[slot].label.clone(),
-                    self.f.bindings[slot].ty.clone(),
-                );
-                dot.words
-                    .insert(0, Word::new(Fact::Event(prev), old, target.token));
-                dot.drop = Some(prev);
-            }
+        if let Some(prev) = self.replaced(write) {
+            let old = Claim::Replaced(
+                self.body.columns[slot].label.clone(),
+                self.f.bindings[slot].ty.clone(),
+            );
+            dot.words
+                .insert(0, Word::new(Fact::Event(prev), old, target.token));
+            dot.drop = Some(prev);
         }
         dot
     }
@@ -461,17 +489,23 @@ impl Book<'_> {
         word: Word,
         dots: Vec<Dot>,
     ) {
-        let sign = match (from, to) {
-            (Port::Function(id), _) | (_, Port::Function(id)) => {
-                let (name, site) = &self.body.calls[&id];
-                let bare = Word::new(Fact::Function(id), Claim::Function(name.clone()), *site);
+        let signs = [from, to]
+            .into_iter()
+            .filter_map(|port| {
+                let caption = match port {
+                    Port::Function(id) => {
+                        let (name, site) = &self.body.calls[&id];
+                        Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
+                    }
+                    Port::Build(..) => word.clone(),
+                    _ => return None,
+                };
                 Some(Sign {
-                    call: id,
-                    words: vec![bare],
+                    port,
+                    words: vec![caption],
                 })
-            }
-            _ => None,
-        };
+            })
+            .collect();
         let arrow = Some(Arrow {
             from,
             to,
@@ -482,7 +516,7 @@ impl Book<'_> {
             row,
             dots,
             arrow,
-            signs: sign.into_iter().collect(),
+            signs,
         });
     }
 
@@ -493,6 +527,7 @@ impl Book<'_> {
             m.row == row
                 && m.arrow.as_ref().is_some_and(|a| {
                     a.to == Port::Function(id)
+                        && matches!(a.from, Port::Column(_))
                         && matches!(a.word.fact, Fact::Event(k) if k + 1 == id)
                 })
         }) {
@@ -501,7 +536,7 @@ impl Book<'_> {
         } else {
             let mut m = Moment::dots(row, vec![]);
             m.signs.push(Sign {
-                call: id,
+                port: Port::Function(id),
                 words: vec![word],
             });
             self.body.moments.push(m);
@@ -516,7 +551,10 @@ impl Book<'_> {
         let moments = &mut self.body.moments;
         for i in (0..moments.len()).rev() {
             let m = &mut moments[i];
-            let Some(call) = m.signs.first().map(|s| s.call) else {
+            if m.construction() {
+                continue;
+            }
+            let Some(Port::Function(call)) = m.signs.first().map(|s| s.port) else {
                 continue;
             };
             let key = (call, m.row);
@@ -715,7 +753,7 @@ impl Book<'_> {
                     );
                     let mut m = Moment::dots(row, vec![]);
                     m.signs.push(Sign {
-                        call: i,
+                        port: Port::Function(i),
                         words: vec![word],
                     });
                     self.body.moments.push(m);
@@ -777,12 +815,18 @@ impl Book<'_> {
         let h = self.h;
         let mut discarded = f.discards.iter().map(|&s| last_byte(s));
         let mut closes = h.departures().peekable();
+        let mut constants = construction::constants(h).into_iter().peekable();
         let mut ends = h.shared.ends.iter().enumerate().peekable();
         for id in 0..=h.events.len() {
             while let Some((release, end)) = ends.next_if(|(_, end)| end.after < id) {
                 self.release(lines, release, end);
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {
+                while let Some((_, _, build, field)) =
+                    constants.next_if(|&(cut, pos, _, _)| (cut, pos) < (id, end.block.end))
+                {
+                    self.contribute(build, field);
+                }
                 let mut dots = vec![];
                 for &slot in &end.slots {
                     let reason = match h.exit[slot] {
@@ -805,7 +849,14 @@ impl Book<'_> {
                 }
                 self.body.moments.push(Moment::dots(end.block.last, dots));
             }
+            while let Some((_, _, build, field)) = constants.next_if(|&(cut, _, _, _)| cut == id) {
+                self.contribute(build, field);
+            }
             let Some(e) = h.events.get(id) else { break };
+            if let Destination::Field(build, field) = self.to[id] {
+                self.contribute(build, field);
+                continue;
+            }
             let row = e.row;
             let fact = Fact::Event(id);
             let dot = match &e.action {
@@ -886,6 +937,10 @@ impl Book<'_> {
                 }
                 Call { path, result, .. } => {
                     self.supply(id, Port::Function(id), *path, result);
+                    continue;
+                }
+                Build { .. } => {
+                    self.finish_build(id);
                     continue;
                 }
                 Write {

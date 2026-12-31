@@ -1229,3 +1229,96 @@ fn whole_values_keep_all_moves_and_only_the_retained_drops() {
     draw("13/whole_limits");
     draw("13/shelves");
 }
+
+#[test]
+fn a_fresh_pair_has_two_direct_arrows_and_one_final_receipt() {
+    let page = draw("14/fields");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let here = |n: &Node<'_, '_>| n.attribute("data-rv-line") == Some("11");
+    assert!(!marks(&doc, "build").any(|n| here(&n)));
+    let arrows: Vec<_> = marks(&doc, "arrow").filter(here).collect();
+    assert_eq!(arrows.len(), 2);
+    for (i, arrow) in arrows.iter().enumerate() {
+        assert_eq!(arrow.attribute("data-rv-to-label"), Some("p"));
+        assert_eq!(arrow.attribute("data-rv-label"), Some(["a", "b"][i]));
+        assert_eq!(arrow.attribute("data-rv-event"), Some("move"));
+        assert!(arrow
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(&format!("field {i} of Pair")));
+    }
+    let receipts: Vec<_> = marks(&doc, "dot")
+        .filter(here)
+        .filter(|n| n.attribute("data-rv-label") == Some("p"))
+        .collect();
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(details(receipts[0])["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        details(receipts[1])["items"][1]["text"],
+        "p now owns a Pair."
+    );
+    for (line, position) in [("21", "second"), ("24", "first")] {
+        let transfer = marks(&doc, "arrow").find(|&n| at(n, line, "a")).unwrap();
+        assert_eq!(transfer.attribute("data-rv-to-label"), Some("◇1"));
+        assert!(transfer
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(position));
+    }
+}
+
+#[test]
+fn diamonds_link_the_actual_variant_and_the_assembly_order() {
+    let page = draw("14/variants");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(marks(&doc, "dot").any(|n| at(n, "12", "tag")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("Message (Label)")));
+    assert!(marks(&doc, "arrow")
+        .any(|n| at(n, "17", "◇2") && n.attribute("data-rv-to-label") == Some("◇1")));
+    let page = draw("14/replace_whole");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, start, order) in [
+        (
+            "7",
+            "The old value of p is dropped here. ◇1 makes a (String, String).",
+            "After the old value",
+        ),
+        (
+            "12",
+            "◇1 makes a Pair. The old value of p is dropped here.",
+            "before the old value",
+        ),
+    ] {
+        let receipt = marks(&doc, "dot").find(|&n| at(n, line, "p")).unwrap();
+        assert_eq!(receipt.attribute("data-rv-drop"), Some("true"));
+        let expected = format!("{start} p receives the result of ◇1.");
+        assert_eq!(
+            receipt.attribute("data-tooltip-text"),
+            Some(expected.as_str())
+        );
+        let items = details(receipt);
+        let ids: Vec<_> = items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["fact"]["Event"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids, [ids[0], ids[0] + 1, ids[0] + 2]);
+        let arrow = marks(&doc, "arrow").find(|&n| at(n, line, "◇1")).unwrap();
+        assert!(arrow
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(order));
+    }
+    let page = draw("14/ingredients");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mark = marks(&doc, "build").find(|&n| at(n, "4", "◇1")).unwrap();
+    assert!(mark
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .contains("literal"));
+    assert_eq!(details(mark)["pieces"][0][0], json!([4, 16, 17]));
+    draw("14/waiting");
+}

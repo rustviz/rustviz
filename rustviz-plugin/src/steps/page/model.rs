@@ -8,6 +8,7 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    Element(Id, usize),
     /// Direct argument and its end at the same mark.
     Direct(Id, Id),
     /// Index in Shared::ends.
@@ -69,6 +70,7 @@ pub(super) struct Dot {
 pub(super) enum Port {
     Column(Slot),
     Function(Id),
+    Build(Id, usize),
     Caller,
     Literal,
 }
@@ -81,7 +83,7 @@ pub(super) struct Arrow {
 }
 
 pub(super) struct Sign {
-    pub call: Id,
+    pub port: Port,
     pub words: Vec<Word>,
 }
 
@@ -93,6 +95,21 @@ pub(super) struct Moment {
 }
 
 impl Moment {
+    // Each payment for a construction occupies its own track. A
+    // direct last payment may already contain the final receipt.
+    pub fn construction(&self) -> bool {
+        self.dots
+            .iter()
+            .flat_map(|d| &d.words)
+            .chain(self.signs.iter().flat_map(|s| &s.words))
+            .any(|w| {
+                matches!(
+                    w.claim,
+                    Claim::Contribute { .. } | Claim::Fresh(..) | Claim::Finish { .. }
+                )
+            })
+    }
+
     pub fn dots(row: usize, dots: Vec<Dot>) -> Self {
         Self {
             row,

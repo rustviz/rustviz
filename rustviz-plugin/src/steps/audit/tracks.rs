@@ -5,6 +5,23 @@ use super::captions::Fact;
 use super::*;
 
 type Point = (Px, Px);
+type Stamp = (Id, usize, usize);
+
+fn cut(p: Subject) -> Px {
+    match p {
+        Subject::Call(_) => 10,
+        Subject::Build(_, n) => 9 + 6 * n.to_string().len() as Px,
+        _ => 6,
+    }
+}
+
+fn arm(port: Subject) -> Px {
+    if matches!(port, Subject::Build(..)) {
+        cut(port) + 26
+    } else {
+        34
+    }
+}
 
 pub(super) struct Bounds {
     pub left: Px,
@@ -23,7 +40,9 @@ pub(super) struct Geometry {
     pub columns: Vec<Px>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
-    order: BTreeMap<(Id, usize, usize), Px>,
+    order: BTreeMap<Stamp, Px>,
+    literals: BTreeMap<Fact, Stamp>,
+    reserved: BTreeMap<Stamp, Stamp>,
     count: usize,
     releases: Vec<Id>,
     joined: BTreeSet<Id>,
@@ -34,8 +53,8 @@ pub(super) struct Geometry {
     dots: BTreeMap<Px, BTreeSet<Px>>,
     // Open horizontal spans. Only a common endpoint can be shared.
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
-    signs: BTreeMap<Px, BTreeSet<Px>>,
-    pending: BTreeMap<Point, (Id, Id)>,
+    signs: BTreeMap<Px, BTreeMap<Px, Px>>,
+    pending: BTreeMap<Point, (Subject, Id)>,
     // Calls with a result sign, keyed independently of the incoming
     // arrows. A free sign can be adjacent to a later result sign.
     results: BTreeMap<(Id, usize), Point>,
@@ -43,8 +62,31 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    pub fn new(width: Px, h: &History) -> Self {
-        Self {
+    pub fn new(width: Px, h: &History, c: &Contract) -> Result<Self> {
+        let mut literals = BTreeMap::new();
+        for (id, e) in h.events.iter().enumerate() {
+            if let history::Action::Build { fields, .. } = &e.action {
+                for (i, f) in fields.iter().enumerate() {
+                    if let history::Element::Constant { cut, .. } = f.element {
+                        literals.insert(Fact::Element(id, i), (cut, f.field.expression.end, 1));
+                    }
+                }
+            }
+        }
+        let at = |fact| match fact {
+            Fact::Event(i) => Ok((i, usize::MAX, 0)),
+            _ => literals.get(&fact).copied().context("unknown input time"),
+        };
+        let mut reserved = BTreeMap::new();
+        for (&payment, &group) in &c.groups {
+            ensure!(
+                reserved.insert(at(payment)?, at(group)?).is_none(),
+                "overlapping payments"
+            );
+        }
+        Ok(Self {
+            literals,
+            reserved,
             bounds: Bounds {
                 left: width,
                 right: 0,
@@ -68,6 +110,21 @@ impl Geometry {
             pending: BTreeMap::new(),
             results: BTreeMap::new(),
             free: vec![],
+        })
+    }
+
+    pub fn payment(&mut self, fact: Fact, y: Px) -> Result<()> {
+        match fact {
+            Fact::Event(i) => self.date(i, y),
+            Fact::Element(..) => {
+                let when = *self.literals.get(&fact).context("unknown immediate")?;
+                ensure!(
+                    self.order.insert(when, y).is_none_or(|old| old == y),
+                    "split input"
+                );
+                Ok(())
+            }
+            _ => bail!("unexpected payment"),
         }
     }
 
@@ -128,9 +185,14 @@ impl Geometry {
                     // height, even if the loan ended much earlier.
                     self.date(k, y)?;
                 }
-                self.date(effect.order, y)?;
+                if !matches!(effect.words[0].fact, Fact::Element(..)) || effect.words.len() > 1 {
+                    self.date(effect.order, y)?;
+                }
             }
             for sentence in &effect.words {
+                if matches!(sentence.fact, Fact::Event(_) | Fact::Element(..)) {
+                    self.payment(sentence.fact, y)?;
+                }
                 let id = match sentence.fact {
                     Fact::Event(i) => i,
                     Fact::Direct(i, _) => {
@@ -149,10 +211,25 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn sign(&mut self, x: Px, y: Px) -> Result<Option<(Id, Id)>> {
-        ensure!(self.signs.entry(y).or_default().insert(x), "overlaid signs");
-        self.bounds.include(x - 10, x + 10);
-        Ok(self.pending.remove(&(x, y)))
+    pub fn sign(&mut self, port: Subject, x: Px, y: Px) -> Result<Option<Id>> {
+        let half = cut(port);
+        ensure!(
+            self.signs.entry(y).or_default().insert(x, half).is_none(),
+            "overlaid signs"
+        );
+        self.bounds.include(x - half, x + half);
+        if let Some((expected, id)) = self.pending.remove(&(x, y)) {
+            ensure!(port == expected, "wrong arrow sign");
+            Ok(Some(id))
+        } else {
+            if matches!(port, Subject::Build(..)) {
+                ensure!(
+                    self.columns.last().is_none_or(|&c| c + 52 < x - half),
+                    "floating construction among columns"
+                );
+            }
+            Ok(None)
+        }
     }
 
     pub fn forward(&mut self, call: Id, dest: Option<Id>, row: usize, x: Px, y: Px) {
@@ -160,9 +237,9 @@ impl Geometry {
         self.free.push((call, dest, row, (x, y)));
     }
 
-    fn anchor(&mut self, call: Id, event: Id, x: Px, y: Px) -> Result<()> {
+    fn anchor(&mut self, port: Subject, event: Id, x: Px, y: Px) -> Result<()> {
         ensure!(
-            self.pending.insert((x, y), (call, event)).is_none(),
+            self.pending.insert((x, y), (port, event)).is_none(),
             "two arrows need one sign"
         );
         Ok(())
@@ -214,22 +291,37 @@ impl Geometry {
                 ensure!(from.1 == to.1, "unequal tracks");
                 (from, to.0)
             }
-            (Slot(s), Call(_) | Caller) => {
+            (Slot(s), Call(_) | Caller | Build(..)) => {
                 let from = self.axis(s, id)?;
-                (from, from.0 - 34)
+                (from, from.0 - arm(t.to))
             }
-            (Call(_) | Caller, Slot(d)) => {
+            (Call(_) | Caller | Build(..), Slot(d)) => {
                 let (x, y) = self.axis(d, id)?;
-                ((x + 34, y), x)
+                ((x + arm(t.from), y), x)
             }
-            (Literal | Call(_), Caller) => {
-                let &(x, y) = points.first().context("empty return")?;
-                let a = x + if t.from == Literal { 5 } else { 9 };
+            (Build(..), Call(_) | Build(..)) | (Call(_), Build(..)) => {
+                let &(x, y) = points.first().context("empty sign transfer")?;
+                let a = x + cut(t.from);
+                let b = x - 24 - cut(t.to);
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < a - 34),
+                    self.columns.last().is_none_or(|&c| c + 52 < b - cut(t.to)),
+                    "signs among columns"
+                );
+                ((a, y), b)
+            }
+            (Literal | Call(_) | Build(..), Caller) => {
+                let &(x, y) = points.first().context("empty return")?;
+                let a = x + match t.from {
+                    Literal => 5,
+                    Call(_) => 9,
+                    _ => cut(t.from),
+                };
+                let b = a - arm(t.from);
+                ensure!(
+                    self.columns.last().is_none_or(|&c| c + 52 < b),
                     "return among unrelated columns"
                 );
-                ((a, y), a - 34)
+                ((a, y), b)
             }
             _ => bail!("invalid endpoints"),
         };
@@ -251,15 +343,18 @@ impl Geometry {
             );
             (a - 34, a, "-30.964")
         } else if t.to == Caller {
-            let cut = if matches!(t.from, Call(_)) { 9 } else { 5 };
-            ensure!(points == [(a - cut, y), (b, y), (b, y - 14)], "return");
+            let offset = match t.from {
+                Call(_) => 9,
+                Build(..) => cut(t.from),
+                _ => 5,
+            };
+            ensure!(points == [(a - offset, y), (b, y), (b, y - 14)], "return");
             (b, a, "-90.000")
         } else if t.from == Caller {
             ensure!(points == [(a, y - 9), (a, y), (b + 6, y)], "parameter");
             (b, a, "180.000")
         } else {
             let dir = (b - a).signum();
-            let cut = |p| if matches!(p, Call(_)) { 10 } else { 6 };
             ensure!(
                 points == [(a + dir * cut(t.from), y), (b - dir * cut(t.to), y)],
                 "wrong endpoints"
@@ -285,14 +380,17 @@ impl Geometry {
         )?;
         self.bounds.include(lo - 6, hi + 6);
         self.spans.entry(y).or_default().push((lo, hi));
-        if let Call(call) = t.from {
-            self.anchor(call, id, a, y)?;
-            if !matches!(t.word.fact, Fact::Release(_)) {
-                self.results.insert((call, t.row), (a, y));
+        for (port, x) in [(t.from, a), (t.to, b)] {
+            if matches!(port, Call(_) | Build(..)) {
+                self.anchor(port, id, x, y)?;
             }
         }
-        if let Call(call) = t.to {
-            self.anchor(call, id, b, y)?;
+        if let Call(call) = t.from {
+            if !matches!(t.word.fact, Fact::Release(_))
+                && !matches!(t.word.claim, Claim::Contribute { .. })
+            {
+                self.results.insert((call, t.row), (a, y));
+            }
         }
         Ok(y)
     }
@@ -303,29 +401,53 @@ impl Geometry {
             self.bounds.left >= 12 && self.bounds.right <= width - 12,
             "clipped diagram"
         );
-        ensure!(self.pending.is_empty(), "missing function sign");
+        ensure!(self.pending.is_empty(), "missing sign");
+        // Only the final input of a direct construction may share a
+        // receipt. A split receipt shares only its own installation
+        // and (in the indicated order) the one replacing drop.
+        let mut exclusive = BTreeMap::new();
+        for (key, group) in &self.reserved {
+            let y = *self
+                .order
+                .get(key)
+                .context("undated construction payment")?;
+            ensure!(self.order.get(group) == Some(&y), "separated joint payment");
+            ensure!(
+                exclusive.insert(y, group).is_none_or(|g| g == group),
+                "unrelated constructions on a track"
+            );
+        }
+        for (key, y) in &self.order {
+            if let Some(&group) = exclusive.get(y) {
+                ensure!(
+                    self.reserved.get(key) == Some(group),
+                    "unrelated effect on construction track"
+                );
+            }
+        }
         ensure!(self.order.values().is_sorted(), "effects out of order");
         let mut previous: Option<(Px, bool)> = None;
         for (&(event, close, release), &y) in &self.order {
+            let ended_here = close == usize::MAX && release != 0;
             if let Some((z, ended)) = previous {
                 ensure!(
-                    z < y || (release == 0 && !ended),
+                    z < y || (!ended_here && !ended),
                     "effect sharing a return track"
                 );
             }
             let joined = close == usize::MAX && self.joined.contains(&event);
-            previous = Some((y, release != 0 || joined));
+            previous = Some((y, ended_here || joined));
         }
         for (&y, xs) in &self.signs {
             let mut previous = None;
-            for &x in xs {
-                ensure!(previous.is_none_or(|p| x - p >= 20), "overlapping signs");
-                let i = self.columns.partition_point(|&c| c < x - 16);
+            for (&x, &half) in xs {
+                ensure!(previous.is_none_or(|p| x - half >= p), "overlapping signs");
+                let i = self.columns.partition_point(|&c| c < x - half - 6);
                 ensure!(
-                    self.columns.get(i).is_none_or(|&c| c > x + 16),
+                    self.columns.get(i).is_none_or(|&c| c > x + half + 6),
                     "sign obscures a column on track {y}"
                 );
-                previous = Some(x);
+                previous = Some(x + half);
             }
         }
         for (call, consumer, row, (x, y)) in self.free {
@@ -336,7 +458,8 @@ impl Geometry {
                 let previous = self.signs[&y]
                     .range(..x)
                     .next_back()
-                    .context("isolated result")?;
+                    .context("isolated result")?
+                    .0;
                 ensure!(
                     y == v && x > u && matches!(x - previous, 24 | 30),
                     "detached result sign"
@@ -357,7 +480,11 @@ impl Geometry {
                 let clear =
                     |xs: &BTreeSet<Px>| xs.range((Excluded(a), Excluded(b))).next().is_none();
                 ensure!(
-                    self.dots.get(y).is_none_or(clear) && self.signs.get(y).is_none_or(clear),
+                    self.dots.get(y).is_none_or(clear)
+                        && self
+                            .signs
+                            .get(y)
+                            .is_none_or(|xs| xs.range((Excluded(a), Excluded(b))).next().is_none()),
                     "obstructed shaft"
                 );
             }

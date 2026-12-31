@@ -570,3 +570,115 @@ fn losing_a_value_and_dropping_one_have_distinct_evidence() {
         }
     });
 }
+
+#[test]
+fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
+    with_compiler("14/variants", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|v| v.drawn));
+        publish(&file, &records, good).unwrap();
+        for (old, new) in [
+            ("Message (Label)", "Message (Order)"),
+            ("Message::Order", "Message::Label"),
+            ("◇2", "◇1"),
+            ("field copies", "field name"),
+            ("field 0", "field 1"),
+            ("data-rv-to-label=\"◇1\"", "data-rv-to-label=\"◇2\""),
+            ("&quot;Element&quot;:[", "&quot;Element&quot;:[1,"),
+            ("font-size:12px", "font-size:9px"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(old), "absent target {old}");
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "published {new}");
+        }
+        for damage in ["number", "missing", "repeat", "label", "position"] {
+            let mut p = draft();
+            let xml = &mut p.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let endpoint = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some("build")
+                        && n.attribute("data-rv-label") == Some("◇2")
+                        && n.attribute("data-tooltip-text")
+                            .is_some_and(|s| s.contains("Some"))
+                })
+                .unwrap();
+            let numeral = endpoint.last_element_child().unwrap();
+            let range = endpoint.range();
+            let (region, replacement) = match damage {
+                "number" => (numeral.first_child().unwrap().range(), "1".into()),
+                "missing" => (range, String::new()),
+                "repeat" => (range.clone(), xml[range].repeat(2)),
+                "label" => (
+                    endpoint
+                        .attribute_node("data-rv-label")
+                        .unwrap()
+                        .range_value(),
+                    "◇1".into(),
+                ),
+                "position" => (
+                    numeral.attribute_node("y").unwrap().range_value(),
+                    "20".into(),
+                ),
+                _ => unreachable!(),
+            };
+            xml.replace_range(region, &replacement);
+            Document::parse(xml).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "published {damage}");
+        }
+    });
+}
+
+#[test]
+fn the_three_actions_on_an_installation_dot_are_ordered() {
+    with_compiler("14/replace_whole", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for row in ["7", "12"] {
+            let mut p = draft();
+            let xml = &mut p.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let dot = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(row) && n.has_attribute("data-rv-drop")
+                })
+                .unwrap();
+            let attr = dot.attribute_node("data-rv-details").unwrap();
+            let mut data: serde_json::Value = serde_json::from_str(attr.value()).unwrap();
+            let items = data["items"].as_array_mut().unwrap();
+            assert_eq!(items.len(), 3);
+            items.swap(0, 1);
+            let title = items
+                .iter()
+                .map(|v| v["text"].as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut changes = [
+                (attr.range_value(), data.to_string().replace('"', "&quot;")),
+                (
+                    dot.attribute_node("data-tooltip-text")
+                        .unwrap()
+                        .range_value(),
+                    title,
+                ),
+            ];
+            changes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+            for (range, new) in changes {
+                xml.replace_range(range, &new)
+            }
+            Document::parse(xml).unwrap();
+            assert!(publish(&file, &records, p).is_err());
+        }
+    });
+}

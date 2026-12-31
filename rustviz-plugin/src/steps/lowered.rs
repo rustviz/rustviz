@@ -1,5 +1,7 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! normal chain is ordered by successors, never by block number.
+mod aggregate;
+
 use super::words::Ground;
 use super::{Check, DefKind, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
@@ -267,7 +269,12 @@ fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
     }
 }
 
-fn statement<'tcx>(tcx: TyCtxt<'tcx>, s: &mir::Statement<'tcx>, cleanup: bool) -> Check<()> {
+fn statement<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    s: &mir::Statement<'tcx>,
+    cleanup: bool,
+) -> Check<()> {
     let at = s.source_info.span;
     if at.from_expansion() {
         return Err((Expansion, at));
@@ -294,10 +301,8 @@ fn statement<'tcx>(tcx: TyCtxt<'tcx>, s: &mir::Statement<'tcx>, cleanup: bool) -
                         place(*p, at)
                     }
                 }
-                Rvalue::Aggregate(k, fields)
-                    if matches!(**k, mir::AggregateKind::Tuple) && fields.is_empty() =>
-                {
-                    Ok(())
+                Rvalue::Aggregate(k, fields) => {
+                    aggregate::check(tcx, b, pair.0.local, k, &fields.raw, at)
                 }
                 _ => Err((UnsupportedValue, at)),
             }
@@ -418,6 +423,7 @@ fn string_method<'tcx>(
 /// a second ordinary path. Every such edge must lead into cleanup.
 /// There is no forgotten suffix after return and no unwritten loop.
 fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+    let mut twins = BTreeSet::new();
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut string_borrows = BTreeSet::new();
     let mut normal = Vec::new();
@@ -444,9 +450,12 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
             } else {
                 normal.push(bb.index());
             }
-            for s in &block.statements {
-                statement(tcx, s, cleanup)?;
+            for (index, s) in block.statements.iter().enumerate() {
+                statement(tcx, b, s, cleanup)?;
                 if let S::Assign(pair) = &s.kind {
+                    if cleanup && (index != 0 || !twins.remove(&bb)) {
+                        return Err((Cleanup, s.source_info.span));
+                    }
                     let dst = pair.0.local;
                     if b.local_decls[dst].ty.is_ref() && !installed.insert(dst) {
                         return Err((SecondReference, s.source_info.span));
@@ -495,9 +504,21 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                     unwind,
                     drop: None,
                     async_fut: None,
+                    replace,
                     ..
                 } => {
                     place(*p, at)?;
+                    if *replace {
+                        let mir::UnwindAction::Cleanup(other) = unwind else {
+                            return Err((Cleanup, at));
+                        };
+                        if cleanup
+                            || !twins.insert(*other)
+                            || !aggregate::twin(b, *target, *other, *p, at)
+                        {
+                            return Err((Cleanup, at));
+                        }
+                    }
                     (*target, *unwind)
                 }
                 T::Call {
@@ -571,6 +592,9 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
         .find(|(bb, _)| !visited.contains(bb))
     {
         return Err((Detached, block.terminator().source_info.span));
+    }
+    if !twins.is_empty() {
+        return Err((Cleanup, b.span));
     }
     Ok((normal, unwind_blocks))
 }

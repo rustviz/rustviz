@@ -23,11 +23,11 @@ pub(super) struct History {
 
 impl History {
     /// A whole temporary originates at a named use or at the return
-    /// of a call. This lookup never asks which value the name has now.
+    /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
         match &self.events.get(id)?.action {
             Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
-            Action::Call { result, .. } => Some(result),
+            Action::Call { result, .. } | Action::Build { result, .. } => Some(result),
             _ => None,
         }
     }
@@ -76,8 +76,65 @@ pub(super) enum Operator {
     Ge,
 }
 
+/// The head links to the written name (possibly an alias) or to the
+/// opening parenthesis. The result type identifies the definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Shape {
+    pub head: Site,
+    pub constructor: Constructor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) enum Constructor {
+    Tuple,
+    Struct,
+    Variant { index: usize, name: String },
+}
+
+/// A record can supply its positions in any order. A shorthand
+/// still has two roles, even if both identify the same token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Field {
+    pub index: usize,
+    pub name: Option<String>,
+    pub label: Option<Site>,
+    pub expression: Site,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Constant {
+    pub site: Site,
+    pub value: Literal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) enum Literal {
+    Scalar { ty: Kind, bits: String },
+    Unit,
+    ImplicitUnit,
+}
+
+/// Each producer supplies exactly one position. An immediate constant
+/// might first occur in MIR *after* evaluating its siblings. Record
+/// its own source cut as well as the checked operand at assembly.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Element {
+    Produced(Id),
+    Constant {
+        value: Constant,
+        cut: usize,
+        row: usize,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Contribution {
+    pub field: Field,
+    pub element: Element,
+}
+
 /// Each read is its own occurrence, even in pair(x, x). A receipt
-/// names an Enter or Write event. An operand names a Read, Call or Compute.
+/// names an Enter or Write event. An operand names a Read, Call, Build or Compute.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op")]
 pub(super) enum Action {
@@ -120,6 +177,13 @@ pub(super) enum Action {
         args: Vec<Input>,
         result: Kind,
     },
+    Build {
+        site: Site,
+        shape: Shape,
+        // In evaluation order. field.index is the destination position.
+        fields: Vec<Contribution>,
+        result: Kind,
+    },
     Write {
         target: Place,
         input: Input,
@@ -131,7 +195,7 @@ pub(super) enum Action {
     },
     Drop {
         /// A named occupant has an Enter or Write receipt.
-        /// An unkept expression has a Read or Call operand instead.
+        /// An unkept expression has a Read, Call or Build operand.
         value: Id,
         cause: Cause,
     },

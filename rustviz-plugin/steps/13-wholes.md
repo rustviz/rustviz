@@ -12,7 +12,8 @@ Use the [straight path](1-membership.md), [blocks](8-scopes.md),
 [operations](9-operators.md) and [shared calls](11-calls.md).
 Extend ground types and admit two ordinary library calls. **Every use
 is of the whole thing.** This part can receive a pair from a parameter
-or a call. Constructing one from fields is a separate extension.
+or a call. [Constructing one from its inputs](14-construction.md) is a separate
+extension.
 Reading a field, even by copy, dereferencing a box, indexing and
 patterns taking a value apart are outside.
 

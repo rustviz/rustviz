@@ -1,6 +1,7 @@
 //! Reconstruct the history from the compiler's actual operands,
 //! ordinary successors and elaborated drops. The proposed events
 //! enter only in compare(). No calls into the source interpreter.
+mod construction;
 mod loans;
 mod outline;
 mod questions;
@@ -74,6 +75,8 @@ fn whole_value(ty: rustc_middle::ty::Ty<'_>) -> bool {
 struct Value {
     input: Input,
     row: Option<usize>,
+    // Preserve the actual immediate, including across a tail block.
+    constant: Option<Constant>,
 }
 
 struct Replacement {
@@ -134,6 +137,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Ok(Value {
                     input: Input::Constant,
                     row,
+                    constant: self.constant(c)?,
                 });
             }
             _ => return Err(Error::Operand),
@@ -167,6 +171,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             },
         );
         Ok(Value {
+            constant: None,
             input: Input::From(id),
             row: Some(token.first),
         })
@@ -326,6 +331,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         self.store(
             dst,
             Value {
+                constant: None,
                 input: Input::Computed(id),
                 row: Some(row),
             },
@@ -359,15 +365,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                         let row = source.token.first;
                         let id = self.record(source.token.end, row, Borrow { source, receipt });
                         Value {
+                            constant: None,
                             input: Input::From(id),
                             row: Some(row),
                         }
                     }
-                    // Membership permits just the zero-field tuple.
-                    Rvalue::Aggregate(..) => Value {
-                        input: Input::Constant,
-                        row: None,
-                    },
+                    Rvalue::Aggregate(k, args) => self.assemble(a.0.local, k, &args.raw, span)?,
                     _ => return Err(Error::Operand),
                 };
                 self.store(a.0.local, value, span)?;
@@ -596,6 +599,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     self.store(
                         destination.local,
                         Value {
+                            constant: None,
                             input: Input::From(id),
                             row: Some(row),
                         },
@@ -612,6 +616,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         if !self.outline.borrows.is_empty()
             || !self.outline.stores.is_empty()
+            || !self.outline.builds.is_empty()
             || !self.outline.calculations.is_empty()
             || !self.outline.calls.is_empty()
             || !self.outline.discards.is_empty()

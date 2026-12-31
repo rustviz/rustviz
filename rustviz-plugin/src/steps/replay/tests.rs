@@ -268,3 +268,111 @@ fn first_conflict_is_the_destruction_even_when_the_write_is_on_the_same_line() {
         assert!(matches!(run(&h), Err(Error::Different { .. })));
     });
 }
+
+fn operands<'a, 'tcx>(body: &'a mut Body<'tcx>) -> &'a mut [Operand<'tcx>] {
+    body.basic_blocks
+        .as_mut_preserves_cfg()
+        .iter_mut()
+        .flat_map(|b| &mut b.statements)
+        .find_map(|s| match &mut s.kind {
+            S::Assign(a) => match &mut a.1 {
+                Rvalue::Aggregate(_, args) if !args.is_empty() => Some(args.raw.as_mut_slice()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap()
+}
+
+// Change real operands independently of the source proposal. Even the
+// two Strings from one source column denote different receipts.
+#[test]
+fn a_field_keeps_its_saved_operand() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("14/fields", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "refill")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let mut h = values::evaluate(&f).unwrap();
+        check(tcx, &file, def, &f, &h, &chain.arithmetic).unwrap();
+        for duplicate in [false, true] {
+            let mut body = facts.body.clone();
+            let args = operands(&mut body);
+            if duplicate {
+                args[1] = args[0].clone();
+            } else {
+                args.swap(0, 1);
+            }
+            let mut reader = Machine::load(tcx, &file, def, &f, &chain.arithmetic).unwrap();
+            reader.body = &body;
+            assert!(reader.verify(&h).is_err());
+        }
+        let fields = h
+            .events
+            .iter_mut()
+            .find_map(|e| match &mut e.action {
+                Build { fields, .. } => Some(fields),
+                _ => None,
+            })
+            .unwrap();
+        let (a, b) = fields.split_at_mut(1);
+        std::mem::swap(&mut a[0].field, &mut b[0].field);
+        assert!(matches!(
+            check(tcx, &file, def, &f, &h, &chain.arithmetic),
+            Err(Error::Different { .. })
+        ));
+    });
+}
+
+#[test]
+fn even_an_immediate_has_an_origin_a_value_and_a_date() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("14/ingredients", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        for name in ["calculate", "divide"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut h = values::evaluate(&f).unwrap();
+            let run = |history: &History| check(tcx, &file, def, &f, history, &chain.arithmetic);
+            run(&h).unwrap();
+            if name == "divide" {
+                let Some(Element::Constant { cut, .. }) =
+                    h.events.iter_mut().find_map(|e| match &mut e.action {
+                        Build { fields, .. } => Some(&mut fields[0].element),
+                        _ => None,
+                    })
+                else {
+                    panic!()
+                };
+                *cut += 1;
+                assert!(matches!(run(&h), Err(Error::Different { .. })));
+                continue;
+            }
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            for origin in [false, true] {
+                let mut body = facts.body.clone();
+                let Operand::Constant(c) = &mut operands(&mut body)[1] else {
+                    panic!()
+                };
+                if origin {
+                    c.span = c.span.shrink_to_lo();
+                } else {
+                    assert_eq!(c.const_, mir::Const::from_bool(tcx, true));
+                    c.const_ = mir::Const::from_bool(tcx, false);
+                }
+                let mut reader = Machine::load(tcx, &file, def, &f, &chain.arithmetic).unwrap();
+                reader.body = &body;
+                assert!(reader.verify(&h).is_err());
+            }
+        }
+    });
+}

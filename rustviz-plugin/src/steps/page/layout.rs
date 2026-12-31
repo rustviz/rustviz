@@ -10,6 +10,24 @@ const SIDE: usize = 34;
 const MARGIN: usize = 12;
 const NEXT_SIGN: usize = 24;
 
+// A numbered diamond needs room for the digits even halfway
+// between its centre and either tip. Its hit box includes the ink.
+pub(super) fn radius(port: Port) -> usize {
+    match port {
+        Port::Build(_, n) => 15 + 6 * n.ilog10() as usize,
+        Port::Function(_) => 10,
+        _ => 6,
+    }
+}
+
+fn arm(port: Port) -> usize {
+    if matches!(port, Port::Build(..)) {
+        26 + radius(port)
+    } else {
+        SIDE
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Row {
     pub first: usize,
@@ -72,7 +90,7 @@ struct Plan {
 
 #[derive(Default)]
 struct Track {
-    release: bool,
+    closed: bool,
     spans: BTreeMap<usize, usize>,
     dots: BTreeMap<usize, Dot>,
     arrows: Vec<Route>,
@@ -88,8 +106,20 @@ impl Route {
         use Port::*;
         let (start, end) = match (a.from, a.to) {
             (Column(s), Column(t)) => (x[s], x[t]),
-            (Function(_) | Caller, Column(t)) => (x[t] + SIDE, x[t]),
-            (Column(s), Function(_) | Caller) => (x[s], x[s] - SIDE),
+            (Function(_) | Build(..) | Caller, Column(t)) => (x[t] + arm(a.from), x[t]),
+            (Column(s), Function(_) | Build(..) | Caller) => (x[s], x[s] - arm(a.to)),
+            (Build(..), Caller) => {
+                let end = *edge + 10;
+                let start = end + arm(a.from);
+                *edge = start + radius(a.from) + 5;
+                (start, end)
+            }
+            (Build(..), Build(..) | Function(_)) | (Function(_), Build(..)) => {
+                let end = *edge + radius(a.to) + 5;
+                let start = end + radius(a.to) + 24 + radius(a.from);
+                *edge = start + radius(a.from) + 5;
+                (start, end)
+            }
             (Function(_) | Literal, Caller) => {
                 let end = *edge + 10;
                 *edge = end + SIDE + 14;
@@ -126,23 +156,16 @@ impl Route {
                 (a - 6, y + 4),
             ]
         } else if self.arrow.to == Port::Caller {
-            let cut = if matches!(self.arrow.from, Port::Function(_)) {
-                9
-            } else {
-                5
+            let cut = match self.arrow.from {
+                Port::Function(_) => 9,
+                Port::Build(..) => radius(self.arrow.from),
+                _ => 5,
             };
             vec![(a - cut, y), (b, y), (b, y - 14)]
         } else if self.arrow.from == Port::Caller {
             vec![(a, y - 9), (a, y), (b + 6, y)]
         } else {
-            let gap = |p| {
-                if matches!(p, Port::Function(_)) {
-                    10
-                } else {
-                    6
-                }
-            };
-            let (u, v) = (gap(self.arrow.from), gap(self.arrow.to));
+            let (u, v) = (radius(self.arrow.from), radius(self.arrow.to));
             if a < b {
                 vec![(a + u, y), (b - v, y)]
             } else {
@@ -165,7 +188,7 @@ impl Track {
         // Even an unrelated drop inside the initializer must stand
         // above it. Do not coalesce the next effect into it either.
         // A direct call borrow ends with just a dot on the owner.
-        if Self::releases(dots) || self.release {
+        if Self::releases(dots) || self.closed {
             return true;
         }
         let crosses = |lo, hi| {
@@ -208,7 +231,8 @@ impl Track {
     ) {
         // A joined return can follow earlier effects on this track,
         // but a result or replacement must still stand below it.
-        self.release = Self::releases(&dots)
+        self.closed = self.closed
+            || Self::releases(&dots)
             || dots
                 .iter()
                 .flat_map(|d| &d.words)
@@ -225,11 +249,12 @@ impl Track {
         }
         for (i, sign) in signs.into_iter().enumerate() {
             let at = match &route {
-                Some(r) if matches!(r.arrow.from, Port::Function(_)) => r.start + i * NEXT_SIGN,
-                Some(r) => r.end,
+                Some(r) if sign.port == r.arrow.to => r.end,
+                Some(r) => r.start + i * NEXT_SIGN,
                 None => {
-                    *edge += 30;
-                    *edge - 15
+                    let room = radius(sign.port) + 5;
+                    *edge += 2 * room;
+                    *edge - room
                 }
             };
             self.signs.push((at, sign));
@@ -252,7 +277,14 @@ impl Plan {
         // A same-row argument stands to the right of the consuming
         // call's result sign. Reserve the largest group in each column.
         let mut extra = vec![0; body.columns.len()];
+        let mut arms = vec![52; body.columns.len()];
         for m in &body.moments {
+            if let Some(a) = &m.arrow {
+                use Port::*;
+                if let (Column(s), p @ Build(..)) | (p @ Build(..), Column(s)) = (a.from, a.to) {
+                    arms[s] = arms[s].max(arm(p) + radius(p) + 4);
+                }
+            }
             if let Some(Arrow {
                 from: Port::Function(_),
                 to: Port::Column(s),
@@ -262,9 +294,9 @@ impl Plan {
                 extra[*s] = extra[*s].max((m.signs.len() - 1) * NEXT_SIGN);
             }
         }
-        for (col, pad) in body.columns.iter().zip(extra) {
+        for ((col, pad), space) in body.columns.iter().zip(extra).zip(arms) {
             // Allow a 16px cell for bold fallback fonts at 14px.
-            let half = (8 * col.label.width() + 4).max(52);
+            let half = (8 * col.label.width() + 4).max(space);
             x.push(right + half);
             right += 2 * half + pad;
         }
@@ -273,6 +305,7 @@ impl Plan {
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {
+            let single = m.construction();
             let edge = extras.entry(m.row).or_insert(end);
             let route = m.arrow.map(|a| Route::new(a, &x, edge));
             if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
@@ -281,9 +314,12 @@ impl Plan {
             let tracks = bands.entry(m.row).or_default();
             if tracks
                 .last()
-                .is_none_or(|t| t.busy(&m.dots, route.as_ref(), &x))
+                .is_none_or(|t| single || t.busy(&m.dots, route.as_ref(), &x))
             {
-                tracks.push(Track::default());
+                tracks.push(Track {
+                    closed: single,
+                    ..Track::default()
+                });
             }
             tracks
                 .last_mut()

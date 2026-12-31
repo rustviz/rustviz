@@ -274,6 +274,31 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 12),
         ),
         (
+            "fields",
+            include_str!("../../rustviz-plugin/steps/14/fields.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "variants",
+            include_str!("../../rustviz-plugin/steps/14/variants.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "replace_whole",
+            include_str!("../../rustviz-plugin/steps/14/replace_whole.rs"),
+            (5, 0, 1),
+        ),
+        (
+            "ingredients",
+            include_str!("../../rustviz-plugin/steps/14/ingredients.rs"),
+            (5, 0, 1),
+        ),
+        (
+            "waiting",
+            include_str!("../../rustviz-plugin/steps/14/waiting.rs"),
+            (6, 0, 0),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),

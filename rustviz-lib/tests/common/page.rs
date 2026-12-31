@@ -449,6 +449,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 }
             }
             "fn" => assert!(mark.children().any(|n| n.text() == Some("ƒ"))),
+            "build" => {
+                let digits = name.strip_prefix('◇').unwrap();
+                assert!(digits.parse::<usize>().unwrap() > 0);
+                assert!(mark
+                    .children()
+                    .any(|n| n.has_tag_name("text") && n.text() == Some(digits)));
+                assert!(mark.children().any(|n| n.has_tag_name("polygon")));
+                let hit = mark.first_element_child().unwrap();
+                assert!(hit.has_tag_name("rect"));
+                let y = number(hit, "y") + number(hit, "height") / 2;
+                let nearest = y.abs_diff(source.baselines[a - 1]);
+                assert!(source
+                    .baselines
+                    .iter()
+                    .enumerate()
+                    .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
+            }
             "line" => {
                 let &(heading, label, token, reference, fixed) =
                     headers.get(slot).expect("stroke with no binding");

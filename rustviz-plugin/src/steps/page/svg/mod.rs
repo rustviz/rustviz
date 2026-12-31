@@ -70,6 +70,7 @@ fn hash(owner: u32, p: Port) -> String {
     match p {
         Port::Column(s) => format!("v{owner}-{s}"),
         Port::Function(i) => format!("f{owner}-{i}"),
+        Port::Build(i, _) => format!("d{owner}-{i}"),
         Port::Caller => "caller".into(),
         Port::Literal => "literal".into(),
     }
@@ -79,6 +80,7 @@ fn ink(p: Port) -> usize {
     1 + match p {
         Port::Column(s) => s % 12,
         Port::Function(i) => (i + 3) % 12,
+        Port::Build(_, n) => [5, 11, 3, 4][(n - 1) % 4],
         _ => 0,
     }
 }
@@ -214,6 +216,7 @@ impl Artist<'_> {
         match p {
             Port::Column(s) => self.fig.body.columns[s].label.clone(),
             Port::Function(i) => self.fig.body.calls[&i].0.clone(),
+            Port::Build(_, n) => format!("◇{n}"),
             Port::Caller => "caller".into(),
             Port::Literal => "literal".into(),
         }
@@ -352,8 +355,14 @@ impl Artist<'_> {
     }
 
     fn sign(&mut self, s: &At<Sign>) {
+        let who = self.subject(s.item.port);
+        if let Port::Build(_, n) = s.item.port {
+            let attrs = self.attributes("build", s.row, s.row, &s.item.words);
+            let (x, y, r) = (s.x, s.y, radius(s.item.port));
+            write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="{}" height="28" fill="transparent"/><polygon points="{x},{} {},{y} {x},{} {},{y}" fill="var(--rv-bg)" stroke="var(--ink)" stroke-width="2"/><text class="label" style="font-size:12px" text-anchor="middle" x="{x}" y="{}">{n}</text></g>"#,x-r,y-14,2*r,y-13,x+r-2,y+13,x-r+2,y+4).unwrap();
+            return;
+        }
         let attrs = self.attributes("fn", s.row, s.row, &s.item.words);
-        let who = self.subject(Port::Function(s.item.call));
         write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="{}" y="{}">ƒ</text></g>"#,s.x-10,s.y-13,s.x,s.y+6).unwrap();
     }
 

@@ -1633,4 +1633,5 @@ fn the_default_checker_is_required_even_for_an_unnamed_literal() {
     }
 }
 
+mod construction;
 mod wholes;

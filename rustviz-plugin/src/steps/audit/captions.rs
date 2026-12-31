@@ -2,11 +2,12 @@
 //! require different events and different numbered text ranges.
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    Element(Id, usize),
     /// Issue and loan end, both checked against the observed call.
     Direct(Id, Id),
     /// Index in the observed sequence of loan ends.
@@ -64,7 +65,15 @@ pub(super) struct Caption {
 // Check the participants and date independently of say(). Preserve
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
-    use crate::steps::words::{Change, Referent};
+    use crate::steps::words::{Assembly, Change, Delivery, Product, Referent, Supply};
+    let product = |p: &Product| {
+        let suffix = p
+            .variant
+            .as_ref()
+            .map(|s| format!(" ({s})"))
+            .unwrap_or_default();
+        format!("{}{suffix}", p.ty.spelling())
+    };
     let ending = |owner: &str, still: bool| {
         if still {
             format!("this immutable borrow of {owner} ends here, but {owner} is still borrowed.")
@@ -73,6 +82,81 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
         }
     };
     match claim {
+        Claim::Contribute {
+            from,
+            position,
+            product: p,
+            assembly,
+        } => {
+            let mut field = format!("{position} of {}", p.ty.spelling());
+            if let Some(name) = &p.variant {
+                field.push_str(&format!("::{name}"));
+            }
+            let origin = match from {
+                Supply::Move(x) => format!("{x} moves "),
+                Supply::Copy(x) => format!("{x} is copied "),
+                Supply::Call(f) => format!("{f} supplies "),
+                Supply::Calculation => "This calculation supplies ".into(),
+                Supply::Literal => "This literal supplies ".into(),
+                Supply::Unit => "This expression supplies () as ".into(),
+                Supply::Built(n, other) => {
+                    ensure!(
+                        text.contains(&format!(" {}. It supplies ", product(other))),
+                        "missing inner variant"
+                    );
+                    format!("◇{n} makes ")
+                }
+            };
+            ensure!(text.starts_with(&origin), "field supplier");
+            let end = match assembly {
+                Assembly::Binding(x) => format!("{field} for {x}."),
+                Assembly::Number(n) if matches!(from, Supply::Move(_) | Supply::Copy(_)) => {
+                    format!("to ◇{n} for {field}.")
+                }
+                Assembly::Number(n) => format!("{field} at ◇{n}."),
+            };
+            ensure!(text.ends_with(&end), "field recipient")
+        }
+        Claim::Fresh(name, p) => {
+            let verb = if p.ty.needs_drop() { "owns" } else { "holds" };
+            ensure!(
+                text.starts_with(&format!("{name} now {verb} "))
+                    && text.ends_with(&format!(" {}.", product(p))),
+                "wrong construction receipt"
+            )
+        }
+        Claim::Made(n, p) => ensure!(
+            text.starts_with(&format!("◇{n} makes "))
+                && text.ends_with(&format!(" {}.", product(p))),
+            "wrong construction"
+        ),
+        Claim::Receives(x, n) => ensure!(
+            text == format!("{x} receives the result of ◇{n}."),
+            "wrong installation"
+        ),
+        Claim::Finish {
+            number: n,
+            product: p,
+            to,
+        } => {
+            let start = match to {
+                Delivery::AfterDrop(x) => format!("After the old value of {x} drops, ◇{n} makes "),
+                _ => format!("◇{n} makes "),
+            };
+            let end = match to {
+                Delivery::Named(x) | Delivery::AfterDrop(x) => format!(" for {x}."),
+                Delivery::BeforeDrop(x) => {
+                    format!(" before the old value of {x} drops. Then {x} receives it.")
+                }
+                Delivery::Caller => " for the caller.".into(),
+                Delivery::Call(f) => format!(" and passes it to {f}."),
+                Delivery::Unused => ". Its value isn’t kept.".into(),
+            };
+            ensure!(
+                text.starts_with(&start) && text.ends_with(&format!(" {}{end}", product(p))),
+                "result, target or order"
+            )
+        }
         Claim::Full(name, ty) => {
             let verb = if ty.needs_drop() { "owns" } else { "holds" };
             ensure!(

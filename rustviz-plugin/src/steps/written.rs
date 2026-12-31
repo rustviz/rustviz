@@ -1,5 +1,8 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+mod construction;
+
+use super::history::{Constant, Field, Shape};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
@@ -92,7 +95,19 @@ pub(super) struct Place {
 }
 
 #[derive(Serialize)]
+pub(super) struct Ingredient {
+    pub field: Field,
+    pub value: Expr,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constant: Option<(Constant, usize)>,
+}
+
+#[derive(Serialize)]
 pub(super) enum Form {
+    Build {
+        shape: Shape,
+        fields: Vec<Ingredient>,
+    },
     Block(Box<Scope>),
     Calculate {
         op: Operator,
@@ -529,6 +544,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         let Res::Def(role, id) = self.types.qpath_res(q, f.hir_id) else {
             return Err((Call, f.span));
         };
+        if matches!(role, DefKind::Ctor(_, hir::def::CtorKind::Fn)) {
+            return self.construction(e);
+        }
         let segment = match q {
             hir::QPath::Resolved(_, path) => path.segments.last().ok_or((MissingSource, f.span))?,
             hir::QPath::TypeRelative(_, segment) => *segment,
@@ -836,6 +854,14 @@ impl<'tcx> Reader<'_, 'tcx> {
             e.span,
         )?;
         let form = match e.kind {
+            E::Path(ref q)
+                if matches!(
+                    self.types.qpath_res(q, e.hir_id),
+                    Res::Def(DefKind::Ctor(_, hir::def::CtorKind::Const), _)
+                ) =>
+            {
+                self.construction(e)?
+            }
             E::Path(_) => {
                 let place = self.place(e)?;
                 if usage == Use::Arithmetic {
@@ -856,6 +882,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(site),
+            E::Tup(_) | E::Struct(_, _, hir::StructTailExpr::None) => self.construction(e)?,
             E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_)) => {
                 self.plain(arg)?;
                 // The leading minus dates the value. Include its

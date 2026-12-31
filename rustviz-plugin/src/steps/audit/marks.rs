@@ -372,6 +372,75 @@ fn arrows(
     Ok(())
 }
 
+fn diamond(
+    mark: &mut Mark<'_>,
+    grid: &mut Grid,
+    geo: &mut Geometry,
+    owner: u32,
+    c: &Contract,
+    free: &mut BTreeSet<Fact>,
+) -> Result<()> {
+    let id = mark.index('d', owner)?;
+    let number = c.builds.get(&id).context("unassigned diamond")?.0;
+    let port = Subject::Build(id, number);
+    mark.subject(grid, owner, c, port)?;
+    let [hit, outline, label] = children(mark.el)?;
+    let mut numeral = Tag::open(label, "text")?;
+    numeral.expect("class", "label")?;
+    numeral.expect("style", "font-size:12px")?;
+    numeral.expect("text-anchor", "middle")?;
+    ensure!(text(label)? == number.to_string(), "wrong diamond number");
+    let x = numeral.coord("x")?;
+    let y = numeral.coord("y")? - 4;
+    numeral.finish()?;
+    let r = 9 + 6 * number.to_string().len() as Px;
+    leaf(
+        hit,
+        "rect",
+        &[
+            ("width", &(2 * r).to_string()),
+            ("height", "28"),
+            ("fill", "transparent"),
+            ("x", &(x - r).to_string()),
+            ("y", &(y - 14).to_string()),
+        ],
+    )?;
+    let corners = format!(
+        "{x},{} {},{y} {x},{} {},{y}",
+        y - 13,
+        x + r - 2,
+        y + 13,
+        x - r + 2
+    );
+    leaf(
+        outline,
+        "polygon",
+        &[
+            ("points", &corners),
+            ("fill", "var(--rv-bg)"),
+            ("stroke", "var(--ink)"),
+            ("stroke-width", "2"),
+        ],
+    )?;
+    let row = if let Some(event) = geo.sign(port, x, y)? {
+        let t = &c.transfers[&event];
+        mark.caption()?.verify(grid, [&t.word])?;
+        t.row
+    } else {
+        let key = mark.caption()?.items[0].fact;
+        let (which, row, sentence) = c.loose.get(&key).context("extra diamond")?;
+        ensure!(
+            port == *which && free.insert(key),
+            "wrong or repeated standalone diamond"
+        );
+        mark.caption()?.verify(grid, [sentence])?;
+        geo.payment(key, y)?;
+        *row
+    };
+    grid.use_track(row, y)?;
+    mark.dates(grid, row, row)
+}
+
 fn signs(
     grid: &mut Grid,
     geo: &mut Geometry,
@@ -380,7 +449,13 @@ fn signs(
     signs: Vec<Mark<'_>>,
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
+    let mut free = BTreeSet::new();
     for mut mark in signs {
+        if mark.kind == "build" {
+            diamond(&mut mark, grid, geo, owner, c, &mut free)?;
+            mark.tag.finish()?;
+            continue;
+        }
         let id = mark.index('f', owner)?;
         ensure!(c.calls.contains_key(&id), "unknown call");
         mark.subject(grid, owner, c, Subject::Call(id))?;
@@ -403,8 +478,7 @@ fn signs(
                 ("y", &(y - 13).to_string()),
             ],
         )?;
-        let row = if let Some((call, event)) = geo.sign(x, y)? {
-            ensure!(id == call, "sign of another call");
+        let row = if let Some(event) = geo.sign(Subject::Call(id), x, y)? {
             let tr = &c.transfers[&event];
             mark.caption()?.verify(grid, &tr.sign)?;
             // A bare ƒ dates the operand. An explicit result sentence
@@ -427,7 +501,10 @@ fn signs(
         mark.dates(grid, row, row)?;
         mark.tag.finish()?;
     }
-    ensure!(seen.len() == c.free.len(), "missing free sign");
+    ensure!(
+        seen.len() == c.free.len() && free.len() == c.loose.len(),
+        "missing free sign"
+    );
     Ok(())
 }
 
@@ -443,7 +520,7 @@ fn body(
     tag.expect("data-rv-owner", owner.to_string())?;
     tag.finish()?;
     let mut contents = group.children();
-    let mut geo = Geometry::new(width, member.h);
+    let mut geo = Geometry::new(width, member.h, &contract)?;
     let mut serial = 0;
     let y = grid.first(member.top) - 36 + 5;
     if let Some(label) = member.instance {
@@ -488,7 +565,7 @@ fn body(
             "line" | "connector" => 1,
             "arrow" => 2,
             "dot" => 3,
-            "fn" => 4,
+            "fn" | "build" => 4,
             kind => bail!("unknown mark {kind}"),
         };
         ensure!(z >= layer, "changed paint order");

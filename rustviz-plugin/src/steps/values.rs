@@ -2,7 +2,7 @@
 //! lifetimes and the picture cannot contribute an answer here.
 use super::{
     history::{Action::*, *},
-    written::{Action as Statement, Expr, Form, Function, Place, Scope, Slot},
+    written::{Action as Statement, Expr, Form, Function, Ingredient, Place, Scope, Slot},
     Kind,
 };
 use serde::Serialize;
@@ -119,15 +119,70 @@ impl Frame<'_> {
         let slot = target.slot;
         let row = target.token.first.max(value.row.unwrap_or(0));
         self.destroy(slot, row, Cause::Replace(slot));
+        self.write(target, row, value.input);
+        row
+    }
+
+    fn write(&mut self, target: Place, row: usize, input: Input) {
+        let id = self.emit(row, Write { target, input });
+        self.slots[target.slot] = State::Full(id);
+    }
+
+    fn build(
+        &mut self,
+        e: &Expr,
+        shape: &Shape,
+        fields: &[Ingredient],
+        replacing: Option<Slot>,
+    ) -> Check<Pending> {
+        let mut ready = Vec::with_capacity(fields.len());
+        for item in fields {
+            let pending = self.eval(&item.value)?;
+            let element = match (pending.input, &item.constant) {
+                (Input::From(id) | Input::Computed(id), None) => Element::Produced(id),
+                (Input::Constant, Some((value, row))) => Element::Constant {
+                    value: value.clone(),
+                    cut: self.events.len(),
+                    row: *row,
+                },
+                _ => return Err(Error::MissingResult),
+            };
+            ready.push(Contribution {
+                field: item.field.clone(),
+                element,
+            });
+        }
+        let row = e.site.last;
+        if let Some(slot) = replacing {
+            self.destroy(slot, row, Cause::Replace(slot));
+        }
         let id = self.emit(
             row,
-            Write {
-                target,
-                input: value.input,
+            Build {
+                site: e.site,
+                shape: shape.clone(),
+                fields: ready,
+                result: e.ty.clone(),
             },
         );
-        self.slots[slot] = State::Full(id);
-        row
+        Ok(Pending {
+            input: Input::From(id),
+            row: Some(row),
+        })
+    }
+
+    // A tuple is the installing rvalue. It consumes its saved inputs
+    // after the old drop. An ADT is a whole operand by that time.
+    fn assign(&mut self, target: Place, e: &Expr) -> Check<usize> {
+        if let Form::Build { shape, fields } = &e.form {
+            if shape.constructor == Constructor::Tuple {
+                let value = self.build(e, shape, fields, Some(target.slot))?;
+                self.write(target, e.site.last, value.input);
+                return Ok(e.site.last);
+            }
+        }
+        let rhs = self.eval(e)?;
+        Ok(self.install(target, rhs))
     }
 
     // Each operand is consumed exactly once. Ordinary literals do
@@ -245,9 +300,9 @@ impl Frame<'_> {
             }
             Form::Calculate { op, args } => self.compute(e, *op, args),
             Form::Update { target, op, value } => self.update(e, *target, *op, value),
+            Form::Build { shape, fields } => self.build(e, shape, fields, None),
             Form::Assign { target, value } => {
-                let rhs = self.eval(value)?;
-                let row = self.install(*target, rhs);
+                let row = self.assign(*target, value)?;
                 Ok(Pending {
                     input: Input::Constant,
                     row: Some(row),
@@ -490,6 +545,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 Enter { .. }
                 | Empty { .. }
                 | Compute { .. }
+                | Build { .. }
                 | Complete { .. }
                 | Call { .. }
                 | Return { .. }
