@@ -71,6 +71,9 @@ pub(super) struct Proof {
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
     pub(super) observed: History,
+    /// Span of the actual constant installed in the return place.
+    #[serde(skip)]
+    pub(super) literal: Option<Site>,
 }
 
 // A non-Copy pointer moved to private storage needs a consumer
@@ -120,6 +123,7 @@ struct Machine<'a, 'tcx> {
     replacement: Option<Replacement>,
     retained: VecDeque<BasicBlock>,
     last_store: Option<(Site, usize)>,
+    literal: Option<Site>,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -160,7 +164,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return Err(Error::Operand);
             }
             let ty = lowered::place_type(self.body, p, false).ok_or(Error::Operand)?;
-            let result = lowered::classify(self.tcx, ty, span).map_err(|_| Error::Operand)?;
+            let result =
+                lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
             let outer = site(self.file, span)?;
             let mut reads = self.outline.loads.range(outer.start..outer.end);
             let (&at, &source) = reads.next().ok_or(Error::Operand)?;
@@ -270,6 +275,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                 Some(row) => row,
                 None => token(self.file, span, false)?.first,
             };
+            if value.input == Input::Constant {
+                let c = value.constant.ok_or(Error::Operand)?;
+                if !matches!(c.value, Literal::Scalar { .. })
+                    || self.literal.replace(c.site).is_some()
+                {
+                    return Err(Error::Operand);
+                }
+            }
             let point = self.outline.tail.take().ok_or(Error::Scope)?;
             // The return place receives its value after every edit
             // cut, including one after a tail of type unit.
@@ -431,7 +444,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
             let read = if target.through {
                 let ty = lowered::place_type(body, dst, true).ok_or(Error::Operand)?;
-                let result = lowered::classify(self.tcx, ty, span).map_err(|_| Error::Operand)?;
+                let result =
+                    lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
                 Load {
                     source,
                     receipt,
@@ -908,7 +922,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         row = row.max(call.finish);
                     }
                     let ty = self.body.local_decls[destination.local].ty;
-                    let result = lowered::classify(self.tcx, ty, t.source_info.span)
+                    let result = lowered::classify(self.tcx, self.file, ty, t.source_info.span)
                         .map_err(|_| Error::Operand)?;
                     let id = self.record(
                         part,
@@ -1072,6 +1086,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             retained,
             replacement: None,
             last_store: None,
+            literal: None,
             events: Vec::new(),
             parts: Vec::new(),
         })
@@ -1092,6 +1107,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         }
         places::check(&self, &observed)?;
         let loans = loans::check(&self, &mut observed)?;
+        let literal = self.literal;
         Ok(Proof {
             events: observed.events.len(),
             gaps: observed.gaps.len(),
@@ -1099,6 +1115,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             drops,
             loans,
             observed,
+            literal,
         })
     }
 }

@@ -1,14 +1,17 @@
 //! The closed types that may travel as a single value. This is the
-//! shared type language, not an account of what happened to a value.
-//! Each reader supplies its own compiler type and typing environment.
+//! source type graph. The MIR reader checks the language and
+//! reconstructs the type independently in lowered/types.
 use super::{
     words::{Ground, Transfer, Whole},
-    Check, Kind, Reason, Span, TyCtxt,
+    Check, DefKind, File, Kind, Reason, Span, TyCtxt,
 };
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, Ty, TypingEnv};
 use rustc_span::{sym, Ident, Symbol};
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 const GRAPH: usize = 4096;
 const NAME: usize = 512;
@@ -214,7 +217,7 @@ impl<'tcx> Graph<'tcx> {
 
     // Expand tuple and library arguments, stopping at *nominal* types.
     // Even a tiny DAG of type aliases can have an enormous spelling.
-    fn describe(&self, tcx: TyCtxt<'tcx>, at: Span) -> Check<(String, Vec<u32>)> {
+    fn describe(&self, file: &File, at: Span) -> Check<(String, Vec<u32>)> {
         enum Piece {
             Node(usize),
             Text(&'static str),
@@ -222,6 +225,7 @@ impl<'tcx> Graph<'tcx> {
         use Piece::*;
         let mut out = String::new();
         let mut definitions = vec![];
+        let mut dates = 0;
         let mut todo = vec![Node(0)];
         while let Some(piece) = todo.pop() {
             match piece {
@@ -233,13 +237,13 @@ impl<'tcx> Graph<'tcx> {
                         Head::String => out.push_str("String"),
                         Head::Local(id) => {
                             definitions.push(id.index.as_u32());
-                            let name = local_path(tcx, id);
-                            if matches!(name.as_str(), "Box" | "Vec" | "String" | "Option")
-                                || rustc_hir::PrimTy::from_name(tcx.item_name(id)).is_some()
-                            {
-                                out.push_str("crate::");
-                            }
-                            out.push_str(&name);
+                            let title = file
+                                .names
+                                .get(&id.index.as_u32())
+                                .and_then(Option::as_ref)
+                                .ok_or((Reason::Type, at))?;
+                            dates += title.text.len() - title.bytes;
+                            out.push_str(&title.text);
                         }
                         Head::Tuple => {
                             out.push('(');
@@ -264,8 +268,8 @@ impl<'tcx> Graph<'tcx> {
                     }
                 }
             }
-            if out.len() > NAME {
-                return Err((Reason::TypeLimit(out.len(), NAME), at));
+            if out.len() - dates > NAME {
+                return Err((Reason::TypeLimit(out.len() - dates, NAME), at));
             }
         }
         Ok((out, definitions))
@@ -274,6 +278,7 @@ impl<'tcx> Graph<'tcx> {
 
 pub(super) fn classify<'tcx>(
     tcx: TyCtxt<'tcx>,
+    file: &File,
     env: TypingEnv<'tcx>,
     t: Ty<'tcx>,
     at: Span,
@@ -287,7 +292,7 @@ pub(super) fn classify<'tcx>(
     if !graph.inhabited() {
         return Err((Reason::Type, at));
     }
-    let (name, definitions) = graph.describe(tcx, at)?;
+    let (name, definitions) = graph.describe(file, at)?;
     if !t.is_sized(tcx, env) {
         return Err((Reason::Type, at));
     }
@@ -305,4 +310,87 @@ pub(super) fn classify<'tcx>(
         definitions,
         transfer,
     }))))
+}
+// The date belongs to the page. The spelling limit is charged on
+// the type expression, before adding dates. Removing a comment or
+// hiding an earlier row cannot affect admission by changing a digit.
+#[derive(PartialEq, Eq)]
+pub(super) struct Title {
+    pub text: String,
+    pub bytes: usize,
+}
+
+// A type path need not distinguish the type and value namespaces
+// of *ancestors*. A module m and a function m may both own an X.
+// Include every struct and enum, even if only one reaches a heading.
+pub(super) fn names(tcx: TyCtxt<'_>, file: &File) -> BTreeMap<u32, Option<Title>> {
+    let mut groups = BTreeMap::<String, Vec<_>>::new();
+    for d in tcx.hir_crate_items(()).definitions() {
+        if !matches!(tcx.def_kind(d), DefKind::Struct | DefKind::Enum) {
+            continue;
+        }
+        let id = d.to_def_id();
+        let group = tcx.def_path(id).to_string_no_crate_verbose();
+        let mut name = local_path(tcx, id);
+        if matches!(name.as_str(), "Box" | "Vec" | "String" | "Option")
+            || rustc_hir::PrimTy::from_name(tcx.item_name(id)).is_some()
+        {
+            name.insert_str(0, "crate::");
+        }
+        groups.entry(group).or_default().push((id, name));
+    }
+    let mut names = BTreeMap::new();
+    for mut group in groups.into_values() {
+        if group.len() == 1 {
+            let (id, name) = group.pop().unwrap();
+            names.insert(
+                id.index.as_u32(),
+                Some(Title {
+                    bytes: name.len(),
+                    text: name,
+                }),
+            );
+            continue;
+        }
+        let mut lines = BTreeMap::<usize, usize>::new();
+        let mut sites = BTreeMap::<(usize, usize), usize>::new();
+        let mut located = Vec::new();
+        for (id, name) in group {
+            let point = tcx
+                .def_ident_span(id)
+                .filter(|&s| !s.from_expansion())
+                .and_then(|s| file.site(s))
+                .filter(|s| !file.author.hidden.contains(&s.first))
+                .map(|s| {
+                    let row = s.first - file.author.hidden.range(..s.first).count();
+                    let col = file.text[file.lines[s.first - 1]..s.start]
+                        .encode_utf16()
+                        .count()
+                        + 1;
+                    *lines.entry(row).or_default() += 1;
+                    *sites.entry((row, col)).or_default() += 1;
+                    (row, col)
+                });
+            located.push((id, name, point));
+        }
+        for (id, name, point) in located {
+            let title = point.and_then(|(row, col)| {
+                if lines[&row] == 1 {
+                    Some(format!("{name} (L{row})"))
+                } else if sites[&(row, col)] == 1 {
+                    Some(format!("{name} (L{row}, C{col})"))
+                } else {
+                    None
+                }
+            });
+            names.insert(
+                id.index.as_u32(),
+                title.map(|text| Title {
+                    bytes: name.len(),
+                    text,
+                }),
+            );
+        }
+    }
+    names
 }

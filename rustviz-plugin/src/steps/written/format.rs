@@ -204,6 +204,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let ty = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty(e),
             e.span,

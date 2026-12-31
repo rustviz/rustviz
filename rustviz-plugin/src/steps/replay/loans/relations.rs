@@ -146,9 +146,8 @@ pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) 
 #[test]
 fn every_carrier_use_and_every_edge_on_the_path_matters() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("10/copies", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("10/copies", |tcx, file| {
         for name in ["siblings", "separate"] {
             let def = tcx
                 .hir_body_owners()
@@ -223,9 +222,8 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
 #[test]
 fn a_literal_and_a_parameter_need_evidence_at_the_first_local() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("10/inputs", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("10/inputs", |tcx, file| {
         for name in ["incoming", "literals"] {
             let def = tcx
                 .hir_body_owners()

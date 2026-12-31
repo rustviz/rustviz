@@ -37,7 +37,7 @@ impl Contract {
             match &e.action {
                 Enter { slot } => {
                     latest[*slot] = Some(id);
-                    if f.bindings[*slot].ty.is_reference() {
+                    if reference(&f.bindings[*slot].ty) {
                         addresses.insert(id, *slot);
                     }
                 }
@@ -64,7 +64,7 @@ impl Contract {
                 }
                 Write { target, input } => {
                     let ty = &f.bindings[target.slot].ty;
-                    if ty.is_reference() {
+                    if reference(ty) {
                         if let Input::From(k) = *input {
                             if let Some(&place) = addresses.get(&k) {
                                 addresses.insert(id, place);
@@ -78,7 +78,7 @@ impl Contract {
                     source,
                     receipt,
                     mode,
-                } if f.bindings[source.slot].ty.is_reference() => {
+                } if reference(&f.bindings[source.slot].ty) => {
                     if let Some(&place) = addresses.get(receipt) {
                         addresses.insert(id, place);
                     }
@@ -108,7 +108,7 @@ impl Contract {
                         }
                         _ => bail!("access without permission"),
                     };
-                    let label = if owner.ty.is_reference() {
+                    let label = if reference(&owner.ty) {
                         // A path can reach a pointer slot as its
                         // root only at an external input above.
                         None
@@ -118,7 +118,7 @@ impl Contract {
                     };
                     match &e.action {
                         Load { result, direct, .. } => {
-                            ensure!(!ty.moves() && *result == ty, "indirect move");
+                            ensure!(!takes(&ty) && *result == ty, "indirect move");
                             let named = match h.events.get(id + 1).map(|e| &e.action) {
                                 Some(Write {
                                     target,
@@ -134,8 +134,8 @@ impl Contract {
                         Store {
                             input: Input::From(k),
                             ..
-                        } => ensure!(h.supplied(f, *k) == Some(&ty), "wrong contents delivered"),
-                        DropThrough { .. } => ensure!(ty.needs_drop(), "unnecessary indirect drop"),
+                        } => ensure!(supply(f, h, *k)? == &ty, "wrong contents delivered"),
+                        DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),
                         _ => {}
                     }
                     self.indirect.insert(
@@ -145,7 +145,7 @@ impl Contract {
                                 pointer: v.label.clone(),
                                 owner: label,
                             },
-                            (!owner.ty.is_reference()).then_some(owner.token),
+                            (!reference(&owner.ty)).then_some(owner.token),
                         ),
                     );
                     need = Some(current(root)?);
@@ -259,7 +259,8 @@ impl Contract {
         } else {
             ensure!(
                 *result == column.kind
-                    && (target.slot == h.shared.contents[&read].root || h.shared.ends_after(read)),
+                    && (target.slot == h.shared.contents[&read].root
+                        || h.shared.ends.iter().any(|end| end.after == read)),
                 "unexpected separate transfer"
             );
             (

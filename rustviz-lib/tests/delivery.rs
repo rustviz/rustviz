@@ -142,14 +142,15 @@ fn accounting(
             assert!(gap(r, "x", 11));
         }
         "braces" => {
-            assert!(gap(r, "r", 9) && !gap(r, "r", 15));
-            assert!(!gap(r, "x", 31) && gap(r, "x", 33));
+            // The report numbers a break by the row above it.
+            assert!(gap(r, "r", 8) && !gap(r, "r", 14));
+            assert!(!gap(r, "x", 30) && gap(r, "x", 32));
             assert!(rv
                 .timeline_panel_string()
                 .contains("x stays borrowed. add still needs the reference."));
         }
         "handoffs" => {
-            assert!(!gap(r, "r", 7) && !gap(r, "r", 14) && gap(r, "r", 15));
+            assert!(!gap(r, "r", 6) && !gap(r, "r", 13) && gap(r, "r", 14));
             assert!(rv
                 .timeline_panel_string()
                 .contains("r moves out of the block."));
@@ -164,18 +165,18 @@ fn accounting(
             assert!(rv
                 .timeline_panel_string()
                 .contains("q immutably reborrows what r points to."));
-            assert!(gap(r, "x", 6) && !gap(r, "x", 14) && gap(r, "r", 14));
+            assert!(gap(r, "x", 5) && !gap(r, "x", 13) && gap(r, "r", 13));
         }
         "receivers" => {
             assert!(rv.timeline_panel_string().contains("s is copied into len."));
             assert!(rv
                 .timeline_panel_string()
                 .contains("text is copied into clone."));
-            assert!(gap(r, "view", 16) && !gap(r, "view", 17));
+            assert!(gap(r, "view", 15) && !gap(r, "view", 16));
         }
         "speak" => {
-            assert!(!gap(r, "x", 6) && gap(r, "x", 7));
-            assert!(gap(r, "r", 25) && gap(r, "r", 26));
+            assert!(!gap(r, "x", 5) && gap(r, "x", 6));
+            assert!(gap(r, "r", 24) && gap(r, "r", 25));
             assert!(rv
                 .timeline_panel_string()
                 .contains("The mut in &amp;mut is for writing through r."));
@@ -282,7 +283,20 @@ fn accounting(
             );
             assert_eq!(rv.notes().len(), 4);
         }
+        "groups" => {
+            assert_eq!(rv.author_warnings().len(), 11);
+            assert!(gap(r, "x", 9));
+            assert!(!gap(r, "s", 23));
+            assert!(gap(r, "x", 28));
+            assert!(gap(r, "q", 39));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| matches!(g.name.as_str(), "old" | "both" | "trash" | "i")));
+        }
         "neighbors" => {
+            assert_eq!(rv.author_warnings().len(), 1);
+            assert_eq!(rv.author_warnings()[0].0, 7);
             assert!(gap(r, "s", 12));
             assert!(!gap(r, "s", 14));
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
@@ -302,9 +316,14 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "groups",
+            include_str!("../../rustviz-plugin/steps/15/groups.rs"),
+            (18, 0, 0),
+        ),
+        (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
-            (3, 8, 0),
+            (4, 7, 0),
         ),
         (
             "gaps",
@@ -322,9 +341,14 @@ fn moves_and_omissions_reach_the_library() {
             (8, 0, 0),
         ),
         (
+            "notice_names",
+            include_str!("../../rustviz-plugin/steps/15/notice_names.rs"),
+            (1, 2, 10),
+        ),
+        (
             "neighbors",
             include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
-            (2, 2, 2),
+            (3, 1, 2),
         ),
         (
             "numbers",
@@ -527,6 +551,16 @@ fn moves_and_omissions_reach_the_library() {
             (7, 0, 0),
         ),
         (
+            "loan_groups",
+            include_str!("../../rustviz-plugin/steps/17/loan_groups.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "unit_tails",
+            include_str!("../../rustviz-plugin/steps/16/unit_tails.rs"),
+            (5, 0, 0),
+        ),
+        (
             "reservations",
             include_str!("../../rustviz-plugin/steps/16/reservations.rs"),
             (7, 0, 0),
@@ -595,6 +629,11 @@ fn moves_and_omissions_reach_the_library() {
             "copy_out",
             include_str!("../../rustviz-plugin/steps/18/copy_out.rs"),
             (7, 0, 0),
+        ),
+        (
+            "final_return",
+            include_str!("../../rustviz-plugin/steps/18/final_return.rs"),
+            (9, 0, 0),
         ),
         (
             "same_place",

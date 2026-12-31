@@ -67,6 +67,7 @@ impl Contract {
             file,
             paths,
         };
+        loans.arguments(self)?;
         loans.releases(self)?;
         loans.gaps(self)?;
         loans.storage(self)
@@ -80,59 +81,67 @@ impl Loans<'_> {
             .is_some_and(|p| p.binary_search(&issue).is_ok())
     }
 
-    fn argument(&self, id: Id, call: Id, issue: Id) -> Result<Option<Site>> {
+    // Charge every call operand once, including each use of a copy.
+    // Reconstruct the original saved value from the actual event and
+    // expand its ancestry using the source of each reborrow above.
+    fn arguments(&self, c: &mut Contract) -> Result<()> {
         let h = self.h;
-        let Some(saved) = h.shared.arguments.get(&id) else {
-            return Ok(None);
-        };
-        ensure!(saved.call == call, "wrong pending call");
-        let source_issue = |slot, receipt| -> Result<Option<Id>> {
-            if let Some(r) = h.shared.references.get(&receipt) {
-                ensure!(r.slot == slot, "wrong argument source");
-                if let Origin::Issue(k) = r.origin {
-                    return Ok(Some(k));
+        let mut expected = BTreeMap::new();
+        for (call, e) in h.events.iter().enumerate() {
+            let Action::Call { args, format, .. } = &e.action else {
+                continue;
+            };
+            for input in args {
+                let Input::From(id) = *input else { continue };
+                ensure!(id < call, "argument position");
+                let (source, receipt, address) = match h.events[id].action {
+                    Action::Borrow {
+                        source, receipt, ..
+                    } => (source, receipt, true),
+                    Action::Read {
+                        source,
+                        receipt,
+                        mode: Mode::Copy | Mode::Share | Mode::Move,
+                    } => (source, receipt, false),
+                    _ => continue,
+                };
+                let underlying = match h.shared.references.get(&receipt) {
+                    Some(r) => {
+                        ensure!(r.slot == source.slot, "argument receipt");
+                        match r.origin {
+                            Origin::Issue(i) => Some(i),
+                            _ => None,
+                        }
+                    }
+                    None => None,
+                };
+                let (issue, through) = if address {
+                    // A reborrow's base is already on its path. Only
+                    // formatting holds the slot AND its pointer value.
+                    (id, format.as_ref().and(underlying))
+                } else if let Some(i) = underlying {
+                    (i, None)
+                } else {
+                    continue;
+                };
+                let saved = history::Waiting {
+                    issue,
+                    through,
+                    call,
+                };
+                ensure!(expected.insert(id, saved).is_none(), "repeated argument");
+                for head in std::iter::once(issue).chain(through) {
+                    for &loan in self.paths.get(&head).context("missing argument ancestry")? {
+                        c.held
+                            .entry((call, loan))
+                            .or_default()
+                            .push((id, source.token));
+                    }
                 }
             }
-            Ok(None)
-        };
-        let (site, head, extra) = match h.events[id].action {
-            Action::Borrow {
-                source, receipt, ..
-            } => {
-                let inner = if matches!(
-                    h.events[call].action,
-                    Action::Call {
-                        format: Some(_),
-                        ..
-                    }
-                ) {
-                    source_issue(source.slot, receipt)?
-                } else {
-                    None
-                };
-                (source.token, id, inner)
-            }
-            Action::Read {
-                source,
-                receipt,
-                mode: Mode::Copy | Mode::Share | Mode::Move,
-            } => (
-                source.token,
-                source_issue(source.slot, receipt)?.context("no loan in argument")?,
-                None,
-            ),
-            _ => bail!("wrong argument origin"),
-        };
-        ensure!(
-            saved.issue == head && saved.through == extra,
-            "wrong argument evidence"
-        );
-        for k in std::iter::once(head).chain(extra) {
-            if self.keeps(k, issue) {
-                return Ok(Some(site));
-            }
         }
-        Ok(None)
+        ensure!(expected == h.shared.arguments, "held operands");
+        Ok(())
     }
 
     fn last_token(&self, k: Id) -> Result<Site> {
@@ -230,9 +239,9 @@ impl Loans<'_> {
                     bail!("no issue")
                 };
                 links.push(source.token);
-                for (&operand, saved) in h.shared.arguments.range(..at) {
-                    if at < saved.call && self.argument(operand, saved.call, end.issue)?.is_some() {
-                        calls.insert(saved.call);
+                for (&(call, issue), inputs) in &c.held {
+                    if issue == end.issue && at < call && inputs.iter().any(|&(k, _)| k < at) {
+                        calls.insert(call);
                     }
                 }
                 let root = self.paths[&end.issue][0];
@@ -368,7 +377,7 @@ impl Loans<'_> {
                                     }
                                     _ => bail!("wrong indirect store"),
                                 }
-                            } else if owner.ty.needs_drop() {
+                            } else if drops(&owner.ty) {
                                 ensure!(
                                     matches!(h.events[k].action, Action::Drop {
                                     value, cause: Cause::Replace(s)
@@ -558,7 +567,11 @@ impl Loans<'_> {
                                     "argument outside call"
                                 );
                                 links.push(
-                                    self.argument(operand, call, d.issue)?
+                                    c.held
+                                        .get(&(call, d.issue))
+                                        .and_then(|v| {
+                                            v.iter().find_map(|&(i, s)| (i == operand).then_some(s))
+                                        })
                                         .context("unrelated argument")?,
                                 );
                                 if access.kind == BorrowKind::Mutable
@@ -619,7 +632,7 @@ impl Loans<'_> {
                             line: grid.visible(h.events[id].row),
                             mutable: b.mutable,
                         },
-                        State::Full(receipt) if b.ty.is_reference() => {
+                        State::Full(receipt) if reference(&b.ty) => {
                             self.reference(slot, receipt, &mut links)?
                         }
                         State::Full(_) => Claim::Full(name, b.ty.clone()),
@@ -737,16 +750,14 @@ impl Loans<'_> {
                     let Action::Call { args, .. } = &h.events[call].action else {
                         bail!("caller")
                     };
-                    let mut final_arg = None;
-                    for input in args {
-                        if let Input::From(id) = *input {
-                            if let Some(site) = self.argument(id, call, k)? {
-                                word = word.to(Some(site));
-                                final_arg = Some(id);
-                            }
-                        }
+                    let saved = c.held.get(&(call, k)).context("no holding argument")?;
+                    for &(_, site) in saved {
+                        word = word.to(Some(site));
                     }
-                    ensure!(final_arg == Some(operand), "last saved operand");
+                    ensure!(
+                        saved.last().is_some_and(|a| a.0 == operand),
+                        "last saved operand"
+                    );
                     if k == operand {
                         ensure!(k < l.after, "return before argument");
                         let between = k + 1..=l.after;

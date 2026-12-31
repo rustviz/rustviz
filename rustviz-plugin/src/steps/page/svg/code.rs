@@ -70,6 +70,10 @@ pub(super) fn panel(
             .peek()
             .filter(|((a, b), _)| *a <= at && end <= *b)
             .map_or(&[][..], |(_, subjects)| subjects.as_slice());
+        if file.author.ends.get(&(line + 1)) == Some(&at) {
+            at = end;
+            continue;
+        }
         for (i, part) in file.text[at..end].split('\n').enumerate() {
             if i > 0 {
                 line += 1;
@@ -96,6 +100,10 @@ pub(super) fn panel(
         let row = &scene.rows[i + 1];
         let tracks = row.tracks();
         let y = usize::midpoint(row.first, row.last) + 5;
+        let raw = match file.author.ends.get(&(i + 1)) {
+            Some(&end) => &file.text[file.lines[i]..end],
+            None => raw,
+        };
         let cells = raw.width() + 4 * raw.matches('\t').count() + digits + 3;
         width = width.max(32 + 9 * cells);
         write!(code,r#"<text class="code" x="12" y="{y}" data-rv-id="code:L{n}" data-rv-kind="code_line" data-rv-line="{n}" data-rv-tracks="{tracks}"> <tspan class="line-number">{n:>digits$}  </tspan>{text}</text>"#).unwrap();

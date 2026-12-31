@@ -15,10 +15,14 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod capacity;
+pub(super) use capacity::{deliver, DoesNotFit};
 mod captions;
 mod code;
 mod contract;
+mod listing;
 mod marks;
+mod speech;
 #[cfg(test)]
 mod tests;
 mod tracks;
@@ -38,76 +42,87 @@ struct Verified<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
     inventory: Vec<Entry<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    author_warnings: Vec<(usize, &'static str)>,
 }
 
 struct Member<'a> {
     owner: u32,
     top: usize,
-    instance: Option<&'a str>,
     f: &'a Function,
     h: &'a History,
+    contract: Contract,
 }
 
-impl Member<'_> {
-    fn has_columns(&self) -> bool {
-        self.instance.is_some()
-            || !self.f.bindings.is_empty()
-            || self.h.events.iter().any(|e| {
-                matches!(
-                    e.action,
-                    history::Action::Drop {
-                        cause: history::Cause::Discard,
-                        ..
-                    }
-                )
-            })
-    }
-}
-
-fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>> {
+fn members<'a>(
+    file: &File,
+    grid: &Grid,
+    records: &'a [Record],
+    page: &Page<'_>,
+    limits: &BTreeMap<u32, Decision>,
+) -> Result<Vec<Member<'a>>> {
     let mut bodies = vec![];
     ensure!(
         records.len() == page.inventory.len(),
         "incomplete inventory"
     );
     let mut groups = BTreeMap::<Notice, Vec<String>>::new();
-    for (i, (r, entry)) in records.iter().zip(&page.inventory).enumerate() {
+    let names = listing::notices(file, records);
+    for (r, entry) in records.iter().zip(&page.inventory) {
+        // Only this reader may grant a page limit. Source membership
+        // and successful reconstruction remain necessary.
+        let decision = if let Some(&choice) = file.author.owners.get(&r.owner) {
+            ensure!(
+                !limits.contains_key(&r.owner),
+                "page charge for omitted function"
+            );
+            choice
+        } else if let Some(&d) = limits.get(&r.owner) {
+            ensure!(
+                r.decision == Decision::Inside
+                    && matches!(r.proof, Some(Ok(_)))
+                    && matches!(d, Decision::TooLarge { dimension: "page" | "marks", measured, limit } if measured > limit),
+                "unjustified page limit"
+            );
+            d
+        } else {
+            r.decision
+        };
         ensure!(
             r.owner == entry.owner
                 && r.heading == entry.heading
                 && r.name == entry.name
-                && r.decision == *entry.decision,
+                && decision == entry.decision,
             "wrong inventory entry for {}",
             r.name
         );
-        let (drawn, why) = match r.decision {
+        let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
                 let f = r.written.as_ref().ok().context("missing function")?;
                 // The artist reads the source proposal. Derive this
                 // contract from the independently reconstructed walk.
-                let h = &r
+                let proof = r
                     .proof
                     .as_ref()
                     .and_then(|v| v.as_ref().ok())
                     .and_then(|proofs| proofs.single())
-                    .context("expected single replay")?
-                    .observed;
-                let shared = [i.wrapping_sub(1), i + 1].into_iter().any(|j| {
-                    records
-                        .get(j)
-                        .is_some_and(|other| other.heading.start == r.heading.start)
-                });
+                    .context("expected single replay")?;
                 bodies.push(Member {
                     owner: r.owner,
                     top: r.heading.first,
-                    instance: shared.then_some(&r.name),
                     f,
-                    h,
+                    h: &proof.observed,
+                    contract: Contract::derive(file, grid, f, &proof.observed, proof.literal)
+                        .with_context(|| format!("history {}", r.owner))?,
                 });
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
-            Decision::Outside => (false, Some(r.outside_notice())),
+            Decision::Outside => (false, Some(listing::notice(r)?)),
+            Decision::TooLarge {
+                dimension: "marks" | "page",
+                ..
+            } => (false, Some(Notice::PageLimit)),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
@@ -118,23 +133,45 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
             r.name
         );
         if let Some(reason) = why {
-            groups.entry(reason).or_default().push(r.name.clone());
+            groups
+                .entry(reason)
+                .or_default()
+                .push(names.get(&r.owner).unwrap_or(&r.name).clone());
         }
     }
-    ensure!(
-        page.notes
-            .iter()
-            .cloned()
-            .eq(groups.into_iter().map(|(n, names)| n.say(&names))),
-        "omission notices"
-    );
+    ensure!(groups.len() == page.notes.len(), "omission notices");
+    for ((reason, names), text) in groups.into_iter().zip(&page.notes) {
+        speech::notice(reason, &names, text).context("omission notice")?;
+    }
     Ok(bodies)
+}
+
+#[cfg(test)]
+pub(super) fn publish(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
+    file: &File,
+    records: &[Record],
+    page: Page<'_>,
+) -> Result<String> {
+    listing::inspect(tcx, file, records)?;
+    Ok(inspect(file, records, page, &BTreeMap::new())?.text)
+}
+
+struct Checked {
+    text: String,
+    sizes: Vec<(usize, u32)>,
 }
 
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
-pub(super) fn publish(file: &File, records: &[Record], page: Page<'_>) -> Result<String> {
-    let bodies = members(records, &page)?;
+fn inspect(
+    file: &File,
+    records: &[Record],
+    page: Page<'_>,
+    limits: &BTreeMap<u32, Decision>,
+) -> Result<Checked> {
+    let mut grid = Grid::new(file);
+    let bodies = members(file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -143,10 +180,15 @@ pub(super) fn publish(file: &File, records: &[Record], page: Page<'_>) -> Result
             "unexpected wrapper"
         );
     }
-    let mut grid = code::inspect(file, &Document::parse(&page.code_panel)?, &bodies, height)
-        .context("source panel")?;
-    marks::inspect(
+    code::inspect(
         file,
+        &Document::parse(&page.code_panel)?,
+        &bodies,
+        &mut grid,
+        height,
+    )
+    .context("source panel")?;
+    let sizes = marks::inspect(
         &Document::parse(&page.timeline_panel)?,
         &bodies,
         &mut grid,
@@ -160,11 +202,16 @@ pub(super) fn publish(file: &File, records: &[Record], page: Page<'_>) -> Result
         notes,
         inventory,
     } = page;
-    Ok(serde_json::to_string(&Verified {
+    let requests = bodies
+        .iter()
+        .flat_map(|m| m.contract.requests.iter().copied());
+    let text = serde_json::to_string(&Verified {
         code_panel,
         timeline_panel,
         height,
         notes,
         inventory,
-    })?)
+        author_warnings: file.author.warnings(requests),
+    })?;
+    Ok(Checked { text, sizes })
 }

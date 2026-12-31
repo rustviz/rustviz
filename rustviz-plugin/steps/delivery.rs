@@ -148,3 +148,25 @@ fn direction_marks_and_unlinked_names_cannot_reorder_the_row() {
         ]
     );
 }
+
+#[test]
+fn a_project_can_make_an_unused_binding_a_compilation_error() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='levels'\nversion='0.1.0'\nedition='2024'\n[workspace]\n[lints.rust]\nwarnings='deny'\n",
+    )
+    .unwrap();
+    let input = root.join("src/main.rs");
+    fs::write(&input, "fn main() { let x = 5; }").unwrap();
+    let rejected = run(root, &[]);
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    let err = String::from_utf8_lossy(&rejected.stderr);
+    assert!(err.contains("unused variable"), "{err}");
+    fs::write(input, "fn main() { let _x = 5; }").unwrap();
+    let accepted = success(run(root, &[]));
+    let page: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(page["inventory"][0]["drawn"], true);
+}

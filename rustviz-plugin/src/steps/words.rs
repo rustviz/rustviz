@@ -47,7 +47,11 @@ pub enum Ground {
 }
 
 fn whole_noun(name: &str) -> String {
-    let article = if name.starts_with(['A', 'E', 'I', 'O']) || name.starts_with("r#") {
+    // Read a single initial as a letter, otherwise use the start
+    // of the first path component. The raw prefix is pronounced R.
+    let head = name.split([':', '#', ' ']).next().unwrap_or_default();
+    let letter = head.len() == 1 && "FHLMNRSXfhlmnrsx".contains(head);
+    let article = if name.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) || letter {
         "an"
     } else {
         "a"
@@ -177,7 +181,7 @@ impl Kind {
     fn at_gap(&self) -> String {
         if let Self::Value(Ground::Whole(w)) = self {
             let name = &w.name;
-            if name.chars().count() > 32 {
+            if name.chars().count() > 32 && !name.contains(" (L") {
                 if let Some((head, _)) = name.split_once('<') {
                     if matches!(head, "Vec" | "Box" | "Option") {
                         return whole_noun(&format!("{head}<…>"));
@@ -638,7 +642,7 @@ impl Claim {
                             title
                                 .push_str(&format!(" You can’t move {} out through {x}.", t.noun()))
                         } else {
-                            title.push_str(&format!(" You can copy {} through {x}.", t.noun()))
+                            title.push_str(&format!(" *{x} is {}, so reading it makes a copy.", t.noun()))
                         }
                     }
                 }
@@ -972,8 +976,12 @@ pub enum Notice {
     BlockAssignment,
     MutableBlock,
     Impl,
+    Repeated,
+    Substitution,
+    DropHint,
     Crowded,
     TooLong,
+    PageLimit,
     Unchecked,
 }
 
@@ -990,9 +998,16 @@ impl Notice {
             Self::MutableBlock => "a block gives a mutable reference",
             Self::Impl if one => "it’s inside an `impl`",
             Self::Impl => "each is inside an `impl`",
+            Self::Repeated => "this file is used more than once",
+            Self::Substitution if one => "some characters in its source can’t be shown exactly",
+            Self::Substitution => "some characters in their source can’t be shown exactly",
+            Self::DropHint => {
+                "RustViz can’t check the tail-expression drop-order lint on this edition"
+            }
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
+            Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",
         };
@@ -1345,6 +1360,15 @@ mod tests {
             ),
             (Full(x(), whole("Item", Transfer::Copy)), "x holds an Item."),
             (Full(x(), whole("Unit", Transfer::Move)), "x holds a Unit."),
+            (
+                Full(x(), whole("animals::Cat", Transfer::Move)),
+                "x holds an animals::Cat.",
+            ),
+            (
+                Full(x(), whole("own::Option", Transfer::Move)),
+                "x holds an own::Option.",
+            ),
+            (Full(x(), whole("M", Transfer::Move)), "x holds an M."),
             (
                 Parameter(x(), t.clone()),
                 "The caller moves a Ticket into x.",

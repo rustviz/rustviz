@@ -9,12 +9,15 @@ use serde::{Deserialize, Serialize};
 
 mod arithmetic;
 mod audit;
+mod author;
 #[cfg(test)]
 mod compiler_test;
 mod expansion;
+pub(crate) mod facts;
 mod file;
 mod formatting;
 mod history;
+pub(crate) mod inputs;
 mod lowered;
 mod page;
 mod paths;
@@ -48,6 +51,9 @@ pub(super) enum Reason {
     Header,
     Generic,
     Expansion,
+    Repeated,
+    Substitution,
+    DropHint,
     Attribute,
     Type,
     TypeLimit(usize, usize),
@@ -83,7 +89,7 @@ struct Exclusion {
     site: Option<Site>,
 }
 
-#[derive(PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "decision")]
 enum Decision {
     Inside,
@@ -128,6 +134,9 @@ impl Record {
     fn outside_notice(&self) -> words::Notice {
         use words::Notice;
         match self.written.as_ref().err().map(|e| e.reason) {
+            Some(Reason::Repeated) => Notice::Repeated,
+            Some(Reason::Substitution) => Notice::Substitution,
+            Some(Reason::DropHint) => Notice::DropHint,
             Some(Reason::If) => Notice::If,
             Some(Reason::Match) => Notice::Match,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
@@ -162,15 +171,8 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
 // Only a successful pair can reach the constructor. A compiler
 // disagreement on a source member is a finding, never an exclusion
 // by syntax. A source exclusion can survive erasure in MIR.
-fn decide(
-    author: Option<file::Omission>,
-    source: &Check<written::Function>,
-    code: &Check<lowered::Chain>,
-) -> Decision {
+fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> Decision {
     const PER_ROW: usize = 16;
-    if let Some(file::Omission { line, hidden }) = author {
-        return Decision::Author { line, hidden };
-    }
     let written = match source {
         Err((Reason::TypeLimit(measured, limit), _)) => {
             return Decision::TooLarge {
@@ -210,10 +212,25 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
     let mut owners: Vec<_> = tcx
         .hir_body_owners()
         .filter(|&d| matches!(tcx.def_kind(d), DefKind::Fn | DefKind::AssocFn))
+        // The compiler creates implementations for derives. There
+        // is no editable function at the derive's invocation site.
+        .filter(|&d| {
+            !matches!(
+                tcx.expn_that_defined(d.to_def_id()).expn_data().kind,
+                rustc_span::ExpnKind::Macro(rustc_span::MacroKind::Derive, _)
+            )
+        })
         .filter_map(|d| Some((d, file.site(tcx.def_span(d).source_callsite())?)))
         .collect();
     owners.sort_by_key(|&(d, s)| (s.start, d.local_def_index.as_u32()));
-    let omissions = file.omissions(tcx, &owners);
+    let mut headings = std::collections::BTreeSet::new();
+    let repeated = file.reused()
+        || owners.iter().any(|(d, site)| {
+            tcx.expn_that_defined(d.to_def_id()) == rustc_span::ExpnId::root()
+                && !headings.insert(site.start)
+        });
+    file.author = author::plan(tcx, file, &owners);
+    file.names = whole::names(tcx, file);
     let explain = |(reason, span): (Reason, Span)| Exclusion {
         reason,
         site: file.site(span.source_callsite()),
@@ -225,14 +242,21 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             // A macro can keep the original spans of every token it
             // forwards, even when it discards or reorders other tokens.
             // Ask the resolver which expansion created the definition.
-            let (written, lowered) =
-                if tcx.expn_that_defined(d.to_def_id()) == rustc_span::ExpnId::root() {
-                    (written::read(tcx, file, d), lowered::read(tcx, file, d))
-                } else {
-                    let why = (Reason::Expansion, tcx.def_span(d));
-                    (Err(why), Err(why))
-                };
-            let decision = decide(omissions.get(&owner).copied(), &written, &lowered);
+            let item = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(d));
+            let boundary = if repeated {
+                Some((Reason::Repeated, tcx.def_span(d)))
+            } else if tcx.expn_that_defined(d.to_def_id()) != rustc_span::ExpnId::root() {
+                Some((Reason::Expansion, tcx.def_span(d)))
+            } else if file.substitution(item) {
+                Some((Reason::Substitution, item))
+            } else {
+                facts::drop_hint(tcx, d).map(|at| (Reason::DropHint, at))
+            };
+            let (written, lowered) = match boundary {
+                Some(why) => (Err(why), Err(why)),
+                None => (written::read(tcx, file, d), lowered::read(tcx, file, d)),
+            };
+            let decision = decide(&written, &lowered);
             Record {
                 def: d,
                 name: tcx.def_path_str(d),
@@ -264,11 +288,16 @@ fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) 
     }
 }
 
-pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
+pub(super) fn emit(
+    tcx: TyCtxt<'_>,
+    args: &crate::RVPluginArgs,
+    trace: Trace,
+    reads: &inputs::Reads,
+) {
     if tcx.dcx().has_errors().is_some() {
         return;
     }
-    let Some(mut file) = File::select(tcx, args.file.as_deref()) else {
+    let Some(mut file) = File::select(tcx, args.file.as_deref(), reads) else {
         if args.stage.is_some() {
             return;
         }
@@ -279,14 +308,20 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
     let mut records = read(tcx, &mut file);
     evidence(tcx, &file, &mut records, trace);
     let json = match trace {
-        Trace::Page => audit::publish(&file, &records, page::render(&file, &records)),
+        Trace::Page => audit::deliver(tcx, &file, &records, args.page_bytes),
+        // A trace reports membership and evidence for the original
+        // file. Only the page has an author projection.
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
     match json {
         Ok(text) => {
-            if let Err(e) = selection::write(tcx, args, file.path.as_deref(), text) {
+            if let Err(e) = selection::write(tcx, args, &file, text) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
+        }
+        Err(error) if error.is::<audit::DoesNotFit>() => {
+            tcx.dcx()
+                .err(format!("{}{error}", crate::UNSUPPORTED_PREFIX));
         }
         Err(error) => {
             tcx.dcx().err(format!(
@@ -353,7 +388,7 @@ mod tests {
                 result: Kind::UNIT,
                 size: Default::default(),
             };
-            decide(None, &f, &Ok(chain))
+            decide(&f, &Ok(chain))
         };
         assert!(matches!(
             compare(1, Kind::Value(Ground::I32), false),
@@ -363,7 +398,7 @@ mod tests {
             compare(2, Kind::Value(Ground::I32), false),
             compare(1, Kind::Value(Ground::Bool), false),
             compare(1, Kind::Value(Ground::I32), true),
-            decide(None, &f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),
+            decide(&f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),
         ] {
             assert!(matches!(fail, Decision::Unchecked));
         }

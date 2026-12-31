@@ -224,3 +224,25 @@ fn free(n: u8) -> P { P(n) }
     );
     assert_eq!(cases[4]["decision"], "Inside");
 }
+
+#[test]
+fn a_unit_block_delivers_at_its_brace_after_the_call_releases_the_receiver() {
+    let rows = all("16/unit_tails");
+    assert_eq!(rows.len(), 5);
+    for (row, line) in rows[1..].iter().zip([7, 13, 20, 26]) {
+        let h = &row["values"]["Ok"];
+        let events = h["events"].as_array().unwrap();
+        let issue = events.iter().position(|e| e["op"] == "Borrow").unwrap();
+        let ends = h["shared"]["ends"].as_array().unwrap();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0]["issue"], issue);
+        let after = ends[0]["after"].as_u64().unwrap() as usize;
+        assert_eq!(events[after]["op"], "Complete");
+        assert_eq!(events[after]["row"], line);
+        if row["name"] == "argument" || row["name"] == "result" {
+            assert!(events[after + 1..]
+                .iter()
+                .any(|e| e["op"] == "Call" && e["row"] == line + 1));
+        }
+    }
+}

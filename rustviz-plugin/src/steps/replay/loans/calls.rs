@@ -186,6 +186,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 {
                     return Err(bad(i, "reused argument"));
                 }
+                self.last_operand.record(call, operand, &c.trail);
                 self.evidence.arguments.insert(operand, p.local.index());
             }
         }
@@ -196,7 +197,7 @@ impl<'tcx> Walk<'_, 'tcx> {
 #[test]
 fn each_formal_needs_its_own_edge_at_the_call() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    use crate::steps::{compiler_test::with_compiler, lowered};
     for (source, name, count) in [
         ("11/methods", "count", 1),
         ("11/holders", "literal", 2),
@@ -205,8 +206,7 @@ fn each_formal_needs_its_own_edge_at_the_call() {
         ("16/change", "together", 2),
         ("16/reservations", "through", 5),
     ] {
-        with_compiler(source, move |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler(source, move |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == name)

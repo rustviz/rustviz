@@ -137,7 +137,10 @@ issuing indices per carrier. Propagate issuing indices through the
 strongly connected components of the full outlives graph. Require set
 equality at each carrier and no local loan reaching a universal
 region. The product of issue count and component count is limited
-to 1,200,000 before this propagation. Separately, reconstruct
+to 1,200,000 before this propagation. The [size reader](../src/steps/audit/listing/cost.rs)
+reconstructs this dimension from the compiler's borrow table and
+graph along with the other limits of [publication](15-checks.md).
+Separately, reconstruct
 definitions and all actual uses, including inspections, scratch and
 [formatting](12-formatting.md). At each instruction the union of
 the sequences for live carriers and the private formatting demands
@@ -230,6 +233,13 @@ allows a unit tail to deliver at its closing brace while the loan
 ended at the call. The initialization argument supplies unchanged
 slot receipts across completion.
 
+In [these unit tails](16/unit_tails.rs) the type and the enclosing
+block determine the wait. In `argument` the borrow ends on line 13
+when `push` completes. The block supplies the unit to `done` on
+line 14. A method and a free call have the same rule. In `result`
+the semicolon discards the unit within the block. Its implicit
+unit is likewise delivered when the block ends.
+
 For silent calculation inputs the source counts completed mutating
 calls as changes of the direct owner. Replay instead walks back from
 each marked delivery to its numerical inputs and checks for any such
@@ -258,9 +268,12 @@ At breaks a double line still permits shared access. Short dashes
 on a borrowed owner exclude a read. Name the holder and the last
 end among the distinct live issues. Keep all the contributing
 argument links even when naming one call once. A hidden declaration
-keeps its own identity. The end date concerns the stated reason,
-not a promise of a later permission. A pointer's heading and hover
-separate the binding from its referent. A first loss refers to the
+keeps its own identity. An end date concerns that particular reason.
+A restriction from a different loan can survive. A pointer's heading
+has no program point. It can say that an immutable binding cannot
+be reassigned and explain what `mut` in `&mut` means. Only the
+answer at a specific gap grants a read or write there. A first loss
+refers to the
 immediate address or the activating call, together with its original
 issue. A call that only borrows an owner has no installation or
 destruction mark on it.
@@ -277,7 +290,16 @@ dashes on a call shaft. A separated end gets a fresh track when it
 would collide. Counting only a return date, or only an arrow style,
 would lose the connection to a particular loan.
 
+The [excerpt rule](15-excerpts.md) includes this whole set of
+incidences. A reborrow through a parameter touches its column, which
+must remain. A direct mutable argument touches both the owner and
+the call. If an earlier holder has lost permission, its reason names
+this issue or activation, joining its column to the same group.
+These incidences persist even when a later action removes every
+gap naming that holder. Contract and drawing retain the original
+order of issues, activations and ends.
+
 [Tests](exclusive.rs) probe the edits with rustc on the unchanged
 suffix. Separate tests remove a private issue, shift the reborrow
-edge, damage both result inventories or alter the delivered dashes
+edge, alter both result inventories or change the delivered dashes
 and dates. These are finite challenges to the argument.

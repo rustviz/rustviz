@@ -171,6 +171,28 @@ impl Carrier {
     }
 }
 
+// Index the actual loans reaching the operand locals, including the
+// private formatting storage. Reading the source's list of ancestors
+// here could let both histories miss the same final argument.
+#[derive(Default)]
+struct LastOperand(BTreeMap<(Id, usize), Id>);
+
+impl LastOperand {
+    fn record(&mut self, call: Id, operand: Id, trail: &[usize]) {
+        for &index in trail {
+            self.0
+                .entry((call, index))
+                .and_modify(|k| *k = (*k).max(operand))
+                .or_insert(operand);
+        }
+    }
+
+    fn at(&self, call: Id, index: usize) -> Option<Holder> {
+        let &operand = self.0.get(&(call, index))?;
+        Some(Holder::Argument { operand, call })
+    }
+}
+
 struct Walk<'a, 'tcx> {
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
@@ -181,6 +203,7 @@ struct Walk<'a, 'tcx> {
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
     writes: BTreeMap<Id, Vec<Slot>>,
+    last_operand: LastOperand,
     file: &'a super::File,
     /// For a loan of *r only the lifetime of that base matters to a
     /// primary kill. Continue tracking its other ancestors separately.
@@ -225,6 +248,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         carriers: BTreeMap::new(),
         saved: BTreeMap::new(),
         writes: BTreeMap::new(),
+        last_operand: LastOperand::default(),
         dead: BTreeMap::new(),
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
@@ -754,8 +778,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .iter()
                     .rev()
                     .filter_map(|i| self.issued.get(i).copied());
-                if !public.eq(h.shared.lineage(k)) {
-                    return Err(bad(c.first, "issue ancestry"));
+                let mut next = Some(k);
+                for seen in public {
+                    if Some(seen) != next {
+                        return Err(bad(c.first, "issue ancestry"));
+                    }
+                    next = h.shared.loans[&seen].parent;
+                }
+                if next.is_some() {
+                    return Err(bad(c.first, "incomplete issue ancestry"));
                 }
             }
         }
@@ -897,17 +928,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             .find_map(|after| {
                 let (slot, receipt) = match h.events[after].action {
                     Complete { call } => {
-                        return h
-                            .shared
-                            .arguments
-                            .iter()
-                            .rev()
-                            .find(|(_, w)| w.call == call && h.shared.kept(**w).any(|k| k == issue))
-                            .map(|(&operand, _)| LoanEnd {
-                                issue,
-                                after,
-                                by: Holder::Argument { operand, call },
-                            })
+                        let by = self
+                            .last_operand
+                            .at(call, self.evidence.issues[&issue].index)?;
+                        return Some(LoanEnd { issue, after, by });
                     }
                     Write { target, .. } => (target.slot, after),
                     Read {
@@ -1150,9 +1174,8 @@ impl<'tcx> Walk<'_, 'tcx> {
 
 #[test]
 fn each_loan_needs_its_own_compiler_evidence() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("10/copies", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("10/copies", |tcx, file| {
         for name in ["separate", "layers"] {
             let def = tcx
                 .hir_body_owners()
@@ -1188,9 +1211,8 @@ fn each_loan_needs_its_own_compiler_evidence() {
 
 #[test]
 fn one_carrier_cannot_stand_in_for_both_call_operands() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("11/holders", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("11/holders", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "repeated")
@@ -1228,5 +1250,56 @@ fn one_carrier_cannot_stand_in_for_both_call_operands() {
                 })
             ));
         }
+    });
+}
+
+#[test]
+fn equal_origins_cannot_exchange_their_operands() {
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("19/same_place", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "copies")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let inspect = |change: fn(&mut History)| {
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut h = m.trace().unwrap();
+            change(&mut h);
+            prove(&m, m.facts.input_facts.as_deref().unwrap(), &mut h)
+        };
+        inspect(|_| {}).unwrap();
+        // a and b have the same type and keep the same issue.
+        // Event 4 supplied a, event 7 must supply b.
+        let earlier = inspect(|h| {
+            let Write { input, .. } = &mut h.events[8].action else {
+                panic!()
+            };
+            assert_eq!(*input, Input::From(7));
+            *input = Input::From(4);
+        });
+        assert!(matches!(
+            earlier,
+            Err(Error::Loan {
+                reason: "wrong operand at installation",
+                ..
+            })
+        ));
+        // At the second call the saved address must be the one
+        // obtained for this occurrence, even with the same formal.
+        let reused = inspect(|h| {
+            let Call { args, .. } = &mut h.events[15].action else {
+                panic!()
+            };
+            assert_eq!(args[0], Input::From(13));
+            args[0] = Input::From(10);
+        });
+        assert!(matches!(
+            reused,
+            Err(Error::Loan {
+                reason: "argument order",
+                ..
+            })
+        ));
     });
 }

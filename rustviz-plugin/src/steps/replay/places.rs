@@ -181,10 +181,9 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
 
 #[test]
 fn a_borrow_cannot_reinitialize_the_receipt() {
-    use super::super::{compiler_test::with_compiler, file::File, lowered};
+    use super::super::{compiler_test::with_compiler, lowered};
     use crate::steps::written::Place;
-    with_compiler("16/change", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("16/change", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "greeting")

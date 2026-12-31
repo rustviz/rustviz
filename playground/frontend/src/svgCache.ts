@@ -11,10 +11,9 @@
 // re-render in front of the class is instant — only the first render
 // per snippet hits the API.
 //
-// Both tiers key on `sha256(code)`. Code matches must be exact (we
-// don't normalize whitespace) — a stray edit invalidates the entry,
-// which is what you want: any change to the source could change the
-// rendering.
+// Hash the source exactly. The menu also compares the full string.
+// A runtime key includes the build so two tabs from different
+// versions can never reuse one another's pages.
 //
 // Invalidation: the prerendered map ships with a `version`, a hash of
 // the curated renderings *and* of the plugin that produced them
@@ -48,12 +47,15 @@ export type SvgPair = {
   notes: string[];
 };
 
+function panel(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('<svg ') && value.endsWith('</svg>');
+}
+
 // Old entries can lack notices even when every function was omitted.
 export function isSvgPair(value: unknown): value is SvgPair {
   if (!value || typeof value !== 'object') return false;
   const pair = value as Partial<SvgPair>;
-  return typeof pair.code_panel === 'string' &&
-    typeof pair.timeline_panel === 'string' &&
+  return panel(pair.code_panel) && panel(pair.timeline_panel) &&
     Array.isArray(pair.notes) && pair.notes.every(s => typeof s === 'string');
 }
 
@@ -61,7 +63,7 @@ type PrerenderManifest = {
   version: string;
   /** Plugin identity the entries were rendered with (informational). */
   plugin?: string;
-  entries: Record<string, SvgPair>;
+  entries: Record<string, SvgPair & { source: string }>;
 };
 
 const PR: PrerenderManifest = prerenderedModules['./prerendered.json'] ?? {
@@ -141,7 +143,7 @@ function readIndex(): IndexEntry[] {
       );
     }
   } catch {
-    // corrupt index: rebuild from the keys below
+    // Rebuild an unreadable index from the keys below.
   }
   const seen = new Set<string>();
   rows = rows.filter(([h]) => present.has(h) && !seen.has(h) && seen.add(h));
@@ -213,6 +215,12 @@ async function sha256Hex(s: string): Promise<string> {
     .join('');
 }
 
+// Keep private source out of the persistent key. The JSON encoding
+// also distinguishes a lone UTF-16 surrogate from a replacement char.
+function runtimeHash(code: string): Promise<string> {
+  return sha256Hex(JSON.stringify([PR.version, code]));
+}
+
 function runtimeKey(hash: string): string {
   return RUNTIME_KEY_PREFIX + hash;
 }
@@ -236,9 +244,10 @@ function touch(hash: string): void {
  * canonical regardless of any older user-side rendering.
  */
 export async function get(code: string): Promise<SvgPair | null> {
-  const hash = await sha256Hex(code);
-  const fromBuild = PR.entries[hash];
-  if (isSvgPair(fromBuild)) return fromBuild;
+  const fromBuild = PR.entries[await sha256Hex(code)];
+  if (fromBuild?.source === code && isSvgPair(fromBuild)) return fromBuild;
+  if (!PR.plugin) return null;
+  const hash = await runtimeHash(code);
   try {
     const raw = localStorage.getItem(runtimeKey(hash));
     if (!raw) return null;
@@ -248,7 +257,7 @@ export async function get(code: string): Promise<SvgPair | null> {
       return parsed;
     }
   } catch {
-    // corrupt localStorage entry — treat as miss; next put() overwrites
+    // Treat an unreadable entry as a miss.
   }
   return null;
 }
@@ -267,8 +276,8 @@ export async function get(code: string): Promise<SvgPair | null> {
  * cost. This never evicts anything but cached renderings.
  */
 export async function put(code: string, pair: SvgPair): Promise<void> {
-  const hash = await sha256Hex(code);
-  if (PR.entries[hash]) return;
+  if (!PR.plugin) return;
+  const hash = await runtimeHash(code);
   const value = JSON.stringify(pair);
   if (value.length > MAX_TOTAL_CHARS) return;
   try {
