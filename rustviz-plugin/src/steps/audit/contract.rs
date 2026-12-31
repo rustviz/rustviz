@@ -628,8 +628,7 @@ impl Contract {
                         State::Full(receipt) if b.ty.is_reference() => {
                             Self::reference(f, h, slot, receipt, &mut links)?
                         }
-                        State::Full(_) if b.ty == Kind::STRING => Claim::Owns(name),
-                        State::Full(_) => Claim::Holds(name, b.ty.clone()),
+                        State::Full(_) => Claim::Full(name, b.ty.clone()),
                     }
                 };
                 let state = match (answer.read, answer.exclusive) {

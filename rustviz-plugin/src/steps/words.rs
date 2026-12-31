@@ -46,6 +46,15 @@ pub enum Ground {
     Whole(Rc<Whole>),
 }
 
+fn whole_noun(name: &str) -> String {
+    let article = if name.starts_with(['A', 'E', 'I', 'O']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {name}")
+}
+
 impl Ground {
     pub fn spelling(&self) -> &str {
         match self {
@@ -93,7 +102,7 @@ impl Ground {
             Self::Unit => "a unit value",
             Self::String => "a String",
             Self::Str => "a string slice",
-            Self::Whole(w) => return format!("a value of type {}", w.name),
+            Self::Whole(w) => return whole_noun(&w.name),
         }
         .into()
     }
@@ -143,6 +152,28 @@ impl Kind {
             Self::Value(t) => t.spelling().into(),
             Self::Shared(t) => format!("&{}", t.spelling()),
         }
+    }
+
+    // A gap has a linked binding and a heading spelling out the
+    // whole type. Abbreviate a long repeated name only there.
+    fn at_gap(&self) -> String {
+        if let Self::Value(Ground::Whole(w)) = self {
+            let name = &w.name;
+            if name.chars().count() > 32 {
+                if let Some((head, _)) = name.split_once('<') {
+                    if matches!(head, "Vec" | "Box" | "Option") {
+                        return whole_noun(&format!("{head}<…>"));
+                    }
+                }
+                if name.starts_with('(') {
+                    return whole_noun("(…)");
+                }
+                let prefix: String = name.chars().take(16).collect();
+                let suffix: String = name.chars().skip(name.chars().count() - 10).collect();
+                return whole_noun(&format!("{prefix}…{suffix}"));
+            }
+        }
+        self.noun()
     }
 
     fn noun(&self) -> String {
@@ -243,8 +274,7 @@ pub enum Claim {
     Fixed(String),
     Parameter(String, Kind),
     Empty(String),
-    Owns(String),
-    Holds(String, Kind),
+    Full(String, Kind),
     Lost {
         name: String,
         line: usize,
@@ -359,8 +389,10 @@ impl Claim {
                 sentence
             }
             Empty(x) => format!("{x} has no value yet."),
-            Owns(x) => format!("{x} owns a String."),
-            Holds(x, ty) => format!("{x} holds {}.", ty.noun()),
+            Full(x, ty) => {
+                let action = if ty.needs_drop() { "owns" } else { "holds" };
+                format!("{x} {action} {}.", ty.at_gap())
+            }
             Lost {
                 name,
                 line,
@@ -395,7 +427,7 @@ impl Claim {
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
             UnusedMove(x) => format!("{x} moves here. Its value isn’t kept."),
             UnusedResult(f, ty) => {
-                format!("The value of type {} from {f} isn’t kept.", ty.spelling())
+                format!("The {} from {f} isn’t kept.", ty.spelling())
             }
             Result(f, Kind::STRING, To::Caller) => {
                 format!("The String from {f} moves to the caller.")
@@ -622,7 +654,7 @@ mod tests {
         for (ty, state, expected) in [
             (
                 Kind::Value(Ground::I32),
-                Holds(x(), Kind::Value(Ground::I32)),
+                Full(x(), Kind::Value(Ground::I32)),
                 [
                     "x: i32, which can be copied.",
                     "The caller copies an i32 into x.",
@@ -633,7 +665,7 @@ mod tests {
             ),
             (
                 Kind::Value(Ground::Bool),
-                Holds(x(), Kind::Value(Ground::Bool)),
+                Full(x(), Kind::Value(Ground::Bool)),
                 [
                     "x: bool, which can be copied.",
                     "The caller copies a bool into x.",
@@ -644,7 +676,7 @@ mod tests {
             ),
             (
                 Kind::UNIT,
-                Holds(x(), Kind::UNIT),
+                Full(x(), Kind::UNIT),
                 [
                     "x: (), which can be copied.",
                     "The caller copies a unit value into x.",
@@ -655,7 +687,7 @@ mod tests {
             ),
             (
                 Kind::STRING,
-                Owns(x()),
+                Full(x(), Kind::STRING),
                 [
                     "x: String, which can be moved.",
                     "The caller moves a String into x.",
@@ -767,13 +799,38 @@ mod tests {
             (Heading(x(), t.clone()), "x: Ticket, which can be moved."),
             (
                 Parameter(x(), pair.clone()),
-                "The caller copies a value of type (i32, bool) into x.",
+                "The caller copies a (i32, bool) into x.",
             ),
-            (Holds(x(), t.clone()), "x holds a value of type Ticket."),
+            (Full(x(), t.clone()), "x holds a Ticket."),
+            (Full(x(), p.clone()), "x owns an Option<Parcel>."),
+            (
+                Full(x(), whole("(String, Parcel)", Transfer::MoveWithDrop)),
+                "x owns a (String, Parcel).",
+            ),
+            (
+                Full(
+                    x(),
+                    whole(
+                        "Option<Vec<Box<(String, String, String)>>>",
+                        Transfer::MoveWithDrop,
+                    ),
+                ),
+                "x owns an Option<…>.",
+            ),
+            (
+                Full(x(), whole("Either", Transfer::Move)),
+                "x holds an Either.",
+            ),
+            (Full(x(), whole("Item", Transfer::Copy)), "x holds an Item."),
+            (Full(x(), whole("Unit", Transfer::Move)), "x holds a Unit."),
+            (
+                Parameter(x(), t.clone()),
+                "The caller moves a Ticket into x.",
+            ),
             (UnusedMove(x()), "x moves here. Its value isn’t kept."),
             (
                 UnusedResult("pass".into(), t.clone()),
-                "The value of type Ticket from pass isn’t kept.",
+                "The Ticket from pass isn’t kept.",
             ),
             (
                 Leaves(x(), t, Exit::Moved(4)),
@@ -781,7 +838,7 @@ mod tests {
             ),
             (
                 Result("pair".into(), pair, To::Named(x())),
-                "pair supplies a value of type (i32, bool) to x.",
+                "pair supplies a (i32, bool) to x.",
             ),
             (
                 Replaced(x(), p.clone()),

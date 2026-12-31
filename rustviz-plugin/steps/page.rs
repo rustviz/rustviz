@@ -1189,12 +1189,13 @@ fn whole_values_keep_all_moves_and_only_the_retained_drops() {
     assert!(marks(&doc, "dot").any(
         |n| n.attribute("data-tooltip-text") == Some("first moves here. Its value isn’t kept.")
     ));
-    assert!(marks(&doc, "fn").any(|n| n.attribute("data-tooltip-text")
-        == Some("The value of type Ticket from pass isn’t kept.")));
+    assert!(marks(&doc, "fn")
+        .any(|n| n.attribute("data-tooltip-text") == Some("The Ticket from pass isn’t kept.")));
     for text in [
         "a moved on L12, so you can’t use a until you assign it a new value.",
         "a moved on L15, so you can’t use a until you assign it a new value.",
         "b moved on L13, so you can’t use b.",
+        "a holds a Ticket.",
     ] {
         assert!(
             marks(&doc, "line").any(|n| n.attribute("data-tooltip-text") == Some(text)),
@@ -1212,6 +1213,16 @@ fn whole_values_keep_all_moves_and_only_the_retained_drops() {
         8
     );
     assert_eq!(marks(&doc, "temporary").count(), 2);
+    for text in [
+        "bag owns a Vec<Parcel>.",
+        "next owns an Option<List>.",
+        "p owns a (String, Parcel).",
+    ] {
+        assert!(
+            marks(&doc, "line").any(|n| n.attribute("data-tooltip-text") == Some(text)),
+            "{text}"
+        );
+    }
     assert!(marks(&doc, "dot").any(|n| n
         .attribute("data-tooltip-text")
         .is_some_and(|s| s.starts_with("The old value of x is dropped here."))));

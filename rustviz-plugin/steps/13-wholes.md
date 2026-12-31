@@ -226,7 +226,10 @@ insertion splits either sequence.
   its replacing dot, then the new one. A triangle spends exactly one
   destruction. The loss without a triangle in tickets empties the name
   all the same. A copy leaves its source available subject to existing
-  loans. After a move the extra clause about assignment is conditional
+  loans. A plain full line says “owns” for a type with glue and
+  “holds” otherwise. This says which full values will need a drop
+  if still present at closing. A long repeated name can be abbreviated
+  on that line. Its linked header gives the whole type. After a move the extra clause about assignment is conditional
   on `mut`, regardless of whether the program later assigns. Follow
   each result's linked call or use to its single recipient or explicit
   discard. This determines the next receipts by induction, up to

@@ -73,6 +73,13 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
         }
     };
     match claim {
+        Claim::Full(name, ty) => {
+            let verb = if ty.needs_drop() { "owns" } else { "holds" };
+            ensure!(
+                text.starts_with(&format!("{name} {verb} ")),
+                "wrong possession"
+            );
+        }
         Claim::Borrow { name, owner } => ensure!(
             text == format!("{name} borrows {owner} immutably."),
             "borrow endpoints"

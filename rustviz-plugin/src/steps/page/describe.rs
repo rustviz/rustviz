@@ -187,7 +187,6 @@ impl Book<'_> {
             }
         } else {
             match answer.state {
-                State::Full(_) if var.ty == Kind::STRING => Claim::Owns(name),
                 State::Full(receipt) if var.ty.is_reference() => {
                     let target = match h.shared.references[&receipt].origin {
                         Origin::Issue(id) => {
@@ -206,7 +205,7 @@ impl Book<'_> {
                     };
                     Claim::Reference(name, target)
                 }
-                State::Full(_) => Claim::Holds(name, var.ty.clone()),
+                State::Full(_) => Claim::Full(name, var.ty.clone()),
                 State::Empty => Claim::Empty(name),
                 State::Moved(id) => Claim::Lost {
                     name,
