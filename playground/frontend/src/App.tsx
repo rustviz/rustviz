@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './index.css';
+import '../../../rustviz-lib/src/key/key.css';
+import keyButton from '../../../rustviz-lib/src/key/button.html?raw';
+import drawingKey from '../../../rustviz-lib/src/key/key.html?raw';
 import { extensions } from './setup';
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -612,6 +615,7 @@ const App: React.FC = () => {
   const [code_svg, setCodeSvg] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [timeline_svg, setTimelineSvg] = useState<string | null>(null);
+  const hasDrawing = timeline_svg?.includes('data-rv-kind=');
   // The program the shown panels were rendered from (names the figure in
   // the usage log; unused when telemetry is off).
   const [renderedCode, setRenderedCode] = useState<string | null>(null);
@@ -1189,6 +1193,9 @@ const App: React.FC = () => {
             <ErrorCard err_string={error} kind={errorKind} code={errorCode} />
           ) : (
             <div className="viz-content">
+              {hasDrawing && (
+                <div className="viz-key" dangerouslySetInnerHTML={{ __html: keyButton }} />
+              )}
               {notes.map(note => (
                 <p className="rv-note" key={note}>
                   {note.split(/(`[^`]+`)/).map((part, index) =>
@@ -1209,6 +1216,9 @@ const App: React.FC = () => {
                   style={{ width: 'auto' }}
                   dangerouslySetInnerHTML={{ __html: timeline_svg ?? '' }}
                 />
+                {hasDrawing && (
+                  <div className="viz-key-space" dangerouslySetInnerHTML={{ __html: drawingKey }} />
+                )}
               </div>
             </div>
           )}
