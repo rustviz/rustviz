@@ -551,6 +551,7 @@ code {
 /* ─── Visualization panel (bottom) ──────────────────────────────── */
 
 .viz-panel { background: var(--bg-viz); }
+.viz-content .rv-note { max-width: 82ch; overflow-wrap: anywhere; margin: 0 0 .75rem; }
 
 .viz-content {
   flex: 1;

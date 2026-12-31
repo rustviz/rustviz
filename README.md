@@ -1,15 +1,16 @@
 # RustViz
 
-**RustViz** generates interactive timeline visualizations of ownership and
-borrowing for short Rust programs. It is meant as a teaching aid: paste a
-snippet and see exactly when each binding becomes the resource owner, when
-references go in and out of scope, and which lines those events correspond
-to.
+**RustViz** draws an interactive timeline beside Rust source. This
+branch starts with moves and copies. Follow a String into a function,
+see what gets dropped when a name is reassigned, or compare passing
+an integer with passing a String.
 
-This repository is now the compiler-integrated rewrite. Earlier
-versions of RustViz, deployed in the classroom and described in [our VL/HCC 2022 paper](https://web.eecs.umich.edu/~comar/rustviz-vlhcc22.pdf), read hand-annotated source; this one plugs into `rustc`
-directly and walks HIR/MIR, so the diagram reflects the real borrow
-checker's view of the program rather than a hand-curated approximation.
+The plugin reads the source and rustc's instructions for the same file.
+A timeline must pass [the instruction check](rustviz-plugin/steps/3-instructions.md)
+and [the page check](rustviz-plugin/steps/5-delivery.md). The program
+is compiled without running it. Earlier versions described in our
+[VL/HCC 2022 paper](https://web.eecs.umich.edu/~comar/rustviz-vlhcc22.pdf)
+used hand-annotated source.
 
 > Looking for the original (annotation-based) RustViz? It lives on
 > the [`rv1-final`](https://github.com/rustviz/rustviz/tree/rv1-final)
@@ -21,15 +22,13 @@ at the University of Michigan.
 
 > **Try it live:** <https://rustviz.github.io/>
 
-> **Status:** 2.1.1 is the final 2.x release, a design checkpoint: it is `main`
-> as it stood, with no further 2.x fixes planned. RustViz 3, a rebuild that
-> reads MIR / borrow-checker facts and drives the renderer from a per-row state
-> table, is in progress. Some drawings are known to be wrong; each is tracked as
-> a GitHub issue: [open `bug` issues](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Abug),
-> [open `needs-mir` issues](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Aneeds-mir)
-> (wrong in ways that need RustViz 3's MIR facts to fix).
+> **Status** 2.1.1 is the final 2.x release. The first RustViz 3 lesson
+> has [a narrower scope](#limitations). The hosted site and published
+> packages may use an earlier renderer. Use a matching plugin and client
+> from this checkout to try the lesson.
 
-![A RustViz visualization: the code panel on the left, the ownership and borrow timeline on the right](rustviz-plugin/src/svg_generator/rv2_example.png)
+Try [passing values](rustviz-plugin/steps/4/book.rs) or
+[following several assignments on one line](rustviz-plugin/steps/4/order.rs).
 
 ---
 
@@ -122,49 +121,23 @@ and `test` as `--workspace --exclude rustviz` and then `-p rustviz` separately:
 `rustviz` and `rustviz-cli` both produce a `rustviz` bin, and linking
 both in one invocation fails with LNK1104 (CI does the same).
 
-**Checking drawings against rustc (`RV_ORACLE=1`):** the borrow checker
-knows, for every point of a program, whether a variable is borrowed,
-moved or free, so it can check what each timeline draws. After every
-statement, for every variable whose state is drawn there, the test
-inserts a use and compiles: where `x` is drawn holding its value with
-nothing borrowing it, `let _ = &mut x;` must not fail with a borrow
-conflict or a move error (E0596 for a binding not declared `mut` is
-ignored); `let _ = &x;` must compile where it's drawn read-only and fail
-where it's drawn mutably borrowed (E0502), moved (E0382) or not assigned
-yet (E0381). It skips (and counts) what it can't probe soundly: dead
-code, shadowed names, places like `*r` or `v[0]`, rows where the plugin
-added extra rows, arm legs whose path it can't identify, verdicts that
-don't decide the drawn state (a two-phase `&mut` reservation, a partial
-vs. whole move). Points inside closures, call arguments and const
-contexts (array lengths in expressions and types), and functions with
-block comments, aren't collected at all. Missing a contradiction is
-acceptable; reporting a false one isn't. It compiles a few probe
-programs per snippet, so it's opt-in:
+**Checking timelines against rustc**
 
 ```sh
-RV_ORACLE=1 cargo test -p rustviz-lib --test corpus --locked corpus_oracle_holds -- --nocapture
+RV3_ORACLE=1 cargo test -p rustviz-lib --locked -- --nocapture
 ```
 
-It runs on every fixture, Book snippet and known-bug repro (narrow it
-with `RV_INVARIANTS_ONLY=book/,known_bugs/`, add a directory with
-`RV_INVARIANTS_EXTRA=<dir>`; `RV_ORACLE_VERBOSE=1` prints every violation, listed or not), caches each compile under
-`target/tmp/rv-oracle-cache` (or `$RV_ORACLE_CACHE`), and fails on a
-violation that isn't in `KNOWN_ORACLE_FAILURES`
-(`rustviz-lib/tests/common/oracle.rs`: one entry per snippet, check,
-line and column, each with its issue) or on a listed claim that was
-tested and now passes. `tools/progen/progen.py check --oracle <dir>`
-runs it on generated programs.
+For each visible line segment that describes a binding between statements,
+the [fixture tests](rustviz-plugin/tests/README.md) compile two versions
+of the program at each offered line break. One adds a shared borrow, the
+other a mutable borrow. They check whether rustc accepts the edit and
+where it reports any expected rejection. This includes uninitialized
+bindings and immutable bindings. The test cannot check a claim that has
+no insertion point. The plugin checks the history and the serialized
+panels on every render.
 
-Limits (it misses rather than guesses): a definite "moved" or
-"partially moved" drawing can only be shown wrong, never confirmed
-(rustc's E0382 also fires when the value moved on just one path); a
-conflict whose loan is "later used" only by the probe itself is no
-verdict; it skips whole files that use `line!` / `column!` / `file!` /
-`env!` / `include*!` or define a macro, names that an item (fn, const,
-static, type, variant, `use`) also has, rows below which the next line
-is blank (stacked events), arm legs it can't tie to the point's path,
-and the `{` line of a block (it may hold the arm before it). About 30%
-of drawn states end up untested; the test prints the count per reason.
+The verdict cache lives in `target/tmp/rv-oracle-cache` or
+`$RV_ORACLE_CACHE`. Use `RV_ORACLE_VERBOSE=1` for a per-program report.
 
 **Running the playground locally:** `cd playground && cargo run
 --release`, then open <http://127.0.0.1:8080/>. Without Docker, set
@@ -237,7 +210,7 @@ hover-driven exploration.
 ```rv
 fn main() {
     let s = String::from("hello");
-    println!("{}", s);
+    let t = s;
 }
 ```
 ````
@@ -258,7 +231,8 @@ For one-shot rendering of a single `.rs` file:
 cargo install rustviz           # the `rustviz` binary
 rustviz init                    # one-time: install nightly + plugin
 
-rustviz svg foo.rs              # writes foo.code.svg + foo.timeline.svg
+rustviz svg foo.rs              # writes both SVGs and prints notices on stderr
+rustviz svg foo.rs --notes-json # prints notices as a JSON array on stdout
 rustviz html foo.rs             # writes one self-contained HTML page
 ```
 
@@ -276,6 +250,7 @@ authoring pipeline), `rustviz-lib` exposes a small Rust API:
 use rustviz_lib::Rustviz;
 
 let rv = Rustviz::new(code)?;     // calls the plugin under the hood
+for note in rv.notes() { eprintln!("{note}"); }
 fs::write("code.svg", rv.code_panel_string())?;
 fs::write("timeline.svg", rv.timeline_panel_string())?;
 ```
@@ -298,7 +273,7 @@ top-level directory:
 
 | Path                  | Contents |
 |-----------------------|----------|
-| **`rustviz-plugin/`** | The rustc plugin — the heart of the project. Walks HIR/MIR for one source file of a crate (the crate root, `src/lib.rs` or `src/main.rs`, or another file chosen with `--file`; see [`rustviz-plugin/README.md`](rustviz-plugin/README.md#usage)) and prints the code-panel and timeline-panel SVGs on stdout, as one JSON object (`code_panel`, `timeline_panel`, `height`). Built on Will Crichton's `rustc_plugin` / `rustc_utils` crates (same family as Flowistry / Aquascope). Produces the `cargo-rv-plugin` and `rv-plugin-driver` binaries. Pinned to nightly-2026-05-01 via `rust-toolchain.toml`. Published to crates.io as **`rustviz-plugin`**. |
+| **`rustviz-plugin/`** | The rustc plugin — the heart of the project. Walks HIR/MIR for one source file of a crate (the crate root, `src/lib.rs` or `src/main.rs`, or another file chosen with `--file`; see [`rustviz-plugin/README.md`](rustviz-plugin/README.md#usage)) and prints the code-panel and timeline-panel SVGs on stdout, as one JSON object (`code_panel`, `timeline_panel`, `height`, `inventory` and optional `notes`). Built on Will Crichton's `rustc_plugin` / `rustc_utils` crates (same family as Flowistry / Aquascope). Produces the `cargo-rv-plugin` and `rv-plugin-driver` binaries. Pinned to nightly-2026-05-01 via `rust-toolchain.toml`. Published to crates.io as **`rustviz-plugin`**. |
 | **`rustviz-lib/`**    | User-facing Rust library. Exposes `Rustviz::new(code)` which shells out to the plugin and returns the two SVGs. The shared tooltip JS for hover behavior also lives here, exported as `rustviz_lib::HELPERS_JS`. Published to crates.io as **`rustviz-lib`**. |
 | **`rustviz/`**        | The namesake crate: `cargo install rustviz` installs the `rustviz` CLI, and `rustviz = "2"` as a dependency re-exports `rustviz-lib`. A few lines of glue over `rustviz-cli` and `rustviz-lib`. Published to crates.io as **`rustviz`**. |
 | **`rustviz-cli/`**    | The implementation of the `rustviz` command-line interface — `rustviz svg`, `rustviz html`, `rustviz init`. Wraps `rustviz-lib` with file I/O + self-contained-HTML output, plus a one-shot toolchain/plugin bootstrap (`init`). Exposes `rustviz_cli::run()`; its own binary is the same `rustviz` (so `cargo install rustviz-cli` still works). Published to crates.io as **`rustviz-cli`**. |
@@ -312,15 +287,15 @@ top-level directory:
 
 ## Limitations
 
-RustViz is a research tool. It only visualizes programs that compile (code
-with a borrow-checker error is rejected with rustc's message), and it
-handles a subset of Rust. The main gaps:
+The [moves lesson](rustviz-plugin/steps/1-membership.md) covers
+straight-line free functions over `String`, `i32`, `bool` and `()`.
+It shows moves, copies, calls, reassignments and drops during ordinary
+execution. A compile error gives rustc's diagnostic.
 
-- **Closures:** captures are drawn, but what the closure body does when it
-  runs isn't shown on the captured variables' timelines.
-- **Macros:** standard macros like `println!` and `vec!` are handled; your
-  own `macro_rules!` macros aren't.
-- **Raw pointers and `async` code** aren't modelled.
+Functions using borrows, projections, control flow, closures or macros
+such as `println!` generally get a notice. Other functions in the same
+file can still be drawn. A `// rustviz: skip` on a binding or a function
+silently omits that function's whole timeline.
 
 See the [full list of known
 limitations](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation)

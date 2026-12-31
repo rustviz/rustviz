@@ -12,6 +12,10 @@ full-scale book built this way;
 [`test-book/`](https://github.com/rustviz/rustviz/tree/main/mdbook-rustviz/test-book)
 in the repository is a small worked example.
 
+This branch shows straight-line moves and copies. It lists the functions
+outside this lesson above the two panels. Author omissions stay silent.
+Use a plugin built from the same revision.
+
 ## Setup
 
 The preprocessor needs the rustc plugin (`cargo rv-plugin`) installed
@@ -82,7 +86,7 @@ on each figure, again whenever they switch. A book opened from `file://`
 can't reach into its figures, so they stay light (navy if the system
 prefers dark). The colours are CSS custom properties (`--rv-*`), selected
 by `data-rv-theme` on the SVG's root; see
-[`themes.rs`](https://github.com/rustviz/rustviz/blob/main/rustviz-plugin/src/svg_generator/svg_frontend/themes.rs).
+[`themes.rs`](https://github.com/rustviz/rustviz/blob/main/rustviz-plugin/src/steps/themes.rs).
 
 ### Usage logging (off by default)
 

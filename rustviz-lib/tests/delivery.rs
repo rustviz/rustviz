@@ -1,0 +1,110 @@
+//! A few positive and negative controls, independent of the wider corpus.
+//! In CI both plain and mutable uses are compiled at every offered gap.
+mod common;
+
+use common::page::{self, Report};
+use rustviz_lib::Rustviz;
+
+fn gap(r: &Report, name: &str, row: usize) -> bool {
+    r.gaps
+        .iter()
+        .find(|g| g.name == name && g.row == row)
+        .unwrap_or_else(|| panic!("no state for {name} after L{row}"))
+        .full
+}
+
+fn accounting(
+    name: &str,
+    &(drawn, author, omitted): &(usize, usize, usize),
+    rv: &Rustviz,
+    r: &Report,
+) {
+    assert_eq!(
+        (r.drawn, r.author, r.bodies),
+        (drawn, author, drawn + author + omitted)
+    );
+    assert!(r.marks > 0);
+    match name {
+        "gaps" => {
+            assert!(!gap(r, "fixed", 11));
+            assert!(gap(r, "fixed", 12));
+            assert!(gap(r, "s", 12));
+            assert!(!gap(r, "s", 13));
+            assert!(gap(r, "taken", 13));
+            assert!(!gap(r, "ready", 14));
+            assert!(gap(r, "ready", 15));
+            assert!(!gap(r, "t", 15));
+        }
+        "tokens" => {
+            assert!(gap(r, "r#type", 17));
+            assert!(!gap(r, "r#type", 18));
+            assert!(gap(r, "θ", 18));
+            assert!(gap(r, "文字", 18));
+        }
+        "neighbors" => {
+            assert!(gap(r, "s", 12));
+            assert!(!gap(r, "s", 14));
+            assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
+            assert_eq!(rv.notes().len(), 2);
+            assert!(!rv.code_panel_string().contains("hidden"));
+        }
+        "order" => {
+            assert!(!gap(r, "t", 4));
+            assert!(gap(r, "a", 4) && gap(r, "b", 4));
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn moves_and_omissions_reach_the_library() {
+    let examples = [
+        (
+            "authors",
+            include_str!("../../rustviz-plugin/steps/1/authors.rs"),
+            (3, 8, 0),
+        ),
+        (
+            "gaps",
+            include_str!("../../rustviz-plugin/steps/2/gaps.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "unit",
+            include_str!("../../rustviz-plugin/steps/3/unit.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "order",
+            include_str!("../../rustviz-plugin/steps/4/order.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "neighbors",
+            include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
+            (1, 2, 3),
+        ),
+        (
+            "tokens",
+            include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
+            (3, 0, 0),
+        ),
+    ]
+    .map(|(name, src, counts)| (name.to_owned(), src.to_owned(), counts));
+    common::run("controls", &examples, "RV_JOBS", accounting);
+}
+
+#[test]
+fn normalized_file_has_the_same_links_and_inventory() {
+    let bytes = include_str!("../../rustviz-plugin/steps/4/tokens.rs");
+    let lf = page::normalized(bytes);
+    let crlf = format!("\u{feff}{}", lf.replace('\n', "\r\n"));
+    let a = common::plugin::render(&lf).unwrap();
+    let b = common::plugin::render(&crlf).unwrap();
+    page::verify(&lf, &a, false);
+    page::verify(&crlf, &b, false);
+    assert_eq!(a.inventory(), b.inventory());
+    assert_eq!(a.notes(), b.notes());
+    assert!(a.code_panel_string() == b.code_panel_string());
+    assert!(a.timeline_panel_string() == b.timeline_panel_string());
+}

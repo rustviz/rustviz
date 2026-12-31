@@ -1,5 +1,5 @@
 //! Trusted static assets shared by the SVG writer and reader.
-use crate::svg_generator::svg_frontend::themes::theme_css;
+use super::themes::theme_css;
 
 pub(super) fn stylesheet() -> String {
     theme_css() + include_str!("style.css")

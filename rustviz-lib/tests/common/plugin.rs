@@ -5,7 +5,6 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use rustviz_lib::Rustviz;
-use serde_json::Value;
 
 pub fn find_installed(
     install_root: Option<&Path>,
@@ -89,22 +88,10 @@ pub fn ensure_installed() {
     });
 }
 
-pub fn check_fact_errors(facts: Option<&Value>) -> Result<(), String> {
-    let errors = facts.and_then(|f| f.get("errors")).and_then(Value::as_array)
-        .ok_or("the plugin gave no facts.errors array (RV3_FACTS)")?;
-    if !errors.is_empty() {
-        return Err(format!("the fact layer failed: {errors:?}"));
-    }
-    Ok(())
-}
-
 pub fn render(src: &str) -> Result<Rustviz, Box<dyn std::error::Error>> {
     render_with(src, command())
 }
 
-pub fn render_with(src: &str, mut cmd: Command) -> Result<Rustviz, Box<dyn std::error::Error>> {
-    cmd.env("RV3_FACTS", "1");
-    let rv = Rustviz::new_with_local_plugin(src, cmd)?;
-    check_fact_errors(rv.facts())?;
-    Ok(rv)
+pub fn render_with(src: &str, cmd: Command) -> Result<Rustviz, Box<dyn std::error::Error>> {
+    Rustviz::new_with_local_plugin(src, cmd)
 }

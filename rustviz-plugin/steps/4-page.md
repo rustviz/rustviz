@@ -1,8 +1,8 @@
 # 4 of 5 • From a checked history to a page
 
-The opt-in `--lesson page` now uses this drawing followed by [the panel check](5-delivery.md).
+The ordinary plugin and `--lesson page` use this drawing followed by [the panel check](5-delivery.md).
 
-Run `cargo test --locked -p rustviz-plugin --test steps page::` and `cargo test --locked -p rustviz-words`. With this plugin installed, try the following in a small crate containing [book](4/book.rs). Set `STEPS` to the absolute path of this directory in a checkout.
+Run `cargo test --locked -p rustviz-plugin --test steps page::` and `cargo test --locked -p rustviz-words`. With this plugin installed, try the following in a small crate containing [book](4/book.rs). Set `STEPS` to the absolute path of this directory in a checkout. A packaged copy of `show.py` also accepts the path to `rustviz-lib/src/helpers.js` as an argument.
 
 ```sh
 cargo rv-plugin --lesson page > page.json
@@ -33,4 +33,4 @@ Process each written row in event order. Keep arrow interiors disjoint on the cu
 
 **Every hover on a vertical stroke describes an insertion interval.** Merge the ordered nonoverlapping intervals with each column's dots. An interval starts at the last track of the preceding row and ends at the first track of the next statement's row. Only the intervening connectors use the state after the preceding dot. In book, x already has a complete line on the two remaining rows of its initializer.
 
-The [writer](../src/steps/page/svg/mod.rs) keeps each sentence's evidence and its ranges in UTF-16 units for [the browser](lesson.js). Source contents use the normalized file, omitting only whole hidden rows. Characters forbidden in XML are displayed as control pictures or a replacement character. The [tests](page.rs) inspect real serialized examples. The [publication check](../src/steps/audit/mod.rs) covers the links, geometry and visible words.
+The [writer](../src/steps/page/svg/mod.rs) keeps each sentence's evidence and its ranges in UTF-16 units for [the browser](../../rustviz-lib/src/helpers.js). Source contents use the normalized file, omitting only whole hidden rows. Characters forbidden in XML are displayed as control pictures or a replacement character. The [tests](page.rs) inspect real serialized examples. The [publication check](../src/steps/audit/mod.rs) covers the links, geometry and visible words.

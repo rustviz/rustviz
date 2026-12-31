@@ -9,7 +9,7 @@ import axios from 'axios';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import ErrorCard from './ErrorCard';
 import { exampleGroups } from './examples';
-import { get as cacheGet, put as cachePut } from './svgCache';
+import { get as cacheGet, put as cachePut, isSvgPair } from './svgCache';
 import { normalizeCode } from './normalizeCode';
 import { codeFromHash } from './linkCode';
 import {
@@ -56,7 +56,7 @@ const LINK_CODE: string | null = codeFromHash(window.location.hash);
 
 const API_BASE: string = import.meta.env.VITE_API_BASE ?? '';
 
-declare function helpers(param: string): void;
+declare function helpers(param: string): (() => void) | undefined;
 
 // Viewport width threshold (px) below which the layout is considered
 // "narrow" — phones in portrait, narrow split windows, etc. Drives
@@ -315,11 +315,9 @@ const Description: React.FC = () => (
       <a href="https://github.com/rustviz/rustviz/" target="_blank" rel="noreferrer">
         RustViz
       </a>{' '}
-      is a tool to visualize an approximation of the compile-time reasoning of{' '}
-      <a href="https://www.rust-lang.org/" target="_blank" rel="noreferrer">
-        Rust's
-      </a>{' '}
-      borrow checker.
+      shows how values move between variables and functions. Try{' '}
+      <strong>Move on assignment</strong> and hover over the dots, lines
+      and arrows to see what happens to each String.
     </p>
     <p>
       Try it out by writing a Rust program in the editor on the right, then clicking
@@ -335,52 +333,27 @@ const Description: React.FC = () => (
       If you are teaching Rust, see below for how to write your own teaching materials using RustViz.
     </p>
     <h3>Annotation markers</h3>
-    <p>You can keep individual items out of the visualization with comment markers:</p>
     <ul>
       <li>
-        <code>// rustviz: skip</code> on a <code>let</code> or <code>fn</code> line —
-        the item stays in the source but is omitted from the trace.
+        <code>// rustviz: skip</code> on a <code>let</code> or <code>fn</code>{' '}
+        line leaves the source visible and skips the whole function’s timeline.
       </li>
       <li>
-        <code>// rustviz: hide</code> on a <code>fn</code>, <code>struct</code>,{" "}
-        <code>enum</code>, <code>impl</code>, <code>trait</code> or <code>use</code>{" "}
-        line (the line the item starts on) — removes the entire item from the
-        rendered code panel; call sites still draw their arrows.
+        <code>// rustviz: hide</code> on a function heading also hides its
+        source lines unless they share a line with other code.
       </li>
     </ul>
     <h3>Known limitations</h3>
-    {/* A short summary. The full, current list is the GitHub issues
-        labelled `limitation` (and `crash`), linked below. */}
     <p>
-      RustViz is a research tool. It only visualizes programs that compile, and
-      it handles a subset of Rust. The main gaps:
+      This lesson covers simple moves and copies of <code>String</code>,{' '}
+      <code>i32</code>, <code>bool</code> and <code>()</code>. It checks
+      the program with the Rust compiler without running it.
     </p>
-    <ul>
-      <li>
-        Closures: captures are drawn, but what the closure body does when it
-        runs isn&apos;t shown on the captured variables&apos; timelines.
-      </li>
-      <li>
-        Macros: standard macros like <code>println!</code> and <code>vec!</code>{' '}
-        are handled; your own <code>macro_rules!</code> macros aren&apos;t.
-      </li>
-      <li>
-        Raw pointers and <code>async</code> code aren&apos;t modelled.
-      </li>
-      <li>
-        Some drawings are known to be wrong in tricky cases (branches,
-        closures, re-pointed references). If a drawing seems to contradict
-        what the compiler accepts or rejects, trust the compiler. See the{' '}
-        <a
-          href="https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Abug"
-          target="_blank"
-          rel="noreferrer"
-        >
-          open issues
-        </a>
-        .
-      </li>
-    </ul>
+    <p>
+      Functions with borrows, branches, loops, closures or macros such as{' '}
+      <code>println!</code> may have no timeline. Look for the explanation
+      beside the diagram. Other functions in the file can still be drawn.
+    </p>
     <p>
       See the{' '}
       <a
@@ -636,6 +609,7 @@ const App: React.FC = () => {
     uiEvent('theme_change', t);
   };
   const [code_svg, setCodeSvg] = useState<string | null>(null);
+  const [notes, setNotes] = useState<string[]>([]);
   const [timeline_svg, setTimelineSvg] = useState<string | null>(null);
   // The program the shown panels were rendered from (names the figure in
   // the usage log; unused when telemetry is off).
@@ -788,6 +762,7 @@ const App: React.FC = () => {
       if (inflightRef.current !== controller) return;
       setCodeSvg(cached.code_panel);
       setTimelineSvg(cached.timeline_panel);
+      setNotes(cached.notes);
       setRenderedCode(code);
       setErr(false);
       setIsLoading(false);
@@ -807,9 +782,15 @@ const App: React.FC = () => {
       if (inflightRef.current !== controller) return;
 
       runFinished(run, { status: response.status });
-      if (response.status === 200) {
+      if (response.status === 200 && !isSvgPair(response.data)) {
+        setError('This page needs a matching RustViz server. Please reload and try again.');
+        setErrorKind(null);
+        setErrorCode(code);
+        setErr(true);
+      } else if (response.status === 200) {
         setCodeSvg(response.data.code_panel);
         setTimelineSvg(response.data.timeline_panel);
+        setNotes(response.data.notes);
         setRenderedCode(code);
         setErr(false);
         // Memoize so a re-run of the same snippet is instant. Fire-
@@ -818,6 +799,7 @@ const App: React.FC = () => {
         void cachePut(code, {
           code_panel: response.data.code_panel,
           timeline_panel: response.data.timeline_panel,
+          notes: response.data.notes,
         });
       } else {
         console.error('Error:', response.statusText);
@@ -868,21 +850,13 @@ const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
-  // Re-attach hover/tooltip listeners whenever the SVG content
-  // changes. Without this, switching examples while the cursor sits
-  // over the viz panel leaves the new SVG nodes without listeners
-  // (the wrapper div's onMouseEnter doesn't refire), and tooltips
-  // silently stop working until the user moves the cursor out and
-  // back in. helpers() is idempotent — it tags triggers with a
-  // .listener class to skip already-bound nodes.
+  // Bind after both panels are mounted. Replacing either panel or
+  // showing an error must also dismiss a hover on the previous page.
   useEffect(() => {
-    helpers('ex2');
+    const release = helpers('ex2');
     figuresChanged();
-  }, [code_svg, timeline_svg]);
-  // The error card replaces the figure (usage log only).
-  useEffect(() => {
-    figuresChanged();
-  }, [isErr]);
+    return release;
+  }, [code_svg, timeline_svg, isErr]);
 
   // Switch to a different example (preloaded or user-created).
   // Setting selection + pushing the new code into the editor are both
@@ -1214,6 +1188,13 @@ const App: React.FC = () => {
             <ErrorCard err_string={error} kind={errorKind} code={errorCode} />
           ) : (
             <div className="viz-content">
+              {notes.map(note => (
+                <p className="rv-note" key={note}>
+                  {note.split(/(`[^`]+`)/).map((part, index) =>
+                    index % 2 ? <code dir="auto" key={index}>{part.slice(1, -1)}</code> : part
+                  )}
+                </p>
+              ))}
               <div className="flex-container vis_block">
                 <div
                   className="ex2 code_panel"

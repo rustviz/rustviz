@@ -29,6 +29,7 @@ struct SubmitCodePayload {
 struct SubmitResponse {
     code_panel: String,
     timeline_panel: String,
+    notes: Vec<String>,
 }
 
 async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) -> HttpResponse {
@@ -63,6 +64,7 @@ async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) ->
         Ok(Ok(rv)) => HttpResponse::Ok().json(SubmitResponse {
             code_panel: rv.code_panel_string(),
             timeline_panel: rv.timeline_panel_string(),
+            notes: rv.notes().to_vec(),
         }),
         Ok(Err((kind, msg))) => error_response(kind, msg),
         Err(e) => HttpResponse::from_error(error::ErrorInternalServerError(e)),

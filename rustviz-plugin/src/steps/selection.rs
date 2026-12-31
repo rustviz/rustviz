@@ -1,11 +1,23 @@
 //! One Cargo invocation can run a driver per target. Wait for all of
-//! them before printing anything. Only a target that actually loaded
-//! the requested file can answer, irrespective of its module name.
+//! them before printing or exporting anything. Only a target which
+//! actually loaded the requested file can answer.
 use crate::{RVPlugin, RVPluginArgs};
 use rustc_middle::ty::TyCtxt;
 use rustc_session::config::CrateType;
-use std::{cell::OnceCell, env, fs, io, path::Path, process::ExitCode};
-use tempfile::TempDir;
+use std::{
+    cell::OnceCell,
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+use tempfile::{NamedTempFile, TempDir};
+
+pub(crate) struct Request {
+    dir: TempDir,
+    file: Option<String>,
+    write: bool,
+}
 
 pub fn cli() -> ExitCode {
     let stage = OnceCell::new();
@@ -15,14 +27,11 @@ pub fn cli() -> ExitCode {
     if code != ExitCode::SUCCESS {
         return code;
     }
-    let Some(dir) = stage.into_inner() else {
+    let Some(request) = stage.into_inner() else {
         return code;
     };
-    match select(dir.path()) {
-        Ok(text) => {
-            println!("{text}");
-            code
-        }
+    match request.finish() {
+        Ok(()) => code,
         Err(e) => {
             eprintln!("rustviz: {e}");
             ExitCode::FAILURE
@@ -30,18 +39,32 @@ pub fn cli() -> ExitCode {
     }
 }
 
-pub(crate) fn prepare(args: &mut RVPluginArgs, cell: &OnceCell<TempDir>) -> io::Result<()> {
+fn unavailable(file: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("{file} isn't compiled as part of this crate (check its `mod` declaration). The requested source file is unavailable."))
+}
+
+pub(crate) fn prepare(args: &mut RVPluginArgs, cell: &OnceCell<Request>) -> io::Result<()> {
+    let request = Request {
+        dir: tempfile::tempdir()?,
+        file: args.file.clone(),
+        write: args.write_to_cwd,
+    };
     if let Some(path) = &mut args.file {
         *path = fs::canonicalize(&path)
-            .map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}")))?
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    unavailable(path)
+                } else {
+                    io::Error::new(e.kind(), format!("{path}: {e}"))
+                }
+            })?
             .into_os_string()
             .into_string()
             .map_err(|_| io::Error::other("expected a UTF-8 file path"))?;
     }
-    let dir = tempfile::tempdir()?;
-    args.stage = Some(dir.path().to_owned());
-    cell.set(dir)
-        .map_err(|_| io::Error::other("duplicate lesson request"))
+    args.stage = Some(request.dir.path().to_owned());
+    cell.set(request)
+        .map_err(|_| io::Error::other("duplicate request"))
 }
 
 // Ask Cargo to rerun the driver even on an identical second request.
@@ -56,7 +79,22 @@ pub(crate) fn track(config: &mut rustc_interface::Config) {
     }));
 }
 
-pub(super) fn write(tcx: TyCtxt<'_>, dir: &Path, text: String) -> io::Result<()> {
+pub(super) fn write(
+    tcx: TyCtxt<'_>,
+    args: &RVPluginArgs,
+    source: Option<&Path>,
+    text: String,
+) -> io::Result<()> {
+    let save = if args.write_to_cwd {
+        let path =
+            source.ok_or_else(|| io::Error::other("the selected source has no local path"))?;
+        Some(env::current_dir()?.join(path))
+    } else {
+        None
+    };
+    let Some(dir) = &args.stage else {
+        return deliver(&text, save.as_deref());
+    };
     let rank = if tcx.crate_types().contains(&CrateType::Executable) {
         if env::var_os("CARGO_BIN_NAME").is_none() {
             return Ok(()); // build script
@@ -66,26 +104,79 @@ pub(super) fn write(tcx: TyCtxt<'_>, dir: &Path, text: String) -> io::Result<()>
         "lib"
     };
     let path = dir.join(format!("{rank}-{}", std::process::id()));
-    use std::io::Write;
-    fs::File::create_new(path)?.write_all(text.as_bytes())
+    fs::create_dir(&path)?;
+    fs::write(path.join("result"), text)?;
+    if let Some(name) = save {
+        fs::write(path.join("source"), serde_json::to_vec(&name)?)?;
+    }
+    Ok(())
 }
 
-fn select(dir: &Path) -> io::Result<String> {
-    let files = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
-    for prefix in ["lib-", "bin-"] {
-        let mut matching = files
-            .iter()
-            .filter(|f| f.file_name().to_string_lossy().starts_with(prefix));
-        if let Some(file) = matching.next() {
-            if matching.next().is_some() {
-                return Err(io::Error::other(
-                    "multiple targets match, use --file with a unique source file",
-                ));
+impl Request {
+    fn select(&self) -> io::Result<PathBuf> {
+        let files = fs::read_dir(self.dir.path())?.collect::<io::Result<Vec<_>>>()?;
+        for prefix in ["lib-", "bin-"] {
+            let mut matching = files
+                .iter()
+                .filter(|f| f.file_name().to_string_lossy().starts_with(prefix));
+            if let Some(file) = matching.next() {
+                if matching.next().is_some() {
+                    return Err(io::Error::other(
+                        "multiple targets match, use --file with a unique source file",
+                    ));
+                }
+                return Ok(file.path());
             }
-            return fs::read_to_string(file.path());
         }
+        Err(self.file.as_deref().map_or_else(
+            || io::Error::other("the requested source file is unavailable in the workspace"),
+            unavailable,
+        ))
     }
-    Err(io::Error::other(
-        "the requested source file is unavailable in the workspace",
-    ))
+
+    fn finish(&self) -> io::Result<()> {
+        let path = self.select()?;
+        let source = if self.write {
+            Some(serde_json::from_slice::<PathBuf>(&fs::read(
+                path.join("source"),
+            )?)?)
+        } else {
+            None
+        };
+        deliver(&fs::read_to_string(path.join("result"))?, source.as_deref())
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Export {
+    code_panel: String,
+    timeline_panel: String,
+    #[serde(default)]
+    notes: Vec<String>,
+}
+
+fn deliver(text: &str, source: Option<&Path>) -> io::Result<()> {
+    let Some(source) = source else {
+        return writeln!(io::stdout().lock(), "{text}");
+    };
+    let page: Export = serde_json::from_str(text)?;
+    let folder = source
+        .parent()
+        .ok_or_else(|| io::Error::other("no parent directory"))?;
+    let mut outputs = Vec::new();
+    for (name, svg) in [
+        ("vis_code.svg", page.code_panel),
+        ("vis_timeline.svg", page.timeline_panel),
+    ] {
+        let mut tmp = NamedTempFile::new_in(folder)?;
+        tmp.write_all(svg.as_bytes())?;
+        outputs.push((tmp, folder.join(name)));
+    }
+    for (tmp, path) in outputs {
+        tmp.persist(path).map_err(|e| e.error)?;
+    }
+    for note in page.notes {
+        eprintln!("{note}");
+    }
+    Ok(())
 }

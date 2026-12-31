@@ -12,11 +12,12 @@
 //! fn main() {
 //!     let s = String::from("hello");
 //!     let t = s;
-//!     println!("{}", t);
+//!     let _last = t;
 //! }
 //! "#;
 //!
 //! let rv = Rustviz::new(code).expect("plugin invocation failed");
+//! for note in rv.notes() { eprintln!("{note}"); }
 //! std::fs::write("code.svg", rv.code_panel_string()).unwrap();
 //! std::fs::write("timeline.svg", rv.timeline_panel_string()).unwrap();
 //! ```
@@ -123,6 +124,25 @@ fn trim_quotes(s: &str) -> Option<&str> {
     s.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
 }
 
+/// Display a plain [`Rustviz::notes`] entry in HTML element content.
+/// Escape all text and typeset the backtick-delimited Rust names as
+/// inline code. Any unmatched delimiter stays in the text.
+pub fn note_html(note: &str) -> String {
+    let escaped = note.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let mut rest = escaped.as_str();
+    let mut out = String::new();
+    while let Some((prefix, after)) = rest.split_once('`') {
+        let Some((name, suffix)) = after.split_once('`') else { break };
+        out.push_str(prefix);
+        out.push_str("<code dir=\"auto\">");
+        out.push_str(name);
+        out.push_str("</code>");
+        rest = suffix;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Default image tag for the docker backend.
 const DEFAULT_RUNNER_IMAGE: &str = "rustviz/rustviz-runner:latest";
 
@@ -134,9 +154,9 @@ const DEFAULT_RUNNER_IMAGE: &str = "rustviz/rustviz-runner:latest";
 /// pair is identified by a shared CSS class plus the `code_panel` /
 /// `tl_panel` discriminator (e.g. `class="example-1 code_panel"`).
 ///
-/// Both consumers — the mdbook preprocessor and the `rustviz` CLI's
-/// `--html` mode — pull the same JS from here so we have one place
-/// to update if the SVG schema shifts.
+/// Call `helpers("example-1")` after the panels load. The mdBook
+/// preprocessor and `rustviz html` use this script. The playground
+/// ships a byte-identical copy.
 pub const HELPERS_JS: &str = include_str!("helpers.js");
 
 /// The usage-logging client, `rv-telemetry.js`, as a raw JS string. It does
@@ -433,6 +453,52 @@ fn rewrite_crate_paths(line: &str) -> String {
     out
 }
 
+/// One definition in the selected file, including functions without a
+/// timeline. Two definitions may share a heading, for instance when a
+/// module file is loaded twice. Use `owner` to identify a definition.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Function {
+    pub owner: u32,
+    pub name: String,
+    pub heading: Heading,
+    #[serde(flatten)]
+    pub decision: Decision,
+    pub drawn: bool,
+    pub notice: Option<Notice>,
+}
+
+/// Physical rows (one-based, inclusive) and UTF-8 byte range (zero-based,
+/// end excluded) in the file after rustc removes a BOM and normalizes CRLF.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Heading {
+    pub first: usize,
+    pub last: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Classification before the value and instruction checks. For actual
+/// inclusion in the timeline consult [`Function::drawn`].
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "decision")]
+pub enum Decision {
+    Inside,
+    Author { line: usize, hidden: bool },
+    Outside,
+    Unchecked,
+    Crowded { line: usize, transfers: usize, limit: usize },
+    TooLarge { dimension: String, measured: usize, limit: usize },
+}
+
+/// A reason printed on the page. Author omissions are silent.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+pub enum Notice {
+    Outside,
+    Crowded,
+    TooLong,
+    Unchecked,
+}
+
 /// A rendered RustViz visualization: the code panel, the timeline
 /// panel, and the SVG height needed to display them together.
 ///
@@ -445,7 +511,8 @@ pub struct Rustviz {
     code_panel: String,
     timeline_panel: String,
     height: i32,
-    facts: Option<serde_json::Value>,
+    notes: Vec<String>,
+    inventory: Vec<Function>,
 }
 
 impl Rustviz {
@@ -502,9 +569,8 @@ impl Rustviz {
         self.code_panel.clone()
     }
 
-    /// SVG markup for the timeline panel — one column per RAP
-    /// (resource access point), with arrows for ownership transfers
-    /// and dots for events.
+    /// SVG markup for the timeline panel. Each drawn binding has
+    /// a column. A discarded String result gets a column of its own.
     pub fn timeline_panel_string(&self) -> String {
         self.timeline_panel.clone()
     }
@@ -516,12 +582,21 @@ impl Rustviz {
         self.height
     }
 
-    /// The RustViz 3 fact layer's output (per body: columns, loans, and
-    /// each row's states and events), when the plugin ran with `RV3_FACTS`
-    /// set (to `1`, or to a file path, which also gets a copy) and not `0`;
-    /// `None` otherwise. Its schema is `rustviz-plugin/src/facts/schema.rs`.
+    /// Plain text to display next to the panels, including the reasons
+    /// for omitted functions. Use [`note_html`] for HTML element content.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+
+    /// The ordered definitions and their individual decisions.
+    pub fn inventory(&self) -> &[Function] {
+        &self.inventory
+    }
+
+    /// The moves page has no old-style loan facts.
+    #[deprecated(note = "Use inventory() or cargo rv-plugin --lesson checked. The previous fact schema has been retired.")]
     pub fn facts(&self) -> Option<&serde_json::Value> {
-        self.facts.as_ref()
+        None
     }
 }
 
@@ -748,7 +823,7 @@ fn run_local_in(
     let result = (|| -> Result<Vec<u8>, Box<dyn Error>> {
         let cwd = prepare_local_crate(root, code_str)?;
         // Trusted local callers can render figures larger than the
-        // sandbox output limit, for example with RV3_FACTS enabled.
+        // sandbox output limit.
         let output = run_with_deadline(plugin(&cwd), "", timeout, usize::MAX, None, cancelled)?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -804,16 +879,17 @@ fn configure_plugin_command(mut cmd: Command, cwd: &Path) -> Command {
     cmd
 }
 
-/// The plugin's stdout: one JSON object, written by `rustviz-plugin`'s
-/// `Rustviz` (rustviz-plugin/src/rustviz_library/rv.rs). Keep the two in
-/// sync; the corpus tests run the real pair end to end.
+/// Wire format from rustviz-plugin/src/steps/audit. Require the
+/// inventory even for an empty file. A pre-cutover plugin could
+/// otherwise give the host a page that its helper cannot read.
 #[derive(serde::Deserialize)]
 struct PluginOutput {
     code_panel: String,
     timeline_panel: String,
     height: i32,
     #[serde(default)]
-    facts: Option<serde_json::Value>,
+    notes: Vec<String>,
+    inventory: Vec<Function>,
 }
 
 fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
@@ -835,13 +911,22 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         code_panel: out.code_panel,
         timeline_panel: out.timeline_panel,
         height: out.height,
-        facts: out.facts,
+        notes: out.notes,
+        inventory: out.inventory,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_names_are_escaped_inline_code() {
+        let note = "Outside <T> & `m::<i32>`, `</code><script>`.";
+        assert_eq!(note_html(note),
+            "Outside &lt;T&gt; &amp; <code dir=\"auto\">m::&lt;i32&gt;</code>, <code dir=\"auto\">&lt;/code&gt;&lt;script&gt;</code>.");
+        assert_eq!(note_html("See `a & b."), "See `a &amp; b.");
+    }
 
     /// The panels are JSON string fields, so nothing the user writes (a
     /// `:::` in a comment, say, which the old `<code>:::<timeline>` framing
@@ -852,12 +937,39 @@ mod tests {
         let timeline = "<svg height=\"42px\"><g/></svg>";
         let out = format!(
             "{}\n",
-            serde_json::json!({ "code_panel": code, "timeline_panel": timeline, "height": 42 })
+            serde_json::json!({ "code_panel": code, "timeline_panel": timeline, "height": 42, "inventory": [] })
         );
         let rv = parse_output(out.as_bytes()).expect("parse");
         assert_eq!(rv.code_panel, code);
         assert_eq!(rv.timeline_panel, timeline);
         assert_eq!(rv.height, 42);
+        assert!(rv.notes().is_empty());
+        assert!(rv.inventory().is_empty());
+    }
+
+    #[test]
+    fn parse_output_keeps_drawing_decisions_separate_from_membership() {
+        let out = serde_json::json!({
+            "code_panel": "<svg/>", "timeline_panel": "<svg/>", "height": 42,
+            "notes": ["Could not check `f::<T>`."],
+            "inventory": [{
+                "owner": 7, "name": "f", "decision": "Inside", "drawn": false,
+                "notice": "Unchecked", "heading": {"first": 1, "last": 1, "start": 0, "end": 6}
+            }]
+        });
+        let page = parse_output(out.to_string().as_bytes()).unwrap();
+        assert_eq!(page.notes(), &["Could not check `f::<T>`."]);
+        let f = &page.inventory()[0];
+        assert_eq!(f.decision, Decision::Inside);
+        assert!(!f.drawn);
+        assert_eq!(f.notice, Some(Notice::Unchecked));
+    }
+
+    #[test]
+    fn panels_without_an_inventory_need_a_matching_plugin() {
+        let err = parse_output(br#"{"code_panel": "<svg/>", "timeline_panel": "<svg/>", "height": 42}"#)
+            .unwrap_err();
+        assert!(err.to_string().contains("Reinstall"), "{err}");
     }
 
     /// Output from a plugin that predates the JSON format must be an error

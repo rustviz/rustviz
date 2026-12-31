@@ -45,7 +45,17 @@ const prerenderedModules = import.meta.glob<PrerenderManifest>('./prerendered.js
 export type SvgPair = {
   code_panel: string;
   timeline_panel: string;
+  notes: string[];
 };
+
+// Old entries can lack notices even when every function was omitted.
+export function isSvgPair(value: unknown): value is SvgPair {
+  if (!value || typeof value !== 'object') return false;
+  const pair = value as Partial<SvgPair>;
+  return typeof pair.code_panel === 'string' &&
+    typeof pair.timeline_panel === 'string' &&
+    Array.isArray(pair.notes) && pair.notes.every(s => typeof s === 'string');
+}
 
 type PrerenderManifest = {
   version: string;
@@ -228,18 +238,14 @@ function touch(hash: string): void {
 export async function get(code: string): Promise<SvgPair | null> {
   const hash = await sha256Hex(code);
   const fromBuild = PR.entries[hash];
-  if (fromBuild) return fromBuild;
+  if (isSvgPair(fromBuild)) return fromBuild;
   try {
     const raw = localStorage.getItem(runtimeKey(hash));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof (parsed as SvgPair).code_panel === 'string' &&
-      typeof (parsed as SvgPair).timeline_panel === 'string'
-    ) {
+    if (isSvgPair(parsed)) {
       touch(hash);
-      return parsed as SvgPair;
+      return parsed;
     }
   } catch {
     // corrupt localStorage entry — treat as miss; next put() overwrites

@@ -1,4 +1,76 @@
-use std::fs;
+//! These tests go through the ordinary Cargo subcommand. Creating
+//! files inside a per-driver callback would let a later failure leave
+//! behind what looks like a successful publication.
+use super::Value;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env("CARGO_NET_OFFLINE", "true")
+        .arg("rv-plugin")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(out: Output) -> Output {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+#[test]
+fn ordinary_cargo_emits_only_the_verified_page_and_writes_after_success() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = temp.path();
+    let src = root.join("src");
+    fs::create_dir_all(src.join("inner")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='pages'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(src.join("lib.rs"), "mod inner; pub fn library() {}").unwrap();
+    fs::write(src.join("main.rs"), "fn main() {}").unwrap();
+    fs::write(src.join("inner/mod.rs"), include_str!("5/receipts.rs")).unwrap();
+    let selected = ["--file", "src/inner/mod.rs"];
+    let plain = success(run(root, &selected));
+    assert_eq!(plain.stdout, success(run(root, &selected)).stdout);
+    assert_eq!(
+        plain.stdout,
+        success(run(root, &["--lesson", "page", selected[0], selected[1]])).stdout
+    );
+    let page: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert_eq!(page["inventory"][1]["name"], "inner::receipts");
+    let code = src.join("inner/vis_code.svg");
+    let timeline = src.join("inner/vis_timeline.svg");
+    let write = ["--write-to-cwd", selected[0], selected[1]];
+    assert!(!code.exists() && !timeline.exists());
+    let files = success(run(root, &write));
+    assert!(files.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&files.stderr).contains(page["notes"][0].as_str().unwrap()));
+    assert_eq!(fs::read_to_string(&code).unwrap(), page["code_panel"]);
+    assert_eq!(
+        fs::read_to_string(&timeline).unwrap(),
+        page["timeline_panel"]
+    );
+    fs::write(&code, "previous code").unwrap();
+    fs::write(&timeline, "previous timeline").unwrap();
+    fs::write(src.join("main.rs"), "fn main() { does_not_compile(); }").unwrap();
+    let fail = run(root, &write);
+    assert!(!fail.status.success() && fail.stdout.is_empty());
+    assert_eq!(fs::read_to_string(&code).unwrap(), "previous code");
+    assert_eq!(fs::read_to_string(&timeline).unwrap(), "previous timeline");
+}
 
 #[test]
 fn a_shebang_is_text_even_when_it_looks_like_an_open_comment() {

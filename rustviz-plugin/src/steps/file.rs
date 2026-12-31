@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct File {
     start: BytePos,
+    pub path: Option<std::path::PathBuf>,
     pub text: String,
     pub lines: Vec<usize>,
     pub hidden: BTreeSet<usize>,
@@ -50,6 +51,10 @@ impl File {
         lines.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         Some(Self {
             start: file.start_pos,
+            path: match &file.name {
+                FileName::Real(real) => real.local_path().map(|p| p.to_owned()),
+                _ => None,
+            },
             text,
             lines,
             hidden: BTreeSet::new(),

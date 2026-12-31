@@ -98,8 +98,8 @@ pub const LIGHT: Theme = Theme {
     tooltip_fg: "#ffffff",
     tooltip_border: "transparent",
     columns: [
-        "#1893ff", "#ff7f50", "#8635ff", "#dc143c", "#0a810a", "#008080",
-        "#ff6cce", "#00d6fc", "#b99f35", "#15a710", "#000000", "#463ae9",
+        "#1893ff", "#ff7f50", "#8635ff", "#dc143c", "#0a810a", "#008080", "#ff6cce", "#00d6fc",
+        "#b99f35", "#15a710", "#000000", "#463ae9",
     ],
 };
 
@@ -124,8 +124,8 @@ pub const RUST: Theme = Theme {
     tooltip_fg: "#262625",
     tooltip_border: "#b38f6b",
     columns: [
-        "#1a6fd6", "#d4551f", "#8635ff", "#c8102e", "#0a7d0a", "#007f7f",
-        "#c93a9f", "#0090b0", "#a06f00", "#5c8f00", "#000000", "#463ae9",
+        "#1a6fd6", "#d4551f", "#8635ff", "#c8102e", "#0a7d0a", "#007f7f", "#c93a9f", "#0090b0",
+        "#a06f00", "#5c8f00", "#000000", "#463ae9",
     ],
 };
 
@@ -135,8 +135,8 @@ pub const RUST: Theme = Theme {
 /// and the two purples are pushed apart (lime vs green, violet vs
 /// periwinkle), since lightening alone made them hard to tell apart.
 const DARK_COLUMNS: [&str; 12] = [
-    "#4aa8ff", "#ff8c61", "#c084fc", "#f0475e", "#4cc35a", "#2ec4b6",
-    "#ff7ad9", "#3fdcff", "#d4b94a", "#a6e22e", "#e8e8e8", "#8c8cff",
+    "#4aa8ff", "#ff8c61", "#c084fc", "#f0475e", "#4cc35a", "#2ec4b6", "#ff7ad9", "#3fdcff",
+    "#d4b94a", "#a6e22e", "#e8e8e8", "#8c8cff",
 ];
 
 /// mdBook "coal": tomorrow-night code blocks, coal's popup colours.
@@ -228,12 +228,17 @@ pub fn theme_css() -> String {
          the root <svg> or, for an inline <svg>, on any ancestor. */\n",
     );
     // The default theme's block doubles as the `:root` default.
-    css.push_str(&format!("    :root,\n    [data-rv-theme=\"{}\"] {{\n", DEFAULT_THEME.name));
+    css.push_str(&format!(
+        "    :root,\n    [data-rv-theme=\"{}\"] {{\n",
+        DEFAULT_THEME.name
+    ));
     css.push_str(&declarations(DEFAULT_THEME, "        "));
     css.push_str("    }\n");
     // Matches no element that has (or, inline, sits under) an explicit
     // theme: that element's own declarations win over inherited ones.
-    css.push_str("    @media (prefers-color-scheme: dark) {\n        :root:not([data-rv-theme]) {\n");
+    css.push_str(
+        "    @media (prefers-color-scheme: dark) {\n        :root:not([data-rv-theme]) {\n",
+    );
     css.push_str(&declarations(DEFAULT_DARK_THEME, "            "));
     css.push_str("        }\n    }\n");
     for t in THEMES.iter().filter(|t| t.name != DEFAULT_THEME.name) {
@@ -249,14 +254,22 @@ mod tests {
     use super::*;
 
     fn rgb(c: &str) -> (f64, f64, f64) {
-        let h = c.strip_prefix('#').unwrap_or_else(|| panic!("{c} is not #rrggbb"));
+        let h = c
+            .strip_prefix('#')
+            .unwrap_or_else(|| panic!("{c} is not #rrggbb"));
         assert_eq!(h.len(), 6, "{c} is not #rrggbb");
         let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap() as f64 / 255.0;
         (p(0), p(2), p(4))
     }
 
     fn luminance(c: &str) -> f64 {
-        let lin = |v: f64| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let lin = |v: f64| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
         let (r, g, b) = rgb(c);
         0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
     }
@@ -273,16 +286,30 @@ mod tests {
         // themes; these are the colours main hard-coded.
         let l = &LIGHT;
         assert_eq!(
-            (l.bg, l.code, l.comment, l.string, l.line_number, l.caption, l.arrow),
+            (
+                l.bg,
+                l.code,
+                l.comment,
+                l.string,
+                l.line_number,
+                l.caption,
+                l.arrow
+            ),
             ("#f1f1f1", "#6e6b5e", "#8a8a8a", "#3a6bb5", "#aaaaaa", "#000000", "#808080"),
         );
-        assert_eq!((l.drop_notch, l.struct_fill, l.struct_stroke), ("#ffffff", "#ffffff", "#000000"));
-        assert_eq!((l.tooltip_bg, l.tooltip_fg), ("rgba(70, 70, 70, 0.6)", "#ffffff"));
+        assert_eq!(
+            (l.drop_notch, l.struct_fill, l.struct_stroke),
+            ("#ffffff", "#ffffff", "#000000")
+        );
+        assert_eq!(
+            (l.tooltip_bg, l.tooltip_fg),
+            ("rgba(70, 70, 70, 0.6)", "#ffffff")
+        );
         assert_eq!(
             l.columns,
             [
-                "#1893ff", "#ff7f50", "#8635ff", "#dc143c", "#0a810a", "#008080",
-                "#ff6cce", "#00d6fc", "#b99f35", "#15a710", "#000000", "#463ae9",
+                "#1893ff", "#ff7f50", "#8635ff", "#dc143c", "#0a810a", "#008080", "#ff6cce",
+                "#00d6fc", "#b99f35", "#15a710", "#000000", "#463ae9",
             ]
         );
         assert_eq!(DEFAULT_THEME.name, LIGHT.name);
@@ -315,7 +342,13 @@ mod tests {
             for (i, c) in t.columns.iter().enumerate() {
                 let r = contrast(c, t.bg);
                 let min = if dark { 4.5 } else { 3.0 };
-                assert!(r >= min, "{}: column {} {c} is {r:.2}:1 on {}", t.name, i + 1, t.bg);
+                assert!(
+                    r >= min,
+                    "{}: column {} {c} is {r:.2}:1 on {}",
+                    t.name,
+                    i + 1,
+                    t.bg
+                );
             }
         }
     }
@@ -330,7 +363,11 @@ mod tests {
             let (_, block) = css
                 .split_once(&selector)
                 .unwrap_or_else(|| panic!("no block for {}", t.name));
-            assert!(!block.contains(&selector), "duplicate declaration block for {}", t.name);
+            assert!(
+                !block.contains(&selector),
+                "duplicate declaration block for {}",
+                t.name
+            );
             let block = &block[..block.find('}').unwrap()];
             for n in &names {
                 assert!(block.contains(&format!("{n}: ")), "{} lacks {n}", t.name);

@@ -275,6 +275,12 @@ fn figure_div(id_attr: &str, height: i32, dir: &str, code_width: Option<u32>) ->
       </div>", id_attr, height, floor, dir, dir, dir, dir, dir)
 }
 
+fn page_notes(notes: &[String]) -> String {
+	notes.iter().map(|note| format!(
+		"<div class=\"rv-note\" style=\"overflow-wrap: anywhere\">{}</div>\n", rustviz_lib::note_html(note)
+	)).collect()
+}
+
 fn rustviz_handler(code_string: &str, a_dir: &PathBuf,  ex_counter: u32, playground_url: &str, figure_id: Option<&str>) -> String{
 	// create new example directory: src/assets/example-x/
 	let example_dir_str = format!("example-{}", ex_counter);
@@ -287,14 +293,11 @@ fn rustviz_handler(code_string: &str, a_dir: &PathBuf,  ex_counter: u32, playgro
   match Rustviz::new(code_string) {
     Ok(rv) => {
       // write strings to file
-      match fs::write(example_dir.join("vis_code.svg"), rv.code_panel_string()) {
-        Ok(_) => {}
-        Err(e) => warn!("error writing code panel to file {:#?}", e)
-      }
-
-      match fs::write(example_dir.join("vis_timeline.svg"), rv.timeline_panel_string()) {
-        Ok(_)  => {}
-        Err(e) => warn!("error writing timeline panel to file {:#?}", e)
+      let panels = fs::write(example_dir.join("vis_code.svg"), rv.code_panel_string())
+        .and_then(|()| fs::write(example_dir.join("vis_timeline.svg"), rv.timeline_panel_string()));
+      if let Err(e) = panels {
+        warn!("example {} failed to write both panels: {}", ex_counter, e);
+        return format!("<p>Error writing visualization</p>\n<pre>{}</pre>", html_escape(&e.to_string()));
       }
 
       info!("successfully created visualization for example {}", ex_counter);
@@ -302,7 +305,7 @@ fn rustviz_handler(code_string: &str, a_dir: &PathBuf,  ex_counter: u32, playgro
       let id_attr = figure_id.map(|id| format!(" data-rv-figure-id=\"{}\"", id)).unwrap_or_default();
       let visualization_div = figure_div(&id_attr, rv.height(), &example_dir_str, svg_width(&rv.code_panel_string()));
     
-      format!("{}{}", visualization_div, playground_link(playground_url, code_string))
+      format!("{}{}{}", page_notes(rv.notes()), visualization_div, playground_link(playground_url, code_string))
     }
     Err(e) =>{
       warn!("example {} failed: {}", ex_counter, e);
@@ -454,6 +457,15 @@ mod tests {
 	#[test]
 	fn empty_url_disables_link() {
 		assert_eq!(playground_link("", "fn main() {}"), "");
+	}
+
+	#[test]
+	fn notices_are_plain_text_and_silent_omissions_stay_silent() {
+		assert!(page_notes(&[]).is_empty());
+		let s = page_notes(&["Skipped <T> & x".to_owned(), "Outside `path::<T>`".to_owned()]);
+		assert!(s.contains("<code dir=\"auto\">path::&lt;T&gt;</code>"));
+		assert!(s.contains("Skipped &lt;T&gt; &amp; x</div>"), "{}", s);
+		assert_eq!(s.matches("class=\"rv-note\"").count(), 2);
 	}
 
 	#[test]

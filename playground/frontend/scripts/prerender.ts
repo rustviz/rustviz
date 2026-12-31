@@ -41,7 +41,7 @@ const __dirname = dirname(__filename);
 const FRONTEND_ROOT = resolve(__dirname, '..');
 const OUTPUT_PATH = join(FRONTEND_ROOT, 'src', 'prerendered.json');
 
-type Pair = { code_panel: string; timeline_panel: string };
+type Pair = { code_panel: string; timeline_panel: string; notes: string[] };
 
 function sha256Hex(s: string): string {
   return createHash('sha256').update(s, 'utf-8').digest('hex');
@@ -122,7 +122,7 @@ function pluginFingerprint(): string {
 function versionFromEntries(entries: Record<string, Pair>, plugin: string): string {
   const sortedHashes = Object.keys(entries).sort();
   const stable = sortedHashes
-    .map(h => `${h}:${entries[h].code_panel.length}:${entries[h].timeline_panel.length}:${sha256Hex(entries[h].code_panel)}:${sha256Hex(entries[h].timeline_panel)}`)
+    .map(h => `${h}:${entries[h].code_panel.length}:${entries[h].timeline_panel.length}:${sha256Hex(entries[h].code_panel)}:${sha256Hex(entries[h].timeline_panel)}:${sha256Hex(JSON.stringify(entries[h].notes))}`)
     .concat(`plugin:${plugin}`)
     .join('\n');
   return sha256Hex(stable).slice(0, 16);
@@ -142,14 +142,16 @@ function renderOne(code: string, label: string): Pair {
   try {
     const srcPath = join(dir, 'snippet.rs');
     writeFileSync(srcPath, code);
+    let notes: unknown;
     try {
       // Capture both streams so we can suppress the CLI's normal
       // "wrote foo.code.svg" chatter (it prints to stderr) but still
       // surface real plugin panics by replaying the captured stderr
       // when the exit code is non-zero.
-      execFileSync('rustviz', ['svg', srcPath, '-o', dir], {
+      notes = JSON.parse(execFileSync('rustviz', ['svg', srcPath, '-o', dir, '--notes-json'], {
+        encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      }));
     } catch (e) {
       const stderr = (e as { stderr?: Buffer }).stderr?.toString('utf-8') ?? '';
       const stdout = (e as { stdout?: Buffer }).stdout?.toString('utf-8') ?? '';
@@ -167,7 +169,10 @@ function renderOne(code: string, label: string): Pair {
       join(dir, 'snippet.timeline.svg'),
       'utf-8',
     );
-    return { code_panel, timeline_panel };
+    if (!Array.isArray(notes) || !notes.every(s => typeof s === 'string')) {
+      throw new Error('rustviz svg --notes-json did not return a notice list');
+    }
+    return { code_panel, timeline_panel, notes };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -207,7 +212,9 @@ function tryReuseExisting(plugin: string): Record<string, Pair> | null {
       if (
         !existing ||
         typeof existing.code_panel !== 'string' ||
-        typeof existing.timeline_panel !== 'string'
+        typeof existing.timeline_panel !== 'string' ||
+        !Array.isArray(existing.notes) ||
+        !existing.notes.every(s => typeof s === 'string')
       ) {
         return null;
       }

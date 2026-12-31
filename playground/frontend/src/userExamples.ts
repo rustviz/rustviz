@@ -35,11 +35,13 @@ export type Selection =
   | { kind: 'preloaded'; chapter: number; index: number }
   | { kind: 'user'; id: string };
 
-export const DEFAULT_SELECTION: Selection = {
+// Ownership → Move on assignment. Keep the existing indices so that
+// previously saved selections (including the references example) survive.
+export const DEFAULT_SELECTION = {
   kind: 'preloaded',
-  chapter: 0,
-  index: 0,
-};
+  chapter: 1,
+  index: 3,
+} as const satisfies Selection;
 
 /** Code template seeded into the editor by the `+` button. */
 export const NEW_EXAMPLE_TEMPLATE = `fn main() {
@@ -126,7 +128,7 @@ export function codeForSelection(sel: Selection, userExamples: UserExample[]): s
     const found = userExamples.find(e => e.id === sel.id);
     if (found) return found.code;
     // Stale selection — use the default preloaded.
-    return exampleGroups[0].examples[0].code;
+    return exampleGroups[DEFAULT_SELECTION.chapter].examples[DEFAULT_SELECTION.index].code;
   }
   return exampleGroups[sel.chapter].examples[sel.index].code;
 }

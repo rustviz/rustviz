@@ -17,6 +17,7 @@ mod page;
 mod replay;
 pub(crate) mod selection;
 mod style;
+mod themes;
 mod values;
 mod written;
 use file::{File, Site};
@@ -240,18 +241,17 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
     match json {
-        Ok(text) => match &args.stage {
-            None => println!("{text}"),
-            Some(dir) => {
-                if let Err(e) = selection::write(tcx, dir, text) {
-                    tcx.dcx()
-                        .err(format!("rustviz: cannot save lesson trace: {e}"));
-                }
+        Ok(text) => {
+            if let Err(e) = selection::write(tcx, args, file.path.as_deref(), text) {
+                tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
-        },
+        }
         Err(error) => {
-            tcx.dcx()
-                .err(format!("rustviz: cannot publish lesson: {error:#}"));
+            tcx.dcx().err(format!(
+                "{}RustViz couldn’t verify this page ({error:#}). Please report it at {}.",
+                crate::UNSUPPORTED_PREFIX,
+                crate::ISSUES_URL
+            ));
         }
     }
 }

@@ -1,290 +1,285 @@
-// Hover/tooltip layer for the RustViz playground.
-//
-// Originally written for mdbook, where SVGs are embedded via <object>. The
-// playground (rv-serve) inlines SVG into <div>s instead, so a few accesses
-// have to branch:
-//   * panelRoot()/panelOwnerDocument() — handle both contentDocument (object)
-//     and querySelector('svg')/document (inline).
-//   * mousePos() — evt.clientX is local-to-SVG with <object>, viewport with
-//     inline; only add the panel offset in the first case.
-//   * The tooltip <p>'s inline cssText pins top/left/margin/max-width because
-//     the playground's index.css applies a global p {…} rule that would
-//     otherwise shift the layout box and put it ~50px off the cursor.
-// See memory: project_rv_serve_helpers_quirks.md.
-
-// The playground embeds SVGs inline (<div class="ex2 code_panel"><svg>...</svg></div>)
-// while mdbook embeds them via <object data="vis_*.svg">. These helpers paper
-// over the difference so the same file works in both contexts.
+// Attach the moves page to two SVGs. The host supplies a common class
+// and the two panel classes code_panel and tl_panel, in that order.
+// Works with inline SVG, wrapper elements and same-origin objects.
 function panelRoot(panel) {
-    if (!panel) return null;
-    if (panel.contentDocument) return panel.contentDocument.documentElement;
-    return panel.querySelector ? panel.querySelector('svg') : null;
-}
-function panelOwnerDocument(panel) {
-    if (panel && panel.contentDocument) return panel.contentDocument;
-    return document;
+    if (panel?.contentDocument) return panel.contentDocument.documentElement;
+    return panel?.matches('svg') ? panel : panel?.querySelector('svg');
 }
 
-/* --------------------- SIMPLE DRIVER --------------------- */
 function helpers(classname) {
-    // create tooltip element; place it before #page-wrapper if present, else at body end
-    let page = document.querySelector('#page-wrapper');
-    let tooltip = document.getElementById('svg_tooltip');
-    if (!tooltip) {
-        tooltip = document.createElement('p');
-        tooltip.id = 'svg_tooltip';
-        // Long tooltips wrap in CSS (max-width + overflow-wrap); a JS word-splitter
-        // used to do this and cut inside the <span style=...> name wrappers (#308).
-        // top/left/margin/max-width pinned explicitly because the playground's
-        // index.css applies `p { max-width: 800px; margin-left: 50px; }` and
-        // the UA stylesheet adds vertical margins — without these overrides
-        // `transform: translate(...)` would land far from the cursor.
-        tooltip.style.cssText = "position: absolute; top: 0; left: 0; margin: 0; max-width: 360px; overflow-wrap: break-word;" +
-                                "padding: 0.5em; font-size: 0.75em; border-radius: 8px; pointer-events: none;" +
-                                "font-family: 'Trebuchet MS', Helvetica, sans-serif;" +
-                                "background: rgb(70, 70, 70, 0.6); color: white; z-index: 100; display: none;";
-        if (page && page.parentNode) page.parentNode.insertBefore(tooltip, page);
-        else document.body.appendChild(tooltip);
+    const [left,right] = document.getElementsByClassName(classname);
+    const source = panelRoot(left);
+    const timeline = panelRoot(right);
+    const code = source?.querySelector('#code');
+    if (!code || timeline?.dataset.rvPanel !== 'timeline') return;
+    // One listener set per pair, even on mdBook's combined print page.
+    // React may replace just one panel or unmount while a tip is open.
+    if (timeline.rvPair?.code === code) return timeline.rvPair.release;
+    timeline.rvPair?.release();
+    const controller = new AbortController();
+    const events = {signal: controller.signal};
+    let active;
+    const release = () => {
+        controller.abort();
+        active?.();
+        delete timeline.rvPair;
+    };
+    timeline.rvPair = {code, release};
+    let tip = document.getElementById('svg_tooltip');
+    if (!tip) {
+        tip = document.createElement('div');
+        tip.id = 'svg_tooltip';
+        tip.style.cssText = 'position:absolute; padding:.6em .8em; border-radius:7px;' +
+            'font:14px/1.4 system-ui,sans-serif; z-index:100; display:none;' +
+            'max-width:min(360px,75vw); overflow-wrap:anywhere; pointer-events:none;' +
+            'top:0; left:0; margin:0;';
+        document.body.append(tip);
     }
-
-    displayFn(classname);
-    displayTooltip(tooltip, classname);
+    for (const mark of timeline.querySelectorAll('.tooltip-trigger')) {
+        let rows = [], start;
+        const highlight = hash => {
+            if (!mark.classList.contains('fn-trigger')) return;
+            for (const fn of code.querySelectorAll('.fn')) {
+                if (fn.getAttribute('hash').split(' ').includes(mark.dataset.hash)) fn.dataset.hash = hash;
+            }
+        };
+        function place(e) {
+            const pos = placeTooltip(tip, mousePos(e,right), rows);
+            tip.style.transform = 'translate(' + pos.x + 'px,' + pos.y + 'px)';
+        }
+        mark.addEventListener('mouseenter', e => {
+            active?.();
+            active = clear;
+            const data = JSON.parse(mark.dataset.rvDetails);
+            start = Date.now();
+            showClaims(tip,data);
+            themeTooltip(tip,timeline);
+            tip.style.display = 'block';
+            highlight(mark.dataset.hash);
+            rows = underlinePieces(code,data);
+            place(e);
+        }, events);
+        mark.addEventListener('mousemove', place, events);
+        mark.addEventListener('mouseleave', () => {
+            if (active !== clear) return;
+            clear();
+            if (window.rvTelemetry && typeof window.rvTelemetry.tooltipHover === 'function') {
+                window.rvTelemetry.tooltipHover(classname,mark,start,Date.now());
+            }
+        }, events);
+        function clear() {
+            active = null;
+            highlight(0);
+            tip.style.display = 'none';
+            tip.replaceChildren();
+            code.querySelectorAll('.rv-pieces').forEach(g => g.remove());
+            rows = [];
+        }
+    }
+    return release;
 }
 
-/* --------------------- FUNCTION HIGHLIGHT --------------------- */
+function numberedPieces({pieces, items}) {
+    // One unnumbered underline belongs to the entire hover. If
+    // even one item has no link, show which items own that one.
+    return pieces.length > 1 ||
+        (pieces.length === 1 && items.some(item => !item.pieces.includes(1)));
+}
 
-// change function name color on hover
-function displayFn(classname) {
-    // get svg elements
-    let vis_num = document.getElementsByClassName(classname);
-    let code_obj = vis_num[0];
-    let tl_obj = vis_num[1];
-    let c_svg = panelRoot(code_obj);
-    let tl_svg = panelRoot(tl_obj);
-    if (!c_svg || !tl_svg) return;
-    // get elements that will trigger function
-    let triggers = tl_svg.getElementsByClassName('fn-trigger');
-    var functions = c_svg.getElementsByClassName('fn');
-
-    for (let i = 0; i < triggers.length; i++) {
-        triggers[i].addEventListener('mouseover', showFn);
-        triggers[i].addEventListener('mouseout', hideFn);
-    }
-
-    function showFn(evt) {
-        // get target attributes
-        let evt_hash = evt.target.dataset.hash;
-
-        for (let i = 0; i < functions.length; i++) {
-            // if hashes match, temporarily change color
-            if (functions[i].getAttribute('hash') === evt_hash) {
-                functions[i].dataset.hash = evt_hash;
+function showClaims(tooltip, details) {
+    const numbered = numberedPieces(details);
+    const multiple = details.items.length > 1;
+    tooltip.replaceChildren();
+    let heading, list;
+    for (const item of details.items) {
+        if (heading !== item.heading || !list) {
+            heading = item.heading;
+            if (heading) {
+                const title = document.createElement('strong');
+                title.style.display = 'block';
+                title.textContent = heading;
+                tooltip.append(title);
+            }
+            list = multiple ? document.createElement('ul') : tooltip;
+            if (multiple) {
+                list.style.cssText = 'margin: 0.15em 0; padding-inline-start: 1.25em; list-style: disc;';
+                // Set grouped facts apart from any unqualified
+                // bullet that follows, without changing its words.
+                if (heading) {
+                    list.style.borderInlineStart = '2px solid rgba(255,255,255,0.5)';
+                    list.style.paddingInlineStart = '1.5em';
+                    list.style.marginBlockEnd = '0.45em';
+                }
+                tooltip.append(list);
             }
         }
+        const entry = multiple ? document.createElement('li') : list;
+        if (multiple) list.append(entry);
+        if (numbered && item.pieces.length) {
+            const badge = document.createElement('sup');
+            badge.style.cssText = 'font-size: 0.83em; font-weight: bold; margin-right: .35em;';
+            badge.textContent = item.pieces.join(', ');
+            entry.append(badge);
+        }
+        entry.append(item.text);
     }
+}
 
-    function hideFn() {
-        // reset to hash 0, styling to black on mouseout
-        for (let i = 0; i < functions.length; i++) {
-            functions[i].dataset.hash = 0;
+// A row can show an entire expression as well as its operands. Assign
+// overlapping ranges to separate strokes. Give the smallest ranges
+// first choice of where their numbers stand.
+function arrangeKeys(text, parts) {
+    const ends = [];
+    for (const p of parts.slice().sort((a,b) => a.left-b.left || b.right-a.right)) {
+        const free = ends.findIndex(x => x <= p.left);
+        p.level = free < 0 ? ends.length : free;
+        ends[p.level] = p.right;
+    }
+    const step = Math.min(2, 3 / Math.max(1, ends.length-1));
+    const size = p => p.right - p.left;
+    const labels = parts.filter(p => p.badge).sort((a,b) => size(a)-size(b) || a.left-b.left);
+    for (const p of parts) {
+        const y = p.y + 4 + step*p.level;
+        p.line.setAttribute('y1', y);
+        p.line.setAttribute('y2', y);
+        p.line.setAttribute('stroke-width', ends.length === 1 ? 2 : Math.min(1.25, step*0.7));
+        if (p.badge && ends.length > 1) p.badge.style.fontSize = '9px';
+    }
+    if (!labels.length) return;
+    // Measure the badges together, before showing the annotation.
+    // Font metrics can round differently when the page is scaled.
+    // Leave even the descender box above the next row of source.
+    const row = text.getBBox();
+    const top = row.y+row.height+0.1;
+    const next = text.nextElementSibling;
+    const bottom = next?.matches('text[data-rv-line]') ? next.getBBox().y-0.1 : Infinity;
+    for (const p of labels) {
+        let box = p.badge.getBBox();
+        if (box.height > bottom-top) {
+            p.badge.style.fontSize = (bottom-top)*parseFloat(p.badge.style.fontSize)/box.height+'px';
+            box = p.badge.getBBox();
+        }
+        p.width = box.width;
+        p.advance = p.badge.getComputedTextLength();
+        p.baseline = Math.max(top-box.y, Math.min(p.y+14, bottom-box.y-box.height));
+    }
+    function positions(scale) {
+        const used = [];
+        for (const p of labels) {
+            const width = p.width*scale;
+            // Prefer ink that belongs only to this piece, e.g. put the
+            // key for a whole call beside those for its arguments.
+            function room(avoid) {
+                let x = p.left, best = null, space = -1;
+                for (const r of avoid.sort((a,b) => a.left-b.left).concat({left:p.right})) {
+                    const gap = Math.min(r.left,p.right)-x;
+                    if (gap >= width && gap > space) {
+                        best = x + (gap === size(p) ? 0 : (gap-width)/2);
+                        space = gap;
+                    }
+                    if (r.left >= p.right) break;
+                    x = Math.max(x,r.right);
+                }
+                return best;
+            }
+            const smaller = parts.filter(q => size(q) < size(p));
+            p.x = room(used.concat(smaller)) ?? room(used.slice());
+            if (p.x === null) return false;
+            used.push({left:p.x-1.5*scale, right:p.x+width+1.5*scale});
+        }
+        return true;
+    }
+    // A multi-digit key can itself be wider than the glyph it
+    // identifies. Fit the numbers without moving either source edge.
+    let scale = 1;
+    if (!positions(scale)) {
+        let low = 0, high = 1;
+        for (let i = 0; i < 12; ++i) {
+            const mid = (low+high)/2;
+            if (positions(mid)) low = mid;
+            else high = mid;
+        }
+        scale = low;
+        positions(scale);
+    }
+    for (const p of labels) {
+        p.badge.setAttribute('x', p.x);
+        p.badge.setAttribute('y', p.baseline);
+        if (scale < 1) {
+            p.badge.setAttribute('textLength', p.advance*scale);
+            p.badge.setAttribute('lengthAdjust','spacingAndGlyphs');
         }
     }
 }
 
-/* --------------------- SVG CODE-RELATED FUNCTIONS --------------------- */
-
-// resize code block to fit comments
-function sizeToFit(object) {
-    // Case for Chrome loading
-    if (navigator.userAgent.indexOf("Chrome") !== -1) {
-        object.addEventListener('load', function() {
-            let svg_doc = object.contentDocument;
-            let code_width = svg_doc.getElementById('code').getBBox().width;
-            let new_width = Math.max(code_width + 30, 400);
-            svg_doc.firstChild.setAttribute('width', new_width + 'px');
-        }, {once: true});
-    }
-    else {
-        if (object.contentDocument.readyState === "complete") {
-            let svg_doc = object.contentDocument;
-            let code_width = svg_doc.getElementById('code').getBBox().width;
-            let new_width = Math.max(code_width + 30, 400);
-            svg_doc.firstChild.setAttribute('width', new_width + 'px');
-        }
-    }
-}
-
-/* --------------------- TOOLTIP-RELATED FUNCTIONS --------------------- */
-
-// change tooltip text on hover
-function displayTooltip(tooltip, classname) {
-    // get svg elements
-    let panels = document.getElementsByClassName(classname);
-    let code_obj = panels[0];
-    let tl_obj = panels[1];
-    let tl_svg = panelRoot(tl_obj);
-    if (!tl_svg) return;
-    // get elements that will trigger function
-    let triggers = tl_svg.getElementsByClassName('tooltip-trigger');
-
-    // track time
-    var time_start = null;
-
-    for (let i = 0; i < triggers.length; i++) {
-        // prevent adding duplicate listeners
-        if (triggers[i].classList.contains('listener')) break;
-        else triggers[i].classList.add('listener');
-
-        triggers[i].addEventListener('mousemove', showTooltip);
-        triggers[i].addEventListener('mouseleave', hideTooltip);
-        triggers[i].addEventListener('mouseenter', insertUnderline);
-    }
-
-    function showTooltip(e) {
-        // only set time once, prevent from changing every time mouse moves
-        if (!time_start) time_start = Date.now();
-
-        // Fill in the text and show the box first: its size decides where it
-        // can go without leaving the viewport.
-        let text = e.currentTarget.getAttributeNS(null, "data-tooltip-text");
-        tooltip.innerHTML = text;
-        themeTooltip(tooltip, tl_svg);
-        tooltip.style.display = "block";
-
-        let pos = placeTooltip(tooltip, mousePos(e, tl_obj));
-        tooltip.style.transform = "translate(" + pos.x + "px, " + pos.y + "px)";
-    }
-
-    function hideTooltip(e) {
-        tooltip.style.display = 'none';
-        tooltip.innerHTML = '';
-
-        // Telemetry hook, a no-op by default. RustViz 1 sent every hover
-        // to Google Analytics here; that is gone. Only a page that loads
-        // rv-telemetry.js (it is loaded only when a telemetry endpoint is
-        // configured) defines window.rvTelemetry; it gets the hovered
-        // element and when the hover started and ended.
-        if (window.rvTelemetry && typeof window.rvTelemetry.tooltipHover === 'function') {
-            window.rvTelemetry.tooltipHover(classname, e.currentTarget, time_start, Date.now());
-        }
-        time_start = null; // reset
-
-        removeUnderline(e, classname, code_obj);
-    }
-
-    /* ---- SHOW RELEVANT LINES ---- */
-    function insertUnderline(e) {
-        // A branch column's diagonal from the split or to the join
-        // passes other arms' lines; it underlines nothing (#369).
-        if (e.currentTarget.getAttribute('data-underline') === 'none') return;
-        // A branch column's hover polygon names the y-range of its
-        // arm's own lines.
-        let underline_y = e.currentTarget.getAttribute('data-underline-y');
-        let codeRoot = panelRoot(code_obj);
-        let ownerDoc = panelOwnerDocument(code_obj);
-        if (!codeRoot) return;
-        let codeGroup = codeRoot.getElementById ? codeRoot.getElementById('code') : codeRoot.querySelector('#code');
-        if (!codeGroup) return;
-        let begin = 0, end = 0;
-        let by_row = false;
-        if (underline_y) {
-            let ys = underline_y.split(' ').map(parseFloat);
-            // The range names rows (a line's text y - 5), not text ys: a
-            // line belongs to the arm when its row lies inside it, both
-            // ends inclusive. The match below compares rows.
-            by_row = true;
-            begin = Math.min(ys[0], ys[1]);
-            end = Math.max(ys[0], ys[1]);
-        }
-        else if (e.currentTarget.tagName === 'path') {
-            let arr = e.currentTarget.getAttribute('d').split(' ');
-            if (e.currentTarget.parentNode.id === 'ref_line') {
-                begin = parseInt(arr[2]);
-                end = parseInt(begin) + 2*parseInt(arr[5]) + parseInt(arr[7]) + 5; // + 5 to include last line
+// Code offsets are UTF-16 positions in the displayed Rust text. SVG measures
+// the actual glyphs, including tabs, non-ASCII names and bold keywords.
+// The gutter and the initial space live outside the indexed text.
+function underlinePieces(code, details) {
+    const {pieces} = details;
+    const numbered = numberedPieces(details);
+    const svg = (tag) => code.ownerDocument.createElementNS('http://www.w3.org/2000/svg', tag);
+    const row = new Map();
+    const annotations = svg('g');
+    annotations.classList.add('rv-pieces');
+    annotations.style.pointerEvents = 'none';
+    for (const [i, ranges] of pieces.entries()) {
+        for (const [n, from, to] of ranges) {
+            if (!row.has(n)) {
+                const text = code.querySelector('text[data-rv-line="' + n + '"]');
+                if (!text) continue;
+                const gutter = text.querySelector('.line-number');
+                const skip = gutter ? text.firstChild.textContent.length + gutter.textContent.length : 0;
+                row.set(n, { text, skip, parts: [] });
             }
-            else {
-                let y1 = parseInt(arr[1].split(',')[1]);
-                let y2 = parseInt(arr[3].split(',')[1]);
-                begin = Math.min(y1, y2);
-                end = Math.max(y1, y2);
-            }
-        }
-        else if (e.currentTarget.tagName === 'line') {
-            let y1 = e.currentTarget.getAttribute('y1');
-            let y2 = e.currentTarget.getAttribute('y2');
-            begin = Math.min(y1, y2);
-            end = Math.max(y1, y2);
-        }
-        else {
-            if (e.currentTarget.tagName === 'circle') {
-                begin = end = parseInt(e.currentTarget.getAttribute('cy')) + 5;
-            }
-            else if (e.currentTarget.tagName === 'use') {
-                begin = end = parseInt(e.currentTarget.getAttribute('y')) + 5;
-            }
-            else if (e.currentTarget.tagName === 'g') {
-                // A group: a drop dot (circle + triangle), a merged call dot,
-                // or an arrow (shaft + head). It has no y attribute of its
-                // own: use its circle's centre, else the arrow's first point,
-                // else (a hop arrow's path) the lines its box spans.
-                let c = e.currentTarget.querySelector('circle');
-                let pl = e.currentTarget.querySelector('polyline');
-                if (c) {
-                    begin = end = parseInt(c.getAttribute('cy')) + 5;
-                } else if (pl) {
-                    let arr = pl.getAttribute('points').split(' ');
-                    begin = end = parseInt(arr[1]) + 5;
-                } else {
-                    let bb = e.currentTarget.getBBox();
-                    begin = bb.y;
-                    end = bb.y + bb.height + 5;
+            const {text, skip, parts} = row.get(n);
+            if (from >= to || skip + to > text.getNumberOfChars()) continue;
+            const a = text.getStartPositionOfChar(skip + from);
+            const b = text.getEndPositionOfChar(skip + to - 1);
+            let left = Math.min(a.x,b.x), right = Math.max(a.x,b.x);
+            // In a mixed-direction token such as r#אב the last character
+            // can end in the middle of the word. Cover the whole selection.
+            if (/[^\x00-\x7f]/.test(text.textContent.slice(skip + from, skip + to))) {
+                for (let k = skip + from; k < skip + to; k++) {
+                    const box = text.getExtentOfChar(k);
+                    left = Math.min(left,box.x);
+                    right = Math.max(right,box.x + box.width);
                 }
             }
-            else if (e.currentTarget.tagName === 'polyline') {
-                let arr = e.currentTarget.getAttribute('points').split(' ');
-                begin = end = parseInt(arr[1]) + 5;
+            const line = svg('line');
+            line.setAttribute('class', 'code emph');
+            line.setAttribute('data-rv-piece', i + 1);
+            line.setAttribute('x1', left);
+            line.setAttribute('x2', right);
+            annotations.append(line);
+            let badge;
+            // A second selection may start inside this one. Its
+            // continuation must still identify which item it serves.
+            if (numbered) {
+                badge = svg('text');
+                badge.style.cssText = 'fill: var(--rv-underline, currentColor); font: bold 10px sans-serif;';
+                badge.textContent = i + 1;
+                annotations.append(badge);
             }
-            else { // e.currentTarget.tagName === 'text'
-                begin = end = parseInt(e.currentTarget.getAttribute('y'));
-            }
-        }
-
-        // add underlining to every relevant line
-        let lines = codeGroup.children;
-        let len = lines.length; // prevent len from changing
-        for (let i=0; i<len; ++i) {
-            let ly = parseInt(lines[i].getAttribute('y'));
-            let in_range = by_row ? (ly - 5 >= begin - 2 && ly - 5 <= end + 2)
-                                  : (ly >= begin && ly <= end);
-            if (in_range) { // only underline relevant code
-                // Underline the whole line: one SVG line across the line's own
-                // measured box. (It used to be a row of '_' sized by assuming
-                // 8px per character, which fell short with the rendered font.)
-                let box = lines[i].getBBox();
-                let emph = ownerDoc.createElementNS('http://www.w3.org/2000/svg', 'line');
-                emph.setAttribute('class', 'code emph');
-                emph.setAttribute('x1', box.x);
-                emph.setAttribute('x2', box.x + box.width);
-                emph.setAttribute('y1', ly + 4);
-                emph.setAttribute('y2', ly + 4);
-                emph.setAttribute('stroke', 'currentColor');
-                emph.setAttribute('stroke-width', '2');
-                codeGroup.appendChild(emph);
-            }
+            parts.push({line, badge, left, right, y: a.y});
         }
     }
+    annotations.style.visibility = 'hidden';
+    code.append(annotations);
+    for (const {text,parts} of row.values()) arrangeKeys(text, parts);
+    annotations.style.removeProperty('visibility');
+    return [...row.values()];
 }
 
-// The tooltip lives in the host page, outside the panels' stylesheet, so
-// take its colours from the timeline panel's theme (the plugin's
-// themes.rs: --rv-tooltip-bg/-fg/-border). Panels from before themes
-// don't set them and keep the original translucent grey box.
 function themeTooltip(tooltip, svg) {
     let view = svg.ownerDocument && svg.ownerDocument.defaultView;
     if (!view) return;
     let cs = view.getComputedStyle(svg);
     let v = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
-    tooltip.style.background = v('--rv-tooltip-bg', 'rgb(70, 70, 70, 0.6)');
+    // The light theme has a translucent color. Give it an opaque
+    // backing so a call sign cannot show through the sentence.
+    const background = v('--rv-tooltip-bg', 'rgb(70, 70, 70)');
+    tooltip.style.background = 'linear-gradient(' + background + ',' + background + '),rgb(70,70,70)';
     tooltip.style.color = v('--rv-tooltip-fg', 'white');
     // an outline that takes no layout space (transparent in light)
     tooltip.style.boxShadow = '0 0 0 1px ' + v('--rv-tooltip-border', 'transparent');
@@ -305,70 +300,94 @@ function mousePos(evt, obj) {
 // Gaps between the pointer and the tooltip box, like a native tooltip: by
 // default 12px right of and 16px below the pointer; flipped left its right
 // edge is 12px left of the pointer, flipped up its bottom edge 8px above it.
-const TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
+// (`var`: mdBook's print page has this script once for each chapter, and a
+// second `const` would be an error.)
+var TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
 
-function placeTooltip(tooltip, mouse) {
+// Use the row's actual height and the measured ends of each underline.
+// In an object both are local to the SVG viewport, like a mouse event.
+function protectedPieces(rows) {
+    const ink = [], context = [];
+    for (const {text,parts} of rows) {
+        const panel = text.ownerDocument !== document && text.ownerDocument.defaultView.frameElement;
+        const origin = panel ? panel.getBoundingClientRect() : {left:0,top:0};
+        const row = text.getBoundingClientRect();
+        const full = {
+            left: origin.left + row.left - 3,
+            right: origin.left + row.right + 3,
+            top: origin.top + row.top - 3,
+            bottom: origin.top + row.bottom + 3
+        };
+        for (const {line,badge} of parts) {
+            const span = line.getBoundingClientRect();
+            const label = badge ? badge.getBoundingClientRect() : span;
+            const bottom = origin.top + Math.max(row.bottom,span.bottom,label.bottom) + 3;
+            full.bottom = Math.max(full.bottom,bottom);
+            ink.push({
+                left: origin.left + Math.min(span.left,label.left) - 3,
+                right: origin.left + Math.max(span.right,label.right) + 3,
+                top: full.top, bottom
+            });
+        }
+        context.push(full);
+    }
+    return {context, ink};
+}
+
+// Candidate positions for the box begin or end against a protected edge.
+// At each x, the remaining forbidden intervals for y form a sorted union.
+// Try the usual pointer offset first and only search if it would hide code.
+function besidePieces(preferred, limits, size, pieces, mouse) {
+    const {x,y} = preferred, {width,height} = size;
+    const keep = pieces.concat({
+        left:mouse.x-6, right:mouse.x+6, top:mouse.y-6, bottom:mouse.y+6
+    });
+    if (!keep.some(r => x < r.right && x+width > r.left && y < r.bottom && y+height > r.top))
+        return preferred;
+    keep.sort((a,b)=>a.top-b.top);
+    const candidates = new Set([x,limits.left,limits.right]);
+    for (const r of keep) {
+        candidates.add(Math.floor(r.left-width));
+        candidates.add(Math.ceil(r.right));
+    }
+    let best, distance = Infinity;
+    for (const u of candidates) {
+        if (u < limits.left || u > limits.right) continue;
+        let start = limits.top;
+        function consider(end) {
+            if (end < start) return;
+            const v = Math.min(end,Math.max(start,y));
+            const d = (x-u)**2 + (y-v)**2;
+            if (d < distance) { best = {x:u,y:v}; distance = d; }
+        }
+        for (const r of keep) {
+            if (u >= r.right || u+width <= r.left) continue;
+            consider(Math.min(limits.bottom,Math.floor(r.top-height)));
+            start = Math.max(start,Math.ceil(r.bottom));
+        }
+        consider(limits.bottom);
+    }
+    return best;
+}
+
+function placeTooltip(tooltip, mouse, highlighted=[]) {
     const margin = 8;
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = window.innerHeight || document.documentElement.clientHeight;
-    const w = tooltip.offsetWidth;
-    const h = tooltip.offsetHeight;
+    const width = tooltip.offsetWidth;
+    const height = tooltip.offsetHeight;
     let x = mouse.x + TOOLTIP_DX;
-    if (x + w > vw - margin) x = mouse.x - w;
-    x = Math.max(margin, Math.min(x, vw - margin - w));
+    if (x + width > vw - margin) x = mouse.x - TOOLTIP_DX - width;
     let y = mouse.y + TOOLTIP_DY;
-    if (y + h > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - h;
-    y = Math.max(margin, Math.min(y, vh - margin - h));
-    return {
-        x: Math.round(x + window.scrollX),
-        y: Math.round(y + window.scrollY)
-    };
-}
-
-function removeUnderline(e, classname, code_obj) {
-    let panel = code_obj || document.getElementsByClassName(classname + ' code_panel')[0];
-    let root = panelRoot(panel);
-    if (!root) return;
-    let arr = root.getElementsByClassName('emph');
-    for (let i = arr.length-1; i >= 0; --i) {
-        arr[i].remove();
-    }
-}
-
-/* --------------- TOGGLE ALL SVGS --------------- */
-function toggleAll(turn_on) {
-    let evt = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      view: window
-    });
-
-    let arr = document.getElementsByClassName('toggle-button');
-    for (const obj of arr) {
-        if (turn_on && obj.classList.contains('fa-toggle-off')) {
-            obj.dispatchEvent(evt);
-        }
-        else if (!turn_on && obj.classList.contains('fa-toggle-on')) {
-            obj.dispatchEvent(evt);
-        }
-    }
-}
-
-/* --------------- TOGGLE ALL STRUCTS --------------- */
-function toggleStruct(turn_on) {
-    var evt = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      view: window
-    });
-
-    var arr = document.getElementsByClassName('non-struct');
-    for (const obj of arr) {
-        if (turn_on && obj.classList.contains('fa-toggle-off')) {
-            obj.dispatchEvent(evt);
-        }
-        else if (!turn_on && obj.classList.contains('fa-toggle-on')) {
-            obj.dispatchEvent(evt);
-        }
-    }
+    if (y + height > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - height;
+    const right = vw - margin - width, bottom = vh - margin - height;
+    x = Math.round(Math.max(margin, Math.min(x,right)));
+    y = Math.round(Math.max(margin, Math.min(y,bottom)));
+    const {context,ink} = protectedPieces(highlighted);
+    const place = keep => besidePieces({x,y}, {left:margin,top:margin,right,bottom},
+        {width,height}, keep, mouse);
+    // Prefer to keep the surrounding expression in view too. Fall
+    // back to just the marked ranges on a crowded or narrow page.
+    const pos = place(context) || place(ink) || {x,y};
+    return {x:pos.x+window.scrollX, y:pos.y+window.scrollY};
 }

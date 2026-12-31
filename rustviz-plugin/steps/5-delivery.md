@@ -1,22 +1,23 @@
 # 5 of 5 • Does the page tell the checked history?
 
-**This is an opt-in check.** The existing plugin, its default output,
-the library, hosts and previous test collection stay in place. A separate
-change proposes making this lesson the product.
+Run `cargo test --locked -p rustviz-plugin --lib` and `cargo test --locked -p rustviz-plugin --test steps`. From a crate containing [receipts](5/receipts.rs), run `cargo rv-plugin` for the page, or `cargo rv-plugin --lesson checked` for the input to the drawing. [Part 4](4-page.md) has a local viewer. The [wire format](../docs/element-ids.md) describes the fields.
 
-Run `cargo test --locked -p rustviz-plugin --lib steps::` and
-`cargo test --locked -p rustviz-plugin --test steps`. From a crate containing
-[receipts](5/receipts.rs), run `cargo rv-plugin --lesson page` for the
-verified preview or `cargo rv-plugin --lesson checked` for its input.
-[Part 4](4-page.md) has a local viewer. The [wire format](element-ids.md)
-describes the fields.
+**Scope changed.** The earlier implementation attempted borrow lifetimes, branches, loops, projections, destructuring, closures and other Rust features. The new one shows [straight-line moves and copies](1-membership.md). The wider tooltip, geometry and loan assertions depended on that old implementation and its `RV3_FACTS` schema. This change retires that schema and those claims. The Rust inputs remain in the test collection. Unsupported neighbors must be accounted for, including when none of the functions can be drawn.
 
-The preview includes one decision per body, including omissions. Only
-`drawn` means the function appears on the timeline. The [viewer](lesson.js)
-uses text nodes for claims. A linked name is isolated from its neighbors
-for bidirectional display. On a [mixed-direction token](5/names.rs), the
-underline includes individual glyph extents because the logical end can
-fall inside the word.
+The [integration suites](../tests/README.md) still compile the original
+Rust inputs, including the Book, issue pairs, inline examples and
+variants. They check both panels and all notices. Linux CI also compiles
+a shared use and a mutable use separately at each offered break. [Issue
+1620](../tests/rv3_issues/1620_same_var_assign_oneline.rs) pins the visual
+order of three receipts, two replacements and the closing drop. The
+earlier issue assertions remain as evidence on disk. A notice for a
+borrow or branch gives no evidence about how to draw one.
+
+## Reading a page
+
+The [library](../../rustviz-lib/src/lib.rs) requires the inventory even when it is empty. `notes()` gives the ordered plain-text messages for the reader. `inventory()` gives one decision per body, including omissions. A successful compiler comparison is required as well as membership. Only `drawn` means the function appears on the timeline.
+
+`rustviz html`, mdBook and the playground include these messages. `rustviz svg` sends them to stderr, or in a JSON array on stdout with `--notes-json`. The playground includes the messages in both caches. The CLI and preprocessor embed the [same browser code](../../rustviz-lib/src/helpers.js) for inline and object panels. It displays claim text with DOM text nodes and measures each underline in the matching source panel. The playground ships a checked copy. A linked name is isolated from its neighbors for bidirectional display. On a [mixed-direction token](5/names.rs), the underline also covers the individual glyph extents because its logical end can fall inside the word. The panel audit stops at SVG serialization. Font metrics, host CSS, browser event handling and the visibility of annotations under scrolling remain browser responsibilities.
 
 ## Three claims to check
 
@@ -34,10 +35,6 @@ The [construction argument](delivery-proof.md) explains why these obligations fi
 
 ## What reaches a reader
 
-The [gate](../src/steps/audit/mod.rs) runs before the opt-in page can
-be serialized. An inconsistency here fails the command. The
-[launcher](../src/steps/selection.rs) stages each candidate privately
-and selects one after Cargo succeeds. The ordinary plugin still follows
-its existing path.
+Only the verified result can be serialized as a page. An inconsistency at this gate fails the command. The [launcher](../src/steps/selection.rs) stages each candidate privately and selects one after Cargo succeeds. `--write-to-cwd` takes those same SVG strings and reports notices on standard error. There is one drawing implementation.
 
 These are arguments relative to the [pinned compiler and the agreed history](3-instructions.md). The checker shares the file mapping, the presentation vocabulary, the palette and fixed style rules. It verifies the serialized page. It cannot establish the correctness of those shared definitions, of a host's CSS, of fonts or of a browser's hit testing. It assumes ordinary compilation, representable coordinates and sufficient resources. Browser tests exercise the last part of the path separately.

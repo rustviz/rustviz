@@ -7,7 +7,11 @@ from pathlib import Path
 import sys
 
 page = json.load(sys.stdin)
-script = Path(__file__).with_name("lesson.js").read_text(encoding="utf-8")
+# In the source tree use the same file as the CLI and mdBook. When
+# reviewing a packaged plugin, pass the path to that file explicitly.
+helpers = (Path(sys.argv[1]) if len(sys.argv) > 1 else
+           Path(__file__).resolve().parents[2] / "rustviz-lib/src/helpers.js")
+script = helpers.read_text(encoding="utf-8")
 print("""<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

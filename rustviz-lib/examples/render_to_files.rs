@@ -17,7 +17,6 @@ const SNIPPET: &str = r#"
 fn main() {
     let s = String::from("hello");
     let t = s;
-    println!("{}", t);
 }
 "#;
 
@@ -29,6 +28,9 @@ fn main() {
     fs::create_dir_all(&out_dir).unwrap();
 
     let rv = Rustviz::new(SNIPPET).expect("plugin invocation failed");
+    for note in rv.notes() {
+        eprintln!("{note}");
+    }
     fs::write(out_dir.join("code.svg"), rv.code_panel_string()).unwrap();
     fs::write(out_dir.join("timeline.svg"), rv.timeline_panel_string()).unwrap();
 

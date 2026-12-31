@@ -1,15 +1,13 @@
 # Known bugs
 
-Minimal repros of drawings main gets wrong. Each compiles and renders; none
-pins its wrong output as expected. They run through the corpus-wide invariant
-checks and the rustc oracle (`RV_ORACLE=1`), and the violations main has on
-them are listed in `KNOWN_INVARIANT_FAILURES` and `KNOWN_ORACLE_FAILURES`
-by issue (a fix deletes its entries). Files are named `<issue>_<what>.rs`.
+These are historical reproductions named `<issue>_<what>.rs`. Each runs
+through the [same checks](../README.md) as the regular fixtures.
+The table below records the original failure. An explanatory notice for
+a function outside the current lesson leaves that issue open.
 
 ## Programs kept from the closed 2.x fix PRs
 
-2.x fixes stopped at 2.1.1; RustViz 3 rebuilds the drawing on the borrow
-checker's MIR facts. These programs came from the 2.x fix branches that were
+2.x fixes stopped at 2.1.1. These programs came from the 2.x fix branches that were
 closed unmerged (#1600 #1602 #1603 #1610 #1616 #1619 #1646 #1667 #1696 #1746
 #1754 #1777, #1807 #1808 #1820 #1821 #1822, and the `cx/cx-text-a`,
 `cx/cx-c18`, `cx/cx-c04`, `cx/cx-c09` branches). Only programs main still
