@@ -1467,10 +1467,14 @@ fn check_edit(
     edit: &str,
     denials: &[(&str, u64, u64)],
 ) {
+    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
+    check_insertion(src, row, edit, permitted, denials)
+}
+
+fn check_insertion(src: &str, row: u64, edit: &str, permitted: bool, denials: &[(&str, u64, u64)]) {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("edit.rs");
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
     let mut lines: Vec<_> = src.lines().collect();
     lines.insert(row as usize - 1, edit);
     std::fs::write(&file, lines.join("\n")).unwrap();
@@ -1948,6 +1952,7 @@ fn after(x:i32) -> i32 { x }
     }
 }
 
+mod bounds;
 mod construction;
 mod results;
 mod wholes;

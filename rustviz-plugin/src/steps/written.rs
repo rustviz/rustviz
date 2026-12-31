@@ -2,6 +2,8 @@
 //! This walk reads neither the MIR nor the other decision.
 mod construction;
 mod format;
+mod interface;
+use interface::signature;
 
 use super::history::{Constant, Field, Shape};
 use super::words::Ground;
@@ -297,116 +299,6 @@ impl<'hir> Visitor<'hir> for WrittenTypes {
     }
 }
 
-// A caller needs the callee's interface, even when its body uses
-// operations outside this lesson. Do not recursively check callees.
-fn signature(
-    tcx: TyCtxt<'_>,
-    d: LocalDefId,
-    root: Option<&mut BTreeSet<BytePos>>,
-) -> Check<(Kind, Vec<usize>)> {
-    let span = tcx.def_span(d);
-    let hir::Node::Item(item) = tcx.hir_node_by_def_id(d) else {
-        return Err((FunctionItem, span));
-    };
-    let hir::ItemKind::Fn {
-        sig,
-        generics,
-        has_body: true,
-        ..
-    } = item.kind
-    else {
-        return Err((FunctionItem, span));
-    };
-    source(tcx, item.hir_id(), span)?;
-    if let Some(bangs) = root {
-        syntax(tcx, item.span, bangs)?;
-    }
-    if sig.decl.opt_delegation_sig_id().is_some()
-        || !sig.header.is_safe()
-        || sig.header.is_const()
-        || sig.header.is_async()
-        || sig.header.abi != rustc_abi::ExternAbi::Rust
-        || sig.decl.c_variadic()
-    {
-        return Err((Header, sig.span));
-    }
-    // Elision and repeated names have already been resolved to HIR
-    // declarations. Only the outer reference can declare a lifetime.
-    if !generics.predicates.is_empty()
-        || generics.params.iter().any(|p| {
-            !matches!(
-                p.kind,
-                hir::GenericParamKind::Lifetime {
-                    kind: hir::LifetimeParamKind::Explicit
-                        | hir::LifetimeParamKind::Elided(
-                            hir::MissingLifetimeKind::Ampersand
-                                | hir::MissingLifetimeKind::Underscore
-                        )
-                }
-            )
-        })
-    {
-        return Err((Generic, sig.span));
-    }
-
-    // Still visit everything *under* an allowed lifetime, even a
-    // binder or const argument erased by a type alias.
-    let parameter = |syntax: &hir::Ty<'_>, ty: &Kind| -> Check<Option<u32>> {
-        let (inside, name) = if ty.is_reference() {
-            let hir::TyKind::Ref(lt, t) = syntax.kind else {
-                return Err((Type, syntax.span));
-            };
-            let hir::LifetimeKind::Param(id) = lt.kind else {
-                return Err((Generic, syntax.span));
-            };
-            (t.ty, Some(id.local_def_index.as_u32()))
-        } else {
-            (syntax, None)
-        };
-        if let ControlFlow::Break(at) = WrittenTypes.visit_ty_unambig(inside) {
-            return Err((Type, at));
-        }
-        Ok(name)
-    };
-    let signature = tcx
-        .fn_sig(d)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .skip_binder();
-    if signature.inputs().len() != sig.decl.inputs.len() {
-        return Err((Header, sig.span));
-    }
-    let mut inputs = vec![];
-    for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        inputs.push(parameter(syntax, &kind(tcx, d, t, sig.span)?)?);
-    }
-    let used: BTreeSet<_> = inputs.iter().flatten().copied().collect();
-    if used
-        != generics
-            .params
-            .iter()
-            .map(|p| p.def_id.local_def_index.as_u32())
-            .collect()
-    {
-        return Err((Generic, sig.span));
-    }
-    let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
-    let mut selected = vec![];
-    if let hir::FnRetTy::Return(syntax) = sig.decl.output {
-        if let Some(output) = parameter(syntax, &result)? {
-            if !used.contains(&output) {
-                return Err((Generic, syntax.span));
-            }
-            for (i, input) in inputs.into_iter().enumerate() {
-                if input == Some(output) {
-                    selected.push(i);
-                }
-            }
-        }
-    }
-    Ok((result, selected))
-}
-
 fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
     match t.kind {
         hir::TyKind::Ref(..) | hir::TyKind::Infer(()) => Ok(()),
@@ -643,6 +535,11 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut selected = vec![];
         let (args, text) = match role {
             DefKind::Fn => {
+                // The formal regions at a direct call are fresh. An explicit
+                // lifetime argument could fix one in the caller instead.
+                if segment.args().span_ext().is_some() && !segment.args().args.is_empty() {
+                    return Err((Call, f.span));
+                }
                 let local = id.as_local().ok_or((Call, f.span))?;
                 let (output, positions) =
                     signature(self.cx, local, None).map_err(|(reason, _)| match reason {

@@ -3,6 +3,7 @@
 //! path and a real use tell us why rustc still requires that issue.
 mod calls;
 mod format;
+mod instance;
 mod relations;
 
 use super::{Check, Error, Machine, Outline};
@@ -35,6 +36,12 @@ pub(super) struct Evidence {
     /// Return slot and the universal it must satisfy.
     #[serde(skip_serializing_if = "Option::is_none")]
     promise: Option<[usize; 2]>,
+    /// Declared non-reflexive bounds before adding static and body.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    assumptions: Vec<[usize; 2]>,
+    /// Actual item arguments, constraints and output at the terminator.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    instances: Vec<instance::Application>,
     /// Formal inputs for all shared arguments, including literals.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     formals: Vec<calls::Formal>,
@@ -50,6 +57,8 @@ impl Evidence {
         self.issues.is_empty()
             && self.flows.is_empty()
             && self.promise.is_none()
+            && self.assumptions.is_empty()
+            && self.instances.is_empty()
             && self.formals.is_empty()
             && self.formatting.is_empty()
             && self.arguments.is_empty()
@@ -365,7 +374,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         // At definition time the quantifier is universal. The
         // argument locals and _0 are equated with the corresponding
         // signature regions. Two positions can name one universal.
-        let mut parameters = calls::Instance::default();
+        let parameters = instance::Boundary::read(tcx, b.source.def_id(), input)?;
         let signature = tcx
             .fn_sig(b.source.def_id())
             .instantiate_identity()
@@ -389,7 +398,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if sources.next().is_some() {
                 return Err(bad(0, "ambiguous boundary region"));
             }
-            parameters.bind(t, source, 0)?;
+            parameters.bind(t, source)?;
             if l == mir::RETURN_PLACE {
                 self.evidence.promise = Some([region, source]);
                 continue;
@@ -423,6 +432,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             );
         }
 
+        self.evidence.assumptions = parameters.assumptions;
         let mut edges = calls::Edges::new(input);
         let carrier = |dest, i: usize, region, origin| Carrier {
             origin,

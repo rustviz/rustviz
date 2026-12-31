@@ -97,31 +97,56 @@ impl Edges {
     }
 }
 
-// Match occurrences of a bound variable, in either a declaration
-// or one fresh call instance. Distinct variables cannot alias here.
-#[derive(Default)]
-pub(super) struct Instance {
-    assigned: BTreeMap<usize, usize>,
-    taken: BTreeSet<usize>,
-}
-
-impl Instance {
-    pub(super) fn bind(&mut self, formal: ty::Ty<'_>, vid: usize, i: usize) -> Check<()> {
-        let ty::Ref(r, _, mir::Mutability::Not) = *formal.kind() else {
-            return Err(bad(i, "shared formal"));
-        };
-        let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), r) = r.kind() else {
-            return Err(bad(i, "bound formal"));
-        };
-        let key = r.var.as_usize();
-        let ok = match self.assigned.insert(key, vid) {
-            None => self.taken.insert(vid),
-            Some(old) => old == vid,
-        };
-        if !ok {
-            return Err(bad(i, "inconsistent signature instance"));
+impl Edges {
+    // Check every edge at the terminator. A private region may have
+    // exactly these incident edges, even if it is used only in bounds.
+    // 'static is shared, so check the required edges there individually.
+    fn verify(
+        &mut self,
+        required: &[[usize; 2]],
+        private: &BTreeSet<usize>,
+        mid: usize,
+        i: usize,
+    ) -> Check<()> {
+        let mut incoming = Arcs::new();
+        let mut outgoing = Arcs::new();
+        for &[a, b] in required {
+            if !self
+                .outgoing
+                .get(&a)
+                .is_some_and(|es| es.contains(&(b, mid)))
+            {
+                return Err(bad(i, "missing call constraint"));
+            }
+            incoming.entry(b).or_default().insert((a, mid));
+            outgoing.entry(a).or_default().insert((b, mid));
+        }
+        for v in private {
+            if !self.reserved.insert(*v)
+                || self.incoming.get(v) != incoming.get(v)
+                || self.outgoing.get(v) != outgoing.get(v)
+            {
+                return Err(bad(i, "shared call instance"));
+            }
         }
         Ok(())
+    }
+
+    // Use actual incidence, before SCC condensation. Do not cross to
+    // other calls through a 'static assumption or a local carrier.
+    fn suppliers(&self, private: &BTreeSet<usize>, root: usize, mid: usize) -> BTreeSet<usize> {
+        let mut need = BTreeSet::new();
+        let mut pending = vec![root];
+        while let Some(v) = pending.pop() {
+            if need.insert(v) {
+                for &(src, at) in self.incoming.get(&v).into_iter().flatten() {
+                    if at == mid && private.contains(&src) {
+                        pending.push(src);
+                    }
+                }
+            }
+        }
+        need
     }
 }
 
@@ -182,8 +207,8 @@ impl<'tcx> Walk<'_, 'tcx> {
         if inputs.len() != sig.inputs().len() {
             return Err(bad(i, "argument count"));
         }
-        let mut instance = Instance::default();
-        let mut incoming = Arcs::new();
+        let mut instance = super::instance::Instance::new(tcx, def, params, i)?;
+        let mut required = instance.outlives.clone();
         let mut actuals = vec![];
         for (argument, (arg, input)) in args.iter().zip(inputs).enumerate() {
             let formal = sig.inputs()[argument];
@@ -205,7 +230,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let region = edges.target(c.region, mid, i)?;
             instance.bind(formal, region, i)?;
-            incoming.entry(region).or_default().insert((c.region, mid));
+            required.push([c.region, region]);
             actuals.push((argument, region, c.origin));
             self.evidence.formals.push(Formal {
                 call,
@@ -256,46 +281,41 @@ impl<'tcx> Walk<'_, 'tcx> {
             self.evidence.arguments.insert(operand, p.local.index());
         }
 
-        // Only the selected input region may have an edge out, and
-        // only into the actual result slot. Match both directions of
-        // the incidence to exclude another call sharing a private node.
-        let mut returned = None;
-        for (formal, sources) in incoming {
-            if !edges.reserved.insert(formal) || edges.incoming.get(&formal) != Some(&sources) {
-                return Err(bad(i, "shared call instance"));
-            }
-            let Some(out) = edges.outgoing.get(&formal) else {
-                continue;
-            };
+        let output = if result.is_reference() {
             let ty::Ref(r, _, _) = *b.local_decls[destination.local].ty.kind() else {
                 return Err(bad(i, "unexpected call result"));
             };
             let ty::ReVar(v) = r.kind() else {
                 return Err(bad(i, "result region"));
             };
-            if !out.iter().copied().eq([(v.as_usize(), mid)]) || returned.replace(formal).is_some()
-            {
-                return Err(bad(i, "call result constraint"));
-            }
-            instance.bind(sig.output(), formal, i)?;
-        }
-        if result.is_reference() != returned.is_some() {
-            return Err(bad(i, "missing call result"));
-        }
-        let Some(output) = returned else {
-            return Ok(None);
+            let from = instance.region(sig.output(), i)?;
+            required.push([from, v.as_usize()]);
+            Some(from)
+        } else {
+            None
         };
-        let mut selected = vec![];
+        edges.verify(&required, &instance.private, mid, i)?;
         let mut needs = BTreeSet::<Id>::new();
-        for (position, region, origin) in actuals {
-            if region == output {
-                selected.push(position);
-                needs.extend(origin.issues(&h.shared.results));
+        let mut selected = vec![];
+        if let Some(from) = output {
+            let longer = edges.suppliers(&instance.private, from, mid);
+            let permanent = edges.suppliers(&instance.private, 0, mid);
+            for (position, region, origin) in actuals {
+                if longer.contains(&region) && !permanent.contains(&region) {
+                    selected.push(position);
+                    needs.extend(origin.issues(&h.shared.results));
+                }
             }
         }
         if selected.into_iter().ne(requires.iter().map(|r| r.position)) {
             return Err(bad(i, "wrong call requirements"));
         }
+        self.evidence
+            .instances
+            .push(instance.record(call, loc, output));
+        let Some(output) = output else {
+            return Ok(None);
+        };
         h.shared.results.insert(call, needs.into_iter().collect());
         Ok(Some((destination.local, call, output)))
     }
@@ -412,5 +432,69 @@ fn a_join_requires_both_input_edges_and_the_output_edge_on_this_call() {
             requires.pop();
         })
         .is_err());
+    });
+}
+
+#[test]
+fn check_promises_separately_from_the_constraints_at_each_call() {
+    use super::{prove, Machine};
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    with_compiler("31/through", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        for name in ["through", "again"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let inspect = |change: &dyn Fn(&mut PoloniusInput)| {
+                let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+                let mut h = m.trace().unwrap();
+                let mut input = m.facts.input_facts.as_deref().unwrap().clone();
+                change(&mut input);
+                prove(&m, &input, &mut h)
+            };
+            let proof = inspect(&|_| {}).unwrap();
+            if name == "through" {
+                let missing = inspect(&|raw| {
+                    raw.known_placeholder_subset
+                        .retain(|(a, b)| [a.as_usize(), b.as_usize()] != [1, 2]);
+                });
+                assert!(matches!(
+                    missing,
+                    Err(super::Error::Loan {
+                        reason: "universal outlives assumptions",
+                        ..
+                    })
+                ));
+                continue;
+            }
+            let first = proof.formals[0].region;
+            let last = proof.formals[1].region;
+            // Remove the link through the middle region. A direct
+            // shortcut preserves reachability but fails the edge check.
+            let shortcut = inspect(&|raw| {
+                let output = raw
+                    .subset_base
+                    .iter()
+                    .find(|(_, b, _)| b.as_usize() == last)
+                    .unwrap()
+                    .1;
+                let edge = raw
+                    .subset_base
+                    .iter_mut()
+                    .find(|(a, _, _)| a.as_usize() == first)
+                    .unwrap();
+                assert_ne!(edge.1, output);
+                edge.1 = output;
+            });
+            assert!(matches!(
+                shortcut,
+                Err(super::Error::Loan {
+                    reason: "missing call constraint",
+                    ..
+                })
+            ));
+        }
     });
 }

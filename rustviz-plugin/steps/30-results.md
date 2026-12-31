@@ -7,6 +7,9 @@ In [positions](30/positions.rs), `both` always returns x. Changing y
 before the copy still fails. Giving y its own lifetime in `first`
 makes the same edit legal.
 
+[Lifetime bounds](31-bounds.md) extend the equal-lifetime rule below
+to directed chains and static requirements.
+
 ## Where the rule applies
 
 **The caller needs only the checked interface.** Keep the ordinary path,
@@ -18,10 +21,10 @@ elision. The referent is closed or `str`. Keep the earlier checks on all
 other syntax, including [formatting](12-formatting.md). The caller of
 `longest` qualifies even though the branch in its body does not.
 
-The [source reader](../src/steps/written.rs) takes the resolved lifetime
+The [source reader](../src/steps/written/interface.rs) takes the resolved lifetime
 declaration on each outer `&`. It still visits the contents, checking for
 other binders, lifetime spellings and anonymous bodies even under aliases.
-The [instruction reader](../src/steps/lowered.rs) requires late-bound
+The [instruction reader](../src/steps/lowered/interface.rs) requires late-bound
 regions of this function. No bounds, static lifetimes, type parameters,
 reference-hiding aliases, borrowed temporaries, second installations or
 added methods here.

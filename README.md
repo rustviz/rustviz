@@ -310,7 +310,9 @@ A [function returning a shared reference](rustviz-plugin/steps/30-results.md)
 can keep several arguments borrowed. In `let r = longest(&x, &y);`, if
 both inputs and the output share a lifetime, both x and y must stay
 borrowed while the result is needed. The result arrow goes from
-`longest` to r. Its hover names the inputs required by the signature.
+`longest` to r. Its hover links the required inputs. A
+[lifetime bound](rustviz-plugin/steps/31-bounds.md) can keep both
+owners borrowed even when the inputs have different lifetime names.
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with

@@ -1,6 +1,8 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! normal chain is ordered by successors, never by block number.
 mod aggregate;
+mod interface;
+pub(super) use interface::signature;
 
 use super::formatting::instructions::Program as Formats;
 use super::words::Ground;
@@ -227,7 +229,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
         return Ok(Kind::STRING);
     }
     if matches!(t.kind(), ty::Tuple(_) | ty::Adt(..)) {
-        // No early-bound parameters or predicates. Compare the
+        // The ground value has no free parameters. Compare the
         // post-analysis answers to the source reader's builder answers.
         return super::whole::classify(tcx, ty::TypingEnv::fully_monomorphized(), t, at);
     }
@@ -242,52 +244,6 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
         }
     }
     Err((Type, at))
-}
-
-pub(super) fn signature<'tcx>(tcx: TyCtxt<'tcx>, id: DefId, at: Span) -> Check<Vec<usize>> {
-    if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
-        return Err((FunctionItem, at));
-    }
-    if tcx.generics_of(id).count() != 0 {
-        return Err((Generic, at));
-    }
-    let sig = tcx
-        .fn_sig(id)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .skip_binder();
-    if !sig.is_fn_trait_compatible() || tcx.is_const_fn(id) {
-        return Err((Header, at));
-    }
-    let lifetime = |t: Ty<'tcx>| {
-        if !classify(tcx, t, at)?.is_reference() {
-            return Ok(None);
-        }
-        let ty::Ref(r, _, _) = *t.kind() else {
-            return Err((Type, at));
-        };
-        let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
-            return Err((Generic, at));
-        };
-        Ok(Some(arg.var))
-    };
-    let inputs = sig
-        .inputs()
-        .iter()
-        .map(|&t| lifetime(t))
-        .collect::<Check<Vec<_>>>()?;
-    let mut selected = vec![];
-    if let Some(output) = lifetime(sig.output())? {
-        for (i, input) in inputs.iter().enumerate() {
-            if *input == Some(output) {
-                selected.push(i);
-            }
-        }
-        if selected.is_empty() {
-            return Err((Generic, at));
-        }
-    }
-    Ok(selected)
 }
 
 fn place(p: Place<'_>, at: Span) -> Check<()> {
@@ -642,7 +598,8 @@ fn instructions<'tcx>(
             {
                 return Err((SecondReference, at));
             }
-            if (params.is_empty() && signature(tcx, id, at).is_ok())
+            if (params.iter().all(|arg| arg.as_region().is_some())
+                && signature(tcx, id, at).is_ok())
                 || container(
                     tcx,
                     b,

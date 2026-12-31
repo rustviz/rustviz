@@ -346,6 +346,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "direction",
+            include_str!("../../rustviz-plugin/steps/31/direction.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "through",
+            include_str!("../../rustviz-plugin/steps/31/through.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "permanent",
+            include_str!("../../rustviz-plugin/steps/31/permanent.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "promises",
+            include_str!("../../rustviz-plugin/steps/31/promises.rs"),
+            (5, 0, 0),
+        ),
+        (
             "longest",
             include_str!("../../rustviz-plugin/steps/30/longest.rs"),
             (2, 0, 1),

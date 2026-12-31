@@ -1,0 +1,190 @@
+//! Universal assumptions at definition and fresh regions at a call.
+//! Early-bound regions occur in the item arguments. Late-bound
+//! regions occur only after checking the call operands.
+use super::*;
+use rustc_hir::def_id::DefId;
+
+const STATIC: usize = 0;
+
+fn reference(t: ty::Ty<'_>, i: usize) -> Check<ty::Region<'_>> {
+    match *t.kind() {
+        ty::Ref(r, _, mir::Mutability::Not) => Ok(r),
+        _ => Err(bad(i, "shared formal")),
+    }
+}
+
+fn constraints(
+    predicates: ty::InstantiatedPredicates<'_>,
+    i: usize,
+    id: impl Fn(ty::Region<'_>) -> Check<usize>,
+) -> Check<Vec<[usize; 2]>> {
+    let mut arcs = BTreeSet::new();
+    for p in predicates.predicates {
+        let Some(ty::ClauseKind::RegionOutlives(ty::OutlivesPredicate(long, short))) =
+            p.skip_norm_wip().kind().no_bound_vars()
+        else {
+            return Err(bad(i, "unexpected predicate"));
+        };
+        let (a, b) = (id(long)?, id(short)?);
+        // The compiler constraint set discards reflexive edges.
+        if a != b {
+            arcs.insert([a, b]);
+        }
+    }
+    Ok(arcs.into_iter().collect())
+}
+
+// In a free function with lifetime parameters only, UniversalRegionsBuilder
+// numbers 'static first, then the item arguments in declaration order,
+// then the regions of the binder, then the function body.
+pub(super) struct Boundary {
+    early: usize,
+    pub(super) assumptions: Vec<[usize; 2]>,
+}
+
+impl Boundary {
+    pub(super) fn read(tcx: TyCtxt<'_>, def: DefId, input: &PoloniusInput) -> Check<Self> {
+        let early = tcx.generics_of(def).count();
+        let sig = tcx.fn_sig(def).instantiate_identity().skip_norm_wip();
+        let body = 1 + early + sig.bound_vars().len();
+        if input
+            .universal_region
+            .iter()
+            .map(|v| v.as_usize())
+            .ne(0..=body)
+        {
+            return Err(bad(0, "universal inventory"));
+        }
+        let assumptions = constraints(tcx.predicates_of(def).instantiate_identity(tcx), 0, |r| {
+            Self::universal(early, r)
+        })?;
+        let mut expected = BTreeSet::new();
+        expected.extend((1..=body).map(|fr| [STATIC, fr]));
+        expected.extend((0..body).map(|fr| [fr, body]));
+        expected.extend(assumptions.iter().copied());
+        let actual = input
+            .known_placeholder_subset
+            .iter()
+            .map(|(a, b)| [a.as_usize(), b.as_usize()])
+            .collect::<BTreeSet<_>>();
+        if actual != expected {
+            return Err(bad(0, "universal outlives assumptions"));
+        }
+        Ok(Self { early, assumptions })
+    }
+
+    fn universal(early: usize, r: ty::Region<'_>) -> Check<usize> {
+        match r.kind() {
+            ty::ReStatic => Ok(STATIC),
+            ty::ReEarlyParam(p) if (p.index as usize) < early => Ok(1 + p.index as usize),
+            ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), b) => {
+                Ok(1 + early + b.var.as_usize())
+            }
+            _ => Err(bad(0, "universal region")),
+        }
+    }
+
+    pub(super) fn bind(&self, t: ty::Ty<'_>, vid: usize) -> Check<()> {
+        if Self::universal(self.early, reference(t, 0)?)? != vid {
+            return Err(bad(0, "wrong signature universal"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Application {
+    call: Id,
+    at: [usize; 2],
+    early: Vec<usize>,
+    outlives: Vec<[usize; 2]>,
+    result: Option<usize>,
+}
+
+pub(super) struct Instance {
+    pub(super) private: BTreeSet<usize>,
+    late: BTreeMap<usize, usize>,
+    early: Vec<usize>,
+    pub(super) outlives: Vec<[usize; 2]>,
+}
+
+fn item_region(r: ty::Region<'_>, i: usize) -> Check<usize> {
+    match r.kind() {
+        ty::ReStatic => Ok(STATIC),
+        ty::ReVar(v) => Ok(v.as_usize()),
+        _ => Err(bad(i, "item region")),
+    }
+}
+
+impl Instance {
+    pub(super) fn new<'tcx>(
+        tcx: TyCtxt<'tcx>,
+        def: DefId,
+        params: ty::GenericArgsRef<'tcx>,
+        i: usize,
+    ) -> Check<Self> {
+        let mut private = BTreeSet::new();
+        let mut early = vec![];
+        let mut outlives = vec![];
+        // External operations are the independently recognized closed
+        // operations. They introduce no early-bound lifetime parameter.
+        if def.is_local() {
+            for arg in params.iter() {
+                let r = arg.as_region().ok_or(bad(i, "not a lifetime argument"))?;
+                let region = item_region(r, i)?;
+                if region == STATIC || !private.insert(region) {
+                    return Err(bad(i, "shared item argument"));
+                }
+                early.push(region);
+            }
+            outlives = constraints(tcx.predicates_of(def).instantiate(tcx, params), i, |r| {
+                item_region(r, i)
+            })?;
+        }
+        Ok(Self {
+            private,
+            early,
+            late: BTreeMap::new(),
+            outlives,
+        })
+    }
+
+    pub(super) fn bind(&mut self, t: ty::Ty<'_>, vid: usize, i: usize) -> Check<()> {
+        if let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), r) = reference(t, i)?.kind()
+        {
+            let consistent = match self.late.insert(r.var.as_usize(), vid) {
+                Some(old) => old == vid,
+                None => self.private.insert(vid),
+            };
+            if !consistent {
+                return Err(bad(i, "inconsistent signature instance"));
+            }
+        }
+        if self.region(t, i)? != vid {
+            return Err(bad(i, "wrong input region"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn region(&self, t: ty::Ty<'_>, i: usize) -> Check<usize> {
+        let r = reference(t, i)?;
+        match r.kind() {
+            ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), r) => self
+                .late
+                .get(&r.var.as_usize())
+                .copied()
+                .ok_or(bad(i, "missing late region")),
+            _ => item_region(r, i),
+        }
+    }
+
+    pub(super) fn record(self, call: Id, loc: Location, result: Option<usize>) -> Application {
+        Application {
+            call,
+            at: position(loc),
+            early: self.early,
+            outlives: self.outlives,
+            result,
+        }
+    }
+}
