@@ -37,8 +37,9 @@ source and size conditions of the preceding steps.
 The additions here exclude mutable local references, explicit
 dereferences, addressing a temporary written by the programmer,
 a mutable reference as a formatting argument, and a change of
-pointee type. In particular, `s.push_str(&s.clone())` would have
-to explain the hidden reference result of a deref call.
+pointee type. For `s.push_str(&s.clone());`, the [conversion](34-coercions.md)
+and the [temporary](42-temporary.md) explain the additional reference
+and the drop. See append at the end of [contents](16/contents.rs).
 
 ## A · What is borrowed?
 

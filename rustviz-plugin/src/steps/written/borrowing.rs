@@ -259,7 +259,45 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind) -> Check<Form> {
+    // A shared address of a clone can be the slice argument
+    // of push_str. Its String is dropped at this statement.
+    fn pushed_slice(&mut self, e: &hir::Expr<'tcx>, statement: Site) -> Check<Expr> {
+        let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) = e.kind else {
+            return self.argument(e);
+        };
+        if !matches!(place.kind, E::MethodCall(..)) || !self.string_slice(e) {
+            return self.argument(e);
+        }
+        source(self.cx, e.hir_id, e.span)?;
+        let site = self.file.written(e.span)?;
+        let id = self
+            .types
+            .type_dependent_def_id(place.hir_id)
+            .ok_or((Call, place.span))?;
+        if Some(id) != self.cx.lang_items().clone_fn()
+            || !self.file.snippet(statement).ends_with(';')
+        {
+            return Err((Expression, e.span));
+        }
+        let value = self.expr(place, Use::Argument)?;
+        if value.ty != Kind::STRING || !matches!(value.form, Form::Call { .. }) {
+            return Err((Type, place.span));
+        }
+        self.charge(site);
+        self.discards.push(statement);
+        let address = Expr {
+            site,
+            ty: Kind::Shared(Ground::String),
+            form: Form::BorrowTemporary(Box::new(value)),
+        };
+        Ok(Expr {
+            site,
+            ty: Kind::STR,
+            form: Form::Slice(Box::new(address)),
+        })
+    }
+
+    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind, usage: Use) -> Check<Form> {
         let E::MethodCall(segment, receiver, rest, _) = e.kind else {
             return Err((Call, e.span));
         };
@@ -360,7 +398,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         let mut args = vec![self.lent(receiver, source, access, None)?];
         for a in rest {
-            args.push(self.argument(a)?);
+            args.push(match usage {
+                Use::MethodStatement(stmt) if string && mode == BorrowKind::Reserved => {
+                    self.pushed_slice(a, stmt)?
+                }
+                _ => self.argument(a)?,
+            });
         }
         let path = self.file.written(segment.ident.span)?;
         self.charge(path);

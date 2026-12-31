@@ -55,12 +55,25 @@ struct Frame<'a> {
     events: Vec<Event>,
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
+    // Temporary columns follow all declarations, in destruction
+    // order. A statement can borrow just one such value.
+    next_temporary: Slot,
+    borrowed: Option<Id>,
     slices: std::collections::BTreeSet<Id>,
 }
 
 impl Frame<'_> {
     fn emit(&mut self, row: usize, action: Action) -> Id {
         let id = self.events.len();
+        if matches!(
+            action,
+            Drop {
+                cause: Cause::Discard,
+                ..
+            }
+        ) {
+            self.next_temporary += 1;
+        }
         self.events.push(Event { row, action });
         id
     }
@@ -294,6 +307,30 @@ impl Frame<'_> {
                 self.read(*place, if e.ty.moves() { Mode::Move } else { Mode::Copy })
             }
             Form::FieldAddress { source, field } => self.read(*source, Mode::Field(field.clone())),
+            Form::BorrowTemporary(value) => {
+                let Input::From(receipt) = self.eval(value)?.input else {
+                    return Err(Error::MissingResult);
+                };
+                if self.borrowed.replace(receipt).is_some() {
+                    return Err(Error::Carrier);
+                }
+                let row = self.events[receipt].row;
+                let id = self.emit(
+                    row,
+                    Borrow {
+                        source: Place {
+                            slot: self.next_temporary,
+                            token: e.site,
+                        },
+                        receipt,
+                        access: Access::SHARED,
+                    },
+                );
+                Ok(Pending {
+                    input: Input::From(id),
+                    row: Some(row),
+                })
+            }
             Form::Slice(value) => {
                 let p = self.expression(value, unit_end)?;
                 let Input::From(operand) = p.input else {
@@ -567,7 +604,18 @@ impl Frame<'_> {
             }
             Statement::Evaluate(e) => {
                 let result = self.eval(e)?;
-                if e.ty.marked_result() {
+                if let Some(value) = self.borrowed.take() {
+                    if e.ty != Kind::UNIT {
+                        return Err(Error::Carrier);
+                    }
+                    self.emit(
+                        last,
+                        Drop {
+                            value,
+                            cause: Cause::Discard,
+                        },
+                    );
+                } else if e.ty.marked_result() {
                     let Input::From(value) = result.input else {
                         return Err(Error::MissingResult);
                     };
@@ -689,6 +737,8 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<History> {
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        next_temporary: f.bindings.len(),
+        borrowed: None,
         forwarded: Default::default(),
         slices: Default::default(),
         closes: vec![],
@@ -793,6 +843,8 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
     for cut in cuts.into_iter().rev() {
         for event in events[cut.at..end].iter().rev() {
             match &event.action {
+                // No edit can name an intermediate String.
+                Borrow { source, .. } if source.slot >= next.len() => {}
                 Read { source, .. } | Borrow { source, .. } => {
                     next[source.slot] = Some(Next::Demand)
                 }

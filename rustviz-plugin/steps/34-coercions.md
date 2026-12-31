@@ -70,5 +70,5 @@ input. Publication fails even with unchanged owner and end date.
 
 This rule covers shared conversions on a named owner or through a
 shared reference result. An unnamed owner such as the clone in
-`s.push_str(&s.clone())` needs its own lifetime and destruction rule.
-It stays outside here.
+`s.push_str(&s.clone());` needs its own [lifetime and destruction
+rule](42-temporary.md).

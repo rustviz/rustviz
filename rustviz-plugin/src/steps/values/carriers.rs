@@ -12,7 +12,9 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     // An exclusive use need not replace a slot. A later loan of the
     // very same receipt can still be extended across a gap. Record the
     // first obstacle for each issue, never just one for a receipt.
-    let mut pending = vec![Vec::<Id>::new(); f.bindings.len()];
+    // Temporary loans also have a distinct owner. They are
+    // charged to an argument and never to a saved reference.
+    let mut pending = vec![Vec::<Id>::new(); f.bindings.len() + f.discards.len()];
     let mut losses = BTreeMap::new();
     let mut conflict = |watch: &mut Vec<Id>, cause| {
         for issue in watch.drain(..) {
@@ -29,7 +31,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 receipt,
                 access,
             } => {
-                let watching = &mut pending[source.slot];
+                let watching = pending.get_mut(source.slot).ok_or(Error::Carrier)?;
                 match access.kind {
                     BorrowKind::Shared => watching.push(id),
                     BorrowKind::Mutable => conflict(watching, Loss::Borrow(id)),

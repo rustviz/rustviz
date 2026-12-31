@@ -345,7 +345,9 @@ outside the lesson.
 include passing `&mut s` and calling `s.push_str("!")`. In
 [reservations](rustviz-plugin/steps/16/reservations.rs), look for
 the read of a vector between reserving it for `push` and writing
-through that borrow.
+through that borrow. In [`s.push_str(&s.clone());`](rustviz-plugin/steps/42-temporary.md)
+the clone has its own column. Follow it to the triangle at the
+semicolon. The next statement can still use s.
 
 The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
 unit-valued `if`, `else if` and `else` in functions without references.

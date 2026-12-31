@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "duplicate",
+            include_str!("../../rustviz-plugin/steps/42/duplicate.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "fresh_source",
+            include_str!("../../rustviz-plugin/steps/42/fresh_source.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "two_temporaries",
+            include_str!("../../rustviz-plugin/steps/42/two_temporaries.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "scoped_clone",
+            include_str!("../../rustviz-plugin/steps/42/scoped_clone.rs"),
+            (1, 0, 0),
+        ),
+        (
             "named_fields",
             include_str!("../../rustviz-plugin/steps/41/named_fields.rs"),
             (3, 0, 0),
@@ -887,7 +907,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "contents",
             include_str!("../../rustviz-plugin/steps/16/contents.rs"),
-            (5, 0, 2),
+            (6, 0, 1),
         ),
         (
             "permissions",

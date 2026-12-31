@@ -126,6 +126,8 @@ struct Machine<'a, 'tcx> {
     parts: Vec<usize>,
     /// A named local holds its entry or last installing instruction.
     named: Vec<Option<Id>>,
+    /// Number of unnamed whole values already dropped.
+    discarded: usize,
     /// A scratch carries its producer through to the consuming operand.
     scratch: Vec<Option<Value>>,
     /// A Drop terminator in front of a store has no new value operand
@@ -425,8 +427,46 @@ impl<'tcx> Machine<'_, 'tcx> {
                 return self.operand(&Operand::Copy(place.local.into()), span);
             }
         }
-        let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
         let outer = site(self.file, span)?;
+        if access.direct_shared() && self.outline.named(place.local).is_none() {
+            // The address is a new operand. Its owner stays in the
+            // scratch until the Drop on the successful path.
+            let Some(Value {
+                input: Input::From(k),
+                ..
+            }) = &self.scratch[place.local.index()]
+            else {
+                return Err(Error::Ownership);
+            };
+            let receipt = *k;
+            let owner = &self.events[receipt];
+            if !matches!(
+                owner.action,
+                Call {
+                    result: Kind::STRING,
+                    ..
+                }
+            ) {
+                return Err(Error::Operand);
+            }
+            let row = owner.row;
+            let slot = self.named.len() + self.discarded;
+            let id = self.record(
+                outer.end,
+                row,
+                Borrow {
+                    source: Place { slot, token: outer },
+                    receipt,
+                    access,
+                },
+            );
+            return Ok(Value {
+                constant: None,
+                input: Input::From(id),
+                row: Some(row),
+            });
+        }
+        let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
         if self.outline.named(place.local) != Some(source.slot)
             || source.token.start < outer.start
             || source.token.end > outer.end
@@ -663,6 +703,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Scope);
         }
         let action = if dropped {
+            self.discarded += 1;
             Drop {
                 value,
                 cause: Cause::Discard,
@@ -1083,6 +1124,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             open: vec![],
             slices: Default::default(),
             named: vec![None; outline.vars.len()],
+            discarded: 0,
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,
             program,

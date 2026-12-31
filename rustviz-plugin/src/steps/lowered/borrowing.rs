@@ -82,15 +82,60 @@ fn check_field<'tcx>(
 }
 
 // Check the two types at each Ref, including scratch reborrows.
-// Distinguish a fresh loan of a named place from a saved &T.
+// Only the successful chain clone -> conversion -> push_str ->
+// drop can borrow an unnamed String. The instruction pass checks
+// the call types. Replay follows each pointer operand on the chain.
+fn pushed_clone<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    block: mir::BasicBlock,
+    owner: mir::Local,
+) -> bool {
+    let [producer] = *b.basic_blocks.predecessors()[block].as_slice() else {
+        return false;
+    };
+    let T::Call {
+        func: Operand::Constant(make),
+        destination,
+        target: Some(here),
+        ..
+    } = &b[producer].terminator().kind
+    else {
+        return false;
+    };
+    let T::Call {
+        call_source: mir::CallSource::OverloadedOperator,
+        target: Some(push),
+        ..
+    } = &b[block].terminator().kind
+    else {
+        return false;
+    };
+    let T::Call {
+        func: Operand::Constant(use_slice),
+        target: Some(end),
+        ..
+    } = &b[*push].terminator().kind
+    else {
+        return false;
+    };
+    *here == block
+        && destination.as_local() == Some(owner)
+        && matches!(*make.const_.ty().kind(), ty::FnDef(def, _) if Some(def)==tcx.lang_items().clone_fn())
+        && matches!(*use_slice.const_.ty().kind(), ty::FnDef(def, _) if tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_push_str"),def))
+        && matches!(&b[*end].terminator().kind,T::Drop{place,replace:false,..} if place.as_local()==Some(owner))
+}
+
+// Distinguish a fresh loan from a saved &T.
 pub(super) fn check<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     dst: mir::Local,
     kind: mir::BorrowKind,
     p: Place<'tcx>,
-    at: Span,
+    loc: mir::Location,
 ) -> Check<Option<Receiver>> {
+    let at = b.source_info(loc).span;
     if p.projection.len() > 1 {
         check_field(tcx, b, dst, kind, p, at)?;
         return Ok(None);
@@ -113,7 +158,13 @@ pub(super) fn check<'tcx>(
         }
         pointer.is_mut()
     } else {
-        if !named || decl.ty.is_ref() || target != decl.ty {
+        // Replay must also find the successful call producing
+        // this scratch, the use as a slice and the retained drop.
+        let temporary = !named
+            && mode.direct_shared()
+            && matches!(decl.ty.kind(),ty::Adt(def,args) if args.is_empty() && Some(def.did())==tcx.lang_items().string())
+            && pushed_clone(tcx, b, loc.block, p.local);
+        if !(named || temporary) || decl.ty.is_ref() || target != decl.ty {
             return Err((UnsupportedValue, at));
         }
         true

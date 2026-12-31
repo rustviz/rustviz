@@ -932,7 +932,7 @@ impl Contract {
             };
             ensure!(source.slot == owner, "wrong release owner");
             let last = Self::last_token(f, h, l.after)?;
-            let label = f.bindings[owner].label.clone();
+            let label = self.columns[owner].label.clone();
             let mut sign = vec![];
             let (word, from) = match l.by {
                 Holder::Named { slot: s, receipt } => {
@@ -1118,6 +1118,29 @@ impl Contract {
         Ok((result.clone(), site))
     }
 
+    fn temporary(
+        &mut self,
+        f: &Function,
+        h: &History,
+        value: Id,
+        seen: &mut BTreeSet<Id>,
+    ) -> Result<Slot> {
+        let s = self.columns.len();
+        let kind = h.supplied(f, value).context("missing temporary")?;
+        ensure!(kind.needs_drop(), "drop without glue");
+        self.columns.push(Column {
+            kind: kind.clone(),
+            label: temporary(kind, s + 1 - f.bindings.len()),
+            title: vec![],
+            shadows: vec![],
+            changes: vec![],
+            intervals: vec![],
+            full: Access::Read,
+        });
+        self.use_input(h, value, Destination::Discard(s), seen)?;
+        Ok(s)
+    }
+
     pub fn derive(file: &File, f: &Function, h: &History, grid: &Grid) -> Result<Self> {
         use Action::*;
         let mut c = Self::default();
@@ -1126,6 +1149,7 @@ impl Contract {
         c.constructions(f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
+        let mut borrowed = None;
         let mut replacement: Option<(Slot, Id)> = None;
         let mut exit = vec![None; f.bindings.len()];
         for (i, e) in h.events.iter().enumerate() {
@@ -1198,6 +1222,22 @@ impl Contract {
                             "wrong operand type"
                         );
                     }
+                }
+                // The borrow needs its column before the consuming
+                // call. Keep it open until this value's destruction.
+                Borrow {
+                    source,
+                    receipt,
+                    access,
+                } if source.slot >= f.bindings.len() => {
+                    let s = c.temporary(f, h, *receipt, &mut seen)?;
+                    ensure!(
+                        s == source.slot
+                            && access.direct_shared()
+                            && c.columns[s].kind == Kind::STRING
+                            && borrowed.replace((*receipt, s)).is_none(),
+                        "wrong temporary owner"
+                    );
                 }
                 Call { args, .. } => {
                     for arg in args {
@@ -1288,21 +1328,16 @@ impl Contract {
                         ensure!(exit[s].replace((i, *value)).is_none(), "repeated exit")
                     }
                     Cause::Discard => {
-                        let s = c.columns.len();
+                        let s = if let Some((supplier, slot)) = borrowed.take() {
+                            ensure!(supplier == *value, "wrong temporary dropped");
+                            slot
+                        } else {
+                            c.temporary(f, h, *value, &mut seen)?
+                        };
                         let n = s + 1 - f.bindings.len();
-                        let kind = h.supplied(f, *value).context("missing discard")?;
-                        ensure!(kind.needs_drop(), "drop without glue");
-                        c.columns.push(Column {
-                            kind: kind.clone(),
-                            label: temporary(kind, n),
-                            title: vec![],
-                            shadows: vec![],
-                            changes: vec![],
-                            intervals: vec![],
-                            full: Access::Read,
-                        });
-                        c.use_input(h, *value, Destination::Discard(s), &mut seen)?;
+                        let kind = &c.columns[s].kind;
                         let stmt = discards.next().context("missing statement")?;
+                        ensure!(row == stmt.last, "wrong drop date");
                         let token = end_token(file, *stmt, ";")?;
                         let word = Sentence::event(i, Claim::TemporaryEnd(kind.clone(), n), token);
                         c.columns[s].close(i, row, word, Some(i));
@@ -1363,7 +1398,7 @@ impl Contract {
             }
         }
         ensure!(
-            replacement.is_none() && discards.next().is_none(),
+            borrowed.is_none() && replacement.is_none() && discards.next().is_none(),
             "unused destructor"
         );
         // A test consumes its operand, including a direct read which

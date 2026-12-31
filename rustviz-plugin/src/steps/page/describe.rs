@@ -402,7 +402,8 @@ pub(super) fn body(
                         .template
                         .is_some_and(|s| s.start <= source.token.start && source.token.end <= s.end)
                 });
-                if !capture {
+                // A borrowed call result has no variable token.
+                if !capture && source.slot < f.bindings.len() {
                     b.tokens.push((source.token, Port::Column(source.slot)))
                 }
             }

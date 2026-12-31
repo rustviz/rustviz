@@ -33,6 +33,9 @@ pub(in crate::steps) struct Evidence {
     /// for the exact input, method and result region numbers.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     slices: BTreeMap<Id, Slice>,
+    /// Issue of a borrow of an unnamed String -> its local and lifetime.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    temporaries: BTreeMap<Id, Temporary>,
     /// Public issue -> compiler index and reserve location.
     issues: BTreeMap<Id, Witness>,
     /// Each borrow of *scratch is a loan in its own right.
@@ -75,8 +78,15 @@ impl Evidence {
             .filter_map(|r| r.field.map(|index| (index, r.span)))
     }
 
+    pub(in crate::steps) fn temporaries(
+        &self,
+    ) -> impl Iterator<Item = (Id, rustc_span::Span, rustc_span::Span)> + '_ {
+        self.temporaries.iter().map(|(&k, v)| (k, v.span, v.end))
+    }
+
     pub(super) fn empty(&self) -> bool {
-        self.slices.is_empty()
+        self.temporaries.is_empty()
+            && self.slices.is_empty()
             && self.issues.is_empty()
             && self.activations.is_empty()
             && self.forwarded.is_empty()
@@ -90,6 +100,17 @@ impl Evidence {
             && self.ends.is_empty()
             && self.reborrows.is_empty()
     }
+}
+
+#[derive(Debug, Serialize)]
+struct Temporary {
+    local: usize,
+    created: [usize; 2],
+    dropped: [usize; 2],
+    #[serde(skip)]
+    span: rustc_span::Span,
+    #[serde(skip)]
+    end: rustc_span::Span,
 }
 
 #[derive(Debug, Serialize)]
@@ -203,6 +224,7 @@ struct Slice {
 }
 
 struct Walk<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
     slices: &'a BTreeMap<usize, Id>,
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
@@ -264,6 +286,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         return Err(bad(0, "loan across a choice"));
     }
     let mut walk = Walk {
+        tcx: m.tcx,
         slices: &m.slices,
         facts: m.facts,
         outline: &m.outline,
@@ -277,7 +300,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
-    walk.suppliers(m.tcx, h, input)?;
+    walk.suppliers(h, input)?;
     if choices {
         // The definition and each application on this visit have
         // been checked. The interval proof needs one continuation.
@@ -316,6 +339,98 @@ impl<'tcx> Walk<'_, 'tcx> {
 
     // The compiler also reserves a loan of the private array. It
     // needs the same witnesses as a named borrow, but has no event.
+    // An unnamed owner has no entry in the map of bindings. Find it
+    // by its MIR local on all three instructions. The ordinary edge
+    // of the producing call installs it. The final Drop is one that
+    // the elaborated path retained.
+    fn temporary(
+        &mut self,
+        h: &History,
+        i: usize,
+        k: Id,
+        slot: Slot,
+        receipt: Id,
+        local: Local,
+    ) -> Check<()> {
+        use mir::TerminatorKind as T;
+        let wrong = || bad(i, "temporary lifetime");
+        let b = &self.facts.body;
+        // The slice conversion adds no public event. Completion
+        // and delivery of unit immediately precede the disposal.
+        let [complete, push, drop, ..] = &h.events[k + 1..] else {
+            return Err(wrong());
+        };
+        let Complete { call } = complete.action else {
+            return Err(wrong());
+        };
+        let Call {
+            args,
+            result: crate::steps::Kind::UNIT,
+            ..
+        } = &push.action
+        else {
+            return Err(wrong());
+        };
+        if call != k + 2 || !matches!(&args[..], [Input::From(_), Input::From(j)] if *j==k) {
+            return Err(wrong());
+        }
+        let dropped = call + 1;
+        if slot < self.outline.vars.len()
+            || k.checked_sub(1) != Some(receipt)
+            || !matches!(
+                h.events[receipt].action,
+                Call {
+                    result: crate::steps::Kind::STRING,
+                    ..
+                }
+            )
+            || !matches!(drop.action, Drop {cause:Cause::Discard,value} if value==receipt)
+        {
+            return Err(wrong());
+        }
+        let before = self.points[receipt];
+        let after = self.points[dropped];
+        if !(0 < before && before <= i && i + 1 < self.points[call] && self.points[call] < after) {
+            return Err(wrong());
+        }
+        let produced = self.path[before - 1];
+        let disposed = self.path[after - 1];
+        let T::Call {
+            func: Operand::Constant(func),
+            destination,
+            ..
+        } = &b[produced.block].terminator().kind
+        else {
+            return Err(wrong());
+        };
+        let ty::FnDef(def, _) = *func.const_.ty().kind() else {
+            return Err(wrong());
+        };
+        if self.tcx.lang_items().clone_fn() != Some(def)
+            || destination.as_local() != Some(local)
+            || produced.statement_index != b[produced.block].statements.len()
+            || disposed.statement_index != b[disposed.block].statements.len()
+            || !matches!(&b[disposed.block].terminator().kind, T::Drop { place, replace: false, .. }
+                if place.as_local()==Some(local))
+            || self.dead.get(&local).is_none_or(|&end| end <= after)
+        {
+            return Err(wrong());
+        }
+        // relations::locations already compared the complete
+        // sets of definitions, uses and drops at these locations.
+        self.evidence.temporaries.insert(
+            k,
+            Temporary {
+                local: local.index(),
+                created: position(produced),
+                dropped: position(disposed),
+                span: b.source_info(self.path[i]).span,
+                end: b.source_info(disposed).span,
+            },
+        );
+        Ok(())
+    }
+
     fn reserve(
         &mut self,
         h: &mut History,
@@ -403,11 +518,15 @@ impl<'tcx> Walk<'_, 'tcx> {
         else {
             unreachable!()
         };
-        if public.next().is_some()
-            || Some(source.slot) != self.outline.named(place.local)
-            || seen != access
-        {
-            return Err(bad(i, "wrong owner"));
+        if public.next().is_some() || seen != access {
+            return Err(bad(i, "unexpected loan"));
+        }
+        match self.outline.named(place.local) {
+            Some(s) if s == source.slot => {}
+            None if access.direct_shared() => {
+                self.temporary(h, i, k, source.slot, receipt, place.local)?
+            }
+            _ => return Err(bad(i, "wrong owner")),
         }
         if h.shared
             .loans
@@ -437,12 +556,8 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok((index, vid.as_usize(), Some(k)))
     }
 
-    fn suppliers(
-        &mut self,
-        tcx: TyCtxt<'tcx>,
-        h: &mut History,
-        input: &PoloniusInput,
-    ) -> Check<()> {
+    fn suppliers(&mut self, h: &mut History, input: &PoloniusInput) -> Check<()> {
+        let tcx = self.tcx;
         let b = &self.facts.body;
         let table = self
             .facts
@@ -1315,6 +1430,72 @@ fn taking_a_slice_needs_both_edges_at_the_implicit_call() {
             ));
         }
     });
+}
+
+#[test]
+fn a_borrowed_clone_needs_the_right_call_issue_and_retained_drop() {
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+
+    with_compiler("42/duplicate", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "duplicate")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = m.trace().unwrap();
+        let facts = m.facts.input_facts.as_deref().unwrap();
+        let valid = prove(&m, facts, &mut h).unwrap();
+        let (&issue, owner) = valid.temporaries.first_key_value().unwrap();
+        assert_eq!(issue, 5);
+        let table = m.facts.location_table.as_ref().unwrap();
+        let local = Local::from_usize(owner.local);
+        let dropped = m.path[m.points[8] - 1];
+        assert_eq!(position(dropped), owner.dropped);
+        let mut altered = facts.clone();
+        altered
+            .var_dropped_at
+            .retain(|&(l, at)| l != local || at != table.mid_index(dropped));
+        assert_eq!(altered.var_dropped_at.len() + 1, facts.var_dropped_at.len());
+        h.shared = Shared::default();
+        assert!(matches!(
+            prove(&m, &altered, &mut h),
+            Err(Error::Loan {
+                reason: "MIR accesses",
+                ..
+            })
+        ));
+
+        let mut altered = facts.clone();
+        let index = valid.issues[&issue].index;
+        altered
+            .loan_issued_at
+            .retain(|&(_, k, _)| k.as_usize() != index);
+        assert_eq!(altered.loan_issued_at.len() + 1, facts.loan_issued_at.len());
+        h.shared = Shared::default();
+        assert!(matches!(
+            prove(&m, &altered, &mut h),
+            Err(Error::Loan {
+                reason: "issue facts",
+                ..
+            })
+        ));
+
+        // The call returns normally. Try ending the temporary
+        // with the later drop of the String moved into after.
+        let later = m.points[11];
+        m.points[8..=11].fill(later);
+        assert!(m.points.is_sorted());
+        h.shared = Shared::default();
+        assert!(matches!(
+            prove(&m, facts, &mut h),
+            Err(Error::Loan {
+                reason: "temporary lifetime",
+                ..
+            })
+        ));
+    })
 }
 
 #[test]

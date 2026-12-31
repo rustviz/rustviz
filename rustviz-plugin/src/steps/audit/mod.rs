@@ -95,7 +95,7 @@ fn members<'a>(file: &File, records: &'a [Record], page: &Page<'_>) -> Result<Ve
                     .context("missing replay")?;
                 ensure!(histories.len() == f.ways, "wrong number of visits");
                 for p in histories.iter() {
-                    witnesses::verify(file, &p.value)
+                    witnesses::verify(file, f, &p.value)
                         .with_context(|| format!("reference evidence of {}", r.name))?;
                 }
                 let visits = histories.iter().map(|p| &p.value.observed).collect();

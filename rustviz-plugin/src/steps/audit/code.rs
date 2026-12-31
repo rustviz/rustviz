@@ -210,7 +210,8 @@ impl Links {
                             mode: history::Mode::Update,
                             ..
                         } => {}
-                        Borrow { .. } if captures.contains(&id) => {}
+                        Borrow { source, .. }
+                            if captures.contains(&id) || source.slot >= m.f.bindings.len() => {}
                         Read { source, .. } | Borrow { source, .. } => {
                             add(source.token.start, Subject::Slot(source.slot))
                         }

@@ -63,6 +63,46 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn a_temporary_is_linked_to_its_whole_argument_and_ends_at_the_semicolon() {
+    for (case, borrow, drop) in [
+        (
+            "42/fresh_source",
+            json!([[[5, 8, 38], [6, 12, 26]], [[4, 11, 19]]]),
+            json!([[[7, 5, 6]]]),
+        ),
+        (
+            "42/scoped_clone",
+            json!([[[6, 19, 33]], [[6, 10, 18]]]),
+            json!([[[7, 8, 9]]]),
+        ),
+    ] {
+        let page = draw(case);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let name = Some("the temporary String");
+        let made = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == name)
+            .unwrap();
+        assert_eq!(made.attribute("data-rv-event"), Some("move"));
+        assert_eq!(made.attribute("data-rv-label"), Some("clone"));
+        let used = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-label") == name)
+            .unwrap();
+        assert_eq!(used.attribute("data-rv-event"), Some("borrow"));
+        assert_eq!(used.attribute("data-rv-to-label"), Some("push_str"));
+        assert_eq!(used.attribute("data-tooltip-text"),Some("push_str borrows the temporary String immutably as a string slice until it returns."));
+        assert_eq!(details(used)["pieces"], borrow);
+        let ends = marks(&doc, "dot")
+            .filter(|a| {
+                a.attribute("data-rv-label") == name && a.attribute("data-rv-drop") == Some("true")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(details(ends[0])["pieces"], drop);
+        assert_eq!(ends[0].attribute("data-rv-line"), Some("7"));
+    }
+}
+
+#[test]
 fn a_dashed_arrow_to_the_caller_names_and_underlines_the_projected_field() {
     for (case, name, spans) in [
         (

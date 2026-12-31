@@ -180,6 +180,8 @@ pub(super) enum Form {
         #[serde(skip_serializing_if = "Option::is_none")]
         forward: Option<BorrowKind>,
     },
+    /// A whole String is kept until this statement ends.
+    BorrowTemporary(Box<Expr>),
     /// The operand still has its own type &String.
     Slice(Box<Expr>),
     Assign {
@@ -354,6 +356,7 @@ fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
 enum Use {
     Return,
     Finish,
+    MethodStatement(Site),
     Field,
     Argument,
     Arithmetic,
@@ -775,7 +778,15 @@ impl<'tcx> Reader<'_, 'tcx> {
                     break;
                 }
                 S::Semi(e) | S::Expr(e) => {
-                    let value = self.expr(e, Use::Finish)?;
+                    // A temporary in this one position dies at the
+                    // semicolon. Never pass that date to a nested call.
+                    let usage =
+                        if matches!(stmt.kind, S::Semi(_)) && matches!(e.kind, E::MethodCall(..)) {
+                            Use::MethodStatement(statement)
+                        } else {
+                            Use::Finish
+                        };
+                    let value = self.expr(e, usage)?;
                     if value.ty.is_reference() {
                         let mut leaf = &value;
                         while let Form::Block(frame) = &leaf.form {
@@ -1070,7 +1081,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Form::Assign { value, target }
             }
             E::Call(f, args) => self.call(e, f, args, ty.clone())?,
-            E::MethodCall(..) => self.method(e, ty.clone())?,
+            E::MethodCall(..) => self.method(e, ty.clone(), usage)?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(test, yes, no) => self.conditional(site, test, yes, no)?,
@@ -1094,8 +1105,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
-        if matches!(usage, Use::Return | Use::Finish | Use::Field)
-            || ty.marked_result()
+        if matches!(
+            usage,
+            Use::Return | Use::Finish | Use::Field | Use::MethodStatement(_)
+        ) || ty.marked_result()
             || (ty.is_reference() && matches!(form, Form::Call { .. }))
         {
             self.finish(base)?;

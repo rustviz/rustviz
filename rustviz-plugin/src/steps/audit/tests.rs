@@ -851,6 +851,44 @@ fn taking_a_slice_and_copying_a_reference_have_different_claims() {
 }
 
 #[test]
+fn the_whole_temporary_argument_and_its_drop_are_checked_again() {
+    use history::Action;
+    alter_both(
+        "42/duplicate",
+        "duplicate",
+        "wrong end at clone or push_str",
+        |h| {
+            let shared = h.shared.ends.iter_mut().find(|e| e.issue == 2).unwrap();
+            assert_eq!(shared.after, 3);
+            shared.after = 6;
+        },
+    );
+    alter_both("42/duplicate", "duplicate", "wrong temporary", |h| {
+        let Action::Borrow { source, .. } = &mut h.events[5].action else {
+            panic!()
+        };
+        source.token.start += 1;
+    });
+    alter_both("42/duplicate", "duplicate", "wrong temporary source", |h| {
+        let Action::Borrow { receipt, .. } = &mut h.events[5].action else {
+            panic!()
+        };
+        *receipt = 0;
+        h.shared.loans.get_mut(&5).unwrap().receipt = 0;
+    });
+    alter_both(
+        "42/scoped_clone",
+        "inside",
+        "wrong temporary disposal",
+        |h| {
+            assert!(matches!(h.events[10].action, Action::Drop { .. }));
+            assert_eq!(h.events[10].row, 7);
+            h.events[10].row = 8;
+        },
+    );
+}
+
+#[test]
 fn a_returned_field_needs_the_right_projection_and_the_right_token() {
     use history::{Action, Mode};
     alter_both(

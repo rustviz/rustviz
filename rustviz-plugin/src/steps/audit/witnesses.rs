@@ -344,7 +344,146 @@ fn returned_field(file: &File, proof: &Proof) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn verify(file: &File, proof: &Proof) -> Result<()> {
+// An unnamed owner has exactly one use by address. Recover the
+// complete link from the Ref and the actual argument span. Number
+// the columns afresh from the drops, including unused whole values.
+fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
+    use history::Holder;
+    let h = &proof.observed;
+    let mut loans = proof.loans.temporaries();
+    let mut slot = f.bindings.len();
+    let mut statements = f.discards.iter().peekable();
+    for (k, e) in h.events.iter().enumerate() {
+        match e.action {
+            Drop {
+                cause: Cause::Discard,
+                ..
+            } => {
+                statements.next();
+                slot += 1;
+            }
+            Unused { .. } => {
+                statements.next();
+            }
+            _ => {}
+        }
+        let Borrow {
+            source,
+            receipt,
+            access,
+        } = e.action
+        else {
+            continue;
+        };
+        if source.slot < f.bindings.len() {
+            continue;
+        }
+        let (issue, span, drop_span) = loans.next().context("missing temporary")?;
+        let stmt = statements.peek().context("missing temporary statement")?;
+        let semicolon = file
+            .range(stmt.end - 1, stmt.end)
+            .context("missing terminator")?;
+        ensure!(
+            file.exact(semicolon, drop_span)
+                && file.snippet(semicolon) == ";"
+                && stmt.start <= source.token.start
+                && source.token.end <= semicolon.start,
+            "wrong temporary statement"
+        );
+        let loan = h.shared.loans.get(&k).context("missing temporary loan")?;
+        ensure!(
+            k == issue
+                && source.slot == slot
+                && loan.owner == slot
+                && access.direct_shared()
+                && h.shared.slices.contains(&issue)
+                && loan.receipt == receipt
+                && receipt < k
+                && file.exact(source.token, span),
+            "wrong temporary"
+        );
+        let owner = &h.events[receipt];
+        let Call {
+            args,
+            result: Kind::STRING,
+            ..
+        } = &owner.action
+        else {
+            bail!("wrong temporary source")
+        };
+        let [Input::From(read)] = args[..] else {
+            bail!("missing clone receiver")
+        };
+        ensure!(
+            owner.row == e.row
+                && receipt + 1 == k
+                && read < receipt
+                && matches!(h.events[read].action,Borrow {access,..} if access.kind == BorrowKind::Shared)
+                && matches!(h.events[receipt-1].action, Complete {call} if call==receipt),
+            "wrong temporary source"
+        );
+        let call = h.shared.arguments.get(&k).context("missing argument")?.call;
+        let Some(history::Event {
+            action:
+                Call {
+                    args,
+                    result: Kind::UNIT,
+                    ..
+                },
+            ..
+        }) = h.events.get(call)
+        else {
+            bail!("missing slice consumer")
+        };
+        let [Input::From(receiver), Input::From(slice)] = args[..] else {
+            bail!("expected two inputs")
+        };
+        ensure!(
+            receiver < read
+                && slice == k
+                && k + 2 == call
+                && matches!(h.events[receiver].action, Borrow { access, .. } if access.kind==BorrowKind::Reserved)
+                && matches!(h.events[k+1].action, Complete { call:c } if c==call),
+            "slice and receiver order"
+        );
+        let input = proof
+            .loans
+            .formals
+            .iter()
+            .find(|v| v.call == call && v.argument == 1)
+            .context("missing slice input")?;
+        ensure!(file.exact(source.token, input.span), "wrong slice link");
+        for (operand, consumer) in [(read, receipt), (receiver, call), (k, call)] {
+            let end = h
+                .shared
+                .ends
+                .iter()
+                .find(|d| d.issue == operand)
+                .context("missing call end")?;
+            ensure!(
+                end.after == consumer - 1
+                    && end.by
+                        == (Holder::Argument {
+                            operand,
+                            call: consumer
+                        }),
+                "wrong end at clone or push_str"
+            );
+        }
+        let end = h.events.get(call + 1).context("missing temporary drop")?;
+        ensure!(
+            end.row == semicolon.last
+                && matches!(end.action, Drop { cause:Cause::Discard, value } if value==receipt)
+                && !h.gaps.iter().any(|g| receipt < g.cut && g.cut <= call + 1),
+            "wrong temporary disposal"
+        );
+    }
+    ensure!(loans.next().is_none(), "unaccounted temporary");
+    Ok(())
+}
+
+pub(super) fn verify(file: &File, f: &Function, proof: &Proof) -> Result<()> {
+    temporary_borrows(file, f, proof)?;
     returned_field(file, proof)?;
     results(file, proof)?;
     arguments(&proof.observed)?;

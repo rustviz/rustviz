@@ -129,7 +129,7 @@ impl Book<'_> {
             result,
             still: false,
             call: name.clone(),
-            owner: self.f.bindings[source.slot].label.clone(),
+            owner: self.body.columns[source.slot].label.clone(),
         };
         links.into_iter().fold(
             Word::new(Fact::Event(issue), claim, source.token).also(*path),

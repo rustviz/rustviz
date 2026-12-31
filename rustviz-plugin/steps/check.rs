@@ -2029,6 +2029,7 @@ mod joined;
 mod receivers;
 mod results;
 mod slices;
+mod temporary;
 mod vectors;
 mod wholes;
 mod witnesses;

@@ -200,6 +200,7 @@ fn expression(e: &Expr, control: bool) -> Result<Cost, crate::steps::Reason> {
         Form::FieldAddress { .. }
         | Form::Borrow { .. }
         | Form::Slice(_)
+        | Form::BorrowTemporary(_)
         | Form::Format { .. }
         | Form::Build { .. } => Err(Branch),
         Form::Block(block) => scope(block, control),

@@ -1,6 +1,8 @@
 //! The common vocabulary of the lesson. No compiler objects or layout
-//! decisions. Slots index the function's accepted bindings. Event IDs
-//! index only this path's list. Both indices start at zero.
+//! decisions. The first slots name the function's bindings. A direct
+//! borrow may also name a temporary column, numbered after all
+//! bindings in order of destruction. Event IDs index only this
+//! path's list. Both indices start at zero.
 use super::{
     written::{Place, Slot},
     Kind, Site,
@@ -214,7 +216,9 @@ impl Contribution {
 pub(super) use super::words::{BorrowKind, Borrowing as Access};
 
 /// Each read is its own occurrence, even in pair(x, x). A receipt
-/// names an Enter or Write event. An operand names a Read, Call, Build or Compute.
+/// of a named owner is its Enter or Write event. For a borrowed
+/// temporary it is the Call that produced the owner. That owner has a
+/// column after the bindings and cannot occur in an editable gap.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op")]
 pub(super) enum Action {

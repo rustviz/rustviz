@@ -26,7 +26,7 @@ use rustc_middle::{
 use rustc_span::{BytePos, Span};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
 };
 
 pub(super) struct Var {
@@ -377,6 +377,7 @@ impl Outline {
 
         let mut intervals = vec![];
         let mut discards = vec![];
+        let mut temporary = HashSet::new();
         let mut unit_calls = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
@@ -435,6 +436,23 @@ impl Outline {
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
+                    }
+                    S::Semi(e) if entered && types.expr_ty(e).is_unit() => {
+                        // Date the disposal from the enclosing statement.
+                        // Only a direct implicit slice of a fresh String
+                        // can use this path. Replay needs the actual Drop.
+                        if let E::MethodCall(_, _, [arg], _) = e.kind {
+                            if let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, inner) =
+                                arg.kind
+                            {
+                                if matches!(inner.kind, E::MethodCall(..))
+                                    && super::whole_value(types.expr_ty(inner))
+                                {
+                                    discards.push(next);
+                                    temporary.insert(inner.hir_id);
+                                }
+                            }
+                        }
                     }
                     S::Semi(e) | S::Expr(e) if entered && super::whole_value(types.expr_ty(e)) => {
                         discards.push(next)
@@ -576,6 +594,9 @@ impl Outline {
         let mut borrows = VecDeque::new();
         let mut projection = None;
         for expression in syntax.addresses {
+            if temporary.remove(&expression.hir_id) {
+                continue;
+            }
             let (base, field) = match expression.kind {
                 E::Field(e, ident) => (e, Some(site(file, ident.span)?)),
                 _ => (expression, None),
@@ -596,6 +617,9 @@ impl Outline {
             } else {
                 borrows.push_back(place);
             }
+        }
+        if !temporary.is_empty() {
+            return Err(Error::Binding);
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
