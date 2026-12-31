@@ -249,6 +249,7 @@ mod tests {
         };
         let f = Ok(written::Function {
             block: site,
+            in_comment: Default::default(),
             result: Kind::Unit,
             parameters: 1,
             bindings: vec![written::Binding {

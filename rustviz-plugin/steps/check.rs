@@ -586,6 +586,50 @@ fn assignment_results_keep_their_dates_and_literals_return_at_the_token() {
 }
 
 #[test]
+fn gaps_avoid_nested_comments_and_precede_the_unit_return() {
+    let h = histories("2/dates");
+    let spans: Vec<_> = h[4]["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| json!([g["first"], g["last"], g["cut"]]))
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            json!([27, 27, 1]),
+            json!([29, 29, 5]),
+            json!([33, 33, 5]),
+            json!([34, 34, 7])
+        ]
+    );
+    assert_eq!(gap(&h[4], 29), gap(&h[4], 33));
+    assert_eq!(ops(&h[5]), [("Enter", 35), ("Read", 36), ("Return", 36)]);
+    assert_eq!(h[5]["gaps"][1]["cut"], 2);
+    assert_eq!(ops(&h[11]), [("Call", 57), ("Return", 57)]);
+    assert_eq!(h[11]["gaps"][1]["cut"], 1);
+    assert!(ops(&h[12]).is_empty());
+}
+
+#[test]
+fn split_calls_declarations_and_discards_have_distinct_token_dates() {
+    let h = histories("2/dates");
+    assert_eq!(
+        ops(&h[7]),
+        [
+            ("Enter", 39),
+            ("Enter", 39),
+            ("Read", 41),
+            ("Read", 42),
+            ("Call", 42)
+        ]
+    );
+    assert_eq!(ops(&h[8]), [("Call", 45), ("Drop", 46)]);
+    assert_eq!(ops(&h[9]), [("Empty", 49)]);
+    assert_eq!(ops(&h[10]), [("Call", 53), ("Drop", 54)]);
+}
+
+#[test]
 fn interpretation_keeps_the_ledger_and_only_extends_members() {
     let mut actual = trace("values", "1/room");
     let original = trace("membership", "1/room");

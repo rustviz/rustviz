@@ -46,14 +46,25 @@ impl Frame<'_> {
     }
 
     fn gap(&mut self, previous: usize, next: usize) {
-        if previous < next {
-            self.cuts.push(Cut {
-                first: previous + 1,
-                last: next,
-                at: self.events.len(),
-                states: self.slots.clone(),
-            });
+        if previous >= next {
+            return;
         }
+        let mut push = |first, last| {
+            if first <= last {
+                self.cuts.push(Cut {
+                    first,
+                    last,
+                    at: self.events.len(),
+                    states: self.slots.clone(),
+                });
+            }
+        };
+        let mut first = previous + 1;
+        for &row in self.f.in_comment.range(first..=next) {
+            push(first, row - 1);
+            first = row + 1;
+        }
+        push(first, next);
     }
 
     fn read(&mut self, source: Place) -> Check<Pending> {
@@ -189,18 +200,17 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn tail(&mut self, e: &Expr) -> Check<()> {
+    fn tail(&mut self, e: &Expr) -> Check<Option<(usize, Input)>> {
         let value = self.eval(e)?;
         let row = match (&e.form, value.row) {
             // No caller transfer for a bare () or the unit left by a
             // store. A named unit still has an actual copy occurrence.
-            (Form::Assign { .. } | Form::Literal(_), _) if e.ty == Kind::Unit => return Ok(()),
+            (Form::Assign { .. } | Form::Literal(_), _) if e.ty == Kind::Unit => return Ok(None),
             (Form::Literal(token), _) => token.first,
             (_, Some(row)) => row,
             (_, None) => return Err(Error::MissingResult),
         };
-        self.emit(row, Return { input: value.input });
-        Ok(())
+        Ok(Some((row, value.input)))
     }
 }
 
@@ -221,14 +231,20 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
         frame.statement(&s.action, s.site.last)?;
         last = s.site.last;
     }
+    let mut result = None;
     if let Some(tail) = &f.tail {
         frame.gap(last, tail.site.first);
-        frame.tail(tail)?;
+        result = frame.tail(tail)?;
         last = tail.site.last;
     }
     if f.result == Kind::Unit {
         // With a unit tail, the edit includes a semicolon after it.
         frame.gap(last, f.block.last);
+    }
+    // An inserted statement after a unit tail would still evaluate
+    // that tail, but it would not pass its value to the caller.
+    if let Some((row, input)) = result {
+        frame.emit(row, Return { input });
     }
     for slot in (0..frame.slots.len()).rev() {
         frame.destroy(slot, f.block.last, Cause::Exit(slot));

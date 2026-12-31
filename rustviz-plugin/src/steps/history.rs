@@ -51,9 +51,13 @@ pub(super) enum Action {
         input: Input,
     },
     Drop {
+        /// A named occupant has an Enter or Write receipt.
+        /// An unkept expression has a Read or Call operand instead.
         value: Id,
         cause: Cause,
     },
+    /// A transfer to the caller. Neither an implicit unit, a plain
+    /// unit literal nor the unit left by assignment needs a transfer.
     Return {
         input: Input,
     },

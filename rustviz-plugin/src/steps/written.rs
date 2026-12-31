@@ -16,6 +16,9 @@ pub(super) type Slot = usize;
 #[derive(Serialize)]
 pub(super) struct Function {
     pub block: Site,
+    /// Row boundaries inside a token are not places for statements.
+    #[serde(skip)]
+    pub in_comment: BTreeSet<usize>,
     pub result: Kind,
     pub parameters: usize,
     pub bindings: Vec<Binding>,
@@ -405,8 +408,23 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         .transfers
         .into_iter()
         .max_by_key(|&(line, n)| (n, std::cmp::Reverse(line)));
+    let block = file.written(block.span)?;
+    let text = file.snippet(block);
+    let mut in_comment = BTreeSet::new();
+    let mut row = block.first;
+    let mut offset = 0;
+    for token in tokenize(text, FrontmatterAllowed::No) {
+        let end = offset + token.len as usize;
+        let last = row + text[offset..end].matches('\n').count();
+        if matches!(token.kind, K::BlockComment { .. }) {
+            in_comment.extend(row + 1..=last);
+        }
+        row = last;
+        offset = end;
+    }
     Ok(Function {
-        block: file.written(block.span)?,
+        block,
+        in_comment,
         result,
         parameters: body.params.len(),
         bindings: r.bindings,
