@@ -311,13 +311,19 @@ impl Artist<'_> {
         for l in &j.legs {
             let attrs = self.leg("leg", l.ways);
             write!(self.out, r#"<g {attrs} {who}>"#).unwrap();
-            self.segment("", j.before, (x, a), (l.x, a + j.shoulder), true);
+            if let Some(before) = j.before {
+                self.segment("", before, (x, a), (l.x, a + j.shoulder), true);
+            }
             self.segment("", l.after, (l.x, b - j.shoulder), (x, b), true);
             self.out.push_str("</g>");
         }
         let start = j.fork.test.start;
         let ways = masks(j.ways);
-        write!(self.out,r#"<g data-rv-kind="fork" {who} data-rv-choice="{start}"{ways} pointer-events="none" stroke="var(--ink)" fill="var(--rv-bg)" stroke-width="2"><circle cx="{x}" cy="{a}" r="5"/><circle cx="{x}" cy="{b}" r="5"/></g>"#).unwrap();
+        write!(self.out,r#"<g data-rv-kind="fork" {who} data-rv-choice="{start}"{ways} pointer-events="none" stroke="var(--ink)" fill="var(--rv-bg)" stroke-width="2">"#).unwrap();
+        if j.before.is_some() {
+            write!(self.out, r#"<circle cx="{x}" cy="{a}" r="5"/>"#).unwrap();
+        }
+        write!(self.out, r#"<circle cx="{x}" cy="{b}" r="5"/></g>"#).unwrap();
     }
 
     fn stroke(&mut self, s: &Stroke) {

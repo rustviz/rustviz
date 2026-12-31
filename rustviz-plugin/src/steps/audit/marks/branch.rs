@@ -12,7 +12,7 @@ type Ways = u64;
 
 struct Ring {
     x: Px,
-    a: Px,
+    a: Option<Px>,
     b: Px,
     shoulder: Px,
 }
@@ -62,7 +62,13 @@ impl Mark<'_> {
         self.caption()?.verify(grid, [word])
     }
 
-    fn ring(mut self, grid: &mut Grid, family: &Family<'_>, ways: Ways) -> Result<(usize, Ring)> {
+    fn ring(
+        mut self,
+        grid: &mut Grid,
+        family: &Family<'_>,
+        s: Slot,
+        ways: Ways,
+    ) -> Result<(usize, Ring)> {
         let k = usize::try_from(self.tag.coord("data-rv-choice")?)?;
         let fork = family.forks.get(&k).context("unexpected test")?;
         ensure!(ways == fork.ways, "wrong visits at fork");
@@ -71,8 +77,14 @@ impl Mark<'_> {
         self.tag.expect("fill", "var(--rv-bg)")?;
         self.tag.expect("stroke-width", "2")?;
         self.tag.finish()?;
-        let [upper, lower] = children(self.el)?;
-        let x = number(upper.attribute("cx").context("no ring center")?)?;
+        let (upper, lower) = if fork.fresh == Some(s) {
+            let [join] = children(self.el)?;
+            (None, join)
+        } else {
+            let [open, join] = children(self.el)?;
+            (Some(open), join)
+        };
+        let x = number(lower.attribute("cx").context("no ring center")?)?;
         let ring = |element: Element<'_>| -> Result<Px> {
             let y = number(element.attribute("cy").context("no height")?)?;
             leaf(
@@ -82,11 +94,12 @@ impl Mark<'_> {
             )?;
             Ok(y)
         };
-        let a = ring(upper)?;
+        let a = upper.map(ring).transpose()?;
         let b = ring(lower)?;
-        grid.use_track(fork.syntax.test.last, a)?;
+        if let Some(y) = a {
+            grid.use_track(fork.syntax.test.last, y)?;
+        }
         grid.use_track(fork.syntax.extent.last, b)?;
-        ensure!(b >= a + 36, "compressed fork");
         Ok((
             k,
             Ring {
@@ -242,8 +255,10 @@ impl<'a> Ink<'a> {
         match mark.kind {
             "dot" => self.change(mark, grid, family, m.f, s, ways)?,
             "fork" => {
-                let (test, ring) = mark.ring(grid, family, ways)?;
-                self.reserve(ring.a, Use::Split(test), ways)?;
+                let (test, ring) = mark.ring(grid, family, s, ways)?;
+                if let Some(y) = ring.a {
+                    self.reserve(y, Use::Split(test), ways)?;
+                }
                 self.reserve(ring.b, Use::Join(test), ways)?;
                 ensure!(
                     self.rings.insert((s, test), ring).is_none(),
@@ -253,8 +268,17 @@ impl<'a> Ink<'a> {
             "leg" => {
                 let (key, _) = family.arms.get(&ways).context("unknown leg")?;
                 ensure!(!self.rings.contains_key(&(s, *key)), "leg covers its rings");
-                let [top, _] = children(mark.el)?;
-                let [_, (x, _)] = endpoints(top.first_child().context("missing slope")?)?;
+                let first = mark
+                    .el
+                    .first_child()
+                    .and_then(|n| n.first_child())
+                    .context("missing slope")?;
+                let [(from, _), (to, _)] = endpoints(first)?;
+                let x = if family.forks[key].fresh == Some(s) {
+                    from
+                } else {
+                    to
+                };
                 ensure!(
                     self.legs.insert((s, ways), (x, mark)).is_none(),
                     "repeated leg"
@@ -280,14 +304,19 @@ impl<'a> Ink<'a> {
         }
         let mut ranges: Vec<_> = centers.iter().map(|&x| (x, x)).collect();
         for (&k, fork) in &family.forks {
-            let mut heights = None;
+            let (a, b) = fork
+                .columns
+                .iter()
+                .find_map(|&s| {
+                    let ring = self.rings.get(&(s, k))?;
+                    Some((ring.a?, ring.b))
+                })
+                .context("missing upper ring")?;
             let mut width = 0;
             for &s in &fork.columns {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
-                    heights
-                        .replace((ring.a, ring.b))
-                        .is_none_or(|v| v == (ring.a, ring.b)),
+                    ring.b == b && ring.a == (fork.fresh != Some(s)).then_some(a),
                     "unaligned rings"
                 );
                 let mut previous = None;
@@ -318,7 +347,6 @@ impl<'a> Ink<'a> {
             // Measure the furthest apart child lanes, even if the
             // child junctions are nested. Their slopes may consume
             // whole tracks, which must then be free of other marks.
-            let (a, b) = heights.context("unprinted fork")?;
             let extra = if fork.choices.len() > 2 {
                 ((width - 132).max(0) + 65) / 66
             } else {
@@ -372,17 +400,19 @@ impl<'a> Ink<'a> {
             let k = t.fork.test.start;
             let fork = &forks[&k];
             let ways = fork.choices[t.arm];
-            let mut dated = false;
+            let a = fork
+                .columns
+                .iter()
+                .find_map(|&s| self.rings[&(s, k)].a)
+                .context("undated split")?;
+            let b = self.rings[&(*fork.columns.first().context("no columns")?, k)].b;
+            v.geo.boundaries(i, t, a, b)?;
             for &s in &fork.columns {
                 let ring = &self.rings[&(s, k)];
-                if !dated {
-                    v.geo.boundaries(i, t, ring.a, ring.b)?;
-                    dated = true;
-                }
                 let (x, _) = self.legs[&(s, ways)];
                 ensure!(bit & ways != 0, "wrong selected arm");
                 v.stops[s].extend([
-                    Stop::Open(ring.a, ring.x, x, ways, ring.shoulder),
+                    Stop::Open(a, ring.x, x, ways, ring.a.map(|_| ring.shoulder)),
                     Stop::Close(ring.b, ring.x, x, ways, ring.shoulder),
                 ]);
             }

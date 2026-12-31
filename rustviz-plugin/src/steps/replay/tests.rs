@@ -16,10 +16,12 @@ fn discarded() -> History {
         shared: Shared::default(),
         events: vec![
             Event {
+                arm_value: None,
                 row: 1,
                 action: Enter { slot: 0 },
             },
             Event {
+                arm_value: None,
                 row: 2,
                 action: Read {
                     source,
@@ -28,6 +30,7 @@ fn discarded() -> History {
                 },
             },
             Event {
+                arm_value: None,
                 row: 2,
                 action: Drop {
                     value: 1,
@@ -651,5 +654,42 @@ fn each_pattern_and_each_tag_read_are_recovered_from_instructions() {
                 Err(Error::Different { .. })
             ));
         }
+    });
+}
+
+#[test]
+fn two_results_on_the_same_line_have_distinct_suppliers() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("23/which_number", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "constant")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut h = values::evaluate(&f).unwrap();
+        assert_eq!(check(tcx, &file, def, &f, &h, &p).unwrap().len(), 2);
+        let mut sites = h.values_mut().map(|v| {
+            &mut v
+                .events
+                .iter_mut()
+                .find(|e| matches!(e.action, Write { .. }))
+                .unwrap()
+                .arm_value
+        });
+        let first = sites.next().unwrap();
+        let second = sites.next().unwrap();
+        assert_eq!(file.snippet(first.unwrap()), "4");
+        assert_eq!(file.snippet(second.unwrap()), "5");
+        std::mem::swap(first, second);
+        drop(sites);
+        assert!(matches!(
+            check(tcx, &file, def, &f, &h, &p),
+            Err(Error::Different {
+                section: "events",
+                ..
+            })
+        ));
     });
 }

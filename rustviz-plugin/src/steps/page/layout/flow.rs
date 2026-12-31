@@ -33,7 +33,8 @@ pub struct Junction {
     pub fork: history::Fork,
     pub start: usize,
     pub end: usize,
-    pub before: Brush,
+    // A binding supplied in the arms has no incoming stroke.
+    pub before: Option<Brush>,
     pub shoulder: usize,
     pub legs: Vec<Leg>,
 }
@@ -236,8 +237,11 @@ impl Drawing<'_> {
             if let Some(pen) = original {
                 self.edge(s, pen, top, 0);
             }
-            debug_assert!(s == self.no_variable || original.is_some());
-            let before = original.map_or(Brush::Control, |p| p.brush);
+            let before = if s == self.no_variable {
+                Some(Brush::Control)
+            } else {
+                original.map(|p| p.brush)
+            };
             let width: usize = arms
                 .iter()
                 .map(|a| a.widths.get(&s).copied().unwrap_or(1))
@@ -275,9 +279,9 @@ impl Drawing<'_> {
                 let count = arm.widths.get(&s).copied().unwrap_or(1);
                 self.x[s] = *left + (count - 1) * self.pitch[s] / 2;
                 *left += count * self.pitch[s];
-                self.pen[s] = Some(Pen {
+                self.pen[s] = j.before.map(|brush| Pen {
                     when: top,
-                    brush: j.before,
+                    brush,
                     ways: arm.ways,
                     shoulder,
                 });
@@ -311,10 +315,10 @@ impl Drawing<'_> {
                 }
             }
             self.x[s] = j.x;
-            self.pen[s] = original.map(|p| Pen {
+            self.pen[s] = (s != self.no_variable || original.is_some()).then_some(Pen {
                 when: bottom,
                 brush: after,
-                ways: p.ways,
+                ways: original.map_or(ways, |p| p.ways),
                 shoulder: 0,
             });
             self.links.splits.push((top, bottom, j));

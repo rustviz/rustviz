@@ -29,6 +29,7 @@ mod branches;
 mod delivery;
 mod matching;
 mod page;
+mod results;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
     let Value::Array(rows) = output(mode, example, source) else {
@@ -327,7 +328,7 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
         ledger(&rows),
         [
             ("reference", "Inside"),
-            ("branch", "Outside"),
+            ("branch", "Inside"),
             ("again", "Inside"),
             ("block", "Inside"),
             ("erased", "Outside"),

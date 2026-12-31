@@ -173,7 +173,7 @@ fn accounting(
             assert_eq!(rv.notes().len(), 3);
         }
         "notices" => {
-            use rustviz_lib::Notice::{BlockAssignment, If, Match, Outside};
+            use rustviz_lib::Notice::{BlockAssignment, Match, Outside};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
@@ -182,7 +182,6 @@ fn accounting(
             assert_eq!(
                 reasons,
                 [
-                    &If,
                     &Match,
                     &BlockAssignment,
                     &BlockAssignment,
@@ -190,7 +189,48 @@ fn accounting(
                     &Outside
                 ]
             );
-            assert_eq!(rv.notes().len(), 4);
+            assert_eq!(rv.notes().len(), 3);
+            assert!(rv.code_panel_string().contains("choose"));
+        }
+        "choose_one" => {
+            assert!(gap(r, "x", 4) && gap(r, "y", 4));
+            assert!(!gap(r, "x", 9) && !gap(r, "y", 9) && gap(r, "z", 9));
+            assert!(r.gaps.iter().all(|g| g.name != "z" || g.row >= 9));
+        }
+        "every_arm" => {
+            assert!(gap(r, "z", 10) && !gap(r, "y", 10));
+            assert!(gap(r, "z", 18) && !gap(r, "x", 18));
+        }
+        "smaller_choice" => {
+            assert!(gap(r, "z", 9) && !gap(r, "x", 9));
+            assert!(gap(r, "w", 15) && gap(r, "z", 19));
+        }
+        "arm_ends" => {
+            assert!(gap(r, "local₁", 6) && gap(r, "local₂", 9));
+            assert!(gap(r, "other₁", 17) && gap(r, "other₂", 20));
+            for (name, row) in [("local₁", 6), ("local₂", 9), ("other₁", 17), ("other₂", 20)]
+            {
+                assert!(r.gaps.iter().all(|g| g.name != name || g.row == row));
+            }
+            assert!(gap(r, "z", 11) && !gap(r, "t", 11));
+        }
+        "which_number" => {
+            assert!(gap(r, "x", 10) && gap(r, "n", 10));
+            assert!(gap(r, "k", 15));
+        }
+        "afterwards" => {
+            assert!(gap(r, "z", 5) && !gap(r, "z", 8) && gap(r, "z", 9));
+            assert!(gap(r, "z", 17));
+        }
+        "tagged" => {
+            use rustviz_lib::Notice::{If, Match};
+            let reasons: Vec<_> = rv
+                .inventory()
+                .iter()
+                .filter_map(|v| v.notice.as_ref())
+                .collect();
+            assert_eq!(reasons, [&If, &Match]);
+            assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
         "braces" => {
             assert!(gap(r, "right", 7) && !gap(r, "x", 10));
@@ -316,6 +356,46 @@ fn moves_and_omissions_reach_the_library() {
             "parallel_calls",
             include_str!("../../rustviz-plugin/steps/21/parallel_calls.rs"),
             (2, 0, 0),
+        ),
+        (
+            "choose_one",
+            include_str!("../../rustviz-plugin/steps/23/choose_one.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "every_arm",
+            include_str!("../../rustviz-plugin/steps/23/every_arm.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "to_caller",
+            include_str!("../../rustviz-plugin/steps/23/to_caller.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "arm_ends",
+            include_str!("../../rustviz-plugin/steps/23/arm_ends.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "which_number",
+            include_str!("../../rustviz-plugin/steps/23/which_number.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "smaller_choice",
+            include_str!("../../rustviz-plugin/steps/23/smaller_choice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "afterwards",
+            include_str!("../../rustviz-plugin/steps/23/afterwards.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "tagged",
+            include_str!("../../rustviz-plugin/steps/23/tagged.rs"),
+            (2, 0, 2),
         ),
         (
             "messages",
@@ -615,7 +695,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "notices",
             include_str!("../../rustviz-plugin/steps/15/notices.rs"),
-            (3, 0, 6),
+            (4, 0, 5),
         ),
         (
             "which_vec",

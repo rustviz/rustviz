@@ -1063,8 +1063,9 @@ impl Book<'_> {
                     let word = Word::new(
                         fact,
                         Claim::Assigned(var.label.clone(), var.ty.clone()),
-                        target.token,
-                    );
+                        e.arm_value.unwrap_or(target.token),
+                    )
+                    .also(target.token);
                     self.receipt(id, *target, word)
                 }
                 Unused { .. } => {
@@ -1098,12 +1099,14 @@ impl Book<'_> {
                 Return {
                     input: Input::Constant | Input::Computed(_),
                 } => {
-                    let result = f.body.result().expect("explicit result");
-                    let site = match result.form {
-                        Form::Literal(site) => site,
-                        Form::Calculate { .. } => result.site,
-                        _ => unreachable!("value without a named source"),
-                    };
+                    let site = e.arm_value.unwrap_or_else(|| {
+                        let result = f.body.result().expect("explicit result");
+                        match result.form {
+                            Form::Literal(site) => site,
+                            Form::Calculate { .. } => result.site,
+                            _ => unreachable!("value without a named source"),
+                        }
+                    });
                     let word = Word::new(fact, Claim::Return(f.result.clone()), site);
                     self.transfer(row, Port::Literal, Port::Caller, false, word, vec![]);
                     continue;

@@ -967,7 +967,7 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         assert_eq!(e.notice, Some(Notice::Outside));
         e.notice = Some(Notice::If);
         p.notes[0] = Notice::Outside.say(&["repeat".into()]);
-        p.notes[1] = Notice::If.say(&["choose".into(), "pattern".into()]);
+        p.notes.insert(1, Notice::If.say(&["pattern".into()]));
         assert!(publish(&file, &records, p).is_err());
     });
 }
@@ -1156,5 +1156,41 @@ fn the_unwritten_way_points_at_the_whole_keyword() {
         assert!(p.timeline_panel.contains("[[[5,4,6]]]"));
         p.timeline_panel = p.timeline_panel.replace("[[[5,4,6]]]", "[[[5,4,5]]]");
         assert!(publish(&file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn the_receiver_starts_inside_the_arms() {
+    with_compiler("23/choose_one", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for kind in ["fork", "leg"] {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            let doc = Document::parse(text).unwrap();
+            let find = |name| {
+                doc.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some(kind)
+                            && n.attribute("data-rv-label") == Some(name)
+                    })
+                    .unwrap()
+            };
+            let x = find("x");
+            let z = find("z");
+            let mut children = z.children();
+            let start = children.next().unwrap().range().start;
+            assert!(children.next().is_none());
+            let extra = text[x.first_child().unwrap().range()].to_owned();
+            text.insert_str(start, &extra);
+            Document::parse(text).unwrap();
+            assert!(
+                publish(&file, &records, p).is_err(),
+                "{kind} before the first installation"
+            );
+        }
     });
 }

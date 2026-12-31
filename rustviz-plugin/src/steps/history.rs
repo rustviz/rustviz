@@ -109,6 +109,10 @@ pub(super) struct Close {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Event {
     pub row: usize,
+    /// Innermost expression supplying a fresh binding or the caller
+    /// through a choice. Two literals on one row still have distinct sites.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arm_value: Option<Site>,
     #[serde(flatten)]
     pub action: Action,
 }

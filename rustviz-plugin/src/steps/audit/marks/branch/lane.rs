@@ -6,7 +6,7 @@ use super::*;
 
 pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
-    Open(Px, Px, Px, Ways, Px),
+    Open(Px, Px, Px, Ways, Option<Px>),
     Close(Px, Px, Px, Ways, Px),
 }
 
@@ -102,18 +102,24 @@ impl Lines {
                     }
                     Stop::Open(_, ring, chosen, ways, dy) => {
                         ensure!(ring == x && ways & bit != 0, "split off column");
-                        let prior = if plain {
-                            Access::Control
+                        if let Some(dy) = dy {
+                            let prior = if plain {
+                                Access::Control
+                            } else {
+                                active.context("split outside lifetime")?.1
+                            };
+                            self.slopes
+                                .entry((s, ways, true))
+                                .or_default()
+                                .add(bit, prior)?;
+                            active = Some((at + dy, prior));
                         } else {
-                            active.context("split outside lifetime")?.1
-                        };
-                        self.slopes
-                            .entry((s, ways, true))
-                            .or_default()
-                            .add(bit, prior)?;
+                            // Reserve the chosen position. Until a
+                            // receipt, no stroke can enter this lane.
+                            ensure!(!plain && active.is_none(), "premature receiver");
+                        }
                         route.push((ring, ways));
                         x = chosen;
-                        active = Some((at + dy, prior));
                     }
                     Stop::Close(_, ring, chosen, ways, _) => {
                         ensure!(
@@ -147,11 +153,17 @@ impl Lines {
     ) -> Result<()> {
         m.arm(grid, family, ways)?;
         m.tag.finish()?;
-        let [upper, lower] = children(m.el)?;
-        for (node, top, u, v) in [
-            (upper, true, (ring.x, ring.a), (x, ring.a + ring.shoulder)),
-            (lower, false, (x, ring.b - ring.shoulder), (ring.x, ring.b)),
-        ] {
+        let mut pieces = vec![];
+        let lower = if let Some(a) = ring.a {
+            let [upper, lower] = children(m.el)?;
+            pieces.push((upper, true, (ring.x, a), (x, a + ring.shoulder)));
+            lower
+        } else {
+            let [lower] = children(m.el)?;
+            lower
+        };
+        pieces.push((lower, false, (x, ring.b - ring.shoulder), (ring.x, ring.b)));
+        for (node, top, u, v) in pieces {
             let p = self.slopes.remove(&(s, ways, top)).context("extra slope")?;
             ensure!(p.ways == ways, "missing selected path");
             segment(

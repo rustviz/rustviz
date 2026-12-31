@@ -400,8 +400,13 @@ impl Fold {
                         }
                         arms.push(arm);
                     }
-                    // Even a test with no visible effects has every way.
-                    if split.is_empty() {
+                    // A fresh destination only has a join. Even a
+                    // choice between literals needs a visible fork.
+                    if split.iter().all(|&s| {
+                        f.bindings
+                            .get(s)
+                            .is_some_and(|b| b.declared.end >= fork.extent.end)
+                    }) {
                         split.insert(f.bindings.len());
                     }
                     for &slot in &split {

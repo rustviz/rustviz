@@ -135,7 +135,11 @@ struct Machine<'a, 'tcx> {
 impl<'tcx> Machine<'_, 'tcx> {
     fn record(&mut self, part: usize, row: usize, action: Action) -> Id {
         let id = self.events.len();
-        self.events.push(Event { row, action });
+        self.events.push(Event {
+            row,
+            action,
+            arm_value: None,
+        });
         self.parts.push(part);
         self.points.push(self.path.len());
         id
@@ -220,6 +224,29 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    // Link the selected terminal expression to the actual operand
+    // of this store, including when two literals share a line. Only
+    // the statement skeleton supplies the region of the arm.
+    fn supplier(&self, leaf: Option<Site>, value: &Value) -> Check<Option<Site>> {
+        let Some(leaf) = leaf else { return Ok(None) };
+        let at = match value.input {
+            Input::Constant => value.constant.as_ref().ok_or(Error::Operand)?.site,
+            Input::Computed(i) => match self.events[i].action {
+                Compute { site, .. } if site == leaf => site,
+                _ => return Err(Error::Operand),
+            },
+            Input::From(i) => match self.events[i].action {
+                Call { path, .. } => path,
+                Read { source, .. } => source.token,
+                _ => return Err(Error::Operand),
+            },
+        };
+        if at.start < leaf.start || at.end > leaf.end || at.start >= at.end {
+            return Err(Error::Operand);
+        }
+        Ok(Some(leaf))
+    }
+
     fn store(&mut self, dst: Local, value: Value, span: Span) -> Check<()> {
         if dst == mir::RETURN_PLACE {
             let row = match value.row {
@@ -229,20 +256,26 @@ impl<'tcx> Machine<'_, 'tcx> {
                 Some(row) => row,
                 None => token(self.file, span, false)?.first,
             };
-            let point = self.outline.tail.take().ok_or(Error::Scope)?;
-            // The return place receives its value after every edit
-            // cut, including one after a tail of type unit.
-            self.record(point, row, Return { input: value.input });
+            let tail = self.outline.tail.take().ok_or(Error::Scope)?;
+            // Follow the selected producer. A unit tail can have an
+            // insertion before delivery to the caller.
+            let leaf = self.supplier(tail.arm_value, &value)?;
+            let id = self.record(tail.point, row, Return { input: value.input });
+            self.events[id].arm_value = leaf;
         } else if let Some(slot) = self.outline.named(dst) {
             let store = self.outline.stores.pop_front().ok_or(Error::Destination)?;
             let target = store.place;
             if target.slot != slot {
                 return Err(Error::Destination);
             }
-            let part = store.point;
-            let row = match (store.brace, &value.input) {
+            let leaf = self.supplier(store.receipt.arm_value, &value)?;
+            let part = store.receipt.point;
+            let row = match (store.receipt.brace, &value.input) {
                 (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::UNIT => b.last,
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
+                (_, Input::Constant) if store.receipt.arm_value.is_some() => {
+                    token(self.file, span, false)?.first
+                }
                 _ => value.row.unwrap_or(target.token.first),
             };
             self.replace(slot, part, row)?;
@@ -257,6 +290,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     input: value.input,
                 },
             );
+            self.events[receipt].arm_value = leaf;
             self.named[slot] = Some(receipt);
             self.last_store = Some((target.token, row));
         } else if self.scratch[dst.index()].replace(value).is_some() {

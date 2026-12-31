@@ -48,10 +48,15 @@ pub(super) struct Between {
     pub next: Site,
 }
 
-pub(super) struct Store {
-    pub place: Place,
+pub(super) struct Receipt {
     pub point: usize,
     pub brace: Option<Site>,
+    pub arm_value: Option<Site>,
+}
+
+pub(super) struct Store {
+    pub place: Place,
+    pub receipt: Receipt,
 }
 
 pub(super) struct Call {
@@ -71,7 +76,7 @@ pub(super) struct Outline {
     pub block: Site,
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
-    pub tail: Option<usize>,
+    pub tail: Option<Receipt>,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
@@ -246,15 +251,21 @@ fn receipt<'tcx>(
     mut e: &'tcx hir::Expr<'tcx>,
     unit: bool,
     mut brace: Option<Site>,
-) -> Check<(usize, Option<Site>)> {
+) -> Check<Receipt> {
+    let mut chosen = false;
     while !e.span.from_expansion() {
         if let Some(selected) = route.selected.get(&e.hir_id) {
             let Some(arm) = *selected else {
                 let extent = site(file, e.span)?;
-                return Ok((extent.end - 1, Some(extent)));
+                return Ok(Receipt {
+                    point: extent.end - 1,
+                    brace: Some(extent),
+                    arm_value: None,
+                });
             };
             // An unbraced match arm has its own delivery point.
             brace = None;
+            chosen = true;
             e = arm;
             continue;
         }
@@ -262,19 +273,24 @@ fn receipt<'tcx>(
         let scope = site(file, b.span)?;
         brace = Some(scope);
         let Some(tail) = b.expr else {
-            return Ok((scope.end - 1, brace));
+            return Ok(Receipt {
+                point: scope.end - 1,
+                brace,
+                arm_value: None,
+            });
         };
         e = tail;
     }
-    let point = site(file, e.span.source_callsite())?.end;
-    Ok((
-        if unit {
-            brace.map_or(point, |s| s.end - 1)
+    let leaf = site(file, e.span.source_callsite())?;
+    Ok(Receipt {
+        point: if unit {
+            brace.map_or(leaf.end, |s| s.end - 1)
         } else {
-            point
+            leaf.end
         },
         brace,
-    ))
+        arm_value: (chosen && !unit).then_some(leaf),
+    })
 }
 
 #[derive(PartialEq)]
@@ -372,7 +388,6 @@ impl Outline {
                     b.return_ty().is_unit(),
                     returned.is_none().then_some(outer),
                 )
-                .map(|p| p.0)
             })
             .transpose()?;
 
@@ -504,11 +519,9 @@ impl Outline {
             }
             let entered = route.entered(pat.span);
             if let Some(rhs) = init.filter(|_| entered) {
-                let (point, brace) = receipt(file, &route, rhs, kind == Kind::UNIT, None)?;
                 stores.push(Store {
                     place: Place { slot: index, token },
-                    point,
-                    brace,
+                    receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
                 });
             }
             let uninitialized = index >= b.arg_count && init.is_none();
@@ -599,13 +612,16 @@ impl Outline {
             }
             stores.push(Store {
                 place: Place { slot, token },
-                point: site(file, e.span)?.end,
-                brace: None,
+                receipt: Receipt {
+                    point: site(file, e.span)?.end,
+                    brace: None,
+                    arm_value: None,
+                },
             });
         }
         // Inside-out on equal ends, even when the left tokens are
         // written in the reverse order of their actual writes.
-        stores.sort_by_key(|s| (s.point, Reverse(s.place.token.start)));
+        stores.sort_by_key(|s| (s.receipt.point, Reverse(s.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
             // A block forces its consumer to wait. An immediate literal

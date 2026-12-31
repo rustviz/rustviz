@@ -1686,13 +1686,12 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
             .filter(|e| e["drawn"] == true)
             .map(|e| e["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["before", "another", "after"]
+        ["before", "choose", "another", "after"]
     );
     assert_eq!(
         page["notes"],
         json!([
             "Not drawn, because this version only shows simple moves, copies and borrows: `pattern`, `repeat`.",
-            "Not drawn, because it has an `if`: `choose`.",
             "Not drawn, because it has a `match`: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
@@ -1948,4 +1947,37 @@ fn the_eight_legs_owe_one_join_and_four_actual_destructions() {
     assert_eq!(details(loss)["pieces"].as_array().unwrap().len(), 5);
     let exit = marks(&tl, "dot").find(|&n| at(n, "16", "s")).unwrap();
     assert_eq!(exit.attribute("data-rv-drop-ways"), Some("aa"));
+}
+
+#[test]
+fn follow_an_arm_from_the_old_binding_to_the_new_one() {
+    let page = draw("23/choose_one");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let rings = |slot| {
+        marks(&tl, "fork")
+            .find(|n| n.attribute("data-rv-label") == Some(slot))
+            .unwrap()
+            .children()
+            .map(|n| n.attribute("cy").unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rings("x").len(), 2);
+    assert_eq!(rings("x"), rings("y"));
+    assert_eq!(rings("z"), &rings("x")[1..]);
+    for (row, slot, ways, other) in [("6", "x", "1", "y"), ("8", "y", "2", "x")] {
+        let transfer = marks(&tl, "arrow").find(|&n| at(n, row, slot)).unwrap();
+        assert_eq!(transfer.attribute("data-rv-to-label"), Some("z"));
+        assert_eq!(transfer.attribute("data-rv-ways"), Some(ways));
+        for name in [slot, "z"] {
+            let dot = marks(&tl, "dot").find(|&n| at(n, row, name)).unwrap();
+            assert_eq!(dot.attribute("data-rv-ways"), Some(ways));
+        }
+        let survivor = marks(&tl, "dot").find(|&n| at(n, "11", other)).unwrap();
+        assert_eq!(survivor.attribute("data-rv-drop-ways"), Some(ways));
+    }
+    let ends = marks(&tl, "leg")
+        .filter(|n| n.attribute("data-rv-label") == Some("z"))
+        .collect::<Vec<_>>();
+    assert_eq!(ends.len(), 2);
+    assert!(ends.iter().all(|n| n.children().count() == 1));
 }

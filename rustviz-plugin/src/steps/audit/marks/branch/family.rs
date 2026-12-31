@@ -19,6 +19,8 @@ pub(super) struct Fork {
     pub ways: Ways,
     pub choices: Vec<Ways>,
     pub columns: BTreeSet<Slot>,
+    /// If present this column begins separately on each arm.
+    pub fresh: Option<Slot>,
 }
 
 #[derive(Default)]
@@ -229,16 +231,16 @@ impl<'a> Family<'a> {
                         ways: 0,
                         choices: vec![0; t.fork.arms.len()],
                         columns: BTreeSet::new(),
+                        fresh: None,
                     });
                 ensure!(
                     fork.syntax == t.fork && fork.ways & bit == 0,
                     "repeated or inconsistent fork"
                 );
-                fork.ways |= bit;
-                fork.choices[t.arm] |= bit;
+                let mut fresh = None;
                 for (s, col) in c.columns.iter().enumerate() {
-                    // Only an already live column with a change strictly
-                    // inside some arm needs a split at this height.
+                    // A previously written name with a change in an
+                    // arm either continues or receives its first value.
                     if f.bindings[s].token.start < t.fork.extent.start
                         && col
                             .changes
@@ -246,8 +248,31 @@ impl<'a> Family<'a> {
                             .any(|d| d.after.is_some() && (t.start..t.end).contains(&d.order))
                     {
                         fork.columns.insert(s);
+                        let first = &col.changes[0];
+                        if first.order >= t.start {
+                            let event = &h.events[first.order];
+                            let site = event.arm_value.context("missing initial supplier")?;
+                            let region =
+                                t.fork.arms[t.arm].body.context("initial value on a skip")?;
+                            ensure!(
+                                matches!(event.action, Action::Write { target, .. }
+                                if target.token == f.bindings[s].token)
+                                    && region.start <= site.start
+                                    && site.end <= region.end
+                                    && first.destruction.is_none()
+                                    && fresh.replace(s).is_none(),
+                                "wrong first receipt in arm"
+                            );
+                        }
                     }
                 }
+                ensure!(
+                    fork.ways == 0 || fork.fresh == fresh,
+                    "different result slots"
+                );
+                fork.fresh = fresh;
+                fork.ways |= bit;
+                fork.choices[t.arm] |= bit;
             }
             for (s, col) in c.columns.iter().enumerate() {
                 for (i, d) in col.changes.iter().enumerate() {
@@ -295,7 +320,7 @@ impl<'a> Family<'a> {
         let empty: Vec<_> = family
             .forks
             .values()
-            .filter(|b| b.columns.is_empty())
+            .filter(|b| b.columns.iter().all(|s| Some(*s) == b.fresh))
             .map(|b| b.syntax.extent)
             .collect();
         for (&key, fork) in &mut family.forks {

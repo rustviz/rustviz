@@ -1123,16 +1123,18 @@ impl Contract {
                         Input::Constant | Input::Computed(_) => {
                             let b = &f.bindings[slot];
                             if let Input::Computed(k) = *input {
+                                let (ty, site) = Self::calculated(h, k, i, &mut seen)?;
                                 ensure!(
-                                    Self::calculated(h, k, i, &mut seen)?.0 == b.ty,
+                                    ty == b.ty && e.arm_value.is_none_or(|v| v == site),
                                     "wrong calculation recipient"
                                 );
                             }
                             let word = Sentence::event(
                                 i,
                                 Claim::Assigned(b.label.clone(), b.ty.clone()),
-                                target.token,
-                            );
+                                e.arm_value.unwrap_or(target.token),
+                            )
+                            .to(Some(target.token));
                             ensure!(dropped.is_none(), "scalar replacement drop");
                             c.columns[slot].install(i, row, word, None);
                         }
@@ -1209,19 +1211,24 @@ impl Contract {
                         Input::Computed(k) => {
                             let (ty, site) = Self::calculated(h, k, i, &mut seen)?;
                             ensure!(
-                                ty == f.result && f.body.result().is_some_and(|e| e.site == site),
+                                ty == f.result
+                                    && e.arm_value.or_else(|| f.body.result().map(|v| v.site))
+                                        == Some(site),
                                 "calculated return"
                             );
                             site
                         }
-                        Input::Constant => {
-                            let Some(written::Form::Literal(token)) =
-                                f.body.result().map(|e| &e.form)
-                            else {
-                                bail!("literal return")
-                            };
-                            *token
-                        }
+                        Input::Constant => match e.arm_value {
+                            Some(leaf) => leaf,
+                            None => {
+                                let Some(written::Form::Literal(token)) =
+                                    f.body.result().map(|e| &e.form)
+                                else {
+                                    bail!("literal return")
+                                };
+                                *token
+                            }
+                        },
                         Input::From(_) => unreachable!(),
                     };
                     c.transfers.insert(

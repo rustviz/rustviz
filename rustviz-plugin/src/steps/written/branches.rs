@@ -174,54 +174,75 @@ impl Cost {
     }
 }
 
-// Unit statements and unit tails. Ground transfers and calculations
-// keep their straight rule. A choice never interrupts a saved operand.
-fn expression(e: &Expr, control: bool) -> Result<Cost, crate::steps::Reason> {
+// A result position passes the same destination to every tail.
+// Computations, tests and saved call inputs remain straight.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Position {
+    Operand,
+    Unit,
+    Result,
+}
+
+fn expression(e: &Expr, position: Position) -> Result<Cost, crate::steps::Reason> {
     if e.ty.is_reference() {
         return Err(Branch);
     }
     match &e.form {
-        Form::Choose { test, arms } if control && e.ty == Kind::UNIT => {
-            expression(test, false)?;
+        Form::Choose { test, arms } => {
+            let reason = match arms[0].label {
+                Label::Case { .. } => Match,
+                _ => If,
+            };
+            if position == Position::Operand || (e.ty == Kind::UNIT) != (position == Position::Unit)
+            {
+                return Err(reason);
+            }
+            expression(test, Position::Operand)?;
             let mut cost = Cost::default();
             for arm in arms {
                 let n = match &arm.body {
-                    Some(b) => expression(b, true)?,
-                    None => Cost::ONE,
+                    Some(b) if b.ty == e.ty => expression(b, position)?,
+                    None if position == Position::Unit => Cost::ONE,
+                    _ => return Err(reason),
                 };
                 cost.arm(n);
             }
             Ok(cost)
         }
-        Form::Choose { arms, .. } => Err(match arms[0].label {
-            Label::Case { .. } => Match,
-            _ => If,
-        }),
         Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err(Branch),
-        Form::Block(block) => scope(block, control),
+        Form::Block(block) => scope(block, position),
         Form::Calculate { args, .. } | Form::Call { args, .. } => {
             for arg in args {
-                expression(arg, false)?;
+                expression(arg, Position::Operand)?;
             }
             Ok(Cost::ONE)
         }
-        Form::Update { value, .. } | Form::Assign { value, .. } => expression(value, false),
+        Form::Update { value, .. } | Form::Assign { value, .. } => {
+            expression(value, Position::Operand)
+        }
         Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
     }
 }
 
-fn scope(b: &Scope, control: bool) -> Result<Cost, crate::steps::Reason> {
+fn scope(b: &Scope, position: Position) -> Result<Cost, crate::steps::Reason> {
     let mut cost = Cost::ONE;
+    let within = |p| {
+        if position == Position::Operand {
+            position
+        } else {
+            p
+        }
+    };
     for s in &b.statements {
         let n = match &s.action {
-            Action::Let { value: Some(e), .. } => expression(e, false)?,
+            Action::Let { value: Some(e), .. } => expression(e, within(Position::Result))?,
             Action::Let { value: None, .. } => Cost::ONE,
-            Action::Evaluate(e) => expression(e, control)?,
+            Action::Evaluate(e) => expression(e, within(Position::Unit))?,
         };
         cost.then(n);
     }
     if let Some(e) = &b.tail {
-        cost.then(expression(e, control && !b.ends_in_return())?);
+        cost.then(expression(e, position)?);
     }
     Ok(cost)
 }
@@ -246,7 +267,13 @@ pub(super) fn check(
             return Err((Name, at));
         }
     }
-    let Cost { ways, lanes } = scope(body, true).map_err(|why| (why, at))?;
+    let position =
+        if body.ends_in_return() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
+            Position::Result
+        } else {
+            Position::Unit
+        };
+    let Cost { ways, lanes } = scope(body, position).map_err(|why| (why, at))?;
     for (dimension, measured, limit) in [("ways", ways, MAX_WAYS), ("lanes", lanes, MAX_LANES)] {
         if measured > limit {
             return Err((

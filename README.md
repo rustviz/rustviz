@@ -338,14 +338,19 @@ The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
 unit-valued `if`, `else if` and `else` in functions without references.
 [Matching](rustviz-plugin/steps/22-match.md) adds a choice between
 literal patterns or fieldless variants, with an optional final `_`.
+[Choosing a value](rustviz-plugin/steps/23-results.md) lets each
+arm supply a new binding or return a value to the caller.
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).
 Read left to right between the rings, in source order. Without `else`,
 the right leg skips the block. In a `match` follow the order of
 the patterns. Take the same leg in every column with those rings.
-A bare fork on the right belongs to no variable. Follow it to see
-a choice that needs no split on a variable, possibly inside a leg.
+A bare fork to the right shows a choice, too, sometimes one that a
+variable's line already shows. Nothing changes hands on it.
+In [choose](rustviz-plugin/steps/23/choose_one.rs), `z` starts at
+a dot on each leg and has just a lower ring. Below that ring, `z`
+holds a String whichever way you came.
 The stroke below the join answers for all ways through it. A hollow
 triangle marks a drop on some ways, a filled triangle a drop on every
 way through that dot. Point to a leg to follow it across the columns.

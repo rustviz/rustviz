@@ -52,8 +52,9 @@ The text baseline is 5 below the first track of that source row. Track spacing i
 On a branching page, `data-rv-ways` on a mark below the headings
 is a nonzero hexadecimal mask. Bit zero belongs to the first complete
 key. `data-rv-choice` is the byte offset of the test. A `fork` has
-two circles, a `leg` has the two slants of one alternative and a
-`rail` continues a leg without offering an edit. The leg hover has a
+a circle at each end and a `leg` has the two slants of one alternative,
+except on a new result column as described below. A `rail`
+continues a leg without offering an edit. The leg hover has a
 `Way([test offset, arm])` fact. `data-rv-control` identifies a fork
 without a variable. A `line` still gives one actual insertion interval,
 even inside an arm. Its mask selects visits to the break.
@@ -75,6 +76,13 @@ or `Rest`. The corresponding `Way` links the pattern. Its spoken
 arm number counts from one in **source** order. A `Discriminant`
 read leaves the named receipt in place. Imaginary edges are absent
 from the ordinary block lists.
+
+For a [result choice](../steps/23-results.md), `arm_value` on a
+write or return gives the supplying expression in the selected arm.
+The entry is omitted on other events. A column initialized on the
+legs has only the lower circle in its `fork`, with only the lower
+slant in each `leg`. Its first dot starts the stroke on that way.
+Other columns, including a bare fork, retain both ends.
 
 ## Reading an id
 

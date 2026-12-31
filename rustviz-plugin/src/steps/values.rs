@@ -37,6 +37,23 @@ enum Destination {
     Operand,
 }
 
+// A fresh binding or the caller's result slot can be supplied in an
+// arm. Reaching a new initializer starts a new destination, even in
+// an arm supplying some other, outer slot.
+struct Delivery {
+    destination: Destination,
+    through_choice: bool,
+}
+
+impl Delivery {
+    fn direct(destination: Destination) -> Self {
+        Self {
+            destination,
+            through_choice: false,
+        }
+    }
+}
+
 struct Cut {
     first: usize,
     last: usize,
@@ -60,7 +77,11 @@ struct Frame<'a> {
 impl Frame<'_> {
     fn emit(&mut self, row: usize, action: Action) -> Id {
         let id = self.events.len();
-        self.events.push(Event { row, action });
+        self.events.push(Event {
+            row,
+            action,
+            arm_value: None,
+        });
         id
     }
 
@@ -280,10 +301,10 @@ impl Frame<'_> {
     fn expression(&mut self, e: &Expr, unit_end: Option<usize>) -> Check<Pending> {
         match &e.form {
             Form::Choose { test, arms } => self
-                .branch(e, test, arms, Destination::Operand)?
+                .branch(e, test, arms, Delivery::direct(Destination::Operand))?
                 .ok_or(Error::MissingResult),
             Form::Block(b) => self
-                .scope(b, &e.ty, Destination::Operand, false)?
+                .scope(b, &e.ty, Delivery::direct(Destination::Operand), false)?
                 .ok_or(Error::MissingResult),
             Form::Literal(_) => Ok(Pending {
                 input: Input::Constant,
@@ -420,26 +441,48 @@ impl Frame<'_> {
         }
     }
 
-    fn deliver(&mut self, result: Pending, dest: Destination, ty: &Kind) -> Check<Option<Pending>> {
-        Ok(match dest {
-            Destination::Operand => Some(result),
+    fn deliver(
+        &mut self,
+        mut result: Pending,
+        dest: Delivery,
+        ty: &Kind,
+        leaf: Option<&Expr>,
+    ) -> Check<Option<Pending>> {
+        if result.row.is_none() {
+            if let Some(Expr {
+                form: Form::Literal(token),
+                ..
+            }) = leaf
+            {
+                result.row = Some(token.first);
+            }
+        }
+        let receipt = match dest.destination {
+            Destination::Operand => return Ok(Some(result)),
             Destination::Local(target) => {
                 self.install(target, result);
-                None
+                let State::Full(id) = self.slots[target.slot] else {
+                    return Err(Error::MissingResult);
+                };
+                id
             }
             Destination::Caller => {
-                if *ty != Kind::UNIT || result.input != Input::Constant {
-                    let row = result.row.ok_or(Error::MissingResult)?;
-                    self.emit(
-                        row,
-                        Return {
-                            input: result.input,
-                        },
-                    );
+                if *ty == Kind::UNIT && result.input == Input::Constant {
+                    return Ok(None);
                 }
-                None
+                let row = result.row.ok_or(Error::MissingResult)?;
+                self.emit(
+                    row,
+                    Return {
+                        input: result.input,
+                    },
+                )
             }
-        })
+        };
+        if dest.through_choice {
+            self.events[receipt].arm_value = Some(leaf.ok_or(Error::MissingResult)?.site);
+        }
+        Ok(None)
     }
 
     fn branch(
@@ -447,7 +490,7 @@ impl Frame<'_> {
         e: &Expr,
         test: &Expr,
         arms: &[Alternative],
-        dest: Destination,
+        mut dest: Delivery,
     ) -> Check<Option<Pending>> {
         let input = match (&test.form, test.ty.marked_result()) {
             (Form::Read(place), true) => self.read(*place, Mode::Discriminant)?,
@@ -474,6 +517,7 @@ impl Frame<'_> {
             start: self.events.len(),
             end: 0,
         });
+        dest.through_choice = e.ty != Kind::UNIT;
         let mut pending = match &arms.get(arm).ok_or(Error::Choices)?.body {
             Some(Expr {
                 form: Form::Block(b),
@@ -487,9 +531,9 @@ impl Frame<'_> {
             ) => self.branch(b, test, arms, dest)?,
             Some(value) => {
                 let result = self.eval(value)?;
-                self.deliver(result, dest, &e.ty)?
+                self.deliver(result, dest, &e.ty, Some(value))?
             }
-            None => match dest {
+            None => match dest.destination {
                 Destination::Operand => Some(Pending {
                     input: Input::Constant,
                     row: None,
@@ -517,7 +561,20 @@ impl Frame<'_> {
                         ty,
                         ..
                     }) => {
-                        self.scope(inner, ty, Destination::Local(target), false)?;
+                        self.scope(
+                            inner,
+                            ty,
+                            Delivery::direct(Destination::Local(target)),
+                            false,
+                        )?;
+                    }
+                    Some(
+                        e @ Expr {
+                            form: Form::Choose { test, arms },
+                            ..
+                        },
+                    ) => {
+                        self.branch(e, test, arms, Delivery::direct(Destination::Local(target)))?;
                     }
                     Some(e) => {
                         let value = self.eval(e)?;
@@ -566,7 +623,7 @@ impl Frame<'_> {
         &mut self,
         body: &Scope,
         ty: &Kind,
-        dest: Destination,
+        dest: Delivery,
         outer: bool,
     ) -> Check<Option<Pending>> {
         let base = if outer { 0 } else { self.active.len() };
@@ -622,14 +679,8 @@ impl Frame<'_> {
             }
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
-            } else if let Some(Expr {
-                form: Form::Literal(site),
-                ..
-            }) = &body.tail
-            {
-                result.row = Some(site.first);
             }
-            self.deliver(result, dest, ty)?
+            self.deliver(result, dest, ty, body.tail.as_ref())?
         };
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
@@ -672,7 +723,12 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<History> {
         let id = frame.emit(f.bindings[slot].token.first, Enter { slot });
         frame.slots[slot] = State::Full(id);
     }
-    frame.scope(&f.body, &f.result, Destination::Caller, true)?;
+    frame.scope(
+        &f.body,
+        &f.result,
+        Delivery::direct(Destination::Caller),
+        true,
+    )?;
     let mut shared = carriers::predict(f, &frame.events, &frame.closes)?;
     shared.forwarded = frame.forwarded;
     Ok(History {

@@ -405,6 +405,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut ends = BTreeSet::new();
     let mut forks = BTreeMap::<(&str, usize), Vec<u64>>::new();
     let mut paths = BTreeMap::new();
+    let mut bounds = BTreeMap::new();
+    let mut joins = Vec::new();
+    let mut dots = BTreeMap::<&str, Vec<(u64, usize)>>::new();
     let mask = |node: Node<'_, '_>, key: &str| {
         let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
         assert_ne!(set, 0);
@@ -424,10 +427,25 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         if kind == "fork" {
             let site = number(mark, "data-rv-choice");
             let circles: Vec<_> = mark.children().filter(Node::is_element).collect();
-            assert_eq!(circles.len(), 2);
             assert!(circles.iter().all(|n| n.has_tag_name("circle")));
-            assert_eq!(number(circles[0], "cx"), number(circles[1], "cx"));
-            assert!(number(circles[0], "cy") < number(circles[1], "cy"));
+            let lower = match circles.as_slice() {
+                [upper, lower] => {
+                    assert_eq!(number(*upper, "cx"), number(*lower, "cx"));
+                    let pair = (number(*upper, "cy"), number(*lower, "cy"));
+                    assert!(pair.0 < pair.1);
+                    assert_eq!(*bounds.entry(site).or_insert(pair), pair);
+                    *lower
+                }
+                [lower] if slot != "control" => *lower,
+                _ => panic!("unpaired rings"),
+            };
+            joins.push((
+                site,
+                slot,
+                mask(mark, "data-rv-ways"),
+                number(lower, "cy"),
+                circles.len(),
+            ));
             let arms = forks.remove(&(slot, site)).expect("rings without legs");
             let mut union = 0;
             for &w in &arms {
@@ -482,6 +500,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert!(mark.children().any(|n| n.has_tag_name("polygon")));
             }
             "dot" => {
+                if mark.has_attribute("data-rv-ways") {
+                    let circle = mark.children().find(|n| n.has_tag_name("circle")).unwrap();
+                    dots.entry(slot)
+                        .or_default()
+                        .push((mask(mark, "data-rv-ways"), number(circle, "cy")));
+                }
                 // Independently read the nearest printed line. Use the
                 // actual baseline, without trusting the track metadata.
                 let y = number(mark.first_element_child().unwrap(), "cy");
@@ -689,6 +713,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     assert!(forks.is_empty());
     assert!(paths.values().all(|v| v.len() >= 2));
+    // Each split has a complete pair somewhere. Recover the one
+    // possible new binding from its first dot on every incoming way.
+    let mut new = BTreeSet::new();
+    for (site, slot, ways, end, count) in joins {
+        let (a, b) = bounds[&site];
+        assert_eq!(end, b);
+        if slot == "control" {
+            assert_eq!(count, 2);
+            continue;
+        }
+        if count == 1 {
+            assert!(new.insert(site));
+        }
+        for bit in (0..64).map(|i| 1_u64 << i).filter(|p| ways & p != 0) {
+            let first = dots[slot]
+                .iter()
+                .filter(|&&(mask, _)| mask & bit != 0)
+                .map(|&(_, y)| y)
+                .min()
+                .unwrap();
+            assert!(first < b && first != a);
+            assert_eq!(count, if first < a { 2 } else { 1 });
+        }
+    }
     assert!(
         winners.is_subset(&visible_names),
         "shadow without visible declaration"
