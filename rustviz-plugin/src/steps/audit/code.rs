@@ -1,6 +1,6 @@
-//! Read the source as text first. Index the actual decorated spans
-//! by their start in the browser. Then demand them at precisely the
-//! identifier, comment and literal offsets of the compiler's file.
+//! Read the source as text first. Index the actual token spans
+//! by their start in the browser. Check the boundaries of each styled
+//! or non-ASCII token against the compiler's file.
 use super::*;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use unicode_width::UnicodeWidthStr;
@@ -213,12 +213,15 @@ fn tokens(file: &File, grid: &Grid, mut links: Links, mut spans: Spans<'_>) -> R
                 offset += 1;
             }
             let at = &grid.rows[row];
-            if !piece.is_empty() && !class.is_empty() && at.visible != 0 {
+            let needs_span = !class.is_empty() || !piece.is_ascii();
+            if !piece.is_empty() && needs_span && at.visible != 0 {
                 let node = spans
                     .remove(&(at.visible, at.units(offset)))
                     .context("missing span")?;
                 let mut tag = Tag::open(node, "tspan")?;
-                tag.expect("class", class)?;
+                if !class.is_empty() {
+                    tag.expect("class", class)?;
+                }
                 ensure!(text(node)? == visible_text(piece), "span boundaries");
                 if let Some(names) = &subjects {
                     let keys = names

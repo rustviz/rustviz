@@ -33,7 +33,13 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
         }
         K::Ident if keyword(text) => "kw",
         _ => {
-            row.push_str(&raw);
+            // Keep unlinked names and directional whitespace in their own
+            // isolates too. Plain ASCII can stay in the left-to-right row.
+            if text.is_ascii() {
+                row.push_str(&raw);
+            } else {
+                write!(row, "<tspan>{raw}</tspan>").unwrap();
+            }
             return;
         }
     };

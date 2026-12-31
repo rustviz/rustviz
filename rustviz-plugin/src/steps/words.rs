@@ -189,33 +189,161 @@ impl Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Both the writer and the reader use say(). Keep the approved words
+    // here as literals, including the article and the destination.
     #[test]
-    fn a_receipt_never_promises_the_identity_of_a_returned_string() {
-        let dest = To::Named("answer".into());
-        assert_eq!(
-            Claim::Move("text".into(), dest.clone()).say(),
-            "text moves into answer."
-        );
-        assert_eq!(
-            Claim::Result("choose".into(), dest).say(),
-            "choose moves a String into answer."
-        );
-        assert_eq!(
-            Claim::Return(Kind::I32).say(),
-            "An i32 is returned to the caller."
-        );
+    fn sentences_of_the_moves_lesson() {
+        use Claim::*;
+        let x = || "x".into();
+        for (ty, state, expected) in [
+            (
+                Kind::I32,
+                Holds(x(), Kind::I32),
+                [
+                    "x: i32, which can be copied.",
+                    "The caller copies an i32 into x.",
+                    "x holds an i32.",
+                    "x is assigned an i32.",
+                    "An i32 is returned to the caller.",
+                ],
+            ),
+            (
+                Kind::Bool,
+                Holds(x(), Kind::Bool),
+                [
+                    "x: bool, which can be copied.",
+                    "The caller copies a bool into x.",
+                    "x holds a bool.",
+                    "x is assigned a bool.",
+                    "A bool is returned to the caller.",
+                ],
+            ),
+            (
+                Kind::Unit,
+                Holds(x(), Kind::Unit),
+                [
+                    "x: (), which can be copied.",
+                    "The caller copies a unit value into x.",
+                    "x holds a unit value.",
+                    "x is assigned a unit value.",
+                    "A unit value is returned to the caller.",
+                ],
+            ),
+            (
+                Kind::String,
+                Owns(x()),
+                [
+                    "x: String, which can be moved.",
+                    "The caller moves a String into x.",
+                    "x owns a String.",
+                    "x is assigned a String.",
+                    "A String is returned to the caller.",
+                ],
+            ),
+        ] {
+            assert_eq!(
+                [
+                    Heading(x(), ty).say(),
+                    Parameter(x(), ty).say(),
+                    state.say(),
+                    Assigned(x(), ty).say(),
+                    Return(ty).say(),
+                ],
+                expected
+            );
+        }
+
+        let into_y = || To::Named("y".into());
+        for (claim, expected) in [
+            (
+                Fixed(x()),
+                "x isn’t mut, so you can’t reassign it or borrow it mutably.",
+            ),
+            (Empty(x()), "x has no value yet."),
+            (
+                Lost {
+                    name: x(),
+                    line: 3,
+                    refilled: false,
+                },
+                "x moved on L3, so you can’t use x.",
+            ),
+            (
+                Lost {
+                    name: x(),
+                    line: 3,
+                    refilled: true,
+                },
+                "x moved on L3, so you can’t use x until it is assigned a new value.",
+            ),
+            (Copy(x(), into_y()), "x is copied into y."),
+            (Copy(x(), To::Caller), "x is copied to the caller."),
+            (UnusedCopy(x()), "x is copied, but the copy isn’t used."),
+            (Move(x(), into_y()), "x moves into y."),
+            (Move(x(), To::Caller), "x moves to the caller."),
+            (
+                Result("choose".into(), into_y()),
+                "choose moves a String into y.",
+            ),
+            (
+                Result("choose".into(), To::Caller),
+                "choose moves a String to the caller.",
+            ),
+            (Replaced(x()), "The String that x owned is dropped here."),
+            (Leaves(x(), Exit::Plain), "x goes out of scope."),
+            (
+                Leaves(x(), Exit::Dropped),
+                "x goes out of scope. The String it owns is dropped here.",
+            ),
+            (
+                Leaves(x(), Exit::Moved(3)),
+                "x goes out of scope. Its String moved on L3, so it owns nothing to drop.",
+            ),
+            (Function("m::take".into()), "m::take"),
+            (
+                TemporaryEnd(1),
+                "The temporary String goes out of scope. The String it owns is dropped here.",
+            ),
+            (
+                TemporaryEnd(2),
+                "The temporary String₂ goes out of scope. The String it owns is dropped here.",
+            ),
+        ] {
+            assert_eq!(claim.say(), expected, "{claim:?}");
+        }
+        assert_eq!(temporary(Kind::String, 1), "the temporary String");
+        assert_eq!(temporary(Kind::String, 2), "the temporary String₂");
+        assert_eq!(temporary(Kind::String, 10), "the temporary String₁₀");
     }
 
     #[test]
     fn notices_name_only_the_affected_functions() {
         let names = ["a".into(), "m::b".into()];
-        assert_eq!(
-            Notice::TooLong.say(&names[..1]),
-            "Not drawn, because it’s too long: `a`."
-        );
-        assert_eq!(
-            Notice::TooLong.say(&names),
-            "Not drawn, because they’re too long: `a`, `m::b`."
-        );
+        for (notice, one, both) in [
+            (
+                Notice::Outside,
+                "Not drawn, because this version only shows simple moves and copies: `a`.",
+                "Not drawn, because this version only shows simple moves and copies: `a`, `m::b`.",
+            ),
+            (
+                Notice::Crowded,
+                "Not drawn, because too much happens on one line: `a`.",
+                "Not drawn, because too much happens on one line: `a`, `m::b`.",
+            ),
+            (
+                Notice::TooLong,
+                "Not drawn, because it’s too long: `a`.",
+                "Not drawn, because they’re too long: `a`, `m::b`.",
+            ),
+            (
+                Notice::Unchecked,
+                "Not drawn, because RustViz couldn’t check it: `a`.",
+                "Not drawn, because RustViz couldn’t check them: `a`, `m::b`.",
+            ),
+        ] {
+            assert_eq!(notice.say(&names[..1]), one);
+            assert_eq!(notice.say(&names), both);
+        }
     }
 }

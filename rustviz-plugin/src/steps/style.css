@@ -7,7 +7,9 @@
     font-variant-ligatures:none;
     tab-size:4;
 }
-/* Keep a right-to-left name in its own place in the Rust expression. */
+/* Rust tokens stay in file order. Only the inside of a token can
+   read right to left, even when the whitespace has direction marks. */
+[data-rv-panel] text.code { direction:ltr; unicode-bidi:isolate-override; }
 [data-rv-panel] text.code > tspan { unicode-bidi:isolate; }
 [data-rv-panel] .line-number { fill:var(--rv-line-number); }
 [data-rv-panel] .kw { font-weight:bold; }
