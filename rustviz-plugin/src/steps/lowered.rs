@@ -5,7 +5,7 @@ mod aggregate;
 use super::formatting::instructions::Program as Formats;
 use super::vectors::instructions::Program as Vectors;
 use super::words::Ground;
-use super::{Check, DefKind, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
+use super::{Check, DefKind, File, Kind, LocalDefId, Paths, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
     self, Body, Operand, Place, Rvalue, StatementKind as S, TerminatorKind as T,
@@ -22,7 +22,7 @@ pub(super) struct Chain {
     pub formats: Formats,
     #[serde(skip)]
     pub vectors: Vectors,
-    pub normal: Vec<usize>,
+    pub normal: Paths<Vec<usize>>,
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
     pub roots: Vec<Root>,
@@ -778,7 +778,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         formats,
         vectors,
         arithmetic,
-        normal,
+        normal: Paths::straight(normal),
         cleanup,
         roots,
         parameters: b.arg_count,

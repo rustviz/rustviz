@@ -160,7 +160,14 @@ fn each_zero_input_call_must_belong_to_its_own_invocation() {
             .collect();
         let accepts = |body| {
             let mut unresolved = bangs.clone();
-            Program::read(tcx, &file, &body, &chain.normal, &mut unresolved).is_ok()
+            Program::read(
+                tcx,
+                &file,
+                &body,
+                chain.normal.single().unwrap(),
+                &mut unresolved,
+            )
+            .is_ok()
                 && unresolved.is_empty()
         };
         assert!(accepts(original.clone()));
