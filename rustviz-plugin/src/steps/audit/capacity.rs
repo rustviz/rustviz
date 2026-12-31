@@ -20,10 +20,13 @@ type Limits = BTreeMap<u32, Decision>;
 // This is a separate resource from both MIR size and wire length.
 // Reserve the page for the lighter drawings first, independent of
 // the order in which the functions were discovered.
-fn reserve(records: &[Record], bounded: bool) -> Limits {
+fn reserve(file: &File, records: &[Record], bounded: bool) -> Limits {
     let limit = if bounded { 16_384 } else { 65_536 };
     let mut work = Vec::new();
     for r in records {
+        if file.author.owners.contains_key(&r.owner) {
+            continue;
+        }
         if let (Decision::Inside, Some(Ok(proof))) = (r.decision, &r.proof) {
             let h = &proof.observed;
             let cost = h
@@ -71,7 +74,7 @@ pub(in crate::steps) fn deliver(
     byte_limit: Option<usize>,
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
-    let limits = reserve(records, byte_limit.is_some());
+    let limits = reserve(file, records, byte_limit.is_some());
     let attempt = |limits: &Limits| {
         let page = page::offer(file, records, limits);
         inspect(file, records, page, limits)

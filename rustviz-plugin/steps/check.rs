@@ -150,8 +150,10 @@ fn take(x: String) {}
 
 #[test]
 fn only_a_function_can_receive_a_skip_and_an_impl_can_hide_its_methods() {
-    let rows = membership(
-        "owners",
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("owners.rs");
+    std::fs::write(
+        &file,
         r#"
 fn s(x: i32) { x; } const D: i32 = { let a = 1; a }; // rustviz: skip
 struct T;
@@ -160,7 +162,10 @@ impl T { // rustviz: hide
 }
 fn shown() {}
 "#,
-    );
+    )
+    .unwrap();
+    let page = output("page", "owners", &file);
+    let rows = page["inventory"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["name"], "s");
     for (i, line, hidden) in [(0, 2, false), (1, 4, true)] {
@@ -383,33 +388,40 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
 }
 
 #[test]
-fn an_author_choice_stays_with_its_owner() {
-    let rows = trace("membership", "1/authors");
+fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/1/authors.rs");
+    let page = output("page", "1/authors", &file);
+    let rows = page["inventory"].as_array().unwrap();
     assert_eq!(
-        ledger(&rows),
+        ledger(rows),
         [
-            ("first", "Inside"),
+            ("first", "Author"),
             ("second", "Author"),
-            ("private", "Author"),
-            ("intact", "Inside"),
+            ("private", "Inside"),
+            ("intact", "Author"),
             ("helper", "Author"),
             ("outer", "Author"),
             ("outer::nested", "Author"),
             ("end", "Inside"),
-            ("remark", "Author"),
-            ("expression", "Author"),
+            ("remark", "Inside"),
+            ("expression", "Inside"),
             ("one_line", "Author")
         ],
         "{rows:?}"
     );
-    for i in [1, 2, 4] {
+    for i in [0, 1, 10] {
         assert_eq!(rows[i]["hidden"], false);
     }
-    for i in [5, 6] {
+    for i in [3, 4, 5, 6] {
         assert_eq!(rows[i]["hidden"], true);
     }
-    assert_eq!(rows[2]["line"], 6);
-    assert!(rows[2]["written"]["Ok"].is_object());
+    assert_eq!(rows[4]["line"], 9);
+    assert_eq!(rows[6]["line"], 11);
+    let readings = trace("membership", "1/authors");
+    for (i, r) in readings.iter().enumerate() {
+        assert_eq!(r["decision"], if i == 5 { "Outside" } else { "Inside" });
+    }
+    assert!(readings[2]["written"]["Ok"].is_object());
 }
 
 #[test]

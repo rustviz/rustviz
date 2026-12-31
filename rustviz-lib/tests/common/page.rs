@@ -92,6 +92,66 @@ fn displayed(s: &str) -> String {
         .collect()
 }
 
+// Put a fresh identifier just before every possible directive in
+// a test copy. It becomes an identifier token precisely outside
+// strings, block comments and earlier line comments. Preserve
+// line numbers so the probe below can still edit the full file.
+fn directives(text: &str) -> BTreeMap<usize, (usize, bool)> {
+    use proc_macro2::{TokenStream, TokenTree};
+    let mut result = BTreeMap::new();
+    if !text.contains("rustviz") {
+        return result;
+    }
+    let mut prefix = String::from("__rv_directive");
+    while text.contains(&prefix) {
+        prefix.push('_');
+    }
+    let mut tagged = String::new();
+    let mut tags = BTreeMap::new();
+    for (n, line) in text.split('\n').enumerate() {
+        let mut cursor = 0;
+        if n == 0 && line.starts_with("#!") && !line[2..].trim_start().starts_with('[') {
+            tagged.push('\n');
+            continue;
+        }
+        for (i, _) in line.match_indices("//") {
+            let Some((a, b)) = line[i + 2..].split_once(':') else {
+                continue;
+            };
+            if a.trim() != "rustviz" {
+                continue;
+            }
+            let name = format!("{prefix}{}", tags.len());
+            tags.insert(
+                name.clone(),
+                (n + 1, i, b.split_whitespace().next() == Some("hide")),
+            );
+            tagged.push_str(&line[cursor..i]);
+            tagged.push_str(&format!(" {name} "));
+            cursor = i;
+        }
+        tagged.push_str(&line[cursor..]);
+        tagged.push('\n');
+    }
+    if !tags.is_empty() {
+        let mut pending = vec![tagged.parse::<TokenStream>().expect("tokenize fixture")];
+        while let Some(group) = pending.pop() {
+            for token in group {
+                match token {
+                    TokenTree::Group(g) => pending.push(g.stream()),
+                    TokenTree::Ident(id) => {
+                        if let Some(&(n, i, hide)) = tags.get(&id.to_string()) {
+                            assert!(result.insert(n, (i, hide)).is_none());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    result
+}
+
 // RustViz can remove whole rows at author request. Track physical
 // offsets independently, so compiler edits never use the gutter as a
 // file coordinate. A gap within a drawn body is anchored at its heading.
@@ -99,6 +159,8 @@ struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
+    // One exact excerpt per physical input line, before hiding whole items.
+    expected: Vec<String>,
     baselines: Vec<usize>,
 }
 
@@ -107,8 +169,20 @@ impl<'a> Source<'a> {
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
-        let mut original = text.split('\n').map(displayed);
-        let may_hide = text.contains("rustviz") && text.contains("hide");
+        let directives = directives(text);
+        let may_hide = directives.values().any(|&(_, hide)| hide);
+        let expected: Vec<_> = text
+            .split('\n')
+            .enumerate()
+            .map(|(i, line)| {
+                displayed(
+                    directives
+                        .get(&(i + 1))
+                        .map_or(line, |&(end, _)| &line[..end]),
+                )
+            })
+            .collect();
+        let mut original = expected.iter();
         let mut baselines = vec![];
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
             let i = visible.len() + 1;
@@ -130,11 +204,11 @@ impl<'a> Source<'a> {
                 .collect();
             if may_hide {
                 assert!(
-                    original.any(|s| s == line),
+                    original.any(|s| s == &line),
                     "invented visible row {i}: {line:?}"
                 );
             } else {
-                assert_eq!(original.next().as_ref(), Some(&line), "source row {i}");
+                assert_eq!(original.next(), Some(&line), "source row {i}");
             }
             visible.push(line);
         }
@@ -142,6 +216,7 @@ impl<'a> Source<'a> {
         Self {
             text,
             physical,
+            expected,
             visible,
             baselines,
         }
@@ -544,11 +619,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 // before every row in (a,b]. Check every break it spans.
                 for visible in a..b {
                     let row = f.heading.first + (visible - heading);
-                    let end = source.physical[row];
-                    assert_eq!(
-                        displayed(&source.text[source.physical[row - 1]..end - 1]),
-                        source.visible[visible - 1]
-                    );
+                    // Every gap is inside a visible body. Compare
+                    // the exact prefix at this physical line. The
+                    // compiler still receives the complete comment.
+                    assert_eq!(source.expected[row - 1], source.visible[visible - 1]);
                     r.gaps.push(Gap {
                         function: f.name.clone(),
                         name: name.to_owned(),

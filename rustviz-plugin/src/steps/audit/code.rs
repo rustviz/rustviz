@@ -229,6 +229,11 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
+        if offset == grid.rows[row].end && matches!(token.kind, K::LineComment { doc_style: None })
+        {
+            offset = end;
+            continue;
+        }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
             K::Ident | K::RawIdent if subjects.is_some() => {
@@ -314,12 +319,19 @@ pub(super) fn inspect(
         .collect();
     let mut spans = Spans::new();
     let mut rows: Vec<Row> = vec![];
-    let digits = (file.lines.len() - file.hidden.len()).to_string().len();
+    let digits = (file.lines.len() - file.author.hidden.len())
+        .to_string()
+        .len();
     let mut expected_width = 160;
     let mut visible = 0;
     let mut previous: Option<usize> = None;
     for (i, raw) in file.text.split('\n').enumerate() {
         let start = file.lines[i];
+        let raw = file
+            .author
+            .ends
+            .get(&(i + 1))
+            .map_or(raw, |&cut| &raw[..cut - start]);
         let mut row = Row {
             start,
             content: start + raw.len(),
@@ -330,7 +342,7 @@ pub(super) fn inspect(
             offsets: vec![],
             tracks: BTreeSet::new(),
         };
-        if !file.hidden.contains(&(i + 1)) {
+        if !file.author.hidden.contains(&(i + 1)) {
             visible += 1;
             row.visible = visible;
             let line = elements.next().context("missing code line")?;

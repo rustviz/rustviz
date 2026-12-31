@@ -20,7 +20,7 @@
 // the plugin, the build aborts. Catches plugin regressions in CI;
 // also forces local devs to keep the curated set healthy.
 
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -143,14 +143,17 @@ function renderOne(code: string, label: string): Pair {
     writeFileSync(srcPath, code);
     let notes: unknown;
     try {
-      // Capture both streams so we can suppress the CLI's normal
-      // "wrote foo.code.svg" chatter (it prints to stderr) but still
-      // surface real plugin panics by replaying the captured stderr
-      // when the exit code is non-zero.
-      notes = JSON.parse(execFileSync('rustviz', ['svg', srcPath, '-o', dir, '--notes-json'], {
+      const result = spawnSync('rustviz', ['svg', srcPath, '-o', dir, '--notes-json'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
-      }));
+      });
+      if (result.error || result.status !== 0) throw result;
+      for (const line of result.stderr.split(/\r?\n/)) {
+        if (line.startsWith('rustviz: ')) {
+          console.warn(line.replace(srcPath, () => label));
+        }
+      }
+      notes = JSON.parse(result.stdout);
     } catch (e) {
       const stderr = (e as { stderr?: Buffer }).stderr?.toString('utf-8') ?? '';
       const stdout = (e as { stdout?: Buffer }).stdout?.toString('utf-8') ?? '';

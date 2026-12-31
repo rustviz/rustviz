@@ -42,6 +42,8 @@ struct Verified<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
     inventory: Vec<Entry<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    author_warnings: Vec<(usize, &'static str)>,
 }
 
 struct Member<'a> {
@@ -68,6 +70,7 @@ impl Member<'_> {
 }
 
 fn members<'a>(
+    file: &File,
     records: &'a [Record],
     page: &Page<'_>,
     limits: &BTreeMap<u32, Decision>,
@@ -81,7 +84,13 @@ fn members<'a>(
     for (r, entry) in records.iter().zip(&page.inventory) {
         // Only this reader may grant a page limit. Source membership
         // and successful reconstruction remain necessary.
-        let decision = if let Some(&d) = limits.get(&r.owner) {
+        let decision = if let Some(&choice) = file.author.owners.get(&r.owner) {
+            ensure!(
+                !limits.contains_key(&r.owner),
+                "page charge for omitted function"
+            );
+            choice
+        } else if let Some(&d) = limits.get(&r.owner) {
             ensure!(
                 r.decision == Decision::Inside
                     && matches!(r.proof, Some(Ok(_)))
@@ -169,7 +178,7 @@ fn inspect(
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
-    let bodies = members(records, &page, limits)?;
+    let bodies = members(file, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -201,6 +210,7 @@ fn inspect(
         height,
         notes,
         inventory,
+        author_warnings: file.author.warnings(&BTreeSet::new()).collect(),
     })?;
     Ok(Checked { text, sizes })
 }

@@ -246,9 +246,6 @@ fn types(tcx: TyCtxt<'_>, file: &File, r: &Record, measured: usize, limit: usize
 }
 
 pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
-    if matches!(r.decision, Decision::Author { .. }) {
-        return Ok(());
-    }
     let expected = match (&r.written, &r.lowered) {
         (Err(e), _) => match e.reason {
             Reason::MissingSource => Decision::Unchecked,

@@ -949,3 +949,34 @@ fn a_refusal_needs_the_source_interval_and_the_original_cost() {
         assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
     });
 }
+
+#[test]
+fn a_common_change_to_both_projection_and_page_is_still_wrong() {
+    with_compiler("15/excerpts", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let verify = |file: &File| publish(tcx, file, &records, page::render(file, &records));
+        verify(&file).unwrap();
+        file.author.hidden.insert(17);
+        assert!(verify(&file)
+            .unwrap_err()
+            .to_string()
+            .contains("hidden rows"));
+        file.author.hidden.remove(&17);
+        let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
+        file.author.owners.insert(
+            item,
+            Decision::Author {
+                line: 35,
+                hidden: false,
+            },
+        );
+        assert!(verify(&file)
+            .unwrap_err()
+            .to_string()
+            .contains("author inventory"));
+        file.author.owners.remove(&item);
+        file.author.ends.remove(&46);
+        assert!(verify(&file).unwrap_err().to_string().contains("directive"));
+    });
+}

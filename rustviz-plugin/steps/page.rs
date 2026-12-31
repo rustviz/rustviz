@@ -343,8 +343,31 @@ fn all_review_files_have_both_panels_and_a_complete_inventory() {
         let rows = super::trace("membership", file);
         assert_eq!(entries.len(), rows.len());
         for (e, r) in entries.iter().zip(rows) {
-            for key in ["name", "owner", "heading", "decision"] {
+            for key in ["name", "owner", "heading"] {
                 assert_eq!(e[key], r[key]);
+            }
+            // Membership is always measured on the whole file.
+            let expected = match (file, r["name"].as_str().unwrap()) {
+                ("1/authors", "first" | "second") => Some((3, false)),
+                ("1/authors", "intact" | "helper") => Some((9, true)),
+                ("1/authors", "outer" | "outer::nested") => Some((11, true)),
+                ("1/authors", "one_line") => Some((24, false)),
+                _ => None,
+            };
+            if let Some((line, hide)) = expected {
+                assert_eq!(e["decision"], "Author");
+                assert_eq!(e["line"], line);
+                assert_eq!(e["hidden"], hide);
+                assert_eq!(
+                    r["decision"],
+                    if r["name"] == "outer" {
+                        "Outside"
+                    } else {
+                        "Inside"
+                    }
+                );
+            } else {
+                assert_eq!(e["decision"], r["decision"]);
             }
         }
     }
@@ -1749,4 +1772,116 @@ fn a_type_limit_can_be_checked_at_a_signature_or_an_erased_binding() {
         assert_eq!(item["notice"], "TooLong");
     }
     assert_eq!(entries[3]["drawn"], true);
+}
+
+#[test]
+fn excerpts_remove_only_complete_items_and_print_advice_only_for_authors() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/15/excerpts.rs");
+    let out = super::driver("page", &path, &[], "--edition=2024", None);
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{log}");
+    let p: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let notes: &Vec<Value> = p["author_warnings"].as_array().unwrap();
+    let expected = [17usize, 21, 31, 36, 39, 46, 48];
+    assert_eq!(
+        notes
+            .iter()
+            .map(|note| note[0].as_u64().unwrap() as usize)
+            .collect::<Vec<_>>(),
+        expected,
+        "{log}"
+    );
+    assert_eq!(
+        log.lines().filter(|s| s.starts_with("rustviz: ")).count(),
+        expected.len(),
+        "{log}"
+    );
+    for row in expected {
+        assert!(log.contains(&format!("excerpts.rs:{row}: ")), "{log}");
+    }
+    let code = p["code_panel"].as_str().unwrap();
+    let doc = Document::parse(code).unwrap();
+    let lines = doc
+        .descendants()
+        .filter(|e| e.has_tag_name("text"))
+        .map(|line| {
+            line.first_element_child()
+                .unwrap()
+                .next_siblings()
+                .skip(1)
+                .flat_map(|e| e.descendants())
+                .filter(|e| e.is_text())
+                .map(|e| e.text().unwrap())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    let visible = include_str!("15/excerpts.rs")
+        .split('\n')
+        .enumerate()
+        .filter_map(|(i, line)| {
+            if matches!(i+1, 3..=10|12..=13) {
+                return None;
+            }
+            Some(if expected.contains(&(i + 1)) || i + 1 == 41 {
+                line.rsplit_once("//").unwrap().0
+            } else {
+                line
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(lines, visible);
+    let records = p["inventory"].as_array().unwrap();
+    for (name, line, hidden) in [
+        ("take", 8, true),
+        ("take::nested", 8, true),
+        ("prefix", 41, false),
+        ("prefix::child", 41, false),
+    ] {
+        let entry = records.iter().find(|e| e["name"] == name).unwrap();
+        assert_eq!(entry["decision"], "Author");
+        assert_eq!(entry["line"], line);
+        assert_eq!(entry["hidden"], hidden);
+        assert!(entry["notice"].is_null());
+    }
+    assert_eq!(
+        records.iter().filter(|e| e["decision"] == "Author").count(),
+        4
+    );
+    let art = p["timeline_panel"].as_str().unwrap();
+    assert!(art.contains("t is copied into u."), "{:?}", p["notes"]);
+    assert!(art.contains("ferry moves a String into take."));
+    assert!(!art.contains("rustviz:"));
+    let checked = super::trace("checked", "15/excerpts");
+    let child = checked
+        .iter()
+        .find(|e| e["name"] == "prefix::child")
+        .unwrap();
+    assert_eq!(child["decision"], "Inside");
+    assert!(child["proof"]["Ok"].is_object());
+}
+#[test]
+fn absent_definitions_must_have_no_alternative_in_the_excerpt() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("excerpt.rs");
+    for (name,src,retained,hidden) in [
+        ("prelude", "fn drop(s:String)->String{s} // rustviz: hide\nstruct Option; // rustviz: hide\nfn call(s:String)->String{drop(s)}\n","drop",""),
+        ("glob","mod b{pub fn pick()->i32{3}}\nuse b::*;\nfn pick()->String {String::from(\"\")} // rustviz: hide\nfn seen(){let x=pick();}\n","pick",""),
+        ("impl","struct T;\nimpl T { fn foo(self){} } // rustviz: hide\nfn user(t:T){t.foo();}\n","foo",""),
+        ("outer","struct T;\nimpl T { // rustviz: hide\n fn unused(){}\n}\nfn live(s:String){let a=s;}\n","live","unused"),
+        ("nested_impl","struct T;\nfn helper(){ // rustviz: hide\n impl Drop for T {fn drop(&mut self){}}\n}\nfn live(t:T){}\n","helper",""),
+        ("private_module","pub mod aid { // rustviz: hide\n    pub fn consume(s:String){}\n}\nfn user(s:String){aid::consume(s);}\n","user","pub mod aid"),
+        ("public","/** API */\n#[allow(dead_code)]\npub // rustviz: hide\nfn gone(x:String) {}\nfn here(){}\n", "here","gone"),
+    ]{
+        std::fs::write(&file,src).unwrap();
+        let page=output("page",name,&file);
+        let source=page["code_panel"].as_str().unwrap();
+        assert!(source.contains(retained) && !source.contains("rustviz:"),"{name}");
+        if hidden.is_empty() {
+            assert_eq!(page["author_warnings"].as_array().map(Vec::len), Some(src.matches("rustviz:").count()),"{name}");
+            assert!(page["inventory"].as_array().unwrap().iter().all(|r|r["decision"]!="Author"),"{name}");
+        } else {
+            assert!(!source.contains(hidden) && !source.contains("API") && !source.contains("dead_code"),"{name} {}",page["author_warnings"]);
+            assert!(page["author_warnings"].is_null(),"{name}");
+        }
+    }
 }

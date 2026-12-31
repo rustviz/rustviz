@@ -1,6 +1,7 @@
 //! Recover the editable definitions from rustc, before using the
 //! proposed inventory. Several rustc byte ranges can have one path
 //! and several modules can have one rustc byte range.
+mod authors;
 mod cost;
 mod names;
 use super::*;
@@ -64,6 +65,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         let end = (span.hi() - source.start_pos).0 as usize;
         file.range(start, end)
     };
+    authors::inspect(tcx, file, locate, records)?;
     names::inspect(tcx, file, locate)?;
     // Enumerate item definitions, including provided methods and
     // nested functions. A merely declared signature has no body.
@@ -161,7 +163,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         };
         if let Some(why) = boundary {
             ensure!(
-                matches!(r.decision, Decision::Outside | Decision::Author { .. })
+                r.decision == Decision::Outside
                     && r.written.as_ref().is_err_and(|e| e.reason == why)
                     && r.lowered.as_ref().is_err_and(|e| e.reason == why),
                 "no unique, faithful input"

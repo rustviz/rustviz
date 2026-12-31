@@ -4,13 +4,10 @@ use super::{
     inputs::{Identity, Reads},
     *,
 };
-use rustc_hir::{
-    def_id::CRATE_DEF_ID,
-    intravisit::{self, Visitor},
-};
+use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::{BytePos, FileName};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) struct File {
     starts: Vec<BytePos>,
@@ -19,11 +16,10 @@ pub(super) struct File {
     pub path: Option<std::path::PathBuf>,
     pub text: String,
     pub lines: Vec<usize>,
-    pub hidden: BTreeSet<usize>,
+    pub author: author::Plan,
     pub names: BTreeMap<u32, Option<whole::Title>>,
     // Last non-trivia token end before each written closing brace.
     before_close: BTreeMap<usize, usize>,
-    markers: BTreeMap<usize, Marker>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -102,10 +98,9 @@ impl File {
             identity,
             text,
             lines,
-            hidden: BTreeSet::new(),
+            author: Default::default(),
             names: BTreeMap::new(),
             before_close: BTreeMap::new(),
-            markers: BTreeMap::new(),
         };
         selected.index();
         Some(selected)
@@ -122,11 +117,6 @@ impl File {
                 self.before_close.insert(offset, last);
             }
             match token.kind {
-                K::LineComment { doc_style: None } => {
-                    if let Some(kind) = marker(&self.text[offset..end]) {
-                        self.markers.insert(self.line(offset), kind);
-                    }
-                }
                 K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
                 _ => last = end,
             }
@@ -295,196 +285,6 @@ impl Statements<'_> {
             return Err(error);
         }
         self.file.range(start, end).ok_or(error)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Omission {
-    pub line: usize,
-    pub hidden: bool,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Marker {
-    Skip,
-    Hide,
-}
-
-fn marker(text: &str) -> Option<Marker> {
-    let body = text
-        .strip_prefix("//")?
-        .trim_start()
-        .strip_prefix("rustviz")?
-        .trim_start()
-        .strip_prefix(':')?;
-    match body.split_whitespace().next()? {
-        "skip" => Some(Marker::Skip),
-        "hide" => Some(Marker::Hide),
-        _ => None,
-    }
-}
-
-// A row with two declarations belongs to its last eligible one.
-// The body visitor deliberately stops at a nested body. That body
-// gets its own visit, with its actual enclosing type-check root.
-struct Declarations<'a> {
-    file: &'a File,
-    markers: BTreeMap<usize, Marker>,
-    last: BTreeMap<usize, (Site, u32)>,
-    owner: u32,
-}
-
-impl Declarations<'_> {
-    fn add(&mut self, span: Span, heading: bool) {
-        let Ok(site) = self.file.written(span) else {
-            return;
-        };
-        let line = site.first;
-        let Some(&kind) = self.markers.get(&line) else {
-            return;
-        };
-        if (heading || kind == Marker::Skip)
-            && self
-                .last
-                .get(&line)
-                .is_none_or(|(old, _)| old.start < site.start)
-        {
-            self.last.insert(line, (site, self.owner));
-        }
-    }
-}
-
-impl<'v> Visitor<'v> for Declarations<'_> {
-    fn visit_local(&mut self, local: &'v rustc_hir::LetStmt<'v>) {
-        self.add(local.span, false);
-        intravisit::walk_local(self, local);
-    }
-}
-
-impl File {
-    pub fn omissions(
-        &mut self,
-        tcx: TyCtxt<'_>,
-        owners: &[(LocalDefId, Site)],
-    ) -> BTreeMap<u32, Omission> {
-        let markers = self.markers.clone();
-        let mut out = BTreeMap::new();
-        if markers.is_empty() {
-            return out;
-        }
-        let mut decl = Declarations {
-            file: self,
-            markers,
-            last: BTreeMap::new(),
-            owner: 0,
-        };
-        let mut items = BTreeMap::new();
-        for d in tcx.hir_body_owners() {
-            let owner = tcx.typeck_root_def_id_local(d);
-            // A local in a constant cannot silence a function.
-            if !matches!(tcx.def_kind(owner), DefKind::Fn | DefKind::AssocFn) {
-                continue;
-            }
-            decl.owner = owner.local_def_index.as_u32();
-            let body = tcx.hir_body_owned_by(d);
-            if let Some(sig) = tcx.hir_node_by_def_id(d).fn_sig() {
-                decl.add(sig.span, true);
-                let span = tcx
-                    .hir_span(tcx.local_def_id_to_hir_id(d))
-                    .to(body.value.span);
-                if let Ok(site) = self.written(span) {
-                    items.insert(decl.owner, site);
-                }
-            }
-            decl.visit_body(body);
-        }
-        // A skip anywhere else in a body still silences the owner.
-        // For a shared row prefer a declaration as above, otherwise
-        // the innermost (rightmost) function covering the comment row.
-        let mut covered = BTreeMap::new();
-        for (&owner, &site) in &items {
-            for (&row, &marker) in decl.markers.range(site.first..=site.last) {
-                if marker == Marker::Skip && !decl.last.contains_key(&row) {
-                    let winner = covered.entry(row).or_insert((site.start, owner));
-                    *winner = (*winner).max((site.start, owner));
-                }
-            }
-        }
-        for (row, (_, owner)) in covered {
-            decl.last.insert(row, (items[&owner], owner));
-        }
-        let mut hidden = Vec::new();
-        for (&line, &(_, owner)) in &decl.last {
-            out.entry(owner).or_insert(Omission {
-                line,
-                hidden: false,
-            });
-            if decl.markers[&line] == Marker::Hide {
-                if let Some(&site) = items.get(&owner) {
-                    hidden.push((line, site));
-                }
-            }
-        }
-        // Hiding an entire impl also hides the functions it contains.
-        // A directive on a module is local to the module heading.
-        for id in tcx.hir_free_items() {
-            let item = tcx.hir_item(id);
-            if matches!(
-                item.kind,
-                rustc_hir::ItemKind::Fn { .. } | rustc_hir::ItemKind::Mod(..)
-            ) {
-                continue;
-            }
-            let Ok(site) = self.written(item.span) else {
-                continue;
-            };
-            if decl.markers.get(&site.first) == Some(&Marker::Hide)
-                && !decl.last.contains_key(&site.first)
-            {
-                hidden.push((site.first, site));
-            }
-        }
-        let mut omitted = BTreeSet::new();
-        for (line, site) in hidden {
-            let before = &self.text[self.lines[site.first - 1]..site.start];
-            let after =
-                &self.text[site.end..*self.lines.get(site.last).unwrap_or(&self.text.len())];
-            let trivia = |s: &str| {
-                tokenize(s, FrontmatterAllowed::No).all(|t| {
-                    matches!(
-                        t.kind,
-                        K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
-                    )
-                })
-            };
-            // Preserve shared rows. Suppress the owner, but leave
-            // the neighboring code in the eventual source panel.
-            let hidden = trivia(before) && trivia(after);
-            if hidden {
-                omitted.extend(site.first..=site.last);
-            }
-            for &(id, span) in owners {
-                if site.start <= span.start && span.end <= site.end {
-                    out.insert(id.local_def_index.as_u32(), Omission { line, hidden });
-                }
-            }
-        }
-        // #[path] can load the same item several times. A directive
-        // refers to the written declaration, hence to all its instances.
-        let selected: BTreeMap<_, _> = out
-            .iter()
-            .filter_map(|(id, why)| {
-                let s = items.get(id)?;
-                Some(((s.start, s.end), *why))
-            })
-            .collect();
-        for (owner, s) in items {
-            if let Some(&why) = selected.get(&(s.start, s.end)) {
-                out.insert(owner, why);
-            }
-        }
-        self.hidden = omitted;
-        out
     }
 }
 

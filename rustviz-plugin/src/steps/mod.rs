@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod arithmetic;
 mod audit;
+mod author;
 #[cfg(test)]
 mod compiler_test;
 mod expansion;
@@ -164,15 +165,8 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
 // Only a successful pair can reach the constructor. A compiler
 // disagreement on a source member is a finding, never an exclusion
 // by syntax. A source exclusion can survive erasure in MIR.
-fn decide(
-    author: Option<file::Omission>,
-    source: &Check<written::Function>,
-    code: &Check<lowered::Chain>,
-) -> Decision {
+fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> Decision {
     const PER_ROW: usize = 16;
-    if let Some(file::Omission { line, hidden }) = author {
-        return Decision::Author { line, hidden };
-    }
     let written = match source {
         Err((Reason::TypeLimit(measured, limit), _)) => {
             return Decision::TooLarge {
@@ -229,7 +223,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             tcx.expn_that_defined(d.to_def_id()) == rustc_span::ExpnId::root()
                 && !headings.insert(site.start)
         });
-    let omissions = file.omissions(tcx, &owners);
+    file.author = author::plan(tcx, file, &owners);
     file.names = whole::names(tcx, file);
     let explain = |(reason, span): (Reason, Span)| Exclusion {
         reason,
@@ -256,7 +250,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
                 Some(why) => (Err(why), Err(why)),
                 None => (written::read(tcx, file, d), lowered::read(tcx, file, d)),
             };
-            let decision = decide(omissions.get(&owner).copied(), &written, &lowered);
+            let decision = decide(&written, &lowered);
             Record {
                 def: d,
                 name: tcx.def_path_str(d),
@@ -309,6 +303,8 @@ pub(super) fn emit(
     evidence(tcx, &file, &mut records, trace);
     let json = match trace {
         Trace::Page => audit::deliver(tcx, &file, &records, args.page_bytes),
+        // A trace reports membership and evidence for the original
+        // file. Only the page has an author projection.
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
     match json {
@@ -385,7 +381,7 @@ mod tests {
                 result: Kind::UNIT,
                 size: Default::default(),
             };
-            decide(None, &f, &Ok(chain))
+            decide(&f, &Ok(chain))
         };
         assert!(matches!(
             compare(1, Kind::Value(Ground::I32), false),
@@ -395,7 +391,7 @@ mod tests {
             compare(2, Kind::Value(Ground::I32), false),
             compare(1, Kind::Value(Ground::Bool), false),
             compare(1, Kind::Value(Ground::I32), true),
-            decide(None, &f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),
+            decide(&f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),
         ] {
             assert!(matches!(fail, Decision::Unchecked));
         }

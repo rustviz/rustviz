@@ -169,6 +169,8 @@ fn accounting(
             assert_eq!(rv.notes().len(), 4);
         }
         "neighbors" => {
+            assert_eq!(rv.author_warnings().len(), 1);
+            assert_eq!(rv.author_warnings()[0].0, 7);
             assert!(gap(r, "s", 12));
             assert!(!gap(r, "s", 14));
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
@@ -190,7 +192,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
-            (3, 8, 0),
+            (4, 7, 0),
         ),
         (
             "gaps",
@@ -210,7 +212,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "neighbors",
             include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
-            (1, 2, 3),
+            (2, 1, 3),
         ),
         (
             "numbers",

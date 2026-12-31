@@ -43,7 +43,7 @@ impl Lines {
         let mut n = 0;
         let mut rows = vec![0];
         for i in 1..=file.lines.len() {
-            if file.hidden.contains(&i) {
+            if file.author.hidden.contains(&i) {
                 rows.push(0);
             } else {
                 n += 1;
@@ -73,7 +73,13 @@ pub(super) fn offer<'a>(
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
     for r in records {
-        let decision = limits.get(&r.owner).copied().unwrap_or(r.decision);
+        let decision = file
+            .author
+            .owners
+            .get(&r.owner)
+            .or_else(|| limits.get(&r.owner))
+            .copied()
+            .unwrap_or(r.decision);
         let notice = match decision {
             Decision::Author { .. } => None,
             Decision::Outside => Some(r.outside_notice()),

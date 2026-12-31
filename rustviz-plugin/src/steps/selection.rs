@@ -94,7 +94,22 @@ pub(super) fn write(
     } else {
         None
     };
+    // Standalone hosts know the author's actual filename. For
+    // Cargo, stage diagnostics with the one target that may answer.
+    let mut warnings = String::new();
+    if !args.snippet && text.starts_with('{') && !file.author.ends.is_empty() {
+        #[derive(serde::Deserialize)]
+        struct Feedback {
+            #[serde(default)]
+            author_warnings: Vec<(usize, String)>,
+        }
+        let name = source.map_or_else(|| "source".into(), |p| p.display().to_string());
+        for (row, why) in serde_json::from_str::<Feedback>(&text)?.author_warnings {
+            warnings.push_str(&format!("rustviz: {name}:{row}: {why}\n"));
+        }
+    }
     let Some(dir) = &args.stage else {
+        eprint!("{warnings}");
         return deliver(&text, save.as_deref());
     };
     let rank = if tcx.crate_types().contains(&CrateType::Executable) {
@@ -108,6 +123,7 @@ pub(super) fn write(
     let path = dir.join(format!("{rank}-{}", std::process::id()));
     fs::create_dir(&path)?;
     fs::write(path.join("result"), text)?;
+    fs::write(path.join("warnings"), warnings)?;
     if !args.snippet {
         // The library root can be an input of a binary as well.
         fs::write(
@@ -165,6 +181,7 @@ impl Request {
         } else {
             None
         };
+        eprint!("{}", fs::read_to_string(path.join("warnings"))?);
         deliver(&fs::read_to_string(path.join("result"))?, source.as_deref())
     }
 }

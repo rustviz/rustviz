@@ -48,7 +48,7 @@ pub(super) fn inspect(
             .def_ident_span(id)
             .filter(|s| s.ctxt().is_root())
             .and_then(&locate)
-            .filter(|s| !file.hidden.contains(&s.first));
+            .filter(|s| !file.author.hidden.contains(&s.first));
         *keys.entry(key.clone()).or_default() += 1;
         if let Some(s) = site {
             *lines.entry((key.clone(), s.first)).or_default() += 1;
@@ -69,7 +69,7 @@ pub(super) fn inspect(
             let rows = file.text[..site.start]
                 .split('\n')
                 .enumerate()
-                .filter(|(i, _)| !file.hidden.contains(&(i + 1)));
+                .filter(|(i, _)| !file.author.hidden.contains(&(i + 1)));
             let mut number = 0;
             let mut col = 0;
             for (_, prefix) in rows {

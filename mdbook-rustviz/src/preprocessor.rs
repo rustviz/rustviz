@@ -274,6 +274,7 @@ fn page_notes(notes: &[String]) -> String {
 
 fn rustviz_handler(
 	code_string: &str,
+	source: (&Path, usize),
 	a_dir: &Path,
 	root: &str,
 	ex_counter: u32,
@@ -284,6 +285,9 @@ fn rustviz_handler(
 	let example_dir = a_dir.join(&example_dir_str);
 	match Rustviz::new(code_string) {
 		Ok(rv) => {
+			for (row, why) in rv.author_warnings() {
+				eprintln!("rustviz: {}:{}: {why}", source.0.display(), source.1 + row);
+			}
 			let code = rv.code_panel_string();
 			let panels = fs::create_dir_all(&example_dir)
 				.and_then(|()| fs::write(example_dir.join("vis_code.svg"), &code))
@@ -340,13 +344,17 @@ fn process_code_blocks(
         helpers_script(),
         telemetry.map_or("", |t| t.script.as_str())
     );
-	replace_fences(&chapter.content, &cfg.code_block, &mut buf, |code| {
+	replace_fences(&chapter.content, &cfg.code_block, &mut buf, |code, line| {
 		let fid = telemetry.map(|_| figure_id(code));
 		if let Some(id) = &fid {
 			manifest.insert(id.clone(), code.into());
 		}
 		let html = rustviz_handler(
 			code,
+			(
+				chapter.source_path.as_deref().or(chapter.path.as_deref()).unwrap_or_else(|| Path::new(&chapter.name)),
+				line,
+			),
 			assets_dir,
 			&root,
 			*ex_counter,
@@ -366,26 +374,28 @@ fn replace_fences(
 	chapter: &str,
 	keyword: &str,
 	buf: &mut String,
-	mut render: impl FnMut(&str) -> String,
+	mut render: impl FnMut(&str, usize) -> String,
 ) -> Result<(), Error> {
 	use pulldown_cmark::{CodeBlockKind::Fenced, Event, Tag, TagEnd};
-	let mut parser = mdbook_markdown::new_cmark_parser(chapter, &Default::default());
+	let mut parser = mdbook_markdown::new_cmark_parser(chapter, &Default::default()).into_offset_iter();
+	let newlines: Vec<_> = chapter.match_indices('\n').map(|(i, _)| i).collect();
 	let mut events = Vec::new();
-	while let Some(event) = parser.next() {
+	while let Some((event, span)) = parser.next() {
 		if !matches!(&event, Event::Start(Tag::CodeBlock(Fenced(info))) if info.as_ref() == keyword) {
 			events.push(event);
 			continue;
 		}
 		let mut code = String::new();
 		loop {
-			match parser.next() {
+			match parser.next().map(|(event, _)| event) {
 				Some(Event::Text(s)) => code.push_str(&s),
 				Some(Event::End(TagEnd::CodeBlock)) => break,
 				_ => return Err(Error::msg("RustViz could not read the complete code block")),
 			}
 		}
 		events.push(Event::Start(Tag::Paragraph));
-		events.push(Event::Html(render(&code).into()));
+		let line = newlines.partition_point(|&i| i < span.start) + 1;
+		events.push(Event::Html(render(&code, line).into()));
 		events.push(Event::End(TagEnd::Paragraph));
 	}
 	pulldown_cmark_to_cmark::cmark(events.into_iter(), buf)?;
@@ -412,7 +422,8 @@ mod tests {
 			),
 			"rv",
 			&mut result,
-			|s| {
+			|s, line| {
+				assert_eq!(line, [1, 6, 13, 18, 27][seen.len()]);
 				seen.push(s.to_owned());
 				"<div>rendered</div>".into()
 			},

@@ -523,9 +523,17 @@ pub struct Rustviz {
     height: i32,
     notes: Vec<String>,
     inventory: Vec<Function>,
+    author_warnings: Vec<(usize, String)>,
 }
 
 impl Rustviz {
+    /// Advice on ineffective directives, by physical source line.
+    /// Build tools can add the author's filename. These messages
+    /// belong in the build output, outside the student's page.
+    pub fn author_warnings(&self) -> &[(usize, String)] {
+        &self.author_warnings
+    }
+
     /// Render `code_str` (a single Rust source file's contents)
     /// through the RustViz plugin and return the two SVG panels.
     ///
@@ -916,6 +924,8 @@ struct PluginOutput {
     #[serde(default)]
     notes: Vec<String>,
     inventory: Vec<Function>,
+    #[serde(default)]
+    author_warnings: Vec<(usize, String)>,
 }
 
 fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
@@ -942,6 +952,7 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         height: out.height,
         notes: out.notes,
         inventory: out.inventory,
+        author_warnings: out.author_warnings,
     })
 }
 
