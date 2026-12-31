@@ -33,12 +33,23 @@ impl Book<'_> {
     }
 
     pub(super) fn result_word(&self, call: Id) -> Word {
-        let Call { requires, path, .. } = &self.h.events[call].action else {
+        let Call {
+            requires,
+            path,
+            slice_of,
+            ..
+        } = &self.h.events[call].action
+        else {
             unreachable!()
         };
         let (to, target) = self.receipt_of(call);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
+            into: if matches!(to, Receipt::Binding(_)) {
+                slice_of.map(|slot| self.f.bindings[slot].label.clone())
+            } else {
+                None
+            },
             to,
             owners: self.result_owners(call),
         };

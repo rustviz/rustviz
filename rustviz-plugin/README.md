@@ -26,7 +26,8 @@ This lesson shows calls, moves, copies, reassignments and drops for
 and `()`. It also shows [immutable references and their copies](steps/10-shared.md),
 including [calls, String::len and String::clone](steps/11-calls.md) and
 [functions returning shared references](steps/30-results.md) with
-[lifetime bounds](steps/31-bounds.md). It assumes
+[lifetime bounds](steps/31-bounds.md), plus
+[shared String slices](steps/32-slices.md). It assumes
 ordinary execution reaches each operation.
 RustViz compiles the example without running it. A body using mutable borrows, branches or other features beyond the lesson gets a
 notice. Its neighbors can still have timelines. Use `// rustviz: skip`

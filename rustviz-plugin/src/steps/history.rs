@@ -186,6 +186,10 @@ pub(super) enum Action {
         format: Option<super::formatting::Format>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         requires: Vec<Requirement>,
+        /// Independent evidence of origin, unavailable from the
+        /// lifetime relation alone. Set only for String::as_str.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slice_of: Option<Slot>,
         args: Vec<Input>,
         result: Kind,
     },

@@ -1476,6 +1476,44 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
 }
 
 #[test]
+fn only_the_method_arrow_names_the_storage() {
+    let p = draw("32/namesake");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut edges = marks(&doc, "arrow").filter(|a| a.attribute("data-rv-label") == Some("as_str"));
+    let slice = edges.next().unwrap();
+    assert_eq!(
+        slice.attribute("data-tooltip-text"),
+        Some("a is assigned an immutable reference into s.")
+    );
+    assert_eq!(
+        details(slice)["pieces"],
+        json!([[[6, 14, 20]], [[6, 8, 9]], [[6, 12, 13]]])
+    );
+    let other = edges.next().unwrap();
+    assert_eq!(other.attribute("data-tooltip-text"),Some("b is assigned the immutable reference that as_str returns. By as_str’s signature, using b keeps s borrowed."));
+    assert_eq!(
+        details(other)["pieces"],
+        json!([[[7, 12, 18]], [[7, 8, 9]], [[7, 19, 21]]])
+    );
+    assert!(edges.next().is_none());
+}
+
+#[test]
+fn a_literal_backed_reference_has_an_underline_without_a_local_issue() {
+    let p = draw("32/two_inputs");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut arrows =
+        marks(&doc, "arrow").filter(|a| a.attribute("data-rv-label") == Some("longest"));
+    let edge = arrows.next().unwrap();
+    assert_eq!(edge.attribute("data-tooltip-text"),Some("result is assigned the immutable reference that longest returns. By longest’s signature, using result keeps string1 borrowed."));
+    assert_eq!(
+        details(edge)["pieces"],
+        json!([[[9, 17, 24]], [[9, 8, 14]], [[9, 25, 41]], [[9, 43, 50]]])
+    );
+    assert!(arrows.next().is_none());
+}
+
+#[test]
 fn a_reference_result_has_one_arrow_and_a_range_for_each_requirement() {
     let page = draw("30/longest");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

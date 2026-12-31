@@ -346,6 +346,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "two_inputs",
+            include_str!("../../rustviz-plugin/steps/32/two_inputs.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "slice",
+            include_str!("../../rustviz-plugin/steps/32/slice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "slice_argument",
+            include_str!("../../rustviz-plugin/steps/32/slice_argument.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "namesake",
+            include_str!("../../rustviz-plugin/steps/32/namesake.rs"),
+            (2, 0, 0),
+        ),
+        (
             "direction",
             include_str!("../../rustviz-plugin/steps/31/direction.rs"),
             (3, 0, 0),

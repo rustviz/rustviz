@@ -395,13 +395,14 @@ fn string_method<'tcx>(
     at: Span,
 ) -> bool {
     let owned = |t: Ty<'tcx>| matches!(t.kind(),ty::Adt(a,p) if p.is_empty() && Some(a.did())==tcx.lang_items().string());
+    let slice =
+        !id.is_local() && tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id);
     let recognized = if Some(id) == tcx.lang_items().clone_fn() {
         params.len() == 1 && params[0].as_type() == Some(dest) && owned(dest)
     } else {
         tcx.def_kind(id) == DefKind::AssocFn
             && params.is_empty()
-            && tcx.item_name(id) == rustc_span::sym::len
-            && dest == tcx.types.usize
+            && (slice || (tcx.item_name(id) == rustc_span::sym::len && dest == tcx.types.usize))
             && tcx
                 .inherent_impl_of_assoc(id)
                 .is_some_and(|imp| owned(tcx.type_of(imp).instantiate_identity().skip_norm_wip()))
@@ -414,8 +415,21 @@ fn string_method<'tcx>(
         .instantiate(tcx, params)
         .skip_norm_wip()
         .skip_binder();
-    sig.output() == dest
-        && matches!(sig.inputs(),[r] if classify(tcx,*r,at)==Ok(Kind::Shared(Ground::String)))
+    let [receiver] = sig.inputs() else {
+        return false;
+    };
+    if classify(tcx, *receiver, at) != Ok(Kind::Shared(Ground::String)) {
+        return false;
+    }
+    if !slice {
+        return sig.output() == dest;
+    }
+    // The destination has its own region. Compare the binder of
+    // the result with that of the receiver, then check the shape of
+    // the actual destination independently of its inference variable.
+    matches!((receiver.kind(),sig.output().kind()),
+       (ty::Ref(a,_,_),ty::Ref(b,t,mir::Mutability::Not)) if a==b && t.is_str())
+        && classify(tcx, dest, at) == Ok(Kind::STR)
 }
 
 /// A normal drop, assertion or call can have an unwind edge without introducing

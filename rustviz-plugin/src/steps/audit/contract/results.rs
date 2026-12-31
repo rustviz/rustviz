@@ -52,6 +52,7 @@ impl Contract {
                 path,
                 requires,
                 result,
+                slice_of,
                 ..
             } = &e.action
             else {
@@ -156,7 +157,30 @@ impl Contract {
             if matches!(to, Receipt::Unused) {
                 self.unused.insert(i);
             }
+            let into = if let Some(slot) = *slice_of {
+                let [Input::From(k)] = args[..] else {
+                    bail!("not a direct receiver")
+                };
+                let Action::Borrow { source, .. } = h.events[k].action else {
+                    bail!("missing receiver borrow")
+                };
+                let owner = &f.bindings[slot];
+                ensure!(
+                    slot == source.slot
+                        && owner.ty == Kind::STRING
+                        && *result == Kind::STR
+                        && requires.len() == 1
+                        && requires[0].position == 0
+                        && shared.results[&i] == [k]
+                        && owners.as_slice() == std::slice::from_ref(&owner.label),
+                    "not the borrowed String"
+                );
+                matches!(to, Receipt::Binding(_)).then(|| owner.label.clone())
+            } else {
+                None
+            };
             let claim = Claim::ReferenceResult {
+                into,
                 call: call.clone(),
                 to,
                 owners,

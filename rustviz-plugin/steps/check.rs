@@ -1955,4 +1955,5 @@ fn after(x:i32) -> i32 { x }
 mod bounds;
 mod construction;
 mod results;
+mod slices;
 mod wholes;

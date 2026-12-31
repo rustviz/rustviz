@@ -330,6 +330,7 @@ pub enum Claim {
         call: String,
         to: Receipt,
         owners: Vec<String>,
+        into: Option<String>,
     },
     CallBorrow {
         result: Option<Continuation>,
@@ -516,7 +517,15 @@ impl Claim {
                     format!("{call} has returned, so {}", end_of_borrow(owner, *still))
                 }
             }
-            ReferenceResult { call, to, owners } => {
+            ReferenceResult {
+                call,
+                to,
+                owners,
+                into,
+            } => {
+                if let (Receipt::Binding(name), Some(owner)) = (to, into) {
+                    return format!("{name} is assigned an immutable reference into {owner}.");
+                }
                 let mut text = match to {
                     Receipt::Binding(name) => {
                         format!("{name} is assigned the immutable reference that {call} returns.")

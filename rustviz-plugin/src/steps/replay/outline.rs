@@ -445,7 +445,7 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args) = match e.kind {
+            let (callee, receiver, args) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -453,8 +453,8 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, args) => (f.span, args),
-                E::MethodCall(s, _, args, _) => (s.ident.span, args),
+                E::Call(f, args) => (f.span, None, args),
+                E::MethodCall(s, recv, args, _) => (s.ident.span, Some(recv), args),
                 _ => return Err(Error::Operand),
             };
             let mut wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
@@ -474,7 +474,9 @@ impl Outline {
                     path.start,
                     Call {
                         sites: if types.expr_ty(e).is_ref() {
-                            args.iter()
+                            receiver
+                                .into_iter()
+                                .chain(args)
                                 .map(|arg| site(file, arg.span.source_callsite()))
                                 .collect::<Check<Vec<_>>>()?
                         } else {

@@ -770,6 +770,40 @@ fn the_three_actions_on_an_installation_dot_are_ordered() {
 }
 
 #[test]
+fn the_method_and_its_namesake_cannot_exchange_evidence() {
+    with_compiler("32/namesake", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        let mut p = page::render(&file, &records);
+        let claim="b is assigned the immutable reference that as_str returns. By as_str’s signature, using b keeps s borrowed.";
+        assert!(p.timeline_panel.contains(claim));
+        p.timeline_panel = p
+            .timeline_panel
+            .replace(claim, "b is assigned an immutable reference into s.");
+        Document::parse(&p.timeline_panel).unwrap();
+        assert!(publish(&file, &records, p).is_err());
+
+        // Change the proposed origin together with the rendered claim.
+        // The independent replay must reject either direction of change.
+        for (i, wrong) in [(3, None), (8, Some(0))] {
+            let change = |records: &mut [super::super::Record], source| {
+                let h = records[1].values.as_mut().unwrap().as_mut().unwrap();
+                let history::Action::Call { slice_of, .. } = &mut h.events[i].action else {
+                    unreachable!()
+                };
+                std::mem::replace(slice_of, source)
+            };
+            let saved = change(&mut records, wrong);
+            assert_ne!(wrong, saved);
+            assert!(publish(&file, &records, page::render(&file, &records)).is_err());
+            change(&mut records, saved);
+        }
+    });
+}
+
+#[test]
 fn a_result_cannot_lose_one_input_or_certify_a_target() {
     with_compiler("30/longest", |tcx| {
         let mut file = File::select(tcx, None).unwrap();

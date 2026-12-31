@@ -247,7 +247,28 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "wrong return"
             )
         }
-        Claim::ReferenceResult { call, to, owners } => {
+        Claim::ReferenceResult {
+            call,
+            to,
+            owners,
+            into: Some(owner),
+        } => {
+            let Receipt::Binding(name) = to else {
+                bail!("no receiver of the slice")
+            };
+            ensure!(
+                matches!(call.as_str(), "as_str" | "r#as_str")
+                    && owners.as_slice() == std::slice::from_ref(owner)
+                    && text == format!("{name} is assigned an immutable reference into {owner}."),
+                "wrong String slice"
+            );
+        }
+        Claim::ReferenceResult {
+            call,
+            to,
+            owners,
+            into: None,
+        } => {
             let head = match to {
                 Receipt::Binding(x) => {
                     format!("{x} is assigned the immutable reference that {call} returns.")

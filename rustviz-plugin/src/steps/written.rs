@@ -159,6 +159,9 @@ pub(super) enum Form {
         path: Site,
         definition: String,
         args: Vec<Expr>,
+        /// A resolved String::as_str on this owned receiver.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slice_of: Option<Slot>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         selected: Vec<usize>,
         // Only the standard String constructor receives an immediate
@@ -469,18 +472,29 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Type, receiver.span));
         }
+        let slice = !id.is_local()
+            && self
+                .cx
+                .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id);
         if self.cx.lang_items().clone_fn() == Some(id) {
             if ty != Kind::STRING {
                 return Err((Type, e.span));
             }
-        } else if self.cx.item_name(id) != rustc_span::sym::len
-            || ty != Kind::Value(Ground::Usize)
-            || !self
-                .cx
-                .inherent_impl_of_assoc(id)
-                .is_some_and(|imp| self.cx.type_of(imp).instantiate_identity().skip_norm_wip() == t)
-        {
-            return Err((Call, e.span));
+        } else {
+            let expected = if slice {
+                Kind::STR
+            } else if self.cx.item_name(id) == rustc_span::sym::len {
+                Kind::Value(Ground::Usize)
+            } else {
+                return Err((Call, e.span));
+            };
+            if ty != expected
+                || !self.cx.inherent_impl_of_assoc(id).is_some_and(|imp| {
+                    self.cx.type_of(imp).instantiate_identity().skip_norm_wip() == t
+                })
+            {
+                return Err((Call, e.span));
+            }
         }
         source(self.cx, receiver.hir_id, receiver.span)?;
         let place = self.local(receiver)?;
@@ -491,7 +505,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             path,
             definition: self.cx.def_path_str(id),
             text: None,
-            selected: vec![],
+            slice_of: slice.then_some(place.slot),
+            selected: if slice { vec![0] } else { vec![] },
             args: vec![Expr {
                 site: self.file.written(receiver.span)?,
                 ty: Kind::Shared(Ground::String),
@@ -626,6 +641,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             definition,
             args,
             selected,
+            slice_of: None,
             text,
         })
     }

@@ -411,6 +411,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 )
             };
             assert!(results.insert(d.pieces[0].clone(), (call, kept)).is_none());
+        } else if let Some(owner) = d.items[0]
+            .text
+            .strip_prefix(&format!("{to} is assigned an immutable reference into "))
+            .and_then(|s| s.strip_suffix('.'))
+        {
+            assert!(matches!(call, "as_str" | "r#as_str"));
+            assert_eq!(d.pieces.len(), 3);
+            assert!(group.children().any(|arrow| {
+                arrow.attribute("data-rv-event") == Some("borrow")
+                    && arrow.attribute("data-rv-label") == Some(owner)
+                    && arrow.attribute("data-rv-to-label") == Some(call)
+                    && arrow.attribute("data-rv-to") == mark.attribute("data-rv-var")
+                    && caption(arrow, source).pieces.get(1) == Some(&d.pieces[0])
+            }));
+            assert!(results
+                .insert(d.pieces[0].clone(), (call, Some(owner.to_owned())))
+                .is_none());
         }
     }
     let mut headers = BTreeMap::new();

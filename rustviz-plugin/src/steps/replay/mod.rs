@@ -527,6 +527,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         path: op.path,
                         definition: op.definition.clone(),
                         format: Some(op.format.clone()),
+                        slice_of: None,
                         requires: vec![],
                         args,
                         result: op.result.clone(),
@@ -684,10 +685,29 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let ty = self.body.local_decls[destination.local].ty;
                     let result = lowered::classify(self.tcx, ty, t.source_info.span)
                         .map_err(|_| Error::Operand)?;
+                    let slice_of = if !id.is_local()
+                        && self
+                            .tcx
+                            .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
+                    {
+                        let [Input::From(k)] = inputs[..] else {
+                            return Err(Error::Operand);
+                        };
+                        let Borrow { source, .. } = self.events[k].action else {
+                            return Err(Error::Operand);
+                        };
+                        Some(source.slot)
+                    } else {
+                        None
+                    };
                     let mut requires = vec![];
                     if result.is_reference() {
-                        let selected = lowered::signature(self.tcx, id, t.source_info.span)
-                            .map_err(|_| Error::Operand)?;
+                        let selected = if slice_of.is_some() {
+                            vec![0]
+                        } else {
+                            lowered::signature(self.tcx, id, t.source_info.span)
+                                .map_err(|_| Error::Operand)?
+                        };
                         for position in selected {
                             let site = *call.sites.get(position).ok_or(Error::Operand)?;
                             requires.push(Requirement { position, site });
@@ -700,6 +720,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             path,
                             definition,
                             format: None,
+                            slice_of,
                             requires,
                             args: inputs,
                             result,
