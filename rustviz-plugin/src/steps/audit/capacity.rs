@@ -193,13 +193,15 @@ pub(in crate::steps) fn deliver(
         limit,
     };
     let json = full.text.len();
-    let mut sizes = full.sizes;
+    // Order by the writer's byte counts. Check each proposed cut
+    // against the XML node ranges, still in source order.
+    let mut sizes = full.written;
     drop(full.text);
     sizes.sort_unstable_by(|a, b| b.cmp(a));
     let retry = |n| -> Result<Option<String>> {
         let mut cut = limits.clone();
         cut.extend(sizes.iter().take(n).map(|&(_, owner)| (owner, excess)));
-        verify_cut(&limits, &cut, &sizes, n, json, limit)?;
+        verify_cut(&limits, &cut, &full.measured, n, json, limit)?;
         let next = attempt(&cut)?;
         Ok((next.bytes() <= limit).then_some(next.text))
     };
@@ -271,4 +273,49 @@ fn each_page_refusal_needs_its_count_and_its_priority() {
     assert!(verify_cut(&old, &valid, &groups, 1, 499, 500).is_err());
     assert!(verify_cut(&old, &valid, &groups, 1, 501, 500).is_err());
     assert!(verify_cut(&old, &Limits::from([(2, why)]), &groups, 1, 500, 500).is_err());
+}
+
+#[test]
+fn one_byte_over_keeps_the_smaller_of_two_near_ties() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("15/page_order", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let full = deliver(tcx, &file, &records, None).unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&full).unwrap();
+        let timeline = reply["timeline_panel"].as_str().unwrap();
+        let doc = Document::parse(timeline).unwrap();
+        let groups: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_attribute("data-rv-owner"))
+            .map(|n| timeline[n.range()].len())
+            .collect();
+        let [title, page_size] = groups[..] else {
+            panic!("expected two drawings")
+        };
+        // Rounding in KiB would reverse this choice. The larger
+        // group comes first and has the smaller definition index.
+        assert!(
+            title > page_size && title / 1024 == page_size / 1024,
+            "need a near tie, got {groups:?}"
+        );
+        assert!(records[0].owner < records[1].owner);
+        let fits = full.len() + 1;
+        assert_eq!(deliver(tcx, &file, &records, Some(fits)).unwrap(), full);
+        let reduced = deliver(tcx, &file, &records, Some(fits - 1)).unwrap();
+        assert!(reduced.len() + 1 < fits);
+        let result: serde_json::Value = serde_json::from_str(&reduced).unwrap();
+        let list = &result["inventory"];
+        assert_eq!(list[0]["name"], "title");
+        assert_eq!(list[0]["drawn"], false);
+        assert_eq!(list[0]["measured"], fits);
+        assert_eq!(list[1]["name"], "page");
+        assert_eq!(list[1]["drawn"], true);
+
+        // Even an inexact size that preserves the order must fail.
+        let mut altered = page::render(&file, &records);
+        altered.group_bytes[0].0 += 1;
+        let err = publish(tcx, &file, &records, altered).unwrap_err();
+        assert!(err.to_string().contains("group sizes"), "{err:#}");
+    });
 }

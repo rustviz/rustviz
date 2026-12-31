@@ -273,9 +273,19 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             let restore = (var.scope != f.bindings[old].scope).then_some(var.scope.last);
             b.columns[old].hidden.push((var.declared.last, restore));
         }
+        let scope = (slot >= f.parameters && var.declared.first < var.declared.last).then(|| {
+            let word = Word::new(
+                Fact::Scope(slot),
+                Claim::Scope(label.clone(), var.declared.last),
+                var.token,
+            )
+            .also(last_byte(var.declared));
+            (var.declared, word)
+        });
         b.columns.push(Column {
             label,
             heading,
+            scope,
             invalid: invalidated(h, slot),
             hidden: vec![],
         });
@@ -364,6 +374,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                 b.columns.push(Column {
                     label,
                     heading: vec![],
+                    scope: None,
                     invalid: None,
                     hidden: vec![],
                 });

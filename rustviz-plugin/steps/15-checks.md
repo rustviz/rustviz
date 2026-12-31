@@ -212,8 +212,16 @@ and a scan of the refusals suffice.
 Independently measure the entire audited JSON record including LF
 against the transport bound, 4 MiB in the playground. On excess try
 removing complete nonempty drawings in descending measured group
-size with ties broken by decreasing definition index. Use the
-actual XML node extents of the full page. For each trial check
+size with ties broken by decreasing definition index. In the writer
+take the increase in the byte count across each group, both tags
+included. Omit a group exactly when nothing was written between
+those tags. In the reader visit each group of the finished XML in
+source order. For each node with children take its byte range,
+including both tags. Require equal lists of sizes and owners even
+on a page that fits. Sort the writer's list. Check the prefix against
+the reader's list in its original order. In [page_order](15/page_order.rs)
+the larger drawing comes first. Rounding both lengths to KiB gives a
+tie and would reverse the first omission. For each trial check
 that the removed groups form a prefix by comparing their smallest
 rank with the greatest remaining one. Require the count, the
 original byte count and the unchanged work refusals. Each

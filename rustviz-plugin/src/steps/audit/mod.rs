@@ -164,7 +164,8 @@ pub(super) fn publish(
 
 struct Checked {
     text: String,
-    sizes: Vec<(usize, u32)>,
+    written: Vec<(usize, u32)>,
+    measured: Vec<(usize, u32)>,
 }
 
 // The only path from the two SVG strings to output. Validate the
@@ -193,7 +194,7 @@ fn inspect(
         height,
     )
     .context("source panel")?;
-    let sizes = marks::inspect(
+    let measured = marks::inspect(
         &Document::parse(&page.timeline_panel)?,
         &bodies,
         &mut grid,
@@ -203,10 +204,12 @@ fn inspect(
     let Page {
         code_panel,
         timeline_panel,
+        group_bytes: written,
         height,
         notes,
         inventory,
     } = page;
+    ensure!(written == measured, "timeline group sizes");
     let requests = bodies
         .iter()
         .flat_map(|m| m.contract.requests.iter().copied());
@@ -218,5 +221,9 @@ fn inspect(
         inventory,
         author_warnings: file.author.warnings(requests),
     })?;
-    Ok(Checked { text, sizes })
+    Ok(Checked {
+        text,
+        written,
+        measured,
+    })
 }

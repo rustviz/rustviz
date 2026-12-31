@@ -92,11 +92,15 @@ fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
         .unwrap()
         .attribute("data-rv-drop")
         .is_none());
-    let long = marks(&timeline, "connector")
-        .find(|e| e.attribute("data-rv-label") == Some("x"))
+    let long = marks(&timeline, "scope")
+        .find(|&e| at(e, "10", "x"))
         .unwrap();
-    assert_eq!(long.attribute("data-rv-state"), Some("full_privilege"));
-    assert!(!long.has_attribute("data-rv-details"));
+    assert_eq!(long.attribute("data-rv-line-end"), Some("12"));
+    assert_eq!(
+        long.attribute("data-tooltip-text"),
+        Some("x comes into scope after the ; on L12.")
+    );
+    assert_eq!(faded(long), ["5"]);
 }
 
 #[test]
@@ -431,8 +435,10 @@ fn following_an_arrow_chain_follows_one_value() {
                     .map(|p| p.split_once(',').unwrap().1.parse().unwrap())
                     .collect();
                 n.attribute("data-rv-var") == key
-                    && n.attribute("data-rv-state") == Some("full_privilege_uninit")
                     && ends == ys
+                    && faded(n) == ["1.6", "1.6"]
+                    && n.children()
+                        .all(|path| path.attribute("stroke-dasharray") == Some("4 3"))
             }),
             "missing moved interval for {name} on {line}"
         );
@@ -1114,11 +1120,21 @@ fn center(dot: Node<'_, '_>) -> usize {
         .unwrap()
 }
 
-fn read_only_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
+fn faded(mark: Node<'_, '_>) -> Vec<String> {
+    assert_eq!(mark.attribute("opacity"), Some("0.32"));
+    assert!(!mark.has_attribute("data-rv-state"));
+    mark.children()
+        .filter(|p| p.attribute("class") != Some("hit"))
+        .map(|p| p.attribute("stroke-width").unwrap().to_owned())
+        .collect()
+}
+
+fn double_join_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
     assert!(from < to);
     assert!(marks(doc, "connector").any(|c| {
         c.attribute("data-rv-label") == Some(name)
-            && c.attribute("data-rv-state") == Some("partial_privilege")
+            && faded(c) == ["1.6", "1.6"]
+            && c.children().all(|p| !p.has_attribute("stroke-dasharray"))
             && c.first_element_child()
                 .unwrap()
                 .attribute("points")
@@ -1145,7 +1161,7 @@ fn two_addresses_share_a_return_but_keep_both_issues() {
         details(dots[1])["items"][0]["fact"],
         json!({"Direct":[2,1]})
     );
-    read_only_between(&doc, "x", center(dots[0]), center(dots[1]));
+    double_join_between(&doc, "x", center(dots[0]), center(dots[1]));
     let next = marks(&doc, "line").find(|&n| at(n, "29", "x")).unwrap();
     assert_eq!(next.attribute("data-rv-state"), Some("full_privilege"));
 }
@@ -1178,7 +1194,7 @@ fn copies(mut x: i32, y: i32) {
         assert_eq!(x.len() + y.len(), 4);
         assert!(details(x[0])["items"][0]["fact"]["Direct"].is_array());
         let last_input = center(*y.last().unwrap());
-        read_only_between(&doc, "x", center(x[0]), last_input);
+        double_join_between(&doc, "x", center(x[0]), last_input);
         assert!(last_input < center(*x.last().unwrap()));
     }
     for row in ["6", "7"] {
@@ -2006,4 +2022,79 @@ fn skip_is_closed_under_every_mark_link_and_name() {
         read["written"]["Ok"]["bindings"].as_array().unwrap().len(),
         4
     );
+}
+
+#[test]
+fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
+    let page = draw("15/lines");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let scopes: Vec<_> = marks(&doc, "scope").collect();
+    let dates: Vec<_> = scopes
+        .iter()
+        .map(|s| {
+            let label = s.attribute("data-rv-label").unwrap();
+            let last = s.attribute("data-rv-line-end").unwrap();
+            assert_eq!(
+                s.attribute("data-tooltip-text").unwrap(),
+                format!("{label} comes into scope after the ; on L{last}.")
+            );
+            assert!(s.first_element_child().unwrap().has_attribute("class"));
+            assert_eq!(details(*s)["items"][0]["pieces"], json!([1, 2]));
+            (label, last)
+        })
+        .collect();
+    assert_eq!(
+        dates,
+        [
+            ("price", "6"),
+            ("price₂", "14"),
+            ("total", "29"),
+            ("amount", "36")
+        ]
+    );
+    assert_eq!(
+        details(scopes[0])["pieces"],
+        json!([[[4, 8, 13]], [[6, 5, 6]]])
+    );
+    assert_eq!(
+        details(scopes[1])["pieces"],
+        json!([[[12, 8, 13]], [[14, 5, 6]]])
+    );
+    let start = marks(&doc, "dot").find(|&s| at(s, "5", "price")).unwrap();
+    let next = marks(&doc, "line").find(|&s| at(s, "6", "price")).unwrap();
+    assert_eq!(next.attribute("data-rv-state"), Some("partial_privilege"));
+    let mut shapes = BTreeSet::new();
+    for m in marks(&doc, "connector").chain(scopes.iter().copied()) {
+        let widths = faded(m);
+        let dash = m
+            .children()
+            .find(|n| n.attribute("class") != Some("hit"))
+            .unwrap()
+            .attribute("stroke-dasharray");
+        shapes.insert((widths, dash));
+    }
+    assert_eq!(
+        shapes,
+        BTreeSet::from([
+            (vec!["5".into()], None),
+            (vec!["4".into()], Some("0 7")),
+            (vec!["1.6".into(), "1.6".into()], None),
+            (vec!["1.6".into(), "1.6".into()], Some("4 3")),
+        ])
+    );
+    // No insertion inside the comment. The line still joins up at
+    // exactly the same height, but the scope sentence stops here.
+    let ends = |node: Node<'_, '_>| {
+        node.first_element_child()
+            .unwrap()
+            .attribute("points")
+            .unwrap()
+            .split(' ')
+            .map(|p| p.split_once(',').unwrap().1.parse::<usize>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ends(scopes[0]), [center(start), ends(next)[0]]);
+    let last = ends(scopes[3]);
+    assert!(marks(&doc, "connector")
+        .any(|m| m.attribute("data-rv-label") == Some("amount") && ends(m)[0] == last[1]));
 }

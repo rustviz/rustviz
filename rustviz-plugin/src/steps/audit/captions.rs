@@ -6,6 +6,7 @@ use super::*;
 pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
+    Scope(Slot),
     Event(Id),
     Element(Id, usize),
     ResultType(Id),

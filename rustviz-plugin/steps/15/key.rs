@@ -13,3 +13,11 @@ fn move_a_box(x: i32) {
     next(next(0));
     hello();
 }
+
+fn two_left_arrows() {
+    let view;
+    let mut price = 3;
+    view = &price;
+    let last = view;
+    price = 4;
+}
