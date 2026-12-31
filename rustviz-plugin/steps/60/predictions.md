@@ -27,3 +27,55 @@ in B for that cut, independently for each field, the whole and
 each local. Test by inserting one statement into the original
 source with the rest of the function intact. Keep refusals
 separate from lint failures.
+
+## Edges and combinations
+
+In [lending](lending.rs), a borrow and copy should not give
+either field a move path. All four author edits in read_title
+work above last. Replacing b there fails. In read_again both
+issues cross the break before t. Only the second crosses the
+break before u. The first demand on b.author at entry is the
+borrow into r. The two fields of no_borrow drop in declaration
+order. In open_book, title can be taken before the pattern.
+
+In [spelling](spelling.rs) I expect raw, ordinary and canonically
+equivalent names to resolve to the same member. Date the operation
+at the actual selected token and the inspection at the end of
+the parenthesized expression. No break in the block comment.
+The two one-line empty bodies still give all the answers at their
+braces. Both allow shared and by-value uses. Only keep_both allows
+mutable borrows and assignments.
+
+For each field independently, either it is missing or it is
+present with any combination of a current holder wanted later
+and a later direct demand. Cross these five cases for the two
+fields, with and without mut. Repeat using simple moves,
+shorthand patterns, and copies with two current holders. I expect
+150 compilable programs, and the answers of the table in B at the
+one break of each. If a later demand takes a field as well as
+borrowing it, the first of the two is the obstacle. Each earlier
+copy of an invalidated reference should be unusable.
+
+The two-field rule should leave mutable locals, adjustments, ref
+bindings, explicit field renaming, whole transfers, extra arguments,
+extra fields, an attributed record or one with its own destructor
+to earlier membership decisions. A parameter followed by fifteen
+unused borrows on one row fits. Sixteen with the parameter crowd
+the row, and moving the last down should suffice. At 26,000
+possible breaks even just the parameter and its two Strings should
+exceed the parts limit.
+
+Two more examples for the review page follow the original six.
+In borrow_twice, moving p.name should never invalidate a pointer
+to p.note. The first borrow of note should end at first_copy.
+The second should prevent replacing p until second_copy. Drop
+name, then p.note. In closed the one-line empty question should
+give twelve yes answers and the only triangle should say name
+then note.
+
+The named type still owes step 13's 512-byte spelling bound. The
+graph charge is five here, counting the struct, variant, two fields
+and one shared String node. I expect the type limit to distinguish
+512 from 513 bytes. A local record named String must appear as
+`crate::String` at the crate root. Its two fields have type
+`String` from the library. A long *binding* is not a long type.

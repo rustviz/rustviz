@@ -1,6 +1,9 @@
 //! The vocabulary of the moves lesson. Each sentence gets its subject
 //! and the reason it is true. This crate cannot ask for a compiler
 //! fact, search the other marks, or infer a cause from positioning.
+#[path = "parts/words.rs"]
+mod parts;
+pub use parts::Part;
 use serde::Serialize;
 use std::rc::Rc;
 
@@ -376,6 +379,7 @@ pub struct Continuation {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    Part(Box<Part>),
     Contribute {
         from: Supply,
         position: String,
@@ -531,6 +535,7 @@ impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
         match self {
+            Part(p) => p.say(),
             Contribute {
                 from,
                 position,

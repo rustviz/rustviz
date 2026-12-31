@@ -17,6 +17,7 @@ mod formatting;
 mod history;
 mod lowered;
 mod page;
+mod parts;
 mod paths;
 mod replay;
 pub(crate) mod selection;
@@ -141,6 +142,21 @@ struct Record {
     heading: Site,
     #[serde(flatten)]
     decision: Decision,
+    #[serde(flatten)]
+    lesson: Lesson,
+}
+
+// A history of whole variables cannot be attached to an opened
+// product. Keep the existing trace schema for earlier lessons.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Lesson {
+    Whole(Box<Whole>),
+    Parts(Box<parts::Report>),
+}
+
+#[derive(Serialize)]
+struct Whole {
     written: Result<written::Function, Exclusion>,
     lowered: Result<lowered::Program, Exclusion>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,7 +170,10 @@ impl Record {
     // Another such construct in the same function may be supported.
     fn outside_notice(&self) -> words::Notice {
         use words::Notice;
-        match self.written.as_ref().err().map(|e| e.reason) {
+        let Lesson::Whole(whole) = &self.lesson else {
+            return Notice::Outside;
+        };
+        match whole.written.as_ref().err().map(|e| e.reason) {
             Some(Reason::If) => Notice::If,
             Some(Reason::Match) => Notice::Match,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
@@ -283,6 +302,18 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
         .into_iter()
         .map(|(d, heading)| {
             let owner = d.local_def_index.as_u32();
+            if !omissions.contains_key(&owner) && file.hidden.is_empty() {
+                if let Some((decision, report)) = parts::read(tcx, file, d) {
+                    return Record {
+                        def: d,
+                        name: tcx.def_path_str(d),
+                        owner,
+                        heading,
+                        decision,
+                        lesson: Lesson::Parts(Box::new(report)),
+                    };
+                }
+            }
             // A macro can keep the original spans of every token it
             // forwards, even when it discards or reorders other tokens.
             // Ask the resolver which expansion created the definition.
@@ -300,10 +331,12 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
                 owner,
                 heading,
                 decision,
-                written: written.map_err(explain),
-                lowered: lowered.map_err(explain),
-                values: None,
-                proof: None,
+                lesson: Lesson::Whole(Box::new(Whole {
+                    written: written.map_err(explain),
+                    lowered: lowered.map_err(explain),
+                    values: None,
+                    proof: None,
+                })),
             }
         })
         .collect()
@@ -312,14 +345,24 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
 fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) {
     if let Trace::Values | Trace::Checked | Trace::Page = trace {
         for record in records {
-            if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
+            if !matches!(record.decision, Decision::Inside) {
+                continue;
+            }
+            let whole = match &mut record.lesson {
+                Lesson::Parts(report) => {
+                    report.evidence(tcx, record.def, trace);
+                    continue;
+                }
+                Lesson::Whole(whole) => whole,
+            };
+            if let Ok(f) = &whole.written {
                 let result = values::evaluate(f);
                 if let (Trace::Checked | Trace::Page, Ok(proposed), Ok(chain)) =
-                    (trace, &result, &record.lowered)
+                    (trace, &result, &whole.lowered)
                 {
-                    record.proof = Some(replay::check(tcx, file, record.def, f, proposed, chain));
+                    whole.proof = Some(replay::check(tcx, file, record.def, f, proposed, chain));
                 }
-                record.values = Some(result);
+                whole.values = Some(result);
             }
         }
     }
@@ -340,7 +383,7 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
     let mut records = read(tcx, &mut file);
     evidence(tcx, &file, &mut records, trace);
     let json = match trace {
-        Trace::Page => audit::publish(&file, &records, page::render(&file, &records)),
+        Trace::Page => audit::publish(tcx, &file, &records, page::render(&file, &records)),
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
     match json {

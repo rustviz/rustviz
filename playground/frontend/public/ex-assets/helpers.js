@@ -21,9 +21,9 @@ function helpers(classname) {
     let active;
     const clearWays = followWays(timeline, events, () => active?.());
     const release = () => {
+        active?.();
         controller.abort();
         clearWays();
-        active?.();
         delete timeline.rvPair;
     };
     timeline.rvPair = {code, release};
@@ -37,7 +37,9 @@ function helpers(classname) {
             'top:0; left:0; margin:0;';
         document.body.append(tip);
     }
+    const buttons = [];
     for (const mark of timeline.querySelectorAll('.tooltip-trigger')) {
+        const parts = mark.closest('g[data-rv-parts]');
         let rows = [], start;
         const highlight = hash => {
             if (!mark.classList.contains('fn-trigger')) return;
@@ -46,24 +48,34 @@ function helpers(classname) {
             }
         };
         function place(e) {
+            if (active !== clear || tip.rvPinned) return;
             const pos = placeTooltip(tip, mousePos(e,right), rows);
             tip.style.transform = 'translate(' + pos.x + 'px,' + pos.y + 'px)';
         }
-        mark.addEventListener('mouseenter', e => {
+        function open(e) {
+            if (tip.rvPinned) return;
             active?.();
             active = clear;
             const data = JSON.parse(mark.dataset.rvDetails);
             start = Date.now();
             showClaims(tip,data);
             themeTooltip(tip,timeline);
+            if (parts) {
+                tip.style.boxSizing = 'border-box';
+                tip.style.maxHeight = 'min(75vh, calc(100vh - 16px))';
+                tip.style.overflowY = 'auto';
+                tip.style.overscrollBehavior = 'contain';
+                tip.scrollTop = 0;
+            }
             tip.style.display = 'block';
             highlight(mark.dataset.hash);
             rows = underlinePieces(code,data);
             place(e);
-        }, events);
+        }
+        mark.addEventListener('mouseenter', open, events);
         mark.addEventListener('mousemove', place, events);
         mark.addEventListener('mouseleave', () => {
-            if (active !== clear) return;
+            if (active !== clear || tip.rvPinned) return;
             clear();
             if (window.rvTelemetry && typeof window.rvTelemetry.tooltipHover === 'function') {
                 window.rvTelemetry.tooltipHover(classname,mark,start,Date.now());
@@ -72,11 +84,75 @@ function helpers(classname) {
         function clear() {
             active = null;
             highlight(0);
-            tip.style.display = 'none';
-            tip.replaceChildren();
+            if (tip.rvPinned === mark) {
+                delete tip.rvPinned;
+                mark.setAttribute('aria-pressed','false');
+            }
+            if (!tip.rvPinned) {
+                tip.style.display = 'none';
+                tip.style.pointerEvents = 'none';
+                tip.style.maxHeight = tip.style.overflowY = '';
+                tip.style.boxSizing = tip.style.overscrollBehavior = '';
+                tip.replaceChildren();
+            }
             code.querySelectorAll('.rv-pieces').forEach(g => g.remove());
             rows = [];
         }
+        // A product can have more answers than will fit on the screen.
+        // Keep focus on the button so Tab goes to the next mark. Give
+        // the pinned box the wheel and touch, and relay scrolling keys.
+        if (!parts) continue;
+        buttons.push(mark);
+        mark.setAttribute('tabindex','0');
+        mark.setAttribute('role','button');
+        mark.setAttribute('aria-label', 'Line ' + mark.dataset.rvLine + '. ' + mark.dataset.tooltipText);
+        mark.setAttribute('aria-pressed','false');
+        function centre() {
+            const r = mark.getBoundingClientRect();
+            return {clientX:r.left + r.width/2, clientY:r.top + r.height/2};
+        }
+        function pin(e) {
+            if (tip.rvPinned === mark) return clear();
+            open(e);
+            if (active !== clear) return;
+            mark.setAttribute('aria-pressed','true');
+            tip.rvPinned = mark;
+            tip.style.pointerEvents = 'auto';
+        }
+        mark.addEventListener('click', e => pin(e.detail ? e : centre()), events);
+        mark.addEventListener('focus', () => open(centre()), events);
+        mark.addEventListener('blur', () => {
+            if (active === clear && !tip.rvPinned) clear();
+        }, events);
+        mark.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                if (!e.repeat) pin(centre());
+            } else if (tip.rvPinned === mark) {
+                const page = Math.max(30,tip.clientHeight - 30);
+                const by = {ArrowDown:30, ArrowUp:-30, PageDown:page, PageUp:-page,
+                    Home:-tip.scrollHeight, End:tip.scrollHeight};
+                if (Object.hasOwn(by,e.key)) {
+                    e.preventDefault();
+                    tip.scrollTop += by[e.key];
+                }
+            }
+        }, events);
+    }
+    if (buttons.length) {
+        const dismiss = e => {
+            if (tip.rvPinned && !tip.rvPinned.contains(e.target) && !tip.contains(e.target)) active?.();
+        };
+        for (const doc of new Set([document, timeline.ownerDocument, source.ownerDocument])) {
+            doc.addEventListener('pointerdown',dismiss,events);
+            doc.addEventListener('focus',dismiss,{...events, capture:true});
+            doc.addEventListener('keydown', e => { if (e.key === 'Escape') active?.(); }, events);
+        }
+        controller.signal.addEventListener('abort', () => {
+            for (const mark of buttons) {
+                for (const key of ['tabindex','role','aria-label','aria-pressed']) mark.removeAttribute(key);
+            }
+        });
     }
     return release;
 }

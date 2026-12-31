@@ -8,13 +8,49 @@ Install matching builds of the plugin and the clients.
 
 An array in file order, one record per function body. `name` is a qualified Rust name. `owner` is rustc's numeric local definition index and is the unique key within one crate. `heading` is a Site. All Sites have first and last physical row (one-based, both included), start and end UTF-8 byte offsets (zero-based, end excluded) in rustc's normalized file. The leading BOM and CR in CRLF are gone. A last newline gives one additional blank row.
 
-The decision tag is one of Inside, Outside, Author, Unchecked, Crowded and TooLarge. Extra fields provide Author's line and hidden flag or the failed size comparison. `written` and `lowered` are tagged Result values. For Inside records, `written.Ok` gives block Site, result Kind, count of parameters, bindings in slot order, typed statements and optional tail. A binding has compiler name, token Site, ty and mutable. The printed identifier is rustc's display spelling, e.g. r#type retains its required prefix but r#ordinary is ordinary. `lowered` records admission evidence. An Inside record also has `values`, and if evaluation succeeded, `proof`. A positive proof has event, gap and answer counts plus the MIR blocks of retained drops in order. An Err records a failed check.
+For the opened-record format see [parts](#parts-of-a-record) below. For the earlier lessons the decision tag is one of Inside, Outside, Author, Unchecked, Crowded and TooLarge. Extra fields provide Author's line and hidden flag or the failed size comparison. `written` and `lowered` are tagged Result values. For Inside records, `written.Ok` gives block Site, result Kind, count of parameters, bindings in slot order, typed statements and optional tail. A binding has compiler name, token Site, ty and mutable. The printed identifier is rustc's display spelling, e.g. r#type retains its required prefix but r#ordinary is ordinary. `lowered` records admission evidence. An Inside record also has `values`, and if evaluation succeeded, `proof`. A positive proof has event, gap and answer counts plus the MIR blocks of retained drops in order. An Err records a failed check.
 
 On a straight path, `values.Ok` is History. See [history.rs](../src/steps/history.rs) for every field. Id and Slot are zero-based usize indices. Place is {slot,token}. Kind is I8, I16, I32, I64, I128, Isize, U8, U16, U32, U64, U128, Usize, F32, F64, Char, Bool, String or Unit. The row is physical. Each event has an op tag plus the fields of its variant at top level. Other enums follow default Serde JSON, a string for a unit variant (e.g. "Constant"), a single-key object otherwise (e.g. {"From":3}). An input From references the Read, Borrow, Build or Call supplying the operand. Computed references a calculation. A nonempty tuple or supported ADT other than String has a Whole object giving its name, definition indices and transfer (Copy, Move or MoveWithDrop). A Build lists contributions in source order with their field positions, including constants. A state Full references the Enter or Write receipt, Moved the consuming read. A gap cut is the number of events performed. Slot answers are in scope order, starting at slot 0. A cut covers insertion immediately before any physical row from first through last. Exit is the state before ordinary scope destruction. Slot labels for discarded temporaries occur only on the page, following the bindings.
 
 A shared reference kind wraps the referent, for example `{"Shared":"String"}` or `{"Shared":"Str"}`. Borrow records a place and its receipt. Inspect follows completion of a reference initializer. The optional shared object maps each reference slot to its installation, origin and first loss, and each loan to its owner, receipt, final obligation and last holder. An outstanding demand names the issue and its holder. An invalid reference carries the earlier move, write or scope end. The checked proof records the borrow set indices, first and last MIR locations and region paths in loans. See [the shared reference rules](../steps/10-shared.md). The optional shared.slices list identifies the supplier event for each [conversion to a string slice](../steps/34-coercions.md). In the proof, loans.slices maps each such event to the input and output locals and location of the implicit Deref call. The path in loans.flows for that output includes its fresh lifetime.
 
 A mutable reference has a kind such as `{"Mutable":"String"}`. A Borrow can have an access record giving the kind Shared, Mutable or Reserved and whether it borrows through a pointer. Omitted access means a shared borrow of the slot. A mutable pointer's gap answer adds `through` with separate read and write decisions. Assignment affects the pointer itself. A reference can also become unusable at an immediate mutable Borrow or at the Activation of a reservation. In `proof.Ok.loans`, `forwarded` gives the compiler's additional issues on temporary pointers and `activations` pairs a compiler loan index with its actual call location. The [rules for calls](../steps/16-exclusive.md) explain which phases share a mark.
+
+## Parts of a record
+
+An [opened record](../steps/60-parts.md) has the same inventory
+and decision tags. Identify it in a trace by `written.product`.
+Its written description is present even on an unsuccessful compiler
+comparison. The lowered account has its own `input`. A selector
+has a token for the base and one for the field. On a shorthand
+pattern the selector and destination share a token. The operation
+row follows the scrutinee. Names retain the declaration spelling
+and the compiler symbol separately.
+
+`values.Ok` and `proof.Ok.observed` are complete histories.
+`Root(0)` is the parameter. In this class `Field(k)` names the
+zero-based declaration index in that parameter. Index each
+receipt by the destination slot, starting at 1. Its field
+identifies the original String even for copies of a reference.
+`owners` lists the last owning places in declaration order.
+`loans` is keyed by the slot that first receives the borrow.
+`proof.Ok.issues` dates each issue and its last inspection.
+`proof.Ok.drops` groups the physical drops by the originating
+MIR block. The public order is `closes` then `drops` within
+each close. An empty list is significant.
+
+A gap has inclusive physical rows `first`, `last`, a cut `after`
+and one answer per in-scope root and field, each identifying its
+place. Where an empty body has no line break, `before_brace` is the
+byte offset at which to insert a new line instead.
+
+In a timeline group with `data-rv-parts="true"`, a `Receipt`
+fact uses the destination slot, with zero for entry. A `Release`
+identifies the original issue. A `Gap` pairs the first physical row
+and slot. An `End` and its optional `data-rv-destruction` use the
+closing slot. The triangle means the ordered list there is nonempty.
+On these groups the helper also accepts keyboard focus and pinning
+to scroll a long explanation.
 
 ## Families of histories
 

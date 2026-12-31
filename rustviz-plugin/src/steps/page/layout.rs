@@ -293,6 +293,12 @@ impl Plan {
         for m in &body.moments {
             if let Some(a) = &m.arrow {
                 use Port::*;
+                // The field name lives above the shaft in the first
+                // inter-column space, including on a release to p.
+                if let Some(label) = a.field() {
+                    let room = 16 * label.width() + 40;
+                    extra[0] = extra[0].max(room.saturating_sub(104));
+                }
                 if let (Column(s), p @ (Build(..) | Function(_)))
                 | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
                 {
@@ -319,7 +325,13 @@ impl Plan {
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {
-            let single = m.construction();
+            let single = m.construction()
+                || m.dots.iter().any(|d| {
+                    matches!(
+                        d.words.first().map(|w| &w.claim),
+                        Some(crate::steps::words::Claim::Part(_))
+                    )
+                });
             let edge = extras.entry(m.row).or_insert(end);
             let route = m.arrow.map(|a| Route::new(a, &x, edge));
             if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {

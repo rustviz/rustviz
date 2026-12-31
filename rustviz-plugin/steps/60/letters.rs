@@ -30,3 +30,13 @@ fn last_copy(mut p: Letter) {
     let u = s;
     let n = p.name;
 }
+
+fn borrow_twice(mut p: Letter) {
+    let first = &p.note;
+    let second = &p.note;
+    let first_copy = first;
+    let name = p.name;
+    let second_copy = second;
+}
+
+fn closed(mut p: Letter) {}

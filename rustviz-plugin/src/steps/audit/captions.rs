@@ -7,6 +7,8 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// The transfer into this binding. Distinct from its close.
+    Receipt(Slot),
     /// A branching page identifies the marked occurrence in each
     /// participating visit, never a receipt taken from another visit.
     At(usize),
@@ -71,16 +73,16 @@ impl Sentence {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Item {
-    text: String,
+    pub text: String,
     pub fact: Fact,
-    pieces: Vec<usize>,
+    pub pieces: Vec<usize>,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Caption {
     pub items: Vec<Item>,
-    pieces: Vec<Vec<[usize; 3]>>,
+    pub pieces: Vec<Vec<[usize; 3]>>,
 }
 
 // Check the participants and date independently of say(). Preserve

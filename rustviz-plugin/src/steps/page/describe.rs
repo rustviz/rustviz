@@ -501,6 +501,7 @@ pub(super) fn body(
                 last: gap.last,
                 brush,
                 word,
+                more: vec![],
             });
         }
     }

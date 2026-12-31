@@ -8,6 +8,8 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// The transfer into this binding. Distinct from its close.
+    Receipt(Slot),
     /// A branching page identifies the marked occurrence in each
     /// participating visit, never a receipt taken from another visit.
     At(usize),
@@ -93,9 +95,25 @@ pub(super) struct Arrow {
 }
 
 impl Arrow {
+    pub fn field(&self) -> Option<&str> {
+        match &self.word.claim {
+            Claim::Part(p) => p.arrow_label(),
+            _ => None,
+        }
+    }
+
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
             Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
+            Claim::Part(ref p)
+                if matches!(
+                    **p,
+                    crate::steps::words::Part::Borrow { .. }
+                        | crate::steps::words::Part::Release { .. }
+                ) =>
+            {
+                Some(Borrowing::SHARED)
+            }
             Claim::FieldBorrow(_) | Claim::Borrow { .. } | Claim::Release { .. } => {
                 Some(Borrowing::SHARED)
             }
@@ -147,6 +165,7 @@ pub(super) struct Interval {
     pub last: usize,
     pub brush: Brush,
     pub word: Word,
+    pub more: Vec<Word>,
 }
 
 pub(super) struct Body {

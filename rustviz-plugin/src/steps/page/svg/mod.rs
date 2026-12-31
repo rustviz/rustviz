@@ -24,7 +24,17 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
     let mut panel = open("timeline", scene.width, scene.height, &css);
     let index = Index::new(file, lines, first);
     for fig in &scene.figures {
-        write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
+        let parts = if fig
+            .body
+            .columns
+            .first()
+            .is_some_and(|c| c.heading.iter().any(|w| matches!(w.claim, Claim::Part(_))))
+        {
+            r#" data-rv-parts="true""#
+        } else {
+            ""
+        };
+        write!(panel, r#"<g data-rv-owner="{}"{parts}>"#, fig.body.owner).unwrap();
         let mut a = Artist {
             links: &links,
             out: &mut panel,
@@ -324,7 +334,12 @@ impl Artist<'_> {
     fn stroke(&mut self, s: &Stroke) {
         let who = self.lane(s.slot);
         let (attrs, hit) = if let Some(g) = &s.gap {
-            let attrs = self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word));
+            let attrs = if g.more.is_empty() {
+                self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word))
+            } else {
+                let words: Vec<_> = std::iter::once(&g.word).chain(&g.more).cloned().collect();
+                self.attributes("line", g.first - 1, g.last, &words)
+            };
             (attrs + &masks(s.ways), true)
         } else if self
             .fig
@@ -519,6 +534,14 @@ impl Artist<'_> {
         let angle = ((y as f64) - (v as f64))
             .atan2((x as f64) - (u as f64))
             .to_degrees();
-        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/></g>"#).unwrap();
+        let field = arrow.field().map_or_else(String::new, |path| {
+            let x = usize::midpoint(self.fig.x[0], self.fig.x[1]);
+            let y = a.y - 9;
+            format!(
+                r#"<text class="label" text-anchor="middle" x="{x}" y="{y}">{}</text>"#,
+                xml(path)
+            )
+        });
+        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/>{field}</g>"#).unwrap();
     }
 }

@@ -156,9 +156,22 @@ struct Links {
 }
 
 impl Links {
-    fn gather(file: &File, bodies: &[Member<'_>], grid: &mut Grid) -> Result<Self> {
+    fn gather(file: &File, bodies: &[Drawing<'_>], grid: &mut Grid) -> Result<Self> {
         let mut links = Self::default();
-        for m in bodies {
+        for body in bodies {
+            let m = match body {
+                Drawing::Whole(m) => m,
+                Drawing::Parts(case) => {
+                    for &(at, slot) in &case.links {
+                        links
+                            .by_start
+                            .entry(at)
+                            .or_default()
+                            .push((case.owner, Subject::Slot(slot)));
+                    }
+                    continue;
+                }
+            };
             let mut add = |at: usize, subject: Subject| {
                 let list = links.by_start.entry(at).or_default();
                 if m.visits.len() == 1 || list.last() != Some(&(m.owner, subject)) {
@@ -323,7 +336,7 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
 pub(super) fn inspect(
     file: &File,
     doc: &Document<'_>,
-    bodies: &[Member<'_>],
+    bodies: &[Drawing<'_>],
     height: Px,
 ) -> Result<Grid> {
     let (width, mut roots) = xml::panel(doc, "code", height)?;
@@ -335,12 +348,18 @@ pub(super) fn inspect(
     let mut elements = group.children();
     let headers: BTreeSet<_> = bodies
         .iter()
-        .filter(|m| m.has_columns())
-        .map(|m| m.top)
+        .filter_map(|body| match body {
+            Drawing::Whole(m) => m.has_columns().then_some(m.top),
+            Drawing::Parts(c) => Some(c.top),
+        })
         .collect();
     let ends: BTreeSet<_> = bodies
         .iter()
-        .flat_map(|m| &m.visits)
+        .filter_map(|body| match body {
+            Drawing::Whole(m) => Some(&m.visits),
+            Drawing::Parts(_) => None,
+        })
+        .flatten()
         .flat_map(|h| &h.turns)
         .flat_map(|t| [t.fork.test.last, t.fork.extent.last])
         .collect();

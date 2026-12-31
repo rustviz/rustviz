@@ -29,6 +29,8 @@ mod branches;
 mod delivery;
 mod matching;
 mod page;
+#[path = "60/edits.rs"]
+mod parts;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
     let Value::Array(rows) = output(mode, example, source) else {

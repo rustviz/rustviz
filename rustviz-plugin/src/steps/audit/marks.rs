@@ -1,6 +1,7 @@
 //! Consume the exact set of visible marks. Check the actual ink
 //! for each one, including connectors without hovers.
 mod branch;
+mod product;
 use super::*;
 use super::{
     captions::{Caption, Fact},
@@ -678,7 +679,7 @@ fn body(
 pub(super) fn inspect(
     file: &File,
     doc: &Document<'_>,
-    members: &[Member<'_>],
+    members: &[Drawing<'_>],
     grid: &mut Grid,
     height: Px,
 ) -> Result<()> {
@@ -688,24 +689,35 @@ pub(super) fn inspect(
     // physical row ranges overlap. The greatest right edge still
     // active is the strongest bound, even with nested definitions.
     let mut extents = std::collections::BinaryHeap::<(Px, usize)>::new();
-    for m in members {
+    for drawing in members {
         let group = groups.next().context("missing body")?;
-        let area = match m.visits.as_slice() {
-            [h] => {
-                let contract = Contract::derive(file, m.f, h, grid)
-                    .with_context(|| format!("history {}", m.owner))?;
-                body(grid, m, h, group, contract, width)
+        let (top, bottom, area) = match drawing {
+            Drawing::Whole(m) => {
+                let area = match m.visits.as_slice() {
+                    [h] => {
+                        let contract = Contract::derive(file, m.f, h, grid)
+                            .with_context(|| format!("history {}", m.owner))?;
+                        body(grid, m, h, group, contract, width)
+                    }
+                    _ => branch::read(file, grid, m, group, width),
+                }
+                .with_context(|| format!("body {}", m.owner))?;
+                (m.top, m.f.body.block.last, area)
             }
-            _ => branch::read(file, grid, m, group, width),
-        }
-        .with_context(|| format!("body {}", m.owner))?;
-        while extents.peek().is_some_and(|&(_, end)| end < m.top) {
+            Drawing::Parts(c) => (
+                c.top,
+                c.input.block.last,
+                product::read(grid, c, group, width)
+                    .with_context(|| format!("parts of {}", c.owner))?,
+            ),
+        };
+        while extents.peek().is_some_and(|&(_, end)| end < top) {
             extents.pop();
         }
         if let Some(&(right, _)) = extents.peek() {
             ensure!(right <= area.left, "overlapping functions");
         }
-        extents.push((area.right, m.f.body.block.last));
+        extents.push((area.right, bottom));
     }
     ensure!(groups.next().is_none(), "extra body");
     grid.complete()

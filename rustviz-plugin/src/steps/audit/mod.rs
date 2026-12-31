@@ -8,7 +8,7 @@ use super::{
     page::{Entry, Page},
     words::{Claim, Kind, Notice},
     written::{Function, Slot},
-    Decision, Record,
+    Decision, Lesson, Record, TyCtxt,
 };
 use anyhow::{bail, ensure, Context, Result};
 use roxmltree::Document;
@@ -19,6 +19,7 @@ mod captions;
 mod code;
 mod contract;
 mod marks;
+mod parts;
 #[cfg(test)]
 mod tests;
 mod tracks;
@@ -39,6 +40,11 @@ struct Verified<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
     inventory: Vec<Entry<'a>>,
+}
+
+enum Drawing<'a> {
+    Whole(Member<'a>),
+    Parts(Box<parts::Case>),
 }
 
 struct Member<'a> {
@@ -67,7 +73,13 @@ impl Member<'_> {
     }
 }
 
-fn members<'a>(file: &File, records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>> {
+fn members<'a>(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    records: &'a [Record],
+    page: &Page<'_>,
+) -> Result<Vec<Drawing<'a>>> {
+    let mut products = parts::study(tcx, file, records)?;
     let mut bodies = vec![];
     ensure!(
         records.len() == page.inventory.len(),
@@ -83,12 +95,19 @@ fn members<'a>(file: &File, records: &'a [Record], page: &Page<'_>) -> Result<Ve
             "wrong inventory entry for {}",
             r.name
         );
-        let (drawn, why) = match r.decision {
-            Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
-                let f = r.written.as_ref().ok().context("missing function")?;
+        let (drawn, why) = match (&r.decision, &r.lesson) {
+            (Decision::Inside, Lesson::Parts(_)) => {
+                let case = products
+                    .remove(&r.owner)
+                    .context("no independent parts check")?;
+                bodies.push(Drawing::Parts(Box::new(case)));
+                (true, None)
+            }
+            (Decision::Inside, Lesson::Whole(w)) if matches!(&w.proof, Some(Ok(_))) => {
+                let f = w.written.as_ref().ok().context("missing function")?;
                 // The artist reads the source proposal. Derive this
                 // contract from the independently reconstructed walk.
-                let histories = r
+                let histories = w
                     .proof
                     .as_ref()
                     .and_then(|v| v.as_ref().ok())
@@ -104,20 +123,20 @@ fn members<'a>(file: &File, records: &'a [Record], page: &Page<'_>) -> Result<Ve
                         .get(j)
                         .is_some_and(|other| other.heading.start == r.heading.start)
                 });
-                bodies.push(Member {
+                bodies.push(Drawing::Whole(Member {
                     owner: r.owner,
                     top: r.heading.first,
                     instance: shared.then_some(&r.name),
                     f,
                     visits,
-                });
+                }));
                 (true, None)
             }
-            Decision::Author { .. } => (false, None),
-            Decision::Outside => (false, Some(r.outside_notice())),
-            Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
-            Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
-            Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
+            (Decision::Author { .. }, _) => (false, None),
+            (Decision::Outside, _) => (false, Some(r.outside_notice())),
+            (Decision::TooLarge { .. }, _) => (false, Some(Notice::TooLong)),
+            (Decision::Crowded { .. }, _) => (false, Some(Notice::Crowded)),
+            (Decision::Inside | Decision::Unchecked, _) => (false, Some(Notice::Unchecked)),
         };
         ensure!(
             (entry.drawn, entry.notice) == (drawn, why),
@@ -135,13 +154,19 @@ fn members<'a>(file: &File, records: &'a [Record], page: &Page<'_>) -> Result<Ve
             .eq(groups.into_iter().map(|(n, names)| n.say(&names))),
         "omission notices"
     );
+    ensure!(products.is_empty(), "missing parts drawing");
     Ok(bodies)
 }
 
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
-pub(super) fn publish(file: &File, records: &[Record], page: Page<'_>) -> Result<String> {
-    let bodies = members(file, records, &page)?;
+pub(super) fn publish(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    records: &[Record],
+    page: Page<'_>,
+) -> Result<String> {
+    let bodies = members(tcx, file, records, &page)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {

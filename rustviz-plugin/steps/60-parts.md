@@ -169,3 +169,77 @@ their own cuts. The argument assumes the compiler interfaces and
 passes, source map and tokenizer of the pin and the delivery
 premises of [step 5](5-delivery.md). Trying edits and reading pages
 in a browser test these premises on examples.
+
+### An empty pair of braces
+
+In `fn leave(mut p: Letter) {}` even the field answers are owed.
+There is no physical break to hover over. Use the closing dot and
+state the insertion point in words. Ask for one new line immediately
+before the closing brace, with the same four edits. Store the byte
+position of that brace as `before_brace`. Keep physical gaps when
+they exist. Thus no insertable line appears inside a token or between
+two operations on one line.
+
+This extra question is at the entry cut, just before the implicit
+unit. No field has moved, no loan has issued and the suffix has no
+demand. The table gives twelve yes answers with mut. Without mut,
+assignment and exclusive borrow are denied for both fields and for
+the whole. A single whole Drop still covers both
+Strings. Recheck the expanded source in both forms of this example.
+
+## The three readings in the code
+
+* [Source](../src/steps/parts/source.rs) follows the resolution of
+  each field or binding. Use the symbol to match a raw identifier,
+  the declaration spelling for a label and the bytes at the actual
+  use for a link. [Values](../src/steps/parts/values.rs) moves the
+  original occurrences forward. A reverse pass retains the next use
+  of each root and path.
+* [Lowering](../src/steps/parts/compiler/mod.rs) starts again from
+  debug bindings, MIR spans, the local types and the lexed listing.
+  For loans, compare issued places and copy edges to the input facts,
+  propagate through the solved region graph and inspect the live set
+  on both sides of each instruction. For drops, tag the original
+  candidate source scopes privately, run the pinned passes twice,
+  and compare the tagged graph to ordinary lowering. Every expanded
+  String must spend an unspent original occurrence at its final place.
+* [Publication](../src/steps/audit/parts/mod.rs) enumerates functions
+  in the selected rustc file, retrieves the signature and declaration
+  table, and checks each expanded answer from the actual instructions.
+  It independently finds cuts at line starts, looking inside tokens
+  and statements. It follows the normal successors of plain lowering.
+  For a physical drop of the intact record it asks the definition for
+  every field in order. [Reading the marks](../src/steps/audit/marks/product/mod.rs)
+  consumes the two panels in their serialized order. Each change
+  takes a separate track. The first two columns allow 16 units per
+  character cell of the longest projecting label plus 40 units.
+  Consecutive y positions on an axis must leave exactly the expected
+  strokes, including a pointer's first invalidation. The judge
+  checks the actual details and flattened title against an independent
+  list of phrases and UTF-16 ranges. The page cannot supply a list
+  of expected members, expected marks or field names to this check.
+
+The membership and publication readers share rustc, its dataflow
+analyses, its tokenizer and the record definitions. Their agreement
+does not prove the pin correct. A bug in the same hand reasoning
+could survive both. The insertion tests ask rustc about new programs
+using ordinary checking, without the plugin's compiler queries.
+The [predictions](60/predictions.md) describe those programs first.
+
+Run `cargo test --locked -p rustviz-plugin --lib --test steps` for
+the comparisons including the [single edits](60/edits.rs) and
+[paired field states](60/pairs.rs). The [mutation tests](../src/steps/audit/parts/tests.rs)
+change both accounts together or change only the delivered panels.
+For a separate source-copy trial, run
+`python3 rustviz-plugin/steps/60/change_a_copy.py NEW_DIRECTORY`.
+It creates and keeps an isolated crate and the logs. The ordinary
+readback test must pass unchanged and fail each change for the
+expected reason. Use [the local viewer](4-page.md) on the output
+of the plugin's page command to try the hovers.
+
+The two nominal types here cost five units of step 13's graph
+budget. The struct and its single variant contribute two, its
+fields two and the standard String node one. Keep the 512-byte
+bound on the qualified type spelling. Distinguish a local type
+named String at the crate root from the library's String. The
+length of a variable name never contributes to the type bound.

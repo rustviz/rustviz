@@ -177,7 +177,7 @@ fn witness_cells<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, span: usize) -> usize 
     references.saturating_mul(addresses).saturating_mul(span)
 }
 
-fn size<'tcx>(
+pub(super) fn size<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,

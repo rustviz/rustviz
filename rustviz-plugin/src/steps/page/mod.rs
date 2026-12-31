@@ -14,6 +14,7 @@ mod branch;
 mod describe;
 mod layout;
 mod model;
+mod parts;
 mod svg;
 
 pub(super) struct Page<'a> {
@@ -75,24 +76,32 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             Decision::Crowded { .. } => Some(Notice::Crowded),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
-            Decision::Inside => match (
-                &r.written,
-                r.values.as_ref().and_then(|v| v.as_ref().ok()),
-                &r.proof,
-            ) {
-                (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut body = match h.single() {
-                        Some(path) => describe::body(file, &lines, r.owner, r.heading, f, path),
-                        None => branch::describe(file, &lines, r.owner, r.heading, f, h),
-                    };
+            Decision::Inside => {
+                let draft = match &r.lesson {
+                    super::Lesson::Whole(w) => match (&w.written, &w.values, &w.proof) {
+                        (Ok(f), Some(Ok(h)), Some(Ok(_))) => Some(match h.single() {
+                            Some(path) => describe::body(file, &lines, r.owner, r.heading, f, path),
+                            None => branch::describe(file, &lines, r.owner, r.heading, f, h),
+                        }),
+                        _ => None,
+                    },
+                    super::Lesson::Parts(p) => match (&p.values, &p.proof) {
+                        (Some(Ok(h)), Some(Ok(_))) => {
+                            Some(parts::body(&lines, r.owner, r.heading, &p.written, h))
+                        }
+                        _ => None,
+                    },
+                };
+                if let Some(mut body) = draft {
                     if counts[&r.heading.start] > 1 {
                         body.instance = Some(r.name.clone());
                     }
                     bodies.push(body);
                     None
+                } else {
+                    Some(Notice::Unchecked)
                 }
-                _ => Some(Notice::Unchecked),
-            },
+            }
         };
         if let Some(reason) = notice {
             groups.entry(reason).or_default().push(r.name.clone());
