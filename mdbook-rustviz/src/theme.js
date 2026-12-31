@@ -45,6 +45,27 @@
         }
     }
 
+    // mdBook also renders a chapter at the book's front and on the
+    // combined print page. Object URLs there need a different prefix.
+    // Resolve both in an inert template, before either request starts.
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('template.rv-pair').forEach(function (template) {
+            var panels = template.content;
+            var figure = template.parentElement;
+            panels.querySelectorAll('object').forEach(function (object) {
+                if (typeof path_to_root === 'string') {
+                    var file = object.getAttribute('data').replace(/^(?:\.\.\/)+/, '');
+                    object.setAttribute('data', path_to_root + file);
+                }
+                object.addEventListener('error', function () {
+                    figure.textContent = 'RustViz couldn’t load both panels.';
+                    figure.style.height = 'auto';
+                });
+            });
+            template.replaceWith(panels);
+        });
+    });
+
     var current = bookTheme();
     function themeAll() {
         document.querySelectorAll('object.code_panel, object.tl_panel').forEach(function (o) {

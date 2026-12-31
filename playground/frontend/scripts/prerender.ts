@@ -34,14 +34,13 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { exampleGroups } from '../src/examples';
-import { normalizeCode } from '../src/normalizeCode';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const FRONTEND_ROOT = resolve(__dirname, '..');
 const OUTPUT_PATH = join(FRONTEND_ROOT, 'src', 'prerendered.json');
 
-type Pair = { code_panel: string; timeline_panel: string; notes: string[] };
+type Pair = { source: string; code_panel: string; timeline_panel: string; notes: string[] };
 
 function sha256Hex(s: string): string {
   return createHash('sha256').update(s, 'utf-8').digest('hex');
@@ -172,7 +171,7 @@ function renderOne(code: string, label: string): Pair {
     if (!Array.isArray(notes) || !notes.every(s => typeof s === 'string')) {
       throw new Error('rustviz svg --notes-json did not return a notice list');
     }
-    return { code_panel, timeline_panel, notes };
+    return { source: code, code_panel, timeline_panel, notes };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -190,7 +189,7 @@ function renderOne(code: string, label: string): Pair {
  */
 function tryReuseExisting(plugin: string): Record<string, Pair> | null {
   if (!existsSync(OUTPUT_PATH)) return null;
-  let parsed: { plugin?: string; entries?: Record<string, Pair> };
+  let parsed: { plugin?: string; version?: string; entries?: Record<string, Pair> };
   try {
     parsed = JSON.parse(readFileSync(OUTPUT_PATH, 'utf-8'));
   } catch {
@@ -204,13 +203,10 @@ function tryReuseExisting(plugin: string): Record<string, Pair> | null {
   const reused: Record<string, Pair> = {};
   for (const group of exampleGroups) {
     for (const ex of group.examples) {
-      // Match the runtime cache: hash the normalized source so a
-      // dropdown click and a paste-with-trailing-spaces collapse to
-      // the same key.
-      const hash = sha256Hex(normalizeCode(ex.code));
+      const hash = sha256Hex(ex.code);
       const existing = parsed.entries[hash];
       if (
-        !existing ||
+        !existing || existing.source !== ex.code ||
         typeof existing.code_panel !== 'string' ||
         typeof existing.timeline_panel !== 'string' ||
         !Array.isArray(existing.notes) ||
@@ -221,7 +217,7 @@ function tryReuseExisting(plugin: string): Record<string, Pair> | null {
       reused[hash] = existing;
     }
   }
-  return reused;
+  return parsed.version === versionFromEntries(reused, plugin) ? reused : null;
 }
 
 function main(): void {
@@ -242,8 +238,7 @@ function main(): void {
   for (const group of exampleGroups) {
     for (const ex of group.examples) {
       total += 1;
-      const normalized = normalizeCode(ex.code);
-      const hash = sha256Hex(normalized);
+      const hash = sha256Hex(ex.code);
       const label = `${group.chapter} / ${ex.name}`;
       if (entries[hash]) {
         // Two curated examples with byte-identical code is a sign of
@@ -257,10 +252,7 @@ function main(): void {
       }
       process.stdout.write(`prerender: ${label.padEnd(50)} `);
       const t0 = Date.now();
-      // Render the normalized form so the SVG that comes back
-      // corresponds to exactly what `rustviz svg` would emit for the
-      // user's submission (with their trailing whitespace stripped).
-      entries[hash] = renderOne(normalized, label);
+      entries[hash] = renderOne(ex.code, label);
       console.log(`${Date.now() - t0} ms`);
     }
   }

@@ -21,8 +21,17 @@ cd "$(mktemp -d ./request.XXXXXXXX)"
 # Crate name surfaces in rustc/cargo error messages ("could not compile
 # `user-code`"), so use a name that reads as "this is the user's code"
 # rather than a leaked internal placeholder.
-cargo new --lib --quiet --vcs none user-code
+mkdir -p user-code/src
 cd user-code
+cat > Cargo.toml <<'TOML'
+[package]
+name = "user-code"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+TOML
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
 
 # Pin the toolchain that rustviz-plugin was built against; without this the
 # nested cargo invocation can pick up an unrelated default.
