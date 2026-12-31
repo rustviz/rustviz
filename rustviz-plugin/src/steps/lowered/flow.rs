@@ -1,6 +1,7 @@
 //! Check the complete CFG before expanding ordinary continuations.
 //! A node reached from two arms is charged once here and visited once
 //! on each incoming word below. Block numbers need not be in order.
+mod cases;
 use super::*;
 use crate::steps::paths::{Choice, Path, MAX_WAYS};
 use mir::{BasicBlock, SwitchTargets, UnwindAction};
@@ -45,18 +46,20 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
         }
         let next = match &term.kind {
             T::SwitchInt { discr, targets } if !cold => {
-                let Operand::Move(p) = discr else {
+                let (Operand::Move(p) | Operand::Copy(p)) = discr else {
                     return Err((Branch, at));
                 };
                 place(*p, at)?;
-                if !b.local_decls[p.local].ty.is_bool()
-                    || !matches!(targets.as_static_if(), Some((0, _, _)))
-                    || targets.all_targets().iter().any(|&bb| b[bb].is_cleanup)
-                {
+                if targets.all_targets().iter().any(|&bb| b[bb].is_cleanup) {
                     return Err((Branch, at));
                 }
                 continue;
             }
+            T::FalseEdge {
+                real_target,
+                imaginary_target,
+            } if !cold && !b[*imaginary_target].is_cleanup => real_target,
+            T::Unreachable if !cold => continue,
             T::Goto { target } => target,
             T::Assert {
                 expected: false,
@@ -111,6 +114,7 @@ pub(in crate::steps) struct Switch {
     /// First common ordinary block on all continuations.
     pub join: BasicBlock,
     cases: Vec<Option<u128>>,
+    pub matching: Option<cases::Match>,
 }
 
 impl Switch {
@@ -134,14 +138,23 @@ impl Switch {
 }
 
 pub(super) struct Routes {
+    pub controls: BTreeSet<mir::Location>,
     pub paths: Paths<Vec<usize>>,
     pub switches: BTreeMap<BasicBlock, Switch>,
 }
 
-pub(super) fn walks(file: &File, b: &Body<'_>, normal: &[usize], size: &mut Size) -> Check<Routes> {
+pub(super) fn walks<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    b: &Body<'tcx>,
+    normal: &[usize],
+    size: &mut Size,
+    counts: &[usize],
+) -> Check<Routes> {
     // Count suffixes per *edge*. In particular, a repeated successor
     // cannot erase the second choice. Do no unfolding above the bound.
     let mut switches = BTreeMap::new();
+    let mut markers = cases::Markers::default();
     let mut suffix = vec![0usize; b.basic_blocks.len()];
     let mut next = vec![None; b.basic_blocks.len()];
     for &n in normal.iter().rev() {
@@ -150,13 +163,17 @@ pub(super) fn walks(file: &File, b: &Body<'_>, normal: &[usize], size: &mut Size
         let at = term.source_info.span;
         suffix[n] = match &term.kind {
             T::Return => 1,
+            T::Unreachable => {
+                markers.pending.insert(bb);
+                0
+            }
+            T::FalseEdge { real_target, .. } => {
+                markers.pending.insert(bb);
+                next[n] = Some(*real_target);
+                suffix[real_target.index()]
+            }
             T::SwitchInt { targets, .. } => {
-                // MIR tests against zero. Source order is true, false.
-                let switch = Switch {
-                    test: file.written(at)?,
-                    join: mir::START_BLOCK,
-                    cases: vec![None, Some(0)],
-                };
+                let switch = markers.switch(tcx, file, b, bb, counts)?;
                 let mut ways = 0usize;
                 for c in switch.edges() {
                     let target = switch.target(targets, c).ok_or((Branch, at))?;
@@ -177,6 +194,10 @@ pub(super) fn walks(file: &File, b: &Body<'_>, normal: &[usize], size: &mut Size
         };
     }
     let ways = suffix[mir::START_BLOCK.index()];
+    if ways == 0 || !markers.pending.is_empty() {
+        return Err((Branch, b.span));
+    }
+    let controls = markers.statements;
     size.ways = ways;
     if ways > MAX_WAYS {
         return Err((
@@ -191,6 +212,7 @@ pub(super) fn walks(file: &File, b: &Body<'_>, normal: &[usize], size: &mut Size
     }
     if switches.is_empty() {
         return Ok(Routes {
+            controls,
             paths: Paths::straight(normal.to_vec()),
             switches,
         });
@@ -272,5 +294,9 @@ pub(super) fn walks(file: &File, b: &Body<'_>, normal: &[usize], size: &mut Size
         return Err((Branch, b.span));
     }
     let paths = Paths::try_from(paths).map_err(|()| (Branch, b.span))?;
-    Ok(Routes { paths, switches })
+    Ok(Routes {
+        paths,
+        switches,
+        controls,
+    })
 }

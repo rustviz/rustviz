@@ -77,8 +77,31 @@ impl<'tcx> Machine<'_, 'tcx> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
         let next = switch.target(targets, edge).ok_or(Error::Choices)?;
-        let span = self.body[bb].terminator().source_info.span;
-        let input = self.operand(discr, span)?.input;
+        let input = if let Some(test) = &switch.matching {
+            if let Some(local) = test.tag {
+                // The switch moved its private integer. The named
+                // enum was only read by the discriminant instruction.
+                let slot = self.outline.named(local).ok_or(Error::Binding)?;
+                let receipt = self.named[slot].ok_or(Error::Ownership)?;
+                let token = token(self.file, test.span, false)?;
+                let source = Place { slot, token };
+                let id = self.record(
+                    token.end,
+                    token.first,
+                    Read {
+                        source,
+                        receipt,
+                        mode: Mode::Discriminant,
+                    },
+                );
+                Input::From(id)
+            } else {
+                self.operand(discr, test.span)?.input
+            }
+        } else {
+            let span = self.body[bb].terminator().source_info.span;
+            self.operand(discr, span)?.input
+        };
         self.open.push(self.turns.len());
         self.visits.push(Visit {
             first: self.path.len(),
@@ -281,23 +304,6 @@ pub(super) fn join<'tcx>(
     let mut visits = BTreeMap::new();
     for path in proofs.iter() {
         let h = &path.value.observed;
-        let mut taken = BTreeSet::new();
-        let mut writes = BTreeMap::new();
-        for (id, e) in h.events.iter().enumerate() {
-            match e.action {
-                Read {
-                    receipt,
-                    mode: Mode::Move,
-                    ..
-                } => {
-                    taken.insert(receipt);
-                }
-                Write { target, .. } => {
-                    writes.insert(target.slot, id);
-                }
-                _ => {}
-            }
-        }
         if path.value.cuts.len() != h.gaps.len() {
             return Err(Error::Scope);
         }
@@ -317,13 +323,15 @@ pub(super) fn join<'tcx>(
                 .points
                 .entry(cut)
                 .or_insert_with(|| vec![(false, false); g.active.len()]);
-            for (((&slot, w), a), (missing, prior)) in
-                frontier.slots.iter_mut().zip(&g.slots).zip(at)
-            {
+            for ((w, a), (missing, prior)) in frontier.slots.values_mut().zip(&g.slots).zip(at) {
                 *missing |= !matches!(a.state, State::Full(_));
                 *prior |= a.state != State::Empty;
-                w.used |= matches!(a.state, State::Full(k) if taken.contains(&k));
-                w.installed |= writes.get(&slot).is_some_and(|&id| id >= g.cut);
+                // Replay has already checked this receipt's last use
+                // and this declaration's installations on the walk.
+                // For a full value a refused take needs a future use.
+                // For an empty fixed slot a refusal needs a future write.
+                w.used |= matches!(a.state, State::Full(_)) && a.take == Some(false);
+                w.installed |= a.state == State::Empty && !a.assign;
             }
         }
     }

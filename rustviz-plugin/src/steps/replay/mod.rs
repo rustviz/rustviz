@@ -610,6 +610,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     statement_index,
                 };
                 self.path.push(loc);
+                if self.program.controls.contains(&loc) {
+                    continue;
+                }
                 if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
                     self.formatting(loc, index, role)?;
                 } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
@@ -633,7 +636,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                 continue;
             }
             bb = match &t.kind {
-                T::Goto { target } => *target,
+                T::Goto { target }
+                | T::FalseEdge {
+                    real_target: target,
+                    ..
+                } => *target,
                 T::SwitchInt { discr, targets } => self.depart(bb, discr, targets)?,
                 T::Assert { target, .. }
                     if matches!(
@@ -874,7 +881,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
     ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body, &program.formats, via)?;
+        let outline = Outline::read(tcx, file, def, body, program, via)?;
         let retained = elaboration.drops(body, program, via)?;
         Ok(Self {
             tcx,

@@ -311,8 +311,8 @@ impl Artist<'_> {
         for l in &j.legs {
             let attrs = self.leg("leg", l.ways);
             write!(self.out, r#"<g {attrs} {who}>"#).unwrap();
-            self.segment("", j.before, (x, a), (l.x, a + KNEE), true);
-            self.segment("", l.after, (l.x, b - KNEE), (x, b), true);
+            self.segment("", j.before, (x, a), (l.x, a + j.shoulder), true);
+            self.segment("", l.after, (l.x, b - j.shoulder), (x, b), true);
             self.out.push_str("</g>");
         }
         let start = j.fork.test.start;

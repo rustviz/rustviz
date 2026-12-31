@@ -357,6 +357,7 @@ impl Fold {
                     for (i, (a, group)) in fork.arms.iter().zip(&mut branches).enumerate() {
                         let arm = self.trail(group, f, lines, file);
                         let (claim, token) = match a.label {
+                            Label::Case { pattern, .. } => (Claim::Arm(i + 1), pattern),
                             Label::Then => {
                                 let s = a.body.unwrap();
                                 (
@@ -399,7 +400,7 @@ impl Fold {
                         }
                         arms.push(arm);
                     }
-                    // Even a test with no visible effects has both ways.
+                    // Even a test with no visible effects has every way.
                     if split.is_empty() {
                         split.insert(f.bindings.len());
                     }

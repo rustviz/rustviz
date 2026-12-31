@@ -499,3 +499,43 @@ fn neither_a_proposed_arm_nor_a_predecessor_privilege_guides_the_replay() {
         ));
     });
 }
+
+#[test]
+fn each_pattern_and_each_tag_read_are_recovered_from_instructions() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("22/order_of_arms", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "choose")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let good = values::evaluate(&f).unwrap();
+        assert_eq!(check(tcx, &file, def, &f, &good, &p).unwrap().len(), 3);
+        for edit in [
+            (|h: &mut History| {
+                let Label::Case { selector, .. } = &mut h.turns[0].fork.arms[2].label else {
+                    unreachable!()
+                };
+                *selector = Selector::Rest;
+            }) as fn(&mut History),
+            |h| h.turns[0].fork.arms.swap(0, 1),
+            |h| {
+                let Read { mode, .. } = &mut h.events[3].action else {
+                    unreachable!()
+                };
+                *mode = Mode::Move;
+            },
+            |h| h.turns[0].end -= 1,
+            |h| h.gaps[0].slots[0].take = Some(true),
+        ] {
+            let mut proposed = values::evaluate(&f).unwrap();
+            edit(proposed.values_mut().next().unwrap());
+            assert!(matches!(
+                check(tcx, &file, def, &f, &proposed, &p),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}

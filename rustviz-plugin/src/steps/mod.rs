@@ -365,6 +365,7 @@ mod tests {
                 }],
                 normal: Paths::straight(vec![0]),
                 switches: Default::default(),
+                controls: Default::default(),
                 cleanup: Default::default(),
                 parameters: 1,
                 result: Kind::UNIT,

@@ -121,9 +121,21 @@ pub(super) fn finish(
     // The revisions in a slot are ordered by instruction, including
     // stores and takes with identical source coordinates.
     let mut revisions = vec![vec![]; outline.vars.len()];
-    let mut used = vec![false; events.len()];
+    let mut last_use = vec![None; events.len()];
+    let mut moved = vec![false; events.len()];
     let mut installed = vec![false; outline.vars.len()];
     for (id, e) in events.iter().enumerate() {
+        // A read of the discriminant needs the receipt, but keeps
+        // it in the slot. Only uses at or beyond the cut prevent a take.
+        if let Action::Read { receipt, .. }
+        | Action::Borrow { receipt, .. }
+        | Action::Inspect { receipt, .. } = e.action
+        {
+            if receipt >= id || moved[receipt] {
+                return Err(Error::Ownership);
+            }
+            last_use[receipt] = Some(id);
+        }
         let (slot, state) = match &e.action {
             Action::Empty { slot } => (*slot, State::Empty),
             Action::Enter { slot } => (*slot, State::Full(id)),
@@ -133,9 +145,7 @@ pub(super) fn finish(
                 mode: Mode::Move,
                 receipt,
             } => {
-                if *receipt >= id || std::mem::replace(&mut used[*receipt], true) {
-                    return Err(Error::Ownership);
-                }
+                moved[*receipt] = true;
                 (source.slot, State::Moved(id))
             }
             _ => continue,
@@ -171,7 +181,7 @@ pub(super) fn finish(
                 let take = var
                     .kind
                     .moves()
-                    .then(|| read && matches!(state,State::Full(id) if !used[id]));
+                    .then(|| read && matches!(state,State::Full(id) if last_use[id].is_none_or(|last|last<cut)));
                 slots.push(Answer {
                     state,
                     hidden_by,

@@ -14,6 +14,7 @@ struct Ring {
     x: Px,
     a: Px,
     b: Px,
+    shoulder: Px,
 }
 
 fn endpoints(node: Element<'_>) -> Result<[(Px, Px); 2]> {
@@ -86,7 +87,15 @@ impl Mark<'_> {
         grid.use_track(fork.syntax.test.last, a)?;
         grid.use_track(fork.syntax.extent.last, b)?;
         ensure!(b >= a + 36, "compressed fork");
-        Ok((k, Ring { x, a, b }))
+        Ok((
+            k,
+            Ring {
+                x,
+                a,
+                b,
+                shoulder: 0,
+            },
+        ))
     }
 }
 
@@ -97,6 +106,7 @@ enum Use {
     Step(Fact),
     Split(usize),
     Join(usize),
+    Shoulder,
 }
 
 #[derive(Default)]
@@ -243,7 +253,8 @@ impl<'a> Ink<'a> {
     // The unlabelled legs are readable in source order only if the
     // whole strips of siblings are disjoint, including nested forks.
     fn lanes(
-        &self,
+        &mut self,
+        grid: &mut Grid,
         family: &Family<'_>,
         centers: &mut Vec<Px>,
         mut bounds: Bounds,
@@ -255,6 +266,7 @@ impl<'a> Ink<'a> {
         let mut ranges: Vec<_> = centers.iter().map(|&x| (x, x)).collect();
         for (&k, fork) in &family.forks {
             let mut heights = None;
+            let mut width = 0;
             for &s in &fork.columns {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
@@ -283,10 +295,35 @@ impl<'a> Ink<'a> {
                     ranges[s].0 = ranges[s].0.min(lo);
                     ranges[s].1 = ranges[s].1.max(hi);
                 }
-                ensure!(
-                    left.context("empty fork")? + previous.unwrap() == 2 * ring.x,
-                    "uncentered fork"
-                );
+                let first = left.context("empty fork")?;
+                let last = previous.context("empty fork")?;
+                ensure!(first + last == 2 * ring.x, "uncentered fork");
+                width = width.max(last - first);
+            }
+            // Measure the furthest apart child lanes, even if the
+            // child junctions are nested. Their slopes may consume
+            // whole tracks, which must then be free of other marks.
+            let (a, b) = heights.context("unprinted fork")?;
+            let extra = if fork.choices.len() > 2 {
+                ((width - 132).max(0) + 65) / 66
+            } else {
+                0
+            };
+            ensure!(b - a >= 36 + 72 * extra, "compressed slopes");
+            for i in 1..=extra {
+                for (row, y) in [
+                    (fork.syntax.test.last, a + 36 * i),
+                    (fork.syntax.extent.last, b - 36 * i),
+                ] {
+                    grid.use_track(row, y)?;
+                    ensure!(
+                        self.marks.insert(y, Use::Shoulder).is_none(),
+                        "occupied slope"
+                    );
+                }
+            }
+            for &s in &fork.columns {
+                self.rings.get_mut(&(s, k)).unwrap().shoulder = 16 + 36 * extra;
             }
         }
         ensure!(
@@ -336,8 +373,8 @@ impl<'a> Ink<'a> {
                 let (x, _) = self.legs[&(s, ways)];
                 ensure!(bit & ways != 0, "wrong selected arm");
                 v.stops[s].extend([
-                    Stop::Open(ring.a, ring.x, x, ways),
-                    Stop::Close(ring.b, ring.x, x, ways),
+                    Stop::Open(ring.a, ring.x, x, ways, ring.shoulder),
+                    Stop::Close(ring.b, ring.x, x, ways, ring.shoulder),
                 ]);
             }
         }
@@ -412,7 +449,7 @@ pub(super) fn read(
         ink.decode(m, mark, grid, &mut family)?;
     }
     ensure!(family.dots.is_empty(), "missing branch dot");
-    area = ink.lanes(&family, &mut centers, area)?;
+    area = ink.lanes(grid, &family, &mut centers, area)?;
     let mut lines = Lines::default();
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;

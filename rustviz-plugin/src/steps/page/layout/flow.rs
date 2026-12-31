@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::words::Claim;
 use branch::{Stage, Trail};
 
-pub const KNEE: usize = 16;
+const KNEE: usize = 16;
 const LANE: usize = 66;
 
 #[derive(Clone, Copy)]
@@ -34,13 +34,14 @@ pub struct Junction {
     pub start: usize,
     pub end: usize,
     pub before: Brush,
+    pub shoulder: usize,
     pub legs: Vec<Leg>,
 }
 
 #[derive(Clone, Copy)]
 struct Pen {
     when: Tick,
-    shoulder: bool,
+    shoulder: usize,
     ways: Ways,
     brush: Brush,
 }
@@ -50,7 +51,7 @@ struct Edge {
     slot: Slot,
     pen: Pen,
     end: Tick,
-    shoulder: bool,
+    shoulder: usize,
 }
 
 #[derive(Default)]
@@ -84,8 +85,8 @@ impl Links {
                 shoulder,
             } = e;
             let brush = pen.brush;
-            let a = pen.when.y(rows) + if pen.shoulder { KNEE } else { 0 };
-            let b = end.y(rows) - if shoulder { KNEE } else { 0 };
+            let a = pen.when.y(rows) + pen.shoulder;
+            let b = end.y(rows) - shoulder;
             let mut cursor = a;
             let mut draw = |to: usize, ways: Ways, gap: Option<Interval>| {
                 if to > cursor {
@@ -143,7 +144,7 @@ impl Drawing<'_> {
         Tick { row, track: index }
     }
 
-    fn edge(&mut self, slot: Slot, pen: Pen, end: Tick, shoulder: bool) {
+    fn edge(&mut self, slot: Slot, pen: Pen, end: Tick, shoulder: usize) {
         self.links.edges.push(Edge {
             x: self.x[slot],
             slot,
@@ -182,13 +183,13 @@ impl Drawing<'_> {
         };
         for d in &m.dots {
             if let Some(pen) = self.pen[d.slot] {
-                self.edge(d.slot, pen, when, false);
+                self.edge(d.slot, pen, when, 0);
             }
             self.pen[d.slot] = d.after.map(|brush| Pen {
                 when,
                 brush,
                 ways,
-                shoulder: false,
+                shoulder: 0,
             });
         }
         self.bands.get_mut(&m.row).unwrap()[when.track]
@@ -229,10 +230,11 @@ impl Drawing<'_> {
             self.allocate(row, Track::default())
         };
         let mut columns = vec![];
+        let mut spread = 0;
         for &s in &slots {
             let original = self.pen[s].take();
             if let Some(pen) = original {
-                self.edge(s, pen, top, false);
+                self.edge(s, pen, top, 0);
             }
             debug_assert!(s == self.no_variable || original.is_some());
             let before = original.map_or(Brush::Control, |p| p.brush);
@@ -240,18 +242,32 @@ impl Drawing<'_> {
                 .iter()
                 .map(|a| a.widths.get(&s).copied().unwrap_or(1))
                 .sum();
-            let left = self.x[s] - (width - 1) * self.pitch[s] / 2;
+            let span = (width - 1) * self.pitch[s];
+            spread = spread.max(span);
+            let left = self.x[s] - span / 2;
             let j = Junction {
                 slot: s,
                 x: self.x[s],
                 ways,
                 fork: fork.clone(),
                 before,
+                shoulder: 0,
                 start: 0,
                 end: 0,
                 legs: vec![],
             };
             columns.push((original, j, left, vec![]));
+        }
+        // Leave room for the rays to separate. Binary splits point
+        // in opposite directions even when one side contains a fork.
+        let extra = if arms.len() > 2 {
+            spread.saturating_sub(2 * LANE).div_ceil(LANE)
+        } else {
+            0
+        };
+        let shoulder = KNEE + PITCH * extra;
+        for _ in 0..extra {
+            self.allocate(row, Track::default());
         }
         for arm in arms {
             for (_, j, left, _) in &mut columns {
@@ -263,7 +279,7 @@ impl Drawing<'_> {
                     when: top,
                     brush: j.before,
                     ways: arm.ways,
-                    shoulder: true,
+                    shoulder,
                 });
             }
             let selected = arm.ways;
@@ -279,13 +295,17 @@ impl Drawing<'_> {
                 ends.push(pen);
             }
         }
+        for _ in 0..extra {
+            self.allocate(fork.extent.last, Track::default());
+        }
         let bottom = self.allocate(fork.extent.last, Track::default());
-        for (original, j, _, ends) in columns {
+        for (original, mut j, _, ends) in columns {
+            j.shoulder = shoulder;
             let s = j.slot;
             let mut after = ends[0].brush;
             for (leg, pen) in j.legs.iter().zip(ends) {
                 self.x[s] = leg.x;
-                self.edge(s, pen, bottom, true);
+                self.edge(s, pen, bottom, shoulder);
                 if after != pen.brush {
                     after = Brush::Missing;
                 }
@@ -295,7 +315,7 @@ impl Drawing<'_> {
                 when: bottom,
                 brush: after,
                 ways: p.ways,
-                shoulder: false,
+                shoulder: 0,
             });
             self.links.splits.push((top, bottom, j));
         }

@@ -4,7 +4,7 @@
 mod flow;
 use super::{model::*, *};
 use branch::Ways;
-pub(super) use flow::{Junction, KNEE};
+pub(super) use flow::Junction;
 use std::ops::Bound::Excluded;
 use unicode_width::UnicodeWidthStr;
 

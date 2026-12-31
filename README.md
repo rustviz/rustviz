@@ -308,17 +308,21 @@ out of scope. References receive at most one value in this lesson.
 
 The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
 unit-valued `if`, `else if` and `else` in functions without references.
-Try [one possible move](rustviz-plugin/steps/21/perhaps.rs) or
+[Matching](rustviz-plugin/steps/22-match.md) adds a choice between
+literal patterns or fieldless variants, with an optional final `_`.
+Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
+[three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).
 Read left to right between the rings, in source order. Without `else`,
-the right leg skips the block. Follow the same choice in every column.
+the right leg skips the block. In a `match` follow the order of
+the patterns. Take the same leg in every column with those rings.
 The stroke below the join answers for all ways through it. A hollow
 triangle marks a drop on some ways, a filled triangle a drop on every
 way through that dot. Point to a leg to follow it across the columns.
 Tap to keep the choice, tap again to release it or press Escape to clear.
 The permissions below the join stay the same.
 
-Functions using mutable borrows, projections, loops, `match`, closures or macros
+Functions using mutable borrows, projections, loops, guards, closures or macros
 such as `println!` generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function
 silently omits that function's whole timeline.

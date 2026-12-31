@@ -356,6 +356,7 @@ pub enum Claim {
     Then,
     Else,
     Skip,
+    Arm(usize),
     MaybeEmpty(String),
     Unavailable {
         name: String,
@@ -548,6 +549,7 @@ impl Claim {
             Then => "The if block.".into(),
             Else => "The else branch.".into(),
             Skip => "Skip the block.".into(),
+            Arm(index) => format!("Arm {index}."),
             Empty(x) => format!("{x} has no value yet."),
             MaybeEmpty(x) => format!("{x} may be uninitialized, so you can’t use {x}."),
             Unavailable {

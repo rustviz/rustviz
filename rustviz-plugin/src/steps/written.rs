@@ -904,6 +904,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
+    fn bits(&self, lit: rustc_ast::LitKind, ty: Ty<'tcx>, neg: bool, at: Span) -> Check<u128> {
+        let env = ty::TypingEnv::non_body_analysis(self.cx, self.types.hir_owner.def_id);
+        self.cx
+            .at(at)
+            .lit_to_const(ty::LitToConstInput {
+                lit,
+                ty: Some(ty),
+                neg,
+            })
+            .and_then(|n| n.try_to_bits(self.cx, env))
+            .ok_or((Expression, at))
+    }
+
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         if e.span.from_expansion() {
             return self.format(e);
@@ -974,6 +987,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(test, yes, no) => self.conditional(site, test, yes, no)?,
+            E::Match(test, arms, hir::MatchSource::Normal) => self.matching(site, test, arms)?,
             E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
                 return Err((Branch, e.span))
             }

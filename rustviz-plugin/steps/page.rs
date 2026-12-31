@@ -1634,3 +1634,66 @@ fn certainty_and_dates_are_for_the_receipts_still_missing_here() {
         assert!(!end.has_attribute("data-rv-drop"));
     }
 }
+
+#[test]
+fn match_legs_follow_written_patterns_and_share_the_choice_across_columns() {
+    let page = draw("22/order_of_arms");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "fork").count(), 2);
+    assert_eq!(marks(&tl, "leg").count(), 6);
+    for (name, drops) in [("x", "3"), ("y", "6")] {
+        let legs = marks(&tl, "leg")
+            .filter(|n| n.attribute("data-rv-label") == Some(name))
+            .collect::<Vec<_>>();
+        assert_eq!(legs.len(), 3);
+        let mut last = 0;
+        for (i, n) in legs.into_iter().enumerate() {
+            assert_eq!(n.attribute("data-rv-ways").unwrap(), ["1", "2", "4"][i]);
+            assert_eq!(
+                n.attribute("data-tooltip-text").unwrap(),
+                format!("Arm {}.", i + 1)
+            );
+            assert_eq!(
+                details(n)["pieces"][0][0],
+                json!([8 + i, 8, ([21, 23, 20][i])])
+            );
+            let hit = n
+                .first_element_child()
+                .unwrap()
+                .first_element_child()
+                .unwrap();
+            let (end, _) = hit
+                .attribute("points")
+                .unwrap()
+                .split_once(' ')
+                .unwrap()
+                .1
+                .split_once(',')
+                .unwrap();
+            let x = end.parse::<usize>().unwrap();
+            assert!(x > last);
+            last = x;
+        }
+        let end = marks(&tl, "dot").find(|&n| at(n, "13", name)).unwrap();
+        assert_eq!(end.attribute("data-rv-drop-ways"), Some(drops));
+        assert_eq!(end.attribute("data-rv-drop"), Some("may"));
+    }
+    let tag = marks(&tl, "dot").find(|&n| at(n, "7", "a")).unwrap();
+    assert_eq!(tag.attribute("data-tooltip-text"), Some("a is read here."));
+    assert_eq!(tag.attribute("data-rv-ways"), Some("7"));
+    let leg = marks(&tl, "line").find(|&n| at(n, "11", "a")).unwrap();
+    assert_eq!(leg.attribute("data-rv-state"), Some("partial_privilege"));
+}
+
+#[test]
+fn the_eight_legs_owe_one_join_and_four_actual_destructions() {
+    let page = draw("22/eight");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "leg").count(), 8);
+    let ring = marks(&tl, "fork").next().unwrap();
+    assert_eq!(ring.attribute("data-rv-ways"), Some("ff"));
+    let loss = marks(&tl, "line").find(|&n| at(n, "14", "s")).unwrap();
+    assert_eq!(details(loss)["pieces"].as_array().unwrap().len(), 5);
+    let exit = marks(&tl, "dot").find(|&n| at(n, "16", "s")).unwrap();
+    assert_eq!(exit.attribute("data-rv-drop-ways"), Some("aa"));
+}

@@ -65,6 +65,15 @@ there, in place of one event id. `data-rv-drop` is `true` for the full
 set or `may` for a proper subset. Neither attribute occurs on a dot
 with no destruction.
 
+In a [match](../steps/22-match.md), each arm has a `Case` label.
+Its `pattern` is the original site, including a wildcard if present.
+Its `selector` is `Bits` (hexadecimal string at the operand width,
+without leading zeroes), `Variant` (zero-based declaration index)
+or `Rest`. The corresponding `Way` links the pattern. Its spoken
+arm number counts from one in **source** order. A `Discriminant`
+read leaves the named receipt in place. Imaginary edges are absent
+from the ordinary block lists.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

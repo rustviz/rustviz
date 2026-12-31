@@ -147,6 +147,41 @@ fn accounting(
             assert!(gap(r, "θ", 18));
             assert!(gap(r, "文字", 18));
         }
+        "order_of_arms" => {
+            assert!(gap(r, "a", 11));
+            assert!(!gap(r, "x", 11) && !gap(r, "y", 11));
+            assert!(!gap(r, "a", 12));
+        }
+        "remaining" => {
+            assert!(gap(r, "s", 8) && !gap(r, "s", 9));
+            assert!(!gap(r, "s", 16) && !gap(r, "t", 16));
+            assert!(gap(r, "s", 21) && gap(r, "s", 22));
+        }
+        "destinations" => {
+            assert!(gap(r, "s", 11) && !gap(r, "s", 12));
+            assert!(!gap(r, "x", 11) && !gap(r, "y", 11));
+            assert!(!gap(r, "x", 20) && gap(r, "x", 21));
+        }
+        "numbers_and_letters" => {
+            assert!(!gap(r, "s", 9));
+            assert!(!gap(r, "s", 18) && !gap(r, "t", 18));
+            assert!(!gap(r, "s", 26));
+        }
+        "within" => {
+            assert!(!gap(r, "x", 13) && !gap(r, "x", 21));
+        }
+        "computed" => {
+            assert!(!gap(r, "a", 10) && !gap(r, "b", 10));
+            assert!(gap(r, "h", 16) && !gap(r, "t", 16));
+            assert!(!gap(r, "s", 23) && !gap(r, "t", 23));
+        }
+        "eight" => {
+            assert!(!gap(r, "s", 14));
+        }
+        "mention" => {
+            assert!(!gap(r, "s", 5) && !gap(r, "s", 29));
+            assert!(r.gaps.iter().all(|g| g.row < 8 || g.row > 26));
+        }
         "causes" => {
             assert!(!gap(r, "s", 11) && !gap(r, "s", 20) && !gap(r, "s", 29));
             assert!(gap(r, "s", 18));
@@ -203,6 +238,46 @@ fn accounting(
 #[test]
 fn moves_and_omissions_reach_the_library() {
     let examples = [
+        (
+            "order_of_arms",
+            include_str!("../../rustviz-plugin/steps/22/order_of_arms.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "remaining",
+            include_str!("../../rustviz-plugin/steps/22/remaining.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "destinations",
+            include_str!("../../rustviz-plugin/steps/22/destinations.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "numbers_and_letters",
+            include_str!("../../rustviz-plugin/steps/22/numbers_and_letters.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "within",
+            include_str!("../../rustviz-plugin/steps/22/within.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "computed",
+            include_str!("../../rustviz-plugin/steps/22/computed.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "eight",
+            include_str!("../../rustviz-plugin/steps/22/eight.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "mention",
+            include_str!("../../rustviz-plugin/steps/22/mention.rs"),
+            (3, 0, 3),
+        ),
         (
             "causes",
             include_str!("../../rustviz-plugin/steps/21/causes.rs"),

@@ -872,3 +872,47 @@ fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
         });
     });
 }
+
+#[test]
+fn the_same_three_arms_must_be_read_in_order_in_both_columns() {
+    with_compiler("22/order_of_arms", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        let mut changed = draft();
+        let text = &mut changed.timeline_panel;
+        assert!(text.contains("Arm 2."));
+        *text = text.replace("Arm 2.", "Arm 3.");
+        assert!(publish(&file, &records, changed).is_err());
+
+        // Keep all the shapes and the union of masks. Exchange just
+        // the two effects in one column. It would now be possible to
+        // follow the first way and falsely infer both moves.
+        let mut changed = draft();
+        let text = &mut changed.timeline_panel;
+        let doc = Document::parse(text).unwrap();
+        let exchange = doc
+            .descendants()
+            .filter(|n| n.attribute("data-rv-label") == Some("x"))
+            .filter_map(|n| n.attribute_node("data-rv-ways"))
+            .filter_map(|a| {
+                Some((
+                    a.range_value(),
+                    match a.value() {
+                        "1" => "4",
+                        "4" => "1",
+                        _ => return None,
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        assert!(exchange.len() >= 2);
+        for (at, value) in exchange.into_iter().rev() {
+            text.replace_range(at, value);
+        }
+        Document::parse(text).unwrap();
+        assert!(publish(&file, &records, changed).is_err());
+    });
+}

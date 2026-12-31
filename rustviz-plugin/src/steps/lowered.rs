@@ -24,6 +24,8 @@ pub(super) struct Program {
     pub normal: Paths<Vec<usize>>,
     #[serde(skip)]
     pub switches: BTreeMap<mir::BasicBlock, flow::Switch>,
+    #[serde(skip)]
+    pub controls: BTreeSet<mir::Location>,
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
     pub roots: Vec<Root>,
@@ -439,6 +441,7 @@ fn instructions<'tcx>(
     normal: &[usize],
     cleanup: &BTreeSet<usize>,
     forms: &Formats,
+    controls: &BTreeSet<mir::Location>,
 ) -> Check<()> {
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut string_borrows = BTreeSet::new();
@@ -453,6 +456,12 @@ fn instructions<'tcx>(
                 block: bb,
                 statement_index,
             };
+            if controls.contains(&loc) {
+                if forms.steps.contains_key(&loc) || forms.support.contains(&loc) {
+                    return Err((Branch, s.source_info.span));
+                }
+                continue;
+            }
             if forms.steps.contains_key(&loc) || forms.support.contains(&loc) {
                 continue;
             }
@@ -590,7 +599,6 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
 
     let (normal, cleanup) = blocks(b)?;
     let formats = Formats::read(tcx, file, b, &normal, bangs)?;
-    instructions(tcx, b, &normal, &cleanup, &formats)?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -667,13 +675,15 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         }
     }
     let (mut size, counts) = size(facts, snippet.lines().count())?;
-    let routes = flow::walks(file, b, &normal, &mut size)?;
+    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts)?;
+    instructions(tcx, b, &normal, &cleanup, &formats, &routes.controls)?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Program {
         formats,
         arithmetic,
         normal: routes.paths,
         switches: routes.switches,
+        controls: routes.controls,
         cleanup,
         roots,
         parameters: b.arg_count,
@@ -759,7 +769,15 @@ mod tests {
                 let Ok((normal, cleanup)) = blocks(body) else {
                     return false;
                 };
-                instructions(tcx, body, &normal, &cleanup, &Formats::default()).is_ok()
+                instructions(
+                    tcx,
+                    body,
+                    &normal,
+                    &cleanup,
+                    &Formats::default(),
+                    &BTreeSet::new(),
+                )
+                .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
             }
             assert!(accepts(tcx, &facts.body));

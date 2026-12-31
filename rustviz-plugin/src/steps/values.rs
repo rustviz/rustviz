@@ -86,14 +86,13 @@ impl Frame<'_> {
         push(first, next);
     }
 
-    fn read(&mut self, source: Place) -> Check<Pending> {
+    fn read(&mut self, source: Place, mode: Mode) -> Check<Pending> {
         let slot = source.slot;
         let State::Full(receipt) = self.slots[slot] else {
             return Err(Error::MissingReceipt(slot));
         };
         let row = source.token.first;
-        let moved = self.f.bindings[slot].ty.moves();
-        let mode = if moved { Mode::Move } else { Mode::Copy };
+        let moved = mode == Mode::Move;
         let id = self.emit(
             row,
             Read {
@@ -289,7 +288,9 @@ impl Frame<'_> {
                 input: Input::Constant,
                 row: None,
             }),
-            Form::Read(place) => self.read(*place),
+            Form::Read(place) => {
+                self.read(*place, if e.ty.moves() { Mode::Move } else { Mode::Copy })
+            }
             Form::Borrow(place) => {
                 let State::Full(receipt) = self.slots[place.slot] else {
                     return Err(Error::MissingReceipt(place.slot));
@@ -397,6 +398,28 @@ impl Frame<'_> {
         }
     }
 
+    fn deliver(&mut self, result: Pending, dest: Destination, ty: &Kind) -> Check<Option<Pending>> {
+        Ok(match dest {
+            Destination::Operand => Some(result),
+            Destination::Local(target) => {
+                self.install(target, result);
+                None
+            }
+            Destination::Caller => {
+                if *ty != Kind::UNIT || result.input != Input::Constant {
+                    let row = result.row.ok_or(Error::MissingResult)?;
+                    self.emit(
+                        row,
+                        Return {
+                            input: result.input,
+                        },
+                    );
+                }
+                None
+            }
+        })
+    }
+
     fn branch(
         &mut self,
         e: &Expr,
@@ -404,7 +427,11 @@ impl Frame<'_> {
         arms: &[Alternative],
         dest: Destination,
     ) -> Check<Option<Pending>> {
-        let input = self.eval(test)?.input;
+        let input = match (&test.form, test.ty.marked_result()) {
+            (Form::Read(place), true) => self.read(*place, Mode::Discriminant)?,
+            _ => self.eval(test)?,
+        }
+        .input;
         let index = self.turns.len();
         let arm = self.prefix.get(index).copied().unwrap_or(0);
         let fork = Fork {
@@ -436,7 +463,10 @@ impl Frame<'_> {
                     ..
                 },
             ) => self.branch(b, test, arms, dest)?,
-            Some(_) => return Err(Error::Choices),
+            Some(value) => {
+                let result = self.eval(value)?;
+                self.deliver(result, dest, &e.ty)?
+            }
             None => match dest {
                 Destination::Operand => Some(Pending {
                     input: Input::Constant,
@@ -577,25 +607,7 @@ impl Frame<'_> {
             {
                 result.row = Some(site.first);
             }
-            match dest {
-                Destination::Operand => Some(result),
-                Destination::Local(target) => {
-                    self.install(target, result);
-                    None
-                }
-                Destination::Caller => {
-                    if *ty != Kind::UNIT || result.input != Input::Constant {
-                        let row = result.row.ok_or(Error::MissingResult)?;
-                        self.emit(
-                            row,
-                            Return {
-                                input: result.input,
-                            },
-                        );
-                    }
-                    None
-                }
-            }
+            self.deliver(result, dest, ty)?
         };
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {

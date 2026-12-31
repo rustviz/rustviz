@@ -44,6 +44,19 @@ pub(super) enum Label {
     Then,
     Else,
     Skip,
+    Case { pattern: Site, selector: Selector },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+pub(super) enum Selector {
+    Bits(#[serde(serialize_with = "exact")] u128),
+    Variant(usize),
+    Rest,
+}
+
+// As with scalar construction inputs, keep even a u128 exact in JSON.
+fn exact<S: serde::Serializer>(value: &u128, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&format!("{value:x}"))
 }
 
 /// The selected arm owns events [start, end). Two empty arms can
@@ -248,6 +261,8 @@ pub(super) enum Action {
 pub(super) enum Mode {
     /// The implicit copy after the right operand of a compound store.
     Update,
+    /// Testing a variant reads the tag even for a non-Copy enum.
+    Discriminant,
     Copy,
     Move,
 }

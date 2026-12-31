@@ -5,7 +5,7 @@
 mod construction;
 
 use super::super::{
-    history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
+    history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
     words::{temporary, Change as Why, Exit, Hidden, Referent, To},
     written,
 };
@@ -1155,12 +1155,24 @@ impl Contract {
             match turn.input {
                 Input::From(k) => {
                     ensure!(k < turn.start && seen.insert(k), "reused test value");
-                    match h.events[k].action {
-                        Read {
-                            source,
-                            mode: Mode::Copy,
-                            ..
-                        } => {
+                    match &h.events[k].action {
+                        Read { source, mode, .. } => {
+                            let kind = &f.bindings[source.slot].ty;
+                            let tag = matches!(
+                                turn.fork.arms.first().map(|a| a.label),
+                                Some(Label::Case {
+                                    selector: Selector::Variant(_),
+                                    ..
+                                })
+                            );
+                            ensure!(
+                                if tag {
+                                    *mode == Mode::Discriminant && kind.marked_result()
+                                } else {
+                                    *mode == Mode::Copy && !kind.marked_result() && !kind.moves()
+                                },
+                                "wrong kind of test read"
+                            );
                             let col = &mut c.columns[source.slot];
                             let claim = Claim::Test(col.label.clone());
                             col.add(

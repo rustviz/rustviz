@@ -1,9 +1,113 @@
 //! The extra rule applies only to functions with a written choice.
 //! Count completions structurally, before any history is expanded.
 use super::*;
-use crate::steps::{history::Label, paths::MAX_WAYS};
+use crate::steps::{
+    history::{Label, Selector},
+    paths::MAX_WAYS,
+};
 
 impl<'tcx> Reader<'_, 'tcx> {
+    /// One tested literal or variant is required. A wildcard on
+    /// its own can mention an uninitialized place without reading it.
+    pub(super) fn matching(
+        &mut self,
+        extent: Site,
+        input: &hir::Expr<'tcx>,
+        alternatives: &'tcx [hir::Arm<'tcx>],
+    ) -> Check<Form> {
+        if alternatives.len() < 2 {
+            return Err((Pattern, input.span));
+        }
+        let ty = self.types.expr_ty(input);
+        let test = Box::new(self.expr(input, Use::Finish)?);
+        let count = match *ty.kind() {
+            ty::Bool => Some(2),
+            ty::Int(..) | ty::Uint(..) | ty::Char => None,
+            ty::Adt(d, _)
+                if d.is_enum()
+                    && (d.did().is_local()
+                        || Some(d.did()) == self.cx.lang_items().option_type())
+                    && matches!(test.form, Form::Read(_)) =>
+            {
+                Some(d.variants().len())
+            }
+            _ => return Err((Pattern, input.span)),
+        };
+        let mut arms = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut rest = false;
+        for a in alternatives {
+            source(self.cx, a.hir_id, a.span)?;
+            let pat = a.pat;
+            source(self.cx, pat.hir_id, pat.span)?;
+            let bad = (Pattern, pat.span);
+            if rest || a.guard.is_some() || self.types.node_type(pat.hir_id) != ty {
+                return Err(bad);
+            }
+            let pattern = self.file.written(pat.span)?;
+            let selector = match pat.kind {
+                P::Wild => {
+                    rest = true;
+                    Selector::Rest
+                }
+                P::Expr(p) => {
+                    source(self.cx, p.hir_id, p.span)?;
+                    match (p.kind, *ty.kind()) {
+                        (
+                            hir::PatExprKind::Lit { lit, negated },
+                            ty::Int(..) | ty::Uint(..) | ty::Char | ty::Bool,
+                        ) => Selector::Bits(self.bits(lit.node, ty, negated, p.span)?),
+                        (hir::PatExprKind::Path(q), ty::Adt(d, _)) => {
+                            let Res::Def(
+                                DefKind::Ctor(hir::def::CtorOf::Variant, hir::def::CtorKind::Const),
+                                id,
+                            ) = self.types.qpath_res(&q, p.hir_id)
+                            else {
+                                return Err(bad);
+                            };
+                            let index = d.variant_index_with_ctor_id(id);
+                            if !d.variant(index).fields.is_empty() {
+                                return Err(bad);
+                            }
+                            Selector::Variant(index.index())
+                        }
+                        _ => return Err(bad),
+                    }
+                }
+                _ => return Err(bad),
+            };
+            if !rest && !seen.insert(selector) {
+                return Err(bad);
+            }
+            arms.push(Alternative {
+                label: Label::Case { pattern, selector },
+                body: Some(self.expr(a.body, Use::Finish)?),
+            });
+        }
+        // For bool and enums the finite domain also proves that the
+        // last arm is nonempty. Integers and char require a default.
+        if match count {
+            None => !rest,
+            Some(n) => {
+                if rest {
+                    seen.len() >= n
+                } else {
+                    seen.len() != n
+                }
+            }
+        } {
+            return Err((Pattern, input.span));
+        }
+        self.choice(extent, test, arms)
+    }
+
+    fn choice(&mut self, extent: Site, test: Box<Expr>, arms: Vec<Alternative>) -> Check<Form> {
+        self.branching = true;
+        self.charge(test.site);
+        *self.transfers.entry(extent.last).or_default() += 1;
+        Ok(Form::Choose { test, arms })
+    }
+
     pub(super) fn conditional(
         &mut self,
         extent: Site,
@@ -11,15 +115,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         yes: &hir::Expr<'tcx>,
         no: Option<&hir::Expr<'tcx>>,
     ) -> Check<Form> {
-        self.branching = true;
         let test = Box::new(self.expr(test, Use::Finish)?);
-        self.charge(test.site);
-        *self.transfers.entry(extent.last).or_default() += 1;
         let yes = self.expr(yes, Use::Finish)?;
         let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
-        Ok(Form::Choose {
+        self.choice(
+            extent,
             test,
-            arms: vec![
+            vec![
                 Alternative {
                     label: Label::Then,
                     body: Some(yes),
@@ -33,7 +135,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     body: no,
                 },
             ],
-        })
+        )
     }
 }
 

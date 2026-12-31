@@ -114,7 +114,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             return;
         }
         match e.kind {
-            E::If(..) => self.branches.push(e),
+            E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
             E::Assign(..) => self.assignments.push(e),
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
@@ -157,36 +157,59 @@ impl<'tcx> Route<'tcx> {
             .any(|s| s.contains(at.source_callsite()))
     }
 
-    fn read(file: &File, syntax: &mut Syntax<'tcx>, via: &[Choice]) -> Check<Self> {
+    fn read(
+        file: &File,
+        syntax: &mut Syntax<'tcx>,
+        via: &[Choice],
+        program: &lowered::Program,
+    ) -> Check<Self> {
         let mut route = Self::default();
         let mut choices = via.iter();
         for e in &syntax.branches {
             if !route.entered(e.span) {
                 continue;
             }
-            let E::If(cond, yes, no) = e.kind else {
-                return Err(Error::Choices);
-            };
-            let test = site(file, cond.span)?;
-            let arms = vec![
-                Arm {
-                    label: Label::Then,
-                    body: Some(site(file, yes.span)?),
-                },
-                Arm {
-                    label: if no.is_some() {
-                        Label::Else
-                    } else {
-                        Label::Skip
-                    },
-                    body: no.map(|b| site(file, b.span)).transpose()?,
-                },
-            ];
             let &c = choices.next().ok_or(Error::Choices)?;
-            if c.test != test || c.arity != arms.len() || c.arm >= arms.len() {
+            let mut matching = program.switches.values().filter(|s| s.test == c.test);
+            let switch = matching.next().ok_or(Error::Choices)?;
+            if matching.next().is_some() {
                 return Err(Error::Choices);
             }
-            for (i, body) in [Some(yes), no].into_iter().enumerate() {
+            let mut alternatives = vec![];
+            let subject = match (e.kind, &switch.matching) {
+                (E::If(cond, yes, no), None) => {
+                    alternatives.push((Label::Then, Some(yes)));
+                    alternatives.push((
+                        if no.is_some() {
+                            Label::Else
+                        } else {
+                            Label::Skip
+                        },
+                        no,
+                    ));
+                    cond
+                }
+                (E::Match(cond, arms, hir::MatchSource::Normal), Some(table)) => {
+                    for (index, a) in arms.iter().enumerate() {
+                        let at = site(file, a.pat.span)?;
+                        let wildcard = matches!(a.pat.kind, hir::PatKind::Wild);
+                        let label = table.label(index, at, wildcard).ok_or(Error::Choices)?;
+                        alternatives.push((label, Some(a.body)));
+                    }
+                    cond
+                }
+                _ => return Err(Error::Choices),
+            };
+            let test = site(file, subject.span)?;
+            if c.test != test || c.arity != alternatives.len() || c.arm >= alternatives.len() {
+                return Err(Error::Choices);
+            }
+            let mut arms = vec![];
+            for (i, (label, body)) in alternatives.into_iter().enumerate() {
+                arms.push(Arm {
+                    label,
+                    body: body.map(|b| site(file, b.span)).transpose()?,
+                });
                 if c.arm == i {
                     route.selected.insert(e.hir_id, body);
                 } else if let Some(body) = body {
@@ -230,6 +253,8 @@ fn receipt<'tcx>(
                 let extent = site(file, e.span)?;
                 return Ok((extent.end - 1, Some(extent)));
             };
+            // An unbraced match arm has its own delivery point.
+            brace = None;
             e = arm;
             continue;
         }
@@ -282,7 +307,7 @@ impl Outline {
         file: &File,
         def: LocalDefId,
         b: &Body<'tcx>,
-        formats: &crate::steps::formatting::instructions::Program,
+        program: &lowered::Program,
         via: &[Choice],
     ) -> Check<Self> {
         let body = tcx.hir_body_owned_by(def);
@@ -293,7 +318,8 @@ impl Outline {
         let types = tcx.typeck(def);
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
-        let route = Route::read(file, &mut syntax, via)?;
+        let formats = &program.formats;
+        let route = Route::read(file, &mut syntax, via, program)?;
         let returned = block.stmts.last().and_then(|s| match s.kind {
             S::Semi(hir::Expr {
                 kind: E::Ret(Some(arg)),

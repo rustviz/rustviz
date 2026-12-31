@@ -6,8 +6,8 @@ use super::*;
 
 pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
-    Open(Px, Px, Px, Ways),
-    Close(Px, Px, Px, Ways),
+    Open(Px, Px, Px, Ways, Px),
+    Close(Px, Px, Px, Ways, Px),
 }
 
 impl Stop {
@@ -71,8 +71,8 @@ impl Lines {
             stops.sort_by_key(Stop::y);
             for stop in stops {
                 let at = stop.y();
-                let end = if matches!(stop, Stop::Close(..)) {
-                    at - 16
+                let end = if let Stop::Close(.., dy) = *stop {
+                    at - dy
                 } else {
                     at
                 };
@@ -100,7 +100,7 @@ impl Lines {
                         ensure!(!plain && x == axis, "dot off its leg");
                         active = after.map(|state| (at, state));
                     }
-                    Stop::Open(_, ring, chosen, ways) => {
+                    Stop::Open(_, ring, chosen, ways, dy) => {
                         ensure!(ring == x && ways & bit != 0, "split off column");
                         let prior = if plain {
                             Access::Control
@@ -113,9 +113,9 @@ impl Lines {
                             .add(bit, prior)?;
                         route.push((ring, ways));
                         x = chosen;
-                        active = Some((at + 16, prior));
+                        active = Some((at + dy, prior));
                     }
-                    Stop::Close(_, ring, chosen, ways) => {
+                    Stop::Close(_, ring, chosen, ways, _) => {
                         ensure!(
                             chosen == x && route.pop() == Some((ring, ways)),
                             "changed legs before join"
@@ -149,8 +149,8 @@ impl Lines {
         m.tag.finish()?;
         let [upper, lower] = children(m.el)?;
         for (node, top, u, v) in [
-            (upper, true, (ring.x, ring.a), (x, ring.a + 16)),
-            (lower, false, (x, ring.b - 16), (ring.x, ring.b)),
+            (upper, true, (ring.x, ring.a), (x, ring.a + ring.shoulder)),
+            (lower, false, (x, ring.b - ring.shoulder), (ring.x, ring.b)),
         ] {
             let p = self.slopes.remove(&(s, ways, top)).context("extra slope")?;
             ensure!(p.ways == ways, "missing selected path");

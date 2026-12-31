@@ -308,6 +308,13 @@ impl<'a> Family<'a> {
             }
             for (i, (&ways, a)) in fork.choices.iter().zip(&fork.syntax.arms).enumerate() {
                 let (claim, site) = match (a.label, a.body) {
+                    (Label::Case { pattern, .. }, Some(s)) => {
+                        ensure!(
+                            pattern.start >= fork.syntax.test.end && pattern.end <= s.start,
+                            "bad pattern range"
+                        );
+                        (Claim::Arm(i + 1), pattern)
+                    }
                     (Label::Then, Some(s)) => {
                         ensure!(file.snippet(s).starts_with('{'), "no then block");
                         (

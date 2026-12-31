@@ -779,10 +779,6 @@ impl<'tcx> Walk<'_, 'tcx> {
     }
 
     fn questions(&self, m: &Machine<'_, '_>, h: &mut History) -> Check<()> {
-        let mut last_issue = BTreeMap::new();
-        for (&issue, loan) in &h.shared.loans {
-            last_issue.insert(loan.receipt, issue);
-        }
         for g in &mut h.gaps {
             let (mut lo, hi) = self.storage(g, m.bracket(g, &h.events, &h.turns)?)?;
             // A direct &x can still be forwarded through a private
@@ -840,11 +836,6 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                 }
                 if let State::Full(id) = a.state {
-                    if let Some(t) = &mut a.take {
-                        if last_issue.get(&id).is_some_and(|&k| k >= g.cut) {
-                            *t = false;
-                        }
-                    }
                     if let Some(lost) = h.shared.references.get(&id).and_then(|r| r.lost) {
                         let past = match lost {
                             Loss::Move(k) | Loss::Replace(k) => self.points[k] <= lo,
