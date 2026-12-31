@@ -55,7 +55,7 @@ impl Geometry {
             releases: h.shared.ends.iter().map(|e| e.after).collect(),
             joined: BTreeSet::new(),
             closed: BTreeMap::new(),
-            barriers: h.closes.iter().map(|c| c.cut).collect(),
+            barriers: h.departures().map(|c| c.cut).collect(),
             closing: h
                 .closes
                 .iter()

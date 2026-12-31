@@ -41,3 +41,16 @@ fn renew(mut x: i32) {
     r; let q = &x;
     q;
 }
+
+fn h(a: &i32, b: ()) {}
+fn share(mut x: i32) {
+    h(&x, { h(&x, ());
+    });
+    h(&x, {});
+    let r = &x;
+    let s = &x;
+    r;
+    h(&x, {});
+    h(s, ());
+    x = 1;
+}

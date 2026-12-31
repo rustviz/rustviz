@@ -526,7 +526,7 @@ impl Book<'_> {
             if let Some(&at) = anchor
                 .get(&(consumer, m.row))
                 // Even an exit with no destructor has its own dot.
-                .filter(|_| consumer == call + 1 && self.h.closes.iter().all(|c| c.cut != consumer))
+                .filter(|_| consumer == call + 1 && self.h.departures().all(|c| c.cut != consumer))
             {
                 let sign = m.signs.pop().unwrap();
                 moments[at].signs.push(sign);
@@ -553,14 +553,20 @@ impl Book<'_> {
     // discharge its end here only if its transfer is still the last
     // mark before that return. Other ends at this same return are
     // simultaneous, even when the page gives them distinct tracks.
-    fn join_return(&mut self, id: Id, end: &history::LoanEnd, owner: Slot, after: Brush) -> bool {
+    fn join_return(
+        &mut self,
+        id: Id,
+        end: &history::LoanEnd,
+        owner: Slot,
+        after: Brush,
+        still: bool,
+    ) -> bool {
         let issue = end.issue;
         let row = self.h.events[end.after].row;
-        if self
-            .h
-            .gaps
-            .iter()
-            .any(|g| issue < g.cut && g.cut <= end.after)
+        // Even an empty block on this row admits a new statement.
+        let between = issue + 1..=end.after;
+        if self.h.gaps.iter().any(|g| between.contains(&g.cut))
+            || self.h.closes.iter().any(|c| between.contains(&c.cut))
         {
             return false;
         }
@@ -578,8 +584,13 @@ impl Book<'_> {
             return false;
         }
         let both = Fact::Direct(issue, id);
-        arrow.word.fact = both;
-        m.dots[0].words[0].fact = both;
+        for word in [&mut arrow.word, &mut m.dots[0].words[0]] {
+            let Claim::CallBorrow { still: remains, .. } = &mut word.claim else {
+                unreachable!()
+            };
+            *remains = still;
+            word.fact = both;
+        }
         // If two addresses of the same owner went into this call,
         // keep the column read-only up to the last visible end.
         let last = moments
@@ -597,7 +608,14 @@ impl Book<'_> {
         let owner = self.h.shared.loans[&issue].owner;
         let after = self.access(owner, (end.after, Some(id)));
         let direct = matches!(end.by, Holder::Argument { operand, .. } if operand == issue);
-        if direct && self.join_return(id, end, owner, after) {
+        // Test the state after the whole operation. Two arrows on
+        // separate tracks can end at the very same return.
+        let still = self.h.shared.ends.iter().any(|other| {
+            other.issue <= end.after
+                && end.after < other.after
+                && self.h.shared.loans[&other.issue].owner == owner
+        });
+        if direct && self.join_return(id, end, owner, after, still) {
             return;
         }
         let label = self.body.columns[owner].label.clone();
@@ -605,6 +623,7 @@ impl Book<'_> {
             Holder::Named { slot: s, .. } => (
                 Port::Column(s),
                 Claim::Release {
+                    still,
                     last: self.body.columns[s].label.clone(),
                     line: lines.number(self.h.events[end.after].row),
                     owner: label,
@@ -613,6 +632,7 @@ impl Book<'_> {
             Holder::Argument { call, .. } => (
                 Port::Function(call),
                 Claim::Returned {
+                    still,
                     call: self.body.calls[&call].0.clone(),
                     owner: label,
                 },
@@ -728,7 +748,7 @@ impl Book<'_> {
         let f = self.f;
         let h = self.h;
         let mut discarded = f.discards.iter().map(|&s| last_byte(s));
-        let mut closes = h.closes.iter().peekable();
+        let mut closes = h.departures().peekable();
         let mut ends = h.shared.ends.iter().enumerate().peekable();
         for id in 0..=h.events.len() {
             while let Some((release, end)) = ends.next_if(|(_, end)| end.after < id) {
@@ -782,6 +802,7 @@ impl Book<'_> {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
                         let claim = Claim::CallBorrow {
+                            still: false,
                             call: name.clone(),
                             owner: f.bindings[source.slot].label.clone(),
                         };

@@ -65,6 +65,7 @@ pub(super) struct Calculation {
 
 pub(super) struct Outline {
     pub block: Site,
+    pub blocks: Vec<Site>,
     pub intervals: Vec<Between>,
     pub tail: Option<usize>,
     pub vars: Vec<Var>,
@@ -197,8 +198,10 @@ impl Outline {
                 (param.pat, site(file, param.span)?, outer, None),
             );
         }
+        let mut blocks = Vec::new();
         for frame in syntax.blocks {
             let scope = site(file, frame.span)?;
+            blocks.push(scope);
             let mut start = scope.start + 1;
             let mut row = scope.first;
             for s in frame.stmts {
@@ -381,6 +384,7 @@ impl Outline {
         }
         Ok(Self {
             block: outer,
+            blocks,
             intervals,
             tail,
             vars,

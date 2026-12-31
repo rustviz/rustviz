@@ -2,6 +2,12 @@
 
 Fix an accepted file, its compiler records and the positive histories H used by [the page](5-delivery.md). Assume the premises of [the instruction comparison](3-instructions.md). The intended correspondence is per occurrence. It permits common endpoints, grouping words on a dot and spreading one source row over several tracks. It never identifies two events merely because their sentences coincide.
 
+A page says which name a call uses. It makes no claim about which
+import supplied that name. In particular, changing an import or
+a configuration flag can change the resolved definition in the
+compiler record without changing the picture. The correspondence
+assumes the same compilation, including name resolution.
+
 ## From a history to obligations
 
 **A supplying event has at most one consumer.** Induct on the written expression. A literal has no supplying event. A read, a successful call or a [calculation](9-operators.md) creates a fresh occurrence. Its parent consumes the operand once, or the surrounding statement leaves the scalar unused or destroys the unkept String. Assignment consumes its right side and produces unit without a fresh supply. The return consumes the final operand if there is one. The induction for arguments retains earlier pending operands while the following arguments execute. A new write cannot change the identity of a retained operand.

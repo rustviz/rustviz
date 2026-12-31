@@ -501,3 +501,43 @@ fn simultaneous_ends_keep_their_own_issues() {
         assert!(publish(&file, &records, damaged).is_err());
     });
 }
+
+#[test]
+fn a_simultaneous_end_is_different_from_a_later_one() {
+    with_compiler("11/holders", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (old, new) in [
+            (", but x is still borrowed.", "."),
+            (" After that, x is still borrowed.", ""),
+            (
+                "this immutable borrow of x ends here.",
+                "this immutable borrow of x ends here, but x is still borrowed.",
+            ),
+        ] {
+            let mut draft = page::render(&file, &records);
+            assert!(draft.timeline_panel.contains(old));
+            draft.timeline_panel = draft.timeline_panel.replace(old, new);
+            Document::parse(&draft.timeline_panel).unwrap();
+            assert!(publish(&file, &records, draft).is_err());
+        }
+        let h = records
+            .iter_mut()
+            .find(|r| r.name == "share")
+            .unwrap()
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        let i = h
+            .closes
+            .iter()
+            .position(|c| c.block.first == 49 && c.slots.is_empty())
+            .unwrap();
+        h.closes.remove(i);
+        let joined = page::render(&file, &records);
+        assert!(publish(&file, &records, joined).is_err());
+    })
+}

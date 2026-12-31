@@ -232,6 +232,7 @@ impl Contract {
                         "misdirected direct borrow"
                     );
                     Claim::CallBorrow {
+                        still: false,
                         owner: who,
                         call: self.name(dest).into(),
                     }
@@ -261,7 +262,7 @@ impl Contract {
             let last = args.iter().find_map(|v| match *v {
                 Input::From(k)
                     if k + 1 == id
-                        && h.closes.iter().all(|end| end.cut != id)
+                        && h.departures().all(|end| end.cut != id)
                         && h.events[k].row == row
                         && matches!(h.events[k].action, Action::Read { .. }) =>
                 {
@@ -656,10 +657,22 @@ impl Contract {
             .chain(h.shared.ends.iter().map(|l| l.after))
             .collect();
         let mut joined = BTreeSet::new();
+        let mut ended = BTreeSet::new();
+        let mut due = h.shared.ends.iter().peekable();
         for (id, l) in h.shared.ends.iter().enumerate() {
+            // Charge every end on this operation, including simultaneous
+            // ones, before asking which of the issues so far remain.
+            while let Some(e) = due.next_if(|e| e.after <= l.after) {
+                ensure!(ended.insert(e.issue), "duplicate end");
+            }
             let k = l.issue;
-            let owner = h.shared.loans[&k].owner;
             let row = h.events[l.after].row;
+            let owner = h.shared.loans[&k].owner;
+            let still = h
+                .shared
+                .loans
+                .range(..=l.after)
+                .any(|(id, loan)| loan.owner == owner && !ended.contains(id));
             let Action::Borrow { source, .. } = h.events[k].action else {
                 bail!("issue")
             };
@@ -675,6 +688,7 @@ impl Contract {
                         "bad release endpoints"
                     );
                     let claim = Claim::Release {
+                        still,
                         last: f.bindings[s].label.clone(),
                         line: grid.visible(row),
                         owner: label,
@@ -691,6 +705,7 @@ impl Contract {
                     );
                     let (name, path) = &self.calls[&call];
                     let claim = Claim::Returned {
+                        still,
                         call: name.clone(),
                         owner: label,
                     };
@@ -720,13 +735,19 @@ impl Contract {
                             let both = Fact::Direct(k, id);
                             let tr = self.transfers.get_mut(&k).context("no direct argument")?;
                             ensure!(tr.to == Subject::Call(call), "wrong direct argument");
-                            tr.word.fact = both;
                             let dot = self.columns[owner]
                                 .changes
                                 .iter_mut()
                                 .find(|d| d.order == k)
                                 .context("no borrow dot")?;
-                            dot.words[0].fact = both;
+                            for word in [&mut tr.word, &mut dot.words[0]] {
+                                if let Claim::CallBorrow { still: r, .. } = &mut word.claim {
+                                    *r = still;
+                                } else {
+                                    bail!("missing direct borrow");
+                                }
+                                word.fact = both;
+                            }
                             joined.insert(id);
                             continue;
                         }

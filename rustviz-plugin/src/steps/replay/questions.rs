@@ -180,20 +180,25 @@ pub(super) fn finish(
         }
     }
     let mut by_end = std::collections::BTreeMap::new();
+    for &block in &outline.blocks {
+        let close = Close {
+            block,
+            slots: vec![],
+            // Closing effects use the byte of '}'. An enclosing
+            // calculation such as a + { b } ends one byte later.
+            cut: parts.partition_point(|&point| point < block.end),
+            outer: block == outline.block,
+        };
+        if by_end.insert(block.end, close).is_some() {
+            return Err(Error::Scope);
+        }
+    }
     for (slot, var) in outline.vars.iter().enumerate() {
-        let block = var.scope;
-        by_end
-            .entry(block.end)
-            .or_insert_with(|| Close {
-                block,
-                slots: vec![],
-                // Closing effects use the byte of '}'. An enclosing
-                // calculation such as a + { b } ends one byte later.
-                cut: parts.partition_point(|&point| point < block.end),
-                outer: block == outline.block,
-            })
-            .slots
-            .push(slot);
+        let frame = by_end.get_mut(&var.scope.end).ok_or(Error::Scope)?;
+        if frame.block != var.scope {
+            return Err(Error::Scope);
+        }
+        frame.slots.push(slot);
     }
     let closes: Vec<_> = by_end.into_values().collect();
     silent_reads(&events, &revisions)?;

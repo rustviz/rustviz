@@ -65,26 +65,44 @@ pub(super) struct Caption {
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{Change, Referent};
+    let ending = |owner: &str, still: bool| {
+        if still {
+            format!("this immutable borrow of {owner} ends here, but {owner} is still borrowed.")
+        } else {
+            format!("this immutable borrow of {owner} ends here.")
+        }
+    };
     match claim {
         Claim::Borrow { name, owner } => ensure!(
             text == format!("{name} borrows {owner} immutably."),
             "borrow endpoints"
         ),
-        Claim::CallBorrow { call, owner } => ensure!(
-            text == format!("{call} borrows {owner} immutably until it returns."),
-            "call borrow endpoints"
-        ),
-        Claim::Returned { call, owner } => ensure!(
-            text == format!("{call} has returned, so the immutable borrow of {owner} ends here."),
+        Claim::CallBorrow { call, owner, still } => {
+            let first = format!("{call} borrows {owner} immutably until it returns.");
+            let expected = if *still {
+                format!("{first} After that, {owner} is still borrowed.")
+            } else {
+                first
+            };
+            ensure!(text == expected, "call borrow endpoints")
+        }
+        Claim::Returned { call, owner, still } => ensure!(
+            text == format!("{call} has returned, so {}", ending(owner, *still)),
             "wrong return"
         ),
         Claim::Reference(name, Referent::Local(owner)) => ensure!(
             text == format!("{name} is an immutable reference to {owner}."),
             "wrong referent"
         ),
-        Claim::Release { last, owner, line } => ensure!(
+        Claim::Release {
+            last,
+            owner,
+            line,
+            still,
+        } => ensure!(
             text == format!(
-                "{last} isn’t used after L{line}, so the immutable borrow of {owner} ends here."
+                "{last} isn’t used after L{line}, so {}",
+                ending(owner, *still)
             ),
             "release endpoints"
         ),

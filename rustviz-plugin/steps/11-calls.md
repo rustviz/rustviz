@@ -110,6 +110,12 @@ A sign grouped with an input or a result cannot straddle the
 direct borrow, since that grouping requires consecutive events.
 A closing dot is due at its own cut. An earlier end has its own
 date. Both checks exclude intervening insertions.
+Count every written block close too, even without a newline or
+a declaration. An empty block in `h(&x, {})` could still take a
+statement while h holds the address. The source walk records the
+close on leaving each block. The compiler walk counts the effects
+through its closing brace. Only the blocks with declarations owe
+closing dots of their own.
 
 Ends at the same return are simultaneous. Only the final direct
 argument can have the last mark. Its dot and arrow then identify
@@ -118,3 +124,11 @@ order. No stroke is owed between the two halves of a joint mark.
 All other live loans still restrict the stroke below it. Thus
 `pair(&x, &x, ())` has two outgoing arrows and one separate end
 dot, and only that last dot can restore write access.
+
+**An end says when this borrow ends.** In `share` on the holders
+page, the outer call keeps x borrowed after the inner one returns.
+The sentence says so even if one mark covers the inner borrow and
+return. The writer checks for another issue already made with a
+strictly later end. The reader charges all ends at this operation
+and checks for any remaining issue of the same owner. Neither
+counts a simultaneous end or a later borrow on the same row.

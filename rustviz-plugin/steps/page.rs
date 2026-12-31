@@ -917,7 +917,7 @@ fn release_follows_the_copy_or_inner_destruction_and_never_transfers_a_value() {
     assert_eq!(end.attribute("data-rv-event"), Some("end_borrow"));
     assert_eq!(
         end.attribute("data-tooltip-text"),
-        Some("r isn’t used after L7, so the immutable borrow of x ends here.")
+        Some("r isn’t used after L7, so this immutable borrow of x ends here.")
     );
     assert_eq!(end.attribute("data-rv-to"), issue.attribute("data-rv-var"));
     assert_eq!(end.attribute("data-rv-var"), issue.attribute("data-rv-to"));
@@ -987,7 +987,7 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
 fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
     let page = draw("11/arguments");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let end = "see has returned, so the immutable borrow of x ends here.";
+    let end = "see has returned, so this immutable borrow of x ends here.";
     for row in ["9", "19"] {
         let ret = marks(&doc, "arrow").find(|&n| at(n, row, "see")).unwrap();
         assert_eq!(ret.attribute("data-tooltip-text"), Some(end));
@@ -1076,7 +1076,7 @@ fn a_joint_mark_never_crosses_another_transfer() {
     let moved = y("y", "y moves into pass.");
     let end = y(
         "x",
-        "pass has returned, so the immutable borrow of x ends here.",
+        "pass has returned, so this immutable borrow of x ends here.",
     );
     let result = marks(&doc, "fn")
         .find(|n| {
@@ -1130,4 +1130,53 @@ fn an_end_does_not_promise_access_after_its_row() {
     }
     let line = marks(&doc, "line").find(|&n| at(n, "42", "x")).unwrap();
     assert_eq!(line.attribute("data-rv-state"), Some("full_privilege"));
+}
+
+#[test]
+fn an_end_names_just_its_own_borrow_and_never_hides_a_block() {
+    let page = draw("11/holders");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let on = |row: &str| {
+        marks(&doc, "dot")
+            .filter(|&n| at(n, row, "x"))
+            .map(|n| {
+                let y = n
+                    .first_element_child()
+                    .unwrap()
+                    .attribute("cy")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap();
+                (
+                    y,
+                    n.attribute("data-tooltip-text").unwrap(),
+                    details(n)["items"][0]["fact"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut empty = on("49");
+    empty.sort_by_key(|d| d.0);
+    assert_eq!(empty.len(), 2);
+    assert!(empty[0].0 < empty[1].0);
+    assert!(empty[0].2["Event"].is_number());
+    assert!(empty[1].2["Release"].is_number());
+    assert_eq!(
+        empty[1].1,
+        "h has returned, so this immutable borrow of x ends here."
+    );
+    assert!(on("47")
+        .iter()
+        .any(|(_, text, record)| record["Direct"].is_array()
+            && *text
+                == "h borrows x immutably until it returns. After that, x is still borrowed."));
+    assert_eq!(
+        on("52")[0].1,
+        "r isn’t used after L52, so this immutable borrow of x ends here, but x is still borrowed."
+    );
+    assert!(on("53").iter().any(|(_, text, _)| *text
+        == "h has returned, so this immutable borrow of x ends here, but x is still borrowed."));
+    assert!(on("29")
+        .iter()
+        .all(|(_, text, _)| !text.contains("still borrowed")));
 }

@@ -21,6 +21,14 @@ pub(super) struct History {
     pub exit: Vec<State>,
 }
 
+impl History {
+    /// Every written block has a close. Only a declaration leaving
+    /// scope requires its own closing dot.
+    pub fn departures(&self) -> impl Iterator<Item = &Close> {
+        self.closes.iter().filter(|c| !c.slots.is_empty())
+    }
+}
+
 fn outer_only(ends: &[Close]) -> bool {
     ends.iter().all(|c| c.outer)
 }

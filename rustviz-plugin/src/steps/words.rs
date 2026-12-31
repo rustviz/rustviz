@@ -160,10 +160,12 @@ pub enum Claim {
     CallBorrow {
         call: String,
         owner: String,
+        still: bool,
     },
     Returned {
         call: String,
         owner: String,
+        still: bool,
     },
     Reference(String, Referent),
     Borrowed {
@@ -174,6 +176,7 @@ pub enum Claim {
         hidden: Option<(String, String)>,
     },
     Release {
+        still: bool,
         last: String,
         line: usize,
         owner: String,
@@ -214,6 +217,15 @@ pub enum Claim {
     TemporaryEnd(usize),
 }
 
+fn end_of_borrow(owner: &str, still: bool) -> String {
+    let mut end = format!("this immutable borrow of {owner} ends here");
+    if still {
+        end.push_str(&format!(", but {owner} is still borrowed"));
+    }
+    end.push('.');
+    end
+}
+
 impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
@@ -236,11 +248,15 @@ impl Claim {
                 format!("The caller {action} {} into {x}.", ty.noun())
             }
             Borrow { name, owner } => format!("{name} borrows {owner} immutably."),
-            CallBorrow { call, owner } => {
-                format!("{call} borrows {owner} immutably until it returns.")
+            CallBorrow { call, owner, still } => {
+                let mut text = format!("{call} borrows {owner} immutably until it returns.");
+                if *still {
+                    text.push_str(&format!(" After that, {owner} is still borrowed."));
+                }
+                text
             }
-            Returned { call, owner } => {
-                format!("{call} has returned, so the immutable borrow of {owner} ends here.")
+            Returned { call, owner, still } => {
+                format!("{call} has returned, so {}", end_of_borrow(owner, *still))
             }
             Reference(name, referent) => {
                 let object = match referent {
@@ -275,8 +291,14 @@ impl Claim {
                     format!("{loan} {end} ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.")
                 }
             }
-            Release { last, owner, line } => format!(
-                "{last} isn’t used after L{line}, so the immutable borrow of {owner} ends here."
+            Release {
+                last,
+                owner,
+                line,
+                still,
+            } => format!(
+                "{last} isn’t used after L{line}, so {}",
+                end_of_borrow(owner, *still)
             ),
             Invalid {
                 name,
@@ -447,6 +469,7 @@ mod tests {
         assert_eq!(
             CallBorrow {
                 call: "see".into(),
+                still: false,
                 owner: x()
             }
             .say(),
@@ -455,10 +478,11 @@ mod tests {
         assert_eq!(
             Returned {
                 call: "see".into(),
+                still: false,
                 owner: x()
             }
             .say(),
-            "see has returned, so the immutable borrow of x ends here."
+            "see has returned, so this immutable borrow of x ends here."
         );
         let active = |holders, several| {
             Borrowed {
@@ -490,11 +514,12 @@ mod tests {
         assert_eq!(
             Release {
                 last: r(),
+                still: true,
                 owner: x(),
                 line: 7
             }
             .say(),
-            "r isn’t used after L7, so the immutable borrow of x ends here."
+            "r isn’t used after L7, so this immutable borrow of x ends here, but x is still borrowed."
         );
         let expired = |cause| {
             Invalid {

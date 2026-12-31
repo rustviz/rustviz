@@ -424,17 +424,15 @@ impl Frame<'_> {
             }
         };
         let slots = self.active.split_off(base);
-        if !slots.is_empty() {
-            for &slot in slots.iter().rev() {
-                self.destroy(slot, end, Cause::Exit(slot));
-            }
-            self.closes.push(Close {
-                block: body.block,
-                slots,
-                cut: self.events.len(),
-                outer,
-            });
+        for &slot in slots.iter().rev() {
+            self.destroy(slot, end, Cause::Exit(slot));
         }
+        self.closes.push(Close {
+            block: body.block,
+            slots,
+            cut: self.events.len(),
+            outer,
+        });
         // The supplying occurrence keeps its own date. Its consumer
         // cannot run until after the block's last effect.
         if let Some(p) = &mut pending {
