@@ -8,14 +8,15 @@
 # --network=none --read-only --tmpfs=/work …` (local docker) or Cloud Run's
 # per-request `sandbox do` (see SECURITY.md). The one control enforced
 # here is the wall-clock limit, because a launcher that is killed from
-# outside (e.g. a `docker run` client) can leave its payload running.
+# outside (e.g. a `docker run` client) can leave its compiler running.
 
 set -euo pipefail
 
 WORKDIR="${RV_WORKDIR:-/work}"
 mkdir -p "$WORKDIR"
+# Every request owns a fresh crate, even in a reused work directory.
 cd "$WORKDIR"
-rm -rf user-code
+cd "$(mktemp -d ./request.XXXXXXXX)"
 
 # Crate name surfaces in rustc/cargo error messages ("could not compile
 # `user-code`"), so use a name that reads as "this is the user's code"
@@ -31,19 +32,20 @@ channel = "nightly-2026-05-01"
 components = ["rust-src", "rustc-dev", "llvm-tools-preview"]
 TOML
 
-# Rust source from stdin → crate's lib.rs.
+# Give Cargo one source file. --snippet lets rustc select a program
+# when it resolves a main at the root, and a library otherwise.
 cat > src/lib.rs
 
 # Plugin prints its JSON result on stdout; the host parses it.
 # Killed a little before the server's own 20 s deadline so the compile
 # can't outlive the request. Some launchers (Cloud Run's `sandbox do`)
-# don't pass the payload's exit status through, so a timeout is also
+# don't pass the compiler's exit status through, so a timeout is also
 # announced on stderr with a sentinel the server matches on
 # (rustviz-lib::RUNNER_TIMEOUT_SENTINEL).
 set +e
 # Plain diagnostics (no ANSI colour codes) for the user-facing error card.
 export CARGO_TERM_COLOR=never
-timeout -s KILL "${RV_INNER_TIMEOUT_SECS:-18}" cargo rv-plugin
+timeout -s KILL "${RV_INNER_TIMEOUT_SECS:-18}" cargo rv-plugin --snippet
 rc=$?
 set -e
 if [ "$rc" -eq 137 ]; then

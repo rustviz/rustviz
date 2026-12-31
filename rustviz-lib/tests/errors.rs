@@ -120,3 +120,34 @@ fn type_error_reads_as_does_not_compile() {
     assert_eq!(error_kind(err.as_ref()), ErrorKind::DoesNotCompile, "{}", err);
     assert!(err.to_string().contains("error[E0308]: mismatched types\n --> your code:2:18"), "{}", err);
 }
+
+#[test]
+fn snippets_with_a_resolved_entry_are_checked_as_programs() {
+    for (src, code) in [
+        ("fn main() -> i32 { let n = 5; n }", "E0277"),
+        ("fn main(name: String) {}", "E0580"),
+        ("fn r#main() -> String { String::new() }", "E0277"),
+        ("mod m { pub fn start(x: u8) {} } use m::start as main;", "E0580"),
+        ("macro_rules! app { () => { fn main(x: i32) {} } } app!();", "E0580"),
+        ("#[cfg(not(any()))] fn main(x: bool) {}", "E0580"),
+    ] {
+        let err=render(src).expect_err("invalid entry was drawn");
+        assert_eq!(error_kind(err.as_ref()),ErrorKind::DoesNotCompile,"{src}: {err}");
+        assert!(err.to_string().contains(code),"{src}: {err}");
+    }
+    for src in [
+        "#![deny(warnings)]\nfn main() {}",
+        "fn main() -> Result<(), ()> { Ok(()) }",
+        "mod nested { pub fn main(x: i32) {} }",
+        "#[cfg(any())] fn main(x:i32) {} fn visible() {}",
+        "fn example(){ let text = r#\"fn main(x: i32) {}\"#; }",
+        "fn f() {} // fn main()",
+        "const main: i32 = 3; fn f() {}",
+    ] {
+        let rv=render(src).unwrap_or_else(|e|panic!("{src}: {e}"));
+        assert!(!rv.inventory().is_empty(),"{src}");
+    }
+    // No target selection when the author chose a real Cargo library.
+    let (ok, stderr)=run_plugin_raw("pub fn main(arg:String) {}");
+    assert!(ok,"{stderr}");
+}

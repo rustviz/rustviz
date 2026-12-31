@@ -96,7 +96,7 @@ pub(super) fn write(
         return deliver(&text, save.as_deref());
     };
     let rank = if tcx.crate_types().contains(&CrateType::Executable) {
-        if env::var_os("CARGO_BIN_NAME").is_none() {
+        if !args.snippet && env::var_os("CARGO_BIN_NAME").is_none() {
             return Ok(()); // build script
         }
         "bin"

@@ -720,7 +720,7 @@ fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::Joi
 ///   deadlock against us.
 /// * On Unix and Windows the launcher and its descendants run in their
 ///   own process group or job, which is stopped at the deadline or on
-///   cancellation. Launchers that daemonize their payload
+///   cancellation. Launchers that detach the process they start
 ///   (e.g. `docker run`, whose container outlives a killed client) must
 ///   also be bounded from the inside; `rv-runner.sh` wraps the plugin in
 ///   `timeout` for that reason.
@@ -876,6 +876,9 @@ fn plugin_command(cwd: &Path) -> Command {
 
 fn configure_plugin_command(mut cmd: Command, cwd: &Path) -> Command {
     cmd
+        // Let rustc choose the target of this standalone example at
+        // name resolution. A real Cargo project supplies its own.
+        .arg("--snippet")
         // Plain diagnostics: these end up in user-facing error cards, and
         // CI (or a user's shell) may set CARGO_TERM_COLOR=always.
         .env("CARGO_TERM_COLOR", "never")
