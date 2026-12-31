@@ -20,6 +20,57 @@ fn own(row: &Value) -> &Value {
 }
 
 #[test]
+fn a_fixed_reference_allows_writes_only_at_the_right_breaks() {
+    let rows = verified("43/waiting_method");
+    let h = &rows[1]["values"]["Ok"];
+    let src = include_str!("43/waiting_method.rs");
+    for (row, write) in [(10, true), (11, false), (12, false), (13, true)] {
+        let reference = &gap(h, row)[1];
+        assert_eq!(reference["assign"], false);
+        assert_eq!(reference["through"], json!({"read":true,"write":write}));
+        let denied = [("E0506", row, 10)];
+        check_insertion(
+            src,
+            row,
+            "*p = 1;",
+            write,
+            if write { &[] } else { &denied },
+        );
+    }
+    let demands = &gap(h, 11)[1]["demands"];
+    assert_eq!(
+        *demands,
+        json!([{"issue":3,"by":{"Argument":{"operand":3,"call":5}}}])
+    );
+}
+
+#[test]
+fn a_receiver_notice_belongs_only_to_the_method_it_describes() {
+    let rows = checked("43/book_methods");
+    let src = include_str!("43/book_methods.rs");
+    assert_eq!(rows[0]["decision"], "Inside");
+    for (r, reason, token) in [
+        (1, "MutableReceiver", "&mut self"),
+        (2, "Receiver", "self"),
+        (3, "Call", "book.edit()"),
+    ] {
+        let error = &rows[r]["written"]["Err"];
+        assert_eq!(error["reason"], reason);
+        let site = &error["site"];
+        assert_eq!(
+            &src[site["start"].as_u64().unwrap() as usize..site["end"].as_u64().unwrap() as usize],
+            token
+        );
+    }
+    let typed = checked("43/typed_methods");
+    assert_eq!(typed[0]["decision"], "Inside");
+    for row in &typed[1..3] {
+        assert_eq!(row["written"]["Err"]["reason"], "MutableReceiver");
+    }
+    assert_eq!(typed[3]["written"]["Err"]["reason"], "ImplItem");
+}
+
+#[test]
 fn the_output_of_an_alias_receiver_can_name_a_different_argument() {
     let rows = verified("39/elided_receiver");
     assert_eq!(

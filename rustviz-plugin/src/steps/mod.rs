@@ -45,6 +45,8 @@ use words::Kind;
 pub(super) enum Reason {
     FunctionItem,
     ImplItem,
+    MutableReceiver,
+    Receiver,
     Header,
     Generic,
     Expansion,
@@ -159,6 +161,8 @@ impl Record {
             Some(Reason::Match) => Notice::Match,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
             Some(Reason::ImplItem) => Notice::Impl,
+            Some(Reason::MutableReceiver) => Notice::MutableReceiver,
+            Some(Reason::Receiver) => Notice::Receiver,
             _ => Notice::Outside,
         }
     }

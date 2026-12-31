@@ -317,7 +317,9 @@ In [`pair(p, p)`](rustviz-plugin/steps/40-witnesses.md), the hover
 points to both occurrences of p even when they borrow one owner.
 In a [getter](rustviz-plugin/steps/41-fields.md) that returns
 `&self.n`, a dashed arrow connects self to the caller. Hover over it
-to see the field name.
+to see the field name. A [mutable receiver](rustviz-plugin/steps/43-headings.md)
+gets a notice. For a parameter like `p: &mut u8`, read the line at
+the point where you want to write through p.
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with

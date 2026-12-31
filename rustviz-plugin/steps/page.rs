@@ -63,6 +63,67 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn a_heading_describes_the_binding_and_the_line_describes_the_reborrow() {
+    let page = draw("43/waiting_method");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let heading = marks(&doc, "header").find(|&n| at(n, "9", "p")).unwrap();
+    assert_eq!(
+        heading.attribute("data-tooltip-text"),
+        Some("p: &mut u8, which can be moved. p isn’t mut, so you can’t reassign it.")
+    );
+    let lines = marks(&doc, "line")
+        .filter(|n| n.attribute("data-rv-label") == Some("p"))
+        .map(|n| n.attribute("data-tooltip-text").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains("You can read or write through p."));
+    assert!(lines[1].contains("you can’t write through it or move it here."));
+    assert_eq!(lines[0], lines[2]);
+}
+
+#[test]
+fn the_page_separates_a_receiver_from_an_impl_and_an_unsupported_call() {
+    let book = draw("43/book_methods");
+    let card = draw("43/typed_methods");
+    for (v, expected) in [
+        (
+            &book,
+            json!([null, "MutableReceiver", "Receiver", "Outside"]),
+        ),
+        (
+            &card,
+            json!([null, "MutableReceiver", "MutableReceiver", "Impl"]),
+        ),
+    ] {
+        let reasons: Vec<_> = v["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["notice"].clone())
+            .collect();
+        assert_eq!(json!(reasons), expected);
+    }
+    assert_eq!(book["notes"].as_array().unwrap().len(), 3);
+    assert!(book["notes"][1]
+        .as_str()
+        .unwrap()
+        .contains("takes `self` by mutable reference"));
+    assert!(book["notes"][2]
+        .as_str()
+        .unwrap()
+        .contains("shared receiver like `&self`"));
+    assert_eq!(card["notes"].as_array().unwrap().len(), 2);
+    assert!(card["notes"][0]
+        .as_str()
+        .unwrap()
+        .contains("belongs to a trait implementation"));
+    assert!(card["notes"][1]
+        .as_str()
+        .unwrap()
+        .contains("each takes `self` by mutable reference"));
+}
+
+#[test]
 fn a_temporary_is_linked_to_its_whole_argument_and_ends_at_the_semicolon() {
     for (case, borrow, drop) in [
         (

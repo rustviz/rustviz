@@ -609,9 +609,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             ensure!(ground(noun, ty), "wrong parameter type");
         }
         Claim::FixedReference(x) => ensure!(
-            text == format!(
-                "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
-            ),
+            text == format!("{x} isn’t mut, so you can’t reassign it."),
             "wrong fixed pointer"
         ),
         Claim::Reference(name, Referent::ResultSlice(call)) => ensure!(

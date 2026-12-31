@@ -851,6 +851,28 @@ fn taking_a_slice_and_copying_a_reference_have_different_claims() {
 }
 
 #[test]
+fn the_heading_cannot_promise_a_write_through_a_lent_pointer() {
+    with_compiler("43/waiting_method", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let fixed = "p isn’t mut, so you can’t reassign it.";
+        assert!(p.timeline_panel.matches(fixed).count() >= 2);
+        p.timeline_panel = p.timeline_panel.replace(
+            fixed,
+            &format!("{fixed} You can still change what it points to."),
+        );
+        Document::parse(&p.timeline_panel).unwrap();
+        let err = publish(&file, &records, p).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong fixed pointer"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
 fn the_whole_temporary_argument_and_its_drop_are_checked_again() {
     use history::Action;
     alter_both(

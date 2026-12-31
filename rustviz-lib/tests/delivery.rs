@@ -600,6 +600,21 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "waiting_method",
+            include_str!("../../rustviz-plugin/steps/43/waiting_method.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "book_methods",
+            include_str!("../../rustviz-plugin/steps/43/book_methods.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "typed_methods",
+            include_str!("../../rustviz-plugin/steps/43/typed_methods.rs"),
+            (1, 0, 3),
+        ),
+        (
             "duplicate",
             include_str!("../../rustviz-plugin/steps/42/duplicate.rs"),
             (1, 0, 0),

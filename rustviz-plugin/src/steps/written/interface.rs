@@ -114,27 +114,30 @@ pub(super) fn signature(
             (sig, generics, item.span, item.hir_id())
         }
         hir::Node::ImplItem(item) => {
-            let unsupported = if root.is_some() {
-                ImplItem
-            } else {
-                FunctionItem
-            };
             let hir::ImplItemKind::Fn(sig, body) = item.kind else {
-                return Err((unsupported, span));
+                return Err((FunctionItem, span));
             };
             let parent = tcx.local_parent(d);
             let hir::Node::Item(owner) = tcx.hir_node_by_def_id(parent) else {
-                return Err((unsupported, span));
+                return Err((FunctionItem, span));
             };
             let hir::ItemKind::Impl(imp) = owner.kind else {
-                return Err((unsupported, span));
+                return Err((FunctionItem, span));
             };
             // An explicitly typed self: &Self is a receiver too.
-            let receiver = tcx.hir_body(body).params.first().is_some_and(|p| {
+            let first = tcx.hir_body(body).params.first();
+            let receiver = first.is_some_and(|p| {
                 matches!(p.pat.kind, P::Binding(_, _, name, _) if name.name == rustc_span::kw::SelfLower)
             });
             if imp.of_trait.is_some() {
-                return Err((unsupported, span));
+                return Err((
+                    if root.is_some() {
+                        ImplItem
+                    } else {
+                        FunctionItem
+                    },
+                    span,
+                ));
             }
             source(tcx, owner.hir_id(), owner.span)?;
             // A parent lifetime can supply an input directly or
@@ -149,7 +152,8 @@ pub(super) fn signature(
             }
             kind(tcx, d, ty, imp.self_ty.span)?;
             if receiver || sig.decl.implicit_self().has_implicit_self() {
-                receiver_type = Some((ty, unsupported));
+                let token = first.map_or(sig.span, |p| p.pat.span);
+                receiver_type = Some((ty, root.is_some(), token));
             }
             (sig, item.generics, item.span, item.hir_id())
         }
@@ -179,11 +183,15 @@ pub(super) fn signature(
     }
     // Check the self type separately. Elision has already selected
     // a declaration at each outer reference, including the output.
-    if let Some((owner, reason)) = receiver_type {
-        if !matches!(signature.inputs().first().map(|t| *t.kind()),
-            Some(ty::Ref(_,base,hir::Mutability::Not)) if base==owner)
-        {
-            return Err((reason, sig.span));
+    if let Some((owner, own_heading, token)) = receiver_type {
+        match signature.inputs().first().map(|t| *t.kind()) {
+            Some(ty::Ref(_, base, hir::Mutability::Not)) if base == owner => {}
+            // A caller cannot inherit a notice about its callee's receiver.
+            _ if !own_heading => return Err((FunctionItem, sig.span)),
+            Some(ty::Ref(_, base, hir::Mutability::Mut)) if base == owner => {
+                return Err((MutableReceiver, token))
+            }
+            _ => return Err((Receiver, token)),
         }
     }
     let mut inputs = vec![];

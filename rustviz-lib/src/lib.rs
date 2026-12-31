@@ -500,7 +500,12 @@ pub enum Notice {
     If,
     Match,
     BlockAssignment,
+    /// The method or associated function belongs to a trait implementation.
     Impl,
+    /// The first argument is a mutable reference to the implementing type.
+    MutableReceiver,
+    /// The method uses another unsupported form of self.
+    Receiver,
     Crowded,
     TooLong,
     Unchecked,

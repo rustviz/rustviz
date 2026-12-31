@@ -578,9 +578,7 @@ impl Claim {
                 format!("{x}: {}, which can be {action}.", ty.spelling())
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
-            FixedReference(x) => format!(
-                "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
-            ),
+            FixedReference(x) => format!("{x} isn’t mut, so you can’t reassign it."),
             Parameter(x, ty) if ty.is_mutable_reference() => {
                 format!("The caller passes {} as {x}.", ty.noun())
             }
@@ -1026,6 +1024,8 @@ pub enum Notice {
     Match,
     BlockAssignment,
     Impl,
+    MutableReceiver,
+    Receiver,
     Crowded,
     TooLong,
     Unchecked,
@@ -1041,8 +1041,11 @@ impl Notice {
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
             Self::BlockAssignment => "an assignment has a block on the right",
-            Self::Impl if one => "it’s inside an `impl`",
-            Self::Impl => "each is inside an `impl`",
+            Self::Impl if one => "it belongs to a trait implementation",
+            Self::Impl => "each belongs to a trait implementation",
+            Self::MutableReceiver if one => "it takes `self` by mutable reference",
+            Self::MutableReceiver => "each takes `self` by mutable reference",
+            Self::Receiver => "this version needs a shared receiver like `&self`",
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
@@ -1572,8 +1575,18 @@ mod tests {
             ),
             (
                 Notice::Impl,
-                "Not drawn, because it’s inside an `impl`: `a`.",
-                "Not drawn, because each is inside an `impl`: `a`, `m::b`.",
+                "Not drawn, because it belongs to a trait implementation: `a`.",
+                "Not drawn, because each belongs to a trait implementation: `a`, `m::b`.",
+            ),
+            (
+                Notice::MutableReceiver,
+                "Not drawn, because it takes `self` by mutable reference: `a`.",
+                "Not drawn, because each takes `self` by mutable reference: `a`, `m::b`.",
+            ),
+            (
+                Notice::Receiver,
+                "Not drawn, because this version needs a shared receiver like `&self`: `a`.",
+                "Not drawn, because this version needs a shared receiver like `&self`: `a`, `m::b`.",
             ),
             (
                 Notice::Crowded,

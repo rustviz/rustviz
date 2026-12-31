@@ -53,7 +53,8 @@ the debug span can include the ampersand, a lifetime and a comment.
 [Find the token](../src/steps/file.rs) within that interval. Require
 an immutable implicit binding in the first argument slot. For an
 explicit receiver use the ordinary binding rule. Check its name and
-position against the parameter pattern.
+position against the parameter pattern. [A receiver notice](43-headings.md)
+belongs to the method whose receiver stopped this check.
 
 **The receiver is the first argument.** For dot notation resolve the
 method and check its first type against `&` of the impl type.
