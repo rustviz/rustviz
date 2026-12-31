@@ -224,7 +224,10 @@ fn spelling(raw: &str) -> String {
 
 fn end_token(file: &File, s: Site, expected: &str) -> Result<Site> {
     let end = s.end;
-    ensure!(file.snippet(s).ends_with(expected), "missing {expected}");
+    ensure!(
+        fragment(file, s).is_some_and(|text| text.ends_with(expected)),
+        "missing {expected}"
+    );
     Ok(Site {
         first: s.last,
         last: s.last,
@@ -348,7 +351,7 @@ impl Contract {
                 } else {
                     match dest {
                         Call(_) => return Ok(()), // directly forwarded scalar
-                        Caller if *result == Kind::UNIT => return Ok(()),
+                        Caller if *result == Kind::Value(Ground::Unit) => return Ok(()),
                         Caller => Claim::Return(result.clone()),
                         _ => Claim::Assigned(self.name(dest).into(), result.clone()),
                     }
@@ -602,7 +605,7 @@ impl Contract {
         })
     }
 
-    fn gaps(&mut self, file: &File, f: &Function, h: &History, grid: &Grid) -> Result<()> {
+    fn gaps(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
         let mut until = BTreeMap::new();
         for e in &h.shared.ends {
             ensure!(
@@ -723,7 +726,7 @@ impl Contract {
                         name,
                         owner: owner.label.clone(),
                         cause,
-                        line: grid.visible(date),
+                        line: date,
                         hidden,
                     }
                 } else if !answer.demands.is_empty() {
@@ -809,12 +812,12 @@ impl Contract {
                         owner: name,
                         holders,
                         several: due.len() > 1,
-                        until: grid.visible(h.events[last].row),
+                        until: h.events[last].row,
                         hidden,
                     }
                 } else if let Some(current) = other {
                     let value = match answer.state {
-                        State::Moved(i) => Hidden::Moved(grid.visible(h.events[i].row)),
+                        State::Moved(i) => Hidden::Moved(h.events[i].row),
                         State::Full(_) => Hidden::Full,
                         State::Empty => Hidden::Empty,
                     };
@@ -829,7 +832,7 @@ impl Contract {
                         State::Empty => Claim::Empty(name),
                         State::Moved(id) => Claim::Lost {
                             name,
-                            line: grid.visible(h.events[id].row),
+                            line: h.events[id].row,
                             mutable: b.mutable,
                         },
                         State::Full(receipt) if reference(&b.ty) => {
@@ -870,7 +873,7 @@ impl Contract {
 
     // Separate trace identity for each release, even when the final
     // obligation and several other events share a line.
-    fn releases(&mut self, f: &Function, h: &History, grid: &Grid) -> Result<()> {
+    fn releases(&mut self, f: &Function, h: &History) -> Result<()> {
         if h.shared.ends.is_empty() {
             return Ok(());
         }
@@ -908,7 +911,7 @@ impl Contract {
                     let claim = Claim::Release {
                         still,
                         last: f.bindings[s].label.clone(),
-                        line: grid.visible(row),
+                        line: row,
                         owner: label,
                     };
                     let word = Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
@@ -1067,7 +1070,6 @@ impl Contract {
 
     pub fn derive(
         file: &File,
-        grid: &Grid,
         f: &Function,
         h: &History,
         mut literal: Option<Site>,
@@ -1147,13 +1149,18 @@ impl Contract {
                             }
                         };
                         ensure!(
-                            supplied == *kind && supplied != Kind::UNIT && scalar(&supplied),
+                            supplied == *kind
+                                && supplied != Kind::Value(Ground::Unit)
+                                && scalar(&supplied),
                             "wrong operand type"
                         );
                     }
                 }
                 Call { args, path, .. } => {
-                    c.calls.insert(i, (spelling(file.snippet(*path)), *path));
+                    c.calls.insert(
+                        i,
+                        (spelling(fragment(file, *path).context("call path")?), *path),
+                    );
                     for arg in args {
                         if let Input::From(k) = arg {
                             c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
@@ -1328,8 +1335,8 @@ impl Contract {
                 _ => {}
             }
         }
-        c.releases(f, h, grid)?;
-        c.gaps(file, f, h, grid)?;
+        c.releases(f, h)?;
+        c.gaps(file, f, h)?;
         ensure!(discards.next().is_none(), "missing discard");
         for end in &h.closes {
             let brace = end_token(file, end.block, "}")?;
@@ -1337,7 +1344,7 @@ impl Contract {
                 let b = &f.bindings[s];
                 ensure!(b.scope == end.block, "wrong closing brace");
                 let (why, destruction) = match (h.exit[s], exit[s]) {
-                    (State::Moved(id), None) => (Exit::Moved(grid.visible(h.events[id].row)), None),
+                    (State::Moved(id), None) => (Exit::Moved(h.events[id].row), None),
                     (State::Full(k), Some((id, value))) if drops(&b.ty) && k == value => {
                         (Exit::Dropped, Some(id))
                     }

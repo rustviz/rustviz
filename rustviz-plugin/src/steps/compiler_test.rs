@@ -15,7 +15,7 @@ pub(super) fn with_compiler(source: &str, test: impl FnOnce(TyCtxt<'_>, File) + 
             _: &rustc_interface::interface::Compiler,
             tcx: TyCtxt<'tcx>,
         ) -> rustc_driver::Compilation {
-            let mut file = File::select(tcx, None, &self.1).unwrap();
+            let mut file = File::select(tcx, None, self.1.inputs().unwrap()).unwrap();
             file.names = super::whole::names(tcx, &file);
             self.0.take().unwrap()(tcx, file);
             rustc_driver::Compilation::Stop
@@ -36,7 +36,6 @@ pub(super) fn with_compiler(source: &str, test: impl FnOnce(TyCtxt<'_>, File) + 
         "--edition=2024",
         "-Zmir-opt-level=0",
         "-Zmaximal-hir-to-mir-coverage",
-        "-Zidentify-regions",
         "--sysroot",
         std::str::from_utf8(&root.stdout).unwrap().trim(),
     ];

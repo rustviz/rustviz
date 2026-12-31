@@ -47,8 +47,7 @@ pub(super) fn inspect(
         let site = tcx
             .def_ident_span(id)
             .filter(|s| s.ctxt().is_root())
-            .and_then(&locate)
-            .filter(|s| !file.author.hidden.contains(&s.first));
+            .and_then(&locate);
         *keys.entry(key.clone()).or_default() += 1;
         if let Some(s) = site {
             *lines.entry((key.clone(), s.first)).or_default() += 1;
@@ -66,19 +65,12 @@ pub(super) fn inspect(
         let expected = if keys[&key] == 1 {
             Some(name)
         } else if let Some(site) = site.filter(|s| bytes[&(key.clone(), s.start)] == 1) {
-            let rows = file.text[..site.start]
-                .split('\n')
-                .enumerate()
-                .filter(|(i, _)| !file.author.hidden.contains(&(i + 1)));
-            let mut number = 0;
-            let mut col = 0;
-            for (_, prefix) in rows {
-                number += 1;
-                col = prefix.chars().map(char::len_utf16).sum::<usize>() + 1;
-            }
+            let number = site.first;
             if lines[&(key, site.first)] == 1 {
                 Some(format!("{name} (L{number})"))
             } else {
+                let prefix = file.text[..site.start].rsplit('\n').next().unwrap();
+                let col = 1 + prefix.chars().map(char::len_utf16).sum::<usize>();
                 Some(format!("{name} (L{number}, C{col})"))
             }
         } else {

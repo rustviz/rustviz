@@ -3,12 +3,41 @@
 //! and several modules can have one rustc byte range.
 mod authors;
 mod cost;
+mod fields;
 mod names;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
 use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, Span};
+
+// Borrowck will consume this MIR before normal publication. Retain
+// a witness only for the actual compatibility instruction, naming
+// its body as well as the source of the suggested drop.
+#[derive(Clone, Copy)]
+pub(in crate::steps) struct DropHint {
+    body: rustc_hir::def_id::LocalDefId,
+    span: Span,
+}
+
+impl DropHint {
+    pub(in crate::steps) fn capture(
+        body: rustc_hir::def_id::LocalDefId,
+        s: &rustc_middle::mir::Statement<'_>,
+    ) -> Option<Self> {
+        use rustc_middle::mir::{BackwardIncompatibleDropReason, StatementKind};
+        match s.kind {
+            StatementKind::BackwardIncompatibleDropHint {
+                reason: BackwardIncompatibleDropReason::Edition2024,
+                ..
+            } => Some(Self {
+                body,
+                span: s.source_info.span,
+            }),
+            _ => None,
+        }
+    }
+}
 
 pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Result<()> {
     let sm = tcx.sess.source_map();
@@ -102,6 +131,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         }
         expected.push((top, def, written));
     }
+    let changed = !code::visible_text(&file.text).eq(file.text.chars());
     let repeated = loads > 1 || first.len() > 1 || entries > 1 || duplicate;
     expected.sort_by_key(|(s, d, _)| (s.start, d.local_def_index.as_u32()));
     ensure!(
@@ -116,8 +146,9 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 && r.heading == top,
             "wrong definition or source interval"
         );
-        cost::inspect(tcx, file, r).with_context(|| format!("limits for {}", r.name))?;
-        expression(tcx, file, r)?;
+        cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
+        expression(tcx, file, r, &locate)?;
+        fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
             for b in &f.bindings {
                 // Debug names and symbols are NFC. A leading r# is
@@ -126,7 +157,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 let reserved = rustc_span::Ident::new(sym, tcx.def_span(def)).is_reserved();
                 if reserved {
                     ensure!(
-                        file.snippet(b.token).starts_with("r#")
+                        fragment(file, b.token).is_some_and(|s| s.starts_with("r#"))
                             && b.spelling.strip_prefix("r#") == Some(b.name.as_str()),
                         "reserved binding name"
                     );
@@ -135,7 +166,9 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 }
             }
         }
-        let boundary = if repeated {
+        let boundary = if changed {
+            Some(Reason::Substitution)
+        } else if repeated {
             Some(Reason::Repeated)
         } else if !written {
             Some(Reason::Expansion)
@@ -151,14 +184,18 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 span.contains(tcx.hir_body_owned_by(def).value.span),
                 "function span does not cover body"
             );
-            let changed = locate(span).is_some_and(|s| {
-                let input = file.snippet(s);
-                code::visible_text(input) != input
-            });
-            if changed {
-                Some(Reason::Substitution)
+            let root = tcx.typeck_root_def_id_local(def);
+            if let Some(proof) = facts::evidence(root) {
+                let at = locate(proof.span.source_callsite());
+                ensure!(
+                    tcx.typeck_root_def_id_local(proof.body) == root
+                        && r.written.as_ref().is_err_and(|e| e.site == at)
+                        && r.lowered.as_ref().is_err_and(|e| e.site == at),
+                    "drop hint for another body or location"
+                );
+                Some(Reason::DropHint)
             } else {
-                facts::drop_hint(tcx, def).map(|_| Reason::DropHint)
+                None
             }
         };
         if let Some(why) = boundary {
@@ -186,19 +223,12 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
 pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> {
     let mut groups = BTreeMap::<&str, Vec<&Record>>::new();
     for r in records {
-        if !matches!(
-            file.author.owners.get(&r.owner),
-            Some(Decision::Author { hidden: true, .. })
-        ) {
-            groups.entry(&r.name).or_default().push(r);
-        }
+        groups.entry(&r.name).or_default().push(r);
     }
     let mut names = BTreeMap::new();
-    let omitted: Vec<_> = file.author.hidden.iter().copied().collect();
     for (path, group) in groups.into_iter().filter(|(_, g)| g.len() > 1) {
         for (i, r) in group.iter().enumerate() {
             let physical = file.lines.partition_point(|&b| b <= r.heading.start);
-            let n = physical - omitted.partition_point(|&row| row < physical);
             let previous = i > 0 && group[i - 1].heading.first == physical;
             let next = group
                 .get(i + 1)
@@ -206,9 +236,9 @@ pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> 
             let title = if previous || next {
                 let prefix = &file.text[file.lines[physical - 1]..r.heading.start];
                 let j = 1 + prefix.chars().map(char::len_utf16).sum::<usize>();
-                format!("{path} (L{n}, C{j})")
+                format!("{path} (L{physical}, C{j})")
             } else {
-                format!("{path} (L{n})")
+                format!("{path} (L{physical})")
             };
             names.insert(r.owner, title);
         }
@@ -233,7 +263,12 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
 // A construct-specific notice must have a witness at the exact
 // interval where the source reader stopped. Grouping can surround
 // the keyword. Neither a comment nor a generated match will do.
-fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
+fn expression(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    r: &Record,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
     use rustc_hir::{
         self as hir,
         intravisit::{self, Visitor},
@@ -256,13 +291,16 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
     }
     struct Find<'a> {
         file: &'a File,
+        locate: &'a dyn Fn(Span) -> Option<Site>,
         site: Site,
         reason: Reason,
         found: bool,
     }
     impl Find<'_> {
         fn keyword(&self, keyword: &str) -> bool {
-            let text = self.file.snippet(self.site);
+            let Some(text) = fragment(self.file, self.site) else {
+                return false;
+            };
             let mut i = 0;
             tokenize(text, FrontmatterAllowed::No).any(|t| {
                 let start = i;
@@ -271,7 +309,7 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
             })
         }
         fn at(&self, e: &hir::Expr<'_>) -> bool {
-            !e.span.from_expansion() && self.file.site(e.span) == Some(self.site)
+            !e.span.from_expansion() && (self.locate)(e.span) == Some(self.site)
         }
     }
     impl<'tcx> Visitor<'tcx> for Find<'_> {
@@ -290,8 +328,10 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
                 {
                     if let E::Block(b, _) = rhs.kind {
                         !b.span.from_expansion()
-                            && self.file.site(b.span).is_some_and(|at| {
-                                let s = self.file.snippet(at);
+                            && (self.locate)(b.span).is_some_and(|at| {
+                                let Some(s) = fragment(self.file, at) else {
+                                    return false;
+                                };
                                 at.start >= self.site.start
                                     && at.end <= self.site.end
                                     && s.starts_with('{')
@@ -310,6 +350,7 @@ fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
     }
     let mut finder = Find {
         file,
+        locate,
         site: e.site.context("no construct site")?,
         reason: e.reason,
         found: false,

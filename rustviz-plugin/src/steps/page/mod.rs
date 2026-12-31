@@ -35,30 +35,6 @@ pub(super) struct Entry<'a> {
     pub notice: Option<Notice>,
 }
 
-// All geometry uses physical rows. Convert dates to the consecutive
-// numbers the reader sees only at the point of composing an answer.
-struct Lines(Vec<usize>);
-
-impl Lines {
-    fn new(file: &File) -> Self {
-        let mut n = 0;
-        let mut rows = vec![0];
-        for i in 1..=file.lines.len() {
-            if file.author.hidden.contains(&i) {
-                rows.push(0);
-            } else {
-                n += 1;
-                rows.push(n);
-            }
-        }
-        Self(rows)
-    }
-
-    fn number(&self, line: usize) -> usize {
-        self.0[line]
-    }
-}
-
 // Disjoint blocks can declare functions with the same printed
 // path. Include the other visible declarations even when their
 // drawings have no notice. A skip leaves its heading in the text.
@@ -68,27 +44,24 @@ struct Headings<'a> {
 }
 
 impl<'a> Headings<'a> {
-    fn new(lines: &Lines, records: &'a [Record]) -> Self {
+    fn new(records: &'a [Record]) -> Self {
         let mut titles = Self {
             names: BTreeMap::new(),
             rows: BTreeMap::new(),
         };
         for r in records {
-            let row = lines.number(r.heading.first);
-            if row > 0 {
-                *titles.names.entry(&r.name).or_default() += 1;
-                *titles.rows.entry((&r.name, row)).or_default() += 1;
-            }
+            *titles.names.entry(&r.name).or_default() += 1;
+            *titles.rows.entry((&r.name, r.heading.first)).or_default() += 1;
         }
         titles
     }
 
-    fn name(&self, file: &File, lines: &Lines, r: &Record) -> String {
+    fn name(&self, file: &File, r: &Record) -> String {
         let name = r.name.as_str();
         if self.names[name] == 1 {
             return name.to_owned();
         }
-        let row = lines.number(r.heading.first);
+        let row = r.heading.first;
         if self.rows[&(name, row)] == 1 {
             return format!("{name} (L{row})");
         }
@@ -108,8 +81,7 @@ pub(super) fn offer<'a>(
     records: &'a [Record],
     limits: &BTreeMap<u32, Decision>,
 ) -> Page<'a> {
-    let lines = Lines::new(file);
-    let headings = Headings::new(&lines, records);
+    let headings = Headings::new(records);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
@@ -140,7 +112,7 @@ pub(super) fn offer<'a>(
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut body = describe::body(file, &lines, r.owner, r.heading, f, h);
+                    let mut body = describe::body(file, r.owner, r.heading, f, h);
                     project::excerpt(file, f, h, &mut body);
                     bodies.push(body);
                     None
@@ -152,7 +124,7 @@ pub(super) fn offer<'a>(
             groups
                 .entry(reason)
                 .or_default()
-                .push(headings.name(file, &lines, r));
+                .push(headings.name(file, r));
         }
         inventory.push(Entry {
             owner: r.owner,
@@ -167,8 +139,8 @@ pub(super) fn offer<'a>(
         .into_iter()
         .map(|(reason, names)| reason.say(&names))
         .collect();
-    let scene = layout::place(&lines, bodies);
-    let (code_panel, timeline_panel) = svg::draw(file, &lines, &scene);
+    let scene = layout::place(file.lines.len(), bodies);
+    let (code_panel, timeline_panel) = svg::draw(file, &scene);
     Page {
         code_panel,
         timeline_panel,

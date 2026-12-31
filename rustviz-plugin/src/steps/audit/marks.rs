@@ -46,11 +46,9 @@ impl<'a> Mark<'a> {
         self.caption.as_ref().context("missing hover")
     }
 
-    fn dates(&mut self, grid: &Grid, first: usize, last: usize) -> Result<()> {
-        self.tag
-            .expect("data-rv-line", grid.visible(first).to_string())?;
-        self.tag
-            .expect("data-rv-line-end", grid.visible(last).to_string())
+    fn dates(&mut self, first: usize, last: usize) -> Result<()> {
+        self.tag.expect("data-rv-line", first.to_string())?;
+        self.tag.expect("data-rv-line-end", last.to_string())
     }
 
     fn subject(&mut self, g: &Grid, owner: u32, c: &Contract, p: Subject) -> Result<()> {
@@ -162,7 +160,7 @@ fn dots(
         changes = rest;
         mark.caption()?
             .verify(grid, group.iter().flat_map(|c| &c.words))?;
-        mark.dates(grid, row, row)?;
+        mark.dates(row, row)?;
         if let Some(d) = drop {
             mark.tag.expect("data-rv-drop", "true")?;
             mark.tag.expect("data-rv-destruction", d.to_string())?;
@@ -250,7 +248,7 @@ fn strokes(
         let mut mark = lines.next().context("missing stroke")?;
         if let Some((end, g)) = starts.remove(&a) {
             ensure!(end == b && state == g.state, "gap crosses a change");
-            mark.dates(grid, g.first - 1, g.last)?;
+            mark.dates(g.first - 1, g.last)?;
             mark.caption()?.verify(grid, [&g.word])?;
         } else {
             ensure!(mark.kind == "connector", "hover outside a gap");
@@ -337,7 +335,7 @@ fn arrows(
         ensure!(seen.insert(id), "repeated arrow");
         let t = c.transfers.get(&id).context("unexpected arrow")?;
         mark.subject(grid, owner, c, t.from)?;
-        mark.dates(grid, t.row, t.row)?;
+        mark.dates(t.row, t.row)?;
         mark.caption()?.verify(grid, [&t.word])?;
         mark.tag.expect("data-rv-to", t.to.key(owner))?;
         mark.tag.expect("data-rv-to-label", c.name(t.to))?;
@@ -439,7 +437,7 @@ fn diamond(
         *row
     };
     grid.use_track(row, y)?;
-    mark.dates(grid, row, row)
+    mark.dates(row, row)
 }
 
 fn signs(
@@ -499,7 +497,7 @@ fn signs(
             *row
         };
         grid.use_track(row, y)?;
-        mark.dates(grid, row, row)?;
+        mark.dates(row, row)?;
         mark.tag.finish()?;
     }
     ensure!(
@@ -535,7 +533,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
         } else {
             ensure!(m.kind == "header", "wrong binding header");
             m.caption()?.verify(grid, &col.title)?;
-            m.dates(grid, member.top, member.top)?;
+            m.dates(member.top, member.top)?;
         }
         m.tag.finish()?;
         let [label] = children(m.el)?;

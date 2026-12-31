@@ -46,13 +46,7 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
     write!(row, r#"<tspan class="{class}">{raw}</tspan>"#).unwrap();
 }
 
-pub(super) fn panel(
-    file: &File,
-    lines: &Lines,
-    scene: &Scene,
-    css: &str,
-    links: &Links,
-) -> (String, Vec<usize>) {
+pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (String, Vec<usize>) {
     let mut links = links.iter().peekable();
     let mut contents = vec![String::new(); file.lines.len()];
     let mut first = file.lines.clone();
@@ -89,14 +83,11 @@ pub(super) fn panel(
         }
         at = end;
     }
-    let digits = lines.0.iter().max().unwrap().to_string().len();
+    let digits = file.lines.len().to_string().len();
     let mut width = 160;
     let mut code = String::from(r#"<g id="code">"#);
     for (i, (raw, text)) in file.text.split('\n').zip(contents).enumerate() {
-        let n = lines.number(i + 1);
-        if n == 0 {
-            continue;
-        }
+        let n = i + 1;
         let row = &scene.rows[i + 1];
         let tracks = row.tracks();
         let y = usize::midpoint(row.first, row.last) + 5;

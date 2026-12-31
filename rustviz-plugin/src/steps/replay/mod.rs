@@ -14,6 +14,7 @@ use super::{
     formatting::instructions::Role,
     history::{Action::*, *},
     lowered,
+    words::Ground,
     written::{Function, Place, Slot},
     Kind, LocalDefId, Paths, TyCtxt,
 };
@@ -238,7 +239,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             let part = store.point;
             let row = match (store.brace, &value.input) {
-                (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::UNIT => b.last,
+                (Some(b), Input::Constant)
+                    if self.outline.vars[slot].kind == Kind::Value(Ground::Unit) =>
+                {
+                    b.last
+                }
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
                 _ => value.row.unwrap_or(target.token.first),
             };

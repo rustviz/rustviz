@@ -1065,12 +1065,15 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let verify = |file: &File| publish(tcx, file, &records, page::render(file, &records));
         verify(&file).unwrap();
-        file.author.hidden.insert(17);
-        assert!(verify(&file)
-            .unwrap_err()
-            .to_string()
-            .contains("hidden rows"));
-        file.author.hidden.remove(&17);
+        let mut shortened = page::render(&file, &records);
+        let row = Document::parse(&shortened.code_panel)
+            .unwrap()
+            .descendants()
+            .find(|node| node.attribute("data-rv-line") == Some("17"))
+            .unwrap()
+            .range();
+        shortened.code_panel.replace_range(row, "");
+        assert!(publish(tcx, &file, &records, shortened).is_err());
         let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
         file.author.owners.insert(
             item,
@@ -1098,9 +1101,9 @@ fn names_alone_cannot_check_a_refusal_when_two_declarations_share_a_path() {
         let exact = page
             .notes
             .iter_mut()
-            .find(|n| n.contains("f::g (L4)"))
+            .find(|n| n.contains("f::g (L5)"))
             .unwrap();
-        first(exact, "f::g (L4)", "f::g (L5)");
+        first(exact, "f::g (L5)", "f::g (L6)");
         assert!(publish(tcx, &file, &records, page)
             .unwrap_err()
             .to_string()
@@ -1128,4 +1131,59 @@ fn a_projection_must_be_exact_even_with_complete_consistent_panels() {
         assert!(!missing.timeline_panel.contains("x₁: i32,"));
         assert!(publish(tcx, &file, &records, missing).is_err());
     });
+}
+
+#[test]
+fn the_field_and_the_entire_input_have_independent_source_witnesses() {
+    for name in ["pair", "calculate"] {
+        with_compiler("15/field_words", move |tcx, mut file| {
+            use history::Action;
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|entry| entry.drawn));
+            for field in ["_a", "a", "r#type", "_type", "cafe\u{301}"] {
+                assert!(
+                    good.timeline_panel.contains(&format!("(field {field}")),
+                    "{field}"
+                );
+            }
+            publish(tcx, &file, &records, good).unwrap();
+            let record = records.iter_mut().find(|r| r.name == name).unwrap();
+            let values = record
+                .values
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            let proof = record
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            // Let both walks and the writer agree on the altered input.
+            for h in [values, &mut proof.observed] {
+                for event in &mut h.events {
+                    match &mut event.action {
+                        Action::Build { fields, .. } if name == "pair" => {
+                            assert_eq!(fields[1].field.name.as_deref(), Some("_a"));
+                            fields[1].field.name = Some("a".into());
+                        }
+                        Action::Build { fields, .. } => fields[0].field.expression.start += 2,
+                        Action::Compute { site, .. } => site.start += 2,
+                        _ => (),
+                    }
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(
+                format!("{err:#}").contains(&format!("inputs for {name}")),
+                "{err:#}"
+            );
+        });
+    }
 }

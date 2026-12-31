@@ -122,6 +122,8 @@ pub enum Kind {
 }
 
 impl Kind {
+    // Short forms for writing and drawing. The instruction reader
+    // and page check use the variants directly.
     pub const STRING: Self = Self::Value(Ground::String);
     pub const UNIT: Self = Self::Value(Ground::Unit);
     pub const STR: Self = Self::Shared(Ground::Str);

@@ -2,8 +2,8 @@
 //
 // The link carries the program's UTF-8 bytes in base64url (RFC 4648 §5:
 // `-` and `_` instead of `+` and `/`) with no `=` padding. The
-// mdbook-rustviz preprocessor emits these links under every figure
-// (see `mdbook-rustviz/src/preprocessor.rs`); keep both ends in sync.
+// mdbook-rustviz preprocessor links only nonempty examples.
+// Keep both ends in sync. See `mdbook-rustviz/src/preprocessor.rs`.
 
 const PREFIX = '#code=';
 
@@ -28,9 +28,9 @@ export function decodeCode(text: string): string | null {
   }
 }
 
-/** The program carried by a `location.hash`, or null if absent or malformed. */
+/** A link needs at least one byte. Spaces and line breaks count. */
 export function codeFromHash(hash: string): string | null {
-  if (!hash.startsWith(PREFIX)) return null;
+  if (!hash.startsWith(PREFIX) || hash.length === PREFIX.length) return null;
   return decodeCode(hash.slice(PREFIX.length));
 }
 

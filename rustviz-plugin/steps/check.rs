@@ -149,7 +149,7 @@ fn take(x: String) {}
 }
 
 #[test]
-fn only_a_function_can_receive_a_skip_and_an_impl_can_hide_its_methods() {
+fn only_the_function_can_receive_a_skip_and_the_impl_stays() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("owners.rs");
     std::fs::write(
@@ -168,11 +168,14 @@ fn shown() {}
     let rows = page["inventory"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["name"], "s");
-    for (i, line, hidden) in [(0, 2, false), (1, 4, true)] {
-        assert_eq!(rows[i]["decision"], "Author");
-        assert_eq!(rows[i]["line"], line);
-        assert_eq!(rows[i]["hidden"], hidden);
-    }
+    assert_eq!(rows[0]["decision"], "Author");
+    assert_eq!(rows[0]["line"], 2);
+    assert_eq!(rows[0]["hidden"], false);
+    assert_eq!(rows[1]["decision"], "Outside");
+    assert!(page["code_panel"].as_str().unwrap().contains("hidden"));
+    let warnings = page["author_warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0][0], 4);
     assert_eq!(rows[2]["decision"], "Inside");
 }
 
@@ -409,11 +412,8 @@ fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions(
         ],
         "{rows:?}"
     );
-    for i in [0, 1, 10] {
+    for i in [0, 1, 3, 4, 5, 6, 10] {
         assert_eq!(rows[i]["hidden"], false);
-    }
-    for i in [3, 4, 5, 6] {
-        assert_eq!(rows[i]["hidden"], true);
     }
     assert_eq!(rows[4]["line"], 9);
     assert_eq!(rows[6]["line"], 11);
@@ -2125,7 +2125,7 @@ fn no_separate_body_belongs_to_a_derive() {
 }
 
 #[test]
-fn only_the_function_with_a_substitution_loses_its_picture() {
+fn an_xml_substitution_withholds_every_drawing_in_the_file() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let src = dir.path().join("source.rs");
     std::fs::write(
@@ -2145,12 +2145,43 @@ fn only_the_function_with_a_substitution_loses_its_picture() {
     let page = output("page", "substitutions", &src);
     let rows = page["inventory"].as_array().unwrap();
     assert_eq!(rows.len(), 8);
-    for (k, r) in rows.iter().enumerate() {
-        if matches!(k, 1 | 2 | 6 | 7) {
-            assert_eq!(r["notice"], "Substitution", "{r}");
-            assert_eq!(r["drawn"], false);
-        } else {
-            assert_eq!(r["drawn"], true, "{r}");
+    for r in rows {
+        assert_eq!(r["notice"], "Substitution", "{r}");
+        assert_eq!(r["drawn"], false);
+    }
+    assert!(!page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("data-rv-kind"));
+}
+
+#[test]
+fn a_literal_outside_the_function_can_change_a_copy_to_a_move() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let src = dir.path().join("prices.rs");
+    let program = r#"
+        macro_rules! price { ("␀") => { String }; ($key:literal) => { i32 } }
+        type Price = price!("?");
+        fn keep() {
+            let mut fee: Option<Price> = None;
+            let copy = fee;
+        }
+    "#;
+    for (control, picture) in [("\0", "␀"), ("\u{1}", "␁")] {
+        let text = program.replace('␀', picture);
+        std::fs::write(&src, text.replace('?', control)).unwrap();
+        let page = output("page", "literal", &src);
+        assert_eq!(page["inventory"][0]["notice"], "Substitution");
+        assert_eq!(page["inventory"][0]["drawn"], false);
+        assert!(page["code_panel"].as_str().unwrap().contains(picture));
+        for (literal, action) in [(picture, "moves"), ("\\0", "is copied")] {
+            std::fs::write(&src, text.replace('?', literal)).unwrap();
+            let exact = output("page", "exact", &src);
+            let hover = format!("fee {action} into copy.");
+            assert!(
+                exact["timeline_panel"].as_str().unwrap().contains(&hover),
+                "{hover}"
+            );
         }
     }
 }

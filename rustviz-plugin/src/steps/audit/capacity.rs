@@ -20,8 +20,7 @@ type Limits = BTreeMap<u32, Decision>;
 // This is a separate resource from both MIR size and wire length.
 // Reserve the page for the lighter drawings first, independent of
 // the order in which the functions were discovered.
-fn reserve(file: &File, records: &[Record], bounded: bool) -> Limits {
-    let limit = if bounded { 16_384 } else { 65_536 };
+fn reserve(file: &File, records: &[Record], limit: usize) -> Limits {
     let mut work = Vec::new();
     for r in records {
         if file.author.owners.contains_key(&r.owner) {
@@ -64,6 +63,105 @@ fn reserve(file: &File, records: &[Record], bounded: bool) -> Limits {
     limits
 }
 
+// A prefix certificate, independent of the greedy loop. Read prices
+// from the proposed history. In particular count active slots before
+// looking at the demands. All kept prices must precede all refused
+// prices, the kept total must fit, and *each* refusal must exceed the
+// budget when added to that total.
+fn verify_work(file: &File, records: &[Record], limits: &Limits, budget: usize) -> Result<()> {
+    let mut spent = 0usize;
+    let mut last = None;
+    let mut outside = Vec::new();
+    for r in records {
+        if r.decision != Decision::Inside
+            || file.author.owners.contains_key(&r.owner)
+            || !matches!(r.proof, Some(Ok(_)))
+        {
+            continue;
+        }
+        let Some(Ok(h)) = &r.values else {
+            bail!("work without a history")
+        };
+        let h = h.single().context("page charge needs a straight history")?;
+        let mut price = h.events.len();
+        for g in &h.gaps {
+            ensure!(g.active.len() == g.slots.len(), "missing gap answer");
+            price = price.saturating_add(g.active.len());
+            for a in &g.slots {
+                price = price.saturating_add(a.demands.len());
+            }
+        }
+        let rank = (price, r.owner);
+        if let Some(&why) = limits.get(&r.owner) {
+            outside.push((rank, why));
+        } else {
+            spent = spent.saturating_add(price);
+            last = last.max(Some(rank));
+        }
+    }
+    ensure!(
+        spent <= budget && outside.len() == limits.len(),
+        "wrong page workload"
+    );
+    for (rank, why) in outside {
+        let attempted = spent.saturating_add(rank.0);
+        ensure!(
+            last < Some(rank)
+                && attempted > budget
+                && why
+                    == Decision::TooLarge {
+                        dimension: "marks",
+                        measured: attempted,
+                        limit: budget
+                    },
+            "wrong page charge"
+        );
+    }
+    Ok(())
+}
+
+// A second kind of refusal requires a complete earlier reply. Its
+// actual length without LF must already reach the bound. Check the
+// partition of measured groups without using their proposed order.
+fn verify_cut(
+    original: &Limits,
+    cut: &Limits,
+    groups: &[(usize, u32)],
+    count: usize,
+    json: usize,
+    bound: usize,
+) -> Result<()> {
+    ensure!(
+        count > 0
+            && json >= bound
+            && cut.len() == original.len() + count
+            && original.iter().all(|(k, v)| cut.get(k) == Some(v)),
+        "unjustified wire limit"
+    );
+    let mut kept = None;
+    let mut removed = Vec::new();
+    for &rank in groups {
+        if let Some(&why) = cut.get(&rank.1) {
+            ensure!(
+                why == Decision::TooLarge {
+                    dimension: "page",
+                    measured: json + 1,
+                    limit: bound
+                },
+                "wrong byte count"
+            );
+            removed.push(rank);
+        } else {
+            kept = kept.max(Some(rank));
+        }
+    }
+    ensure!(
+        removed.len() == count && kept < removed.into_iter().min(),
+        "wrong order of page omissions"
+    );
+    Ok(())
+}
+
 impl Checked {
     fn bytes(&self) -> usize {
         // selection::deliver terminates the JSON record with LF.
@@ -78,7 +176,9 @@ pub(in crate::steps) fn deliver(
     byte_limit: Option<usize>,
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
-    let limits = reserve(file, records, byte_limit.is_some());
+    let budget = if byte_limit.is_some() { 16_384 } else { 65_536 };
+    let limits = reserve(file, records, budget);
+    verify_work(file, records, &limits, budget)?;
     let attempt = |limits: &Limits| {
         let page = page::offer(file, records, limits);
         inspect(file, records, page, limits)
@@ -97,12 +197,14 @@ pub(in crate::steps) fn deliver(
         measured: full.bytes(),
         limit,
     };
+    let json = full.text.len();
     let mut sizes = full.sizes;
     drop(full.text);
     sizes.sort_unstable_by(|a, b| b.cmp(a));
     let retry = |n| -> Result<Option<String>> {
         let mut cut = limits.clone();
         cut.extend(sizes.iter().take(n).map(|&(_, owner)| (owner, excess)));
+        verify_cut(&limits, &cut, &sizes, n, json, limit)?;
         let next = attempt(&cut)?;
         Ok((next.bytes() <= limit).then_some(next.text))
     };
@@ -132,4 +234,46 @@ pub(in crate::steps) fn deliver(
         }
     }
     Ok(answer)
+}
+
+#[test]
+fn each_page_refusal_needs_its_count_and_its_priority() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("15/field_words", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let budget = 20;
+        let exact = reserve(&file, &records, budget);
+        assert!(!exact.is_empty() && exact.len() < records.len());
+        verify_work(&file, &records, &exact, budget).unwrap();
+        let mut altered = exact.clone();
+        let Decision::TooLarge { measured, .. } = altered.values_mut().next().unwrap() else {
+            panic!()
+        };
+        // Still too expensive, but no longer the right measurement.
+        *measured += 1;
+        assert!(verify_work(&file, &records, &altered, budget).is_err());
+        let mut altered = exact.clone();
+        let dropped = altered.pop_first().unwrap().1;
+        let active = records
+            .iter()
+            .map(|r| r.owner)
+            .find(|id| !exact.contains_key(id))
+            .unwrap();
+        altered.insert(active, dropped);
+        assert!(verify_work(&file, &records, &altered, budget).is_err());
+        assert!(verify_work(&file, &records, &Limits::new(), budget).is_err());
+    });
+    let old = Limits::new();
+    let groups = [(50, 3), (60, 2), (60, 5)];
+    let why = Decision::TooLarge {
+        dimension: "page",
+        measured: 501,
+        limit: 500,
+    };
+    let valid = Limits::from([(5, why)]);
+    verify_cut(&old, &valid, &groups, 1, 500, 500).unwrap();
+    assert!(verify_cut(&old, &valid, &groups, 1, 499, 500).is_err());
+    assert!(verify_cut(&old, &valid, &groups, 1, 501, 500).is_err());
+    assert!(verify_cut(&old, &Limits::from([(2, why)]), &groups, 1, 500, 500).is_err());
 }

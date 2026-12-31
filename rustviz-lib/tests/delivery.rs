@@ -212,7 +212,7 @@ fn accounting(
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
             assert_eq!(rv.notes().len(), 2);
             assert!(rv.notes()[0].ends_with("an `if`: `flow`."));
-            assert!(!rv.code_panel_string().contains("hidden"));
+            assert!(rv.code_panel_string().contains("hidden"));
         }
         "order" => {
             assert!(!gap(r, "t", 4));
@@ -396,6 +396,11 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "field_words",
+            include_str!("../../rustviz-plugin/steps/15/field_words.rs"),
+            (5, 0, 0),
+        ),
+        (
             "fields",
             include_str!("../../rustviz-plugin/steps/14/fields.rs"),
             (5, 0, 0),
@@ -463,7 +468,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "unit_tails",
             include_str!("../../rustviz-plugin/steps/16/unit_tails.rs"),
-            (5,0,0),
+            (5, 0, 0),
         ),
         (
             "reservations",
