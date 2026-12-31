@@ -1,7 +1,8 @@
 //! Read a standard format operation backwards from its consumer.
 //! Every producer must feed the operand just read, in evaluation
 //! order. No fixed local or basic block number has a meaning.
-use super::{constructor, Format, Invocation, Sink, Tokens};
+use super::{Format, Sink};
+use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
 use crate::steps::{lowered, Check, File, Kind, Reason::*, Site};
 use rustc_hir::def_id::DefId;
 use rustc_middle::{

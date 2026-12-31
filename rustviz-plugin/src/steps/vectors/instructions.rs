@@ -2,7 +2,12 @@
 //! normal-path terminator. A generated scratch retains the same
 //! expansion mark from its declaration through its defining call.
 use super::Invocation;
-use crate::steps::{expansion::Tokens, lowered, Check, File, Kind, Reason::*, Site, TyCtxt};
+use crate::steps::{
+    lowered::{self, invocation},
+    Check, File, Kind,
+    Reason::*,
+    Site, TyCtxt,
+};
 use rustc_middle::{
     mir::{self, Body, Local, Location, Operand, StatementKind as S, TerminatorKind as T},
     ty,
@@ -47,7 +52,7 @@ impl Program {
                 let at = stmt.source_info.span;
                 match stmt.kind {
                     S::StorageLive(l) if at.from_expansion() => {
-                        let Some(inv) = Invocation::read(tcx, at)? else {
+                        let Some(inv) = invocation::vector(tcx, at)? else {
                             continue;
                         };
                         let decl = &body.local_decls[l];
@@ -77,7 +82,7 @@ impl Program {
             if !at.from_expansion() {
                 continue;
             }
-            let Some(inv) = Invocation::read(tcx, at)? else {
+            let Some(inv) = invocation::vector(tcx, at)? else {
                 continue;
             };
             let T::Call {
@@ -118,8 +123,8 @@ impl Program {
             {
                 return Err((Expansion, at));
             }
-            let tokens = Tokens::read(file, inv.span)?;
-            if !tokens.body.is_empty() || !bangs.remove(&tokens.bang) {
+            let tokens = invocation::Tokens::empty(file, inv.span)?;
+            if !bangs.remove(&tokens.bang) {
                 return Err((Expansion, inv.span));
             }
             let op = Creation {

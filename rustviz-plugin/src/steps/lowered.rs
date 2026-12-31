@@ -1,6 +1,7 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! normal chain is ordered by successors, never by block number.
 mod aggregate;
+pub(super) mod invocation;
 pub(super) mod types;
 
 use super::formatting::instructions::Program as Formats;

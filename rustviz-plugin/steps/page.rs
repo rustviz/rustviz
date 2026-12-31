@@ -1703,3 +1703,50 @@ fn a_scalar_uses_the_written_sign_and_only_a_bare_field_can_be_silent() {
     assert!(marks(&doc, "temporary")
         .any(|n| n.attribute("data-rv-label") == Some("the temporary String₂")));
 }
+
+#[test]
+fn admitted_invocations_have_an_exact_path_and_input_list() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("invocations.rs");
+    std::fs::write(
+        &path,
+        r##"#![allow(unused)]
+use std::eprintln as log;
+use std::vec as start;
+fn both(a: i32, b: usize, r#type: String) {
+    let numbers: Vec<i32> = start /* spare */ ! [ /* empty */ ];
+    log /* here */ ! ("{a} {} {name:?}", b, name = r#type,);
+    println!();
+    eprintln! {}
+    let s = std::format!(r#"{a}{b}"#);
+    println!("{{{s}}}");
+}
+fn continued(x: i32) {
+    print!("a\\n{x}");
+}"##,
+    )
+    .unwrap();
+    let p = output("page", "invocations", &path);
+    assert!(p.get("notes").is_none(), "{}", p["notes"]);
+    let panel = p["timeline_panel"].as_str().unwrap();
+    assert!(panel.contains("an empty Vec&lt;i32&gt;"));
+    assert!(panel.contains("log! borrows a"));
+    assert!(panel.contains("std::format! moves a String into s"));
+}
+
+#[test]
+fn a_type_limit_can_be_checked_at_a_signature_or_an_erased_binding() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("capacity.rs");
+    let code=format!("#![allow(unused)]\ntype Big=({});\ntype Wide=({});\nfn take(x:Big){{}}\nfn local(){{ let x: Big; }}\nfn many(z:Wide){{}}\nfn next(y: i32){{}}",
+        "i32,".repeat(106),"u8,".repeat(4096));
+    std::fs::write(&path, code).unwrap();
+    let p = output("page", "capacity", &path);
+    let entries = p["inventory"].as_array().unwrap();
+    for (item, limit) in entries.iter().zip([512, 512, 4096]) {
+        assert_eq!(item["dimension"], "type", "{item}");
+        assert_eq!(item["limit"], limit);
+        assert_eq!(item["notice"], "TooLong");
+    }
+    assert_eq!(entries[3]["drawn"], true);
+}
