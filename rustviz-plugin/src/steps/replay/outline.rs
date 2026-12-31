@@ -264,7 +264,7 @@ impl Outline {
 
         let mut intervals = vec![];
         let mut discards = vec![];
-        let mut unit_calls = HashMap::new();
+        let mut unit_tails = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
             let name = token(file, param.pat.span, false)?;
@@ -313,11 +313,11 @@ impl Outline {
                 statements.push(next);
                 intervals.push(Between { start, row, next });
                 (start, row) = (next.end, next.last);
-                if types.expr_ty(e).is_unit()
-                    && scope != outer
-                    && (e.span.from_expansion() || matches!(e.kind, E::Call(..)))
-                {
-                    unit_calls.insert(e.hir_id, scope.last);
+                // A statement can intercept an inner block's unit
+                // tail. This is a property of the result and its
+                // enclosure, independent of how it was written.
+                if scope != outer && types.expr_ty(e).is_unit() {
+                    unit_tails.insert(e.hir_id, scope.last);
                 }
             }
             blocks.push((scope, statements));
@@ -526,7 +526,7 @@ impl Outline {
                     continue;
                 }
                 let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
-                let wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
+                let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
                 if op.site != outer
                     || calls
                         .insert(
@@ -555,7 +555,7 @@ impl Outline {
                 E::MethodCall(s, _, args, _) => (s.ident.span, args),
                 _ => return Err(Error::Operand),
             };
-            let mut wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
+            let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
             for arg in args {
                 if let E::Block(b, _) = arg.kind {
                     if arg.span.from_expansion() {

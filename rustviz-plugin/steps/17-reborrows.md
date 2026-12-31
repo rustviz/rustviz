@@ -247,7 +247,12 @@ the tail's temporary storage ends. First put the break on the
 required side of **each** storage end. Only delivery of that
 unit to a return place or a binding still being introduced may
 then fall on the earlier side. The edit supplies a fresh unit
-after the inserted statement. There is no reference in either
+after the inserted statement. Record every unit tail at the
+immediately enclosing inner brace. If a call supplies it, date
+completion and loan ends at the call, and the outward delivery
+at that brace. In [nested](17/breaks.rs) the method on s has
+therefore finished when push is still waiting. There is no
+reference in either
 unit and the edit has no access to the destination. Bound the
 break by the next instruction with a public effect. For
 `let answer = { q = &mut s }` this matters even though q,
@@ -281,7 +286,9 @@ No arrow returns a reference value. After a final
 move even a coincident end cannot restore the spent slot.
 
 A gap lists the holders, names the restricted place, and dates
-the last relevant end. Multiple keepers of a single loan are
+the last relevant end. Hiding changes which declaration the
+spelling selects. It leaves the date and its link in the older
+column, as in [reserved](17/breaks.rs). Multiple keepers of a single loan are
 distinct from multiple loans. In particular a child that only
 allows reading can keep a mutable ancestor alive. A line disabled
 by an earlier conflict links the actual loan and its obstruction,

@@ -538,9 +538,7 @@ impl Loans<'_> {
                         latest = latest.max(Some(after));
                     }
                     let last = latest.context("missing last demand")?;
-                    if other.is_none() {
-                        links.push(self.last_token(last)?);
-                    }
+                    links.push(self.last_token(last)?);
                     ensure!(!blocked || holders.is_empty(), "incompatible loans");
                     Claim::Borrowed {
                         restriction,

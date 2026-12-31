@@ -217,9 +217,7 @@ impl Book<'_> {
                         .push(label);
                 }
             }
-            if hidden.is_none() {
-                links.push(last_use(f, h, last));
-            }
+            links.push(last_use(f, h, last));
             Claim::Borrowed {
                 restriction,
                 owner: name,

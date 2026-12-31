@@ -340,3 +340,35 @@ fn implicit(mut x:i32) {
     check_edit(src, inferred, 17, 1, "read", "&q;", &[("E0381", 17, 16)]);
     check_edit(src, inferred, 18, 1, "through.read", "&*q;", &[]);
 }
+
+#[test]
+fn a_unit_tail_releases_its_loan_before_it_delivers_unit() {
+    let src = include_str!("17/breaks.rs");
+    let rows = histories_in("17/breaks");
+    let h = &rows[3]["values"]["Ok"];
+    let after = line(h, "Complete", 31);
+    let receive = line(h, "Write", 33);
+    assert!(after < receive);
+    assert_eq!(h["shared"]["ends"][0]["after"], after);
+    check_edit(src, h, 32, 0, "exclusive", "; &mut text;", &[]);
+    let h = &rows[4]["values"]["Ok"];
+    let returned = line(h, "Complete", 39);
+    let waiting = line(h, "Borrow", 38);
+    assert_eq!(h["shared"]["ends"][0]["after"], returned);
+    assert_eq!(gap(h, 40)[1]["demands"][0]["issue"], waiting);
+    check_edit(src, h, 40, 0, "through.write", "; &mut *s;", &[]);
+    check_edit(
+        src,
+        h,
+        40,
+        1,
+        "through.write",
+        "; &mut *results;",
+        &[("E0499", 40, 38)],
+    );
+    let h = &rows[5]["values"]["Ok"];
+    let call = line(h, "Complete", 46);
+    let delivery = line(h, "Return", 47);
+    assert!(call < delivery);
+    check_edit(src, h, 47, 0, "exclusive", "; &mut s;", &[]);
+}

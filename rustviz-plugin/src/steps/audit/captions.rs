@@ -484,15 +484,15 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     .strip_prefix(&prefix)
                     .context("mutable holder")?;
             }
+            let end = if *several {
+                "The last of these borrows"
+            } else {
+                "This borrow"
+            };
+            rest = rest
+                .strip_prefix(&format!(" {end} ends on L{until}."))
+                .context("loan date")?;
             if hidden.is_none() {
-                let end = if *several {
-                    "The last of these borrows"
-                } else {
-                    "This borrow"
-                };
-                rest = rest
-                    .strip_prefix(&format!(" {end} ends on L{until}."))
-                    .context("loan date")?;
                 if restriction.replace {
                     ensure!(restriction.through, "replacement under a direct loan");
                     rest = rest

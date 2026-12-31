@@ -161,6 +161,11 @@ fn accounting(
             assert!(!gap(r, "s", 8) && gap(r, "pen", 8) && gap(r, "s", 9));
             assert!(!gap(r, "first", 19) && gap(r, "first", 20));
         }
+        "breaks" => {
+            assert!(!gap(r, "words₁", 5) && gap(r, "words₂", 5));
+            assert!(!gap(r, "text₁", 13) && gap(r, "text₂", 13));
+            assert!(gap(r, "text", 31) && gap(r, "s", 39));
+        }
         "obstacles" => {
             assert!(gap(r, "r", 5) && gap(r, "q", 5));
             assert!(!gap(r, "r", 6) && !gap(r, "q", 6));
@@ -486,6 +491,11 @@ fn moves_and_omissions_reach_the_library() {
             "handoff",
             include_str!("../../rustviz-plugin/steps/17/handoff.rs"),
             (5, 0, 0),
+        ),
+        (
+            "breaks",
+            include_str!("../../rustviz-plugin/steps/17/breaks.rs"),
+            (6, 0, 0),
         ),
         (
             "keepers",

@@ -963,7 +963,7 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
             "7",
             "x₁",
             "hidden",
-            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r₁.",
+            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r₁. This borrow ends on L9.",
         ),
         (
             "12",

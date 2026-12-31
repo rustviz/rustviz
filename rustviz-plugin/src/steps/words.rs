@@ -652,18 +652,18 @@ impl Claim {
                         format!("{by} has reserved a mutable borrow of {target}.")
                     });
                 }
-                if let Some((spelling, by)) = hidden {
-                    return format!(
-                        "{owner} still has its value, but here {spelling} means {by}. {}",
-                        loan.join(" ")
-                    );
-                }
                 let end = if *several {
                     "The last of these borrows"
                 } else {
                     "This borrow"
                 };
                 loan.push(format!("{end} ends on L{until}."));
+                if let Some((spelling, by)) = hidden {
+                    return format!(
+                        "{owner} still has its value, but here {spelling} means {by}. {}",
+                        loan.join(" ")
+                    );
+                }
                 if through {
                     if restriction.replace {
                         loan.push(format!("You can replace {owner}."));
@@ -987,7 +987,7 @@ mod tests {
                 hidden: Some((x(), "x₂".into()))
             }
             .say(),
-            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r."
+            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r. This borrow ends on L7."
         );
         assert_eq!(
             Release {

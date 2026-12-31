@@ -1052,3 +1052,29 @@ fn a_pointer_close_can_end_a_different_loan_from_its_childs_last_use() {
         }
     });
 }
+
+#[test]
+fn the_hidden_place_still_owes_its_date() {
+    with_compiler("17/breaks", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, good).unwrap();
+        for sentence in [
+            "words₁ still has its value, but here words means words₂. push has reserved a mutable borrow of words₁.",
+            "text₁ still has its value, but here text means text₂. text₁ is borrowed mutably by pen.",
+            "r₁ still has its value, but here r means r₂. The value behind r₁ is borrowed immutably by view."
+        ] {
+            let mut p=draft();
+            for line in [7,16,26] {
+                p.timeline_panel=p.timeline_panel.replace(&format!("{sentence} This borrow ends on L{line}."),sentence);
+            }
+            assert_ne!(p.timeline_panel,draft().timeline_panel,"{sentence}");
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file,&records,p).is_err(),"{sentence}");
+        }
+    });
+}
