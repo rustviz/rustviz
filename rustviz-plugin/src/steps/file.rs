@@ -101,6 +101,10 @@ impl File {
         }
         let start = span.lo().0.checked_sub(self.start.0)? as usize;
         let end = span.hi().0.checked_sub(self.start.0)? as usize;
+        self.range(start, end)
+    }
+
+    pub fn range(&self, start: usize, end: usize) -> Option<Site> {
         self.text.get(start..end)?;
         Some(Site {
             first: self.line(start),
@@ -222,12 +226,7 @@ impl Statements<'_> {
         if start >= end {
             return Err(error);
         }
-        Ok(Site {
-            start,
-            end,
-            first: self.file.line(start),
-            last: self.file.line(end - 1),
-        })
+        self.file.range(start, end).ok_or(error)
     }
 }
 
@@ -419,4 +418,30 @@ impl File {
         self.hidden = omitted;
         out
     }
+}
+
+#[test]
+fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
+    compiler_test::with_compiler("12/formatting", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        // The cursor now includes the newline and indentation up to
+        // each brace. For the unit tail this loses a valid insertion.
+        // For the String result no line changes. Both extents are wrong.
+        for (&brace, end) in &mut file.before_close {
+            *end = brace;
+        }
+        for name in ["label", "together"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let written = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let history = values::evaluate(&written).unwrap();
+            assert!(matches!(
+                replay::check(tcx, &file, def, &written, &history, &chain),
+                Err(replay::Error::Source)
+            ));
+        }
+    });
 }

@@ -164,28 +164,45 @@ fn receipt(
     ))
 }
 
-// Check independently that the block extent is precisely the
-// compiled tail, allowing only matched grouping around its anchor.
-fn check_enclosure(file: &File, extent: Site, anchor: Site) -> Check<()> {
+// Recover the complete statement from the compiled tail. Read both
+// margins all the way to known boundaries. Otherwise an overlong
+// tail could eat a comment, or start inside one at a stray '('.
+fn enclosure(file: &File, after: usize, brace: usize, anchor: Site) -> Check<Site> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-    let count = |range, expected| {
-        let text = file.text.get(range).ok_or(Error::Source)?;
-        let mut n = 0usize;
-        for token in tokenize(text, FrontmatterAllowed::No) {
-            match token.kind {
-                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
-                k if k == expected => n += 1,
-                _ => return Err(Error::Source),
+    let mut start = anchor.start;
+    let mut end = anchor.end;
+    let mut depth = 0usize;
+    let mut pos = after;
+    let left = file.text.get(after..start).ok_or(Error::Source)?;
+    for token in tokenize(left, FrontmatterAllowed::No) {
+        match token.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+            K::Semi if depth == 0 => (),
+            K::OpenParen => {
+                start = start.min(pos);
+                depth += 1;
             }
+            _ => return Err(Error::Source),
         }
-        Ok(n)
-    };
-    let opens = count(extent.start..anchor.start, K::OpenParen)?;
-    let closes = count(anchor.end..extent.end, K::CloseParen)?;
-    if opens != closes {
+        pos += token.len as usize;
+    }
+    pos = end;
+    let right = file.text.get(end..brace).ok_or(Error::Source)?;
+    for token in tokenize(right, FrontmatterAllowed::No) {
+        pos += token.len as usize;
+        match token.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+            K::CloseParen if depth != 0 => {
+                end = pos;
+                depth -= 1;
+            }
+            _ => return Err(Error::Source),
+        }
+    }
+    if depth != 0 {
         return Err(Error::Source);
     }
-    Ok(())
+    file.range(start, end).ok_or(Error::Source)
 }
 
 impl Outline {
@@ -258,8 +275,11 @@ impl Outline {
                 }
             }
             if let Some(e) = frame.expr {
-                let next = ranges.tail().map_err(|_| Error::Source)?;
-                check_enclosure(file, next, site(file, e.span.source_callsite())?)?;
+                let anchor = site(file, e.span.source_callsite())?;
+                let next = enclosure(file, start, scope.end - 1, anchor)?;
+                if ranges.tail().map_err(|_| Error::Source)? != next {
+                    return Err(Error::Source);
+                }
                 intervals.push(Between { start, row, next });
                 if !types.expr_ty(e).is_unit() {
                     continue;
