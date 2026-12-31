@@ -478,6 +478,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let kind = mark.attribute("data-rv-kind").unwrap();
         let slot = mark.attribute("data-rv-var").unwrap();
         let name = mark.attribute("data-rv-label").unwrap();
+        // An insertion answer has the only unfaded vertical ink.
+        if matches!(kind, "scope" | "connector") {
+            assert_eq!(mark.attribute("opacity"), Some("0.32"));
+        } else {
+            assert!(!mark.has_attribute("opacity"));
+        }
+        assert_eq!(mark.has_attribute("data-rv-state"), kind == "line");
+        if kind == "connector" {
+            assert_eq!(mark.attribute("pointer-events"), Some("none"));
+            assert!(mark
+                .children()
+                .all(|p| p.has_tag_name("polyline") && !p.has_attribute("class")));
+        }
         if matches!(kind, "connector" | "temporary") {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
@@ -548,6 +561,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .iter()
                     .enumerate()
                     .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
+            }
+            "scope" => {
+                let &(heading, label, token, ..) = headers.get(slot).unwrap();
+                assert!(heading <= a && a < b && a <= token[0] && token[0] <= b);
+                assert_eq!(label, name);
+                assert_eq!(details.pieces.len(), 2);
+                assert_eq!(details.pieces[0], [token]);
+                let [last] = details.pieces[1][..] else {
+                    panic!("expected a semicolon")
+                };
+                assert_eq!(last[0], b);
+                assert_eq!(source.token(last), ";");
+                assert_eq!(details.items.len(), 1);
+                assert_eq!(
+                    details.items[0].text,
+                    format!("{name} comes into scope after the ; on L{b}.")
+                );
             }
             "line" => {
                 let &(heading, label, token, reference, pointer, fixed) =

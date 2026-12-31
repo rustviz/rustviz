@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 mod code;
 
-pub(super) fn draw(file: &File, scene: &Scene) -> (String, String) {
+pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
     let css = crate::steps::style::stylesheet();
     // A shared token has one colour in the source. Keep every
     // occurrence's identity, including distinct event numbers when
@@ -22,8 +22,11 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String) {
     let (source, first) = code::panel(file, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
     let index = Index::new(file, first);
+    let mut bytes = Vec::new();
     for fig in &scene.figures {
+        let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
+        let content = panel.len();
         let mut a = Artist {
             links: &links,
             out: &mut panel,
@@ -32,10 +35,14 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String) {
             serial: 0,
         };
         a.paint();
+        let nonempty = panel.len() > content;
         panel.push_str("</g>");
+        if nonempty {
+            bytes.push((panel.len() - start, fig.body.owner));
+        }
     }
     panel.push_str("</svg>");
-    (source, panel)
+    (source, panel, bytes)
 }
 
 fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
@@ -259,22 +266,33 @@ impl Artist<'_> {
         let x = self.fig.x[s.slot];
         let (a, b) = (s.start, s.end);
         let who = self.subject(Port::Column(s.slot));
-        let attrs = match &s.gap {
-            Some(g) => self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word)),
-            None => "data-rv-kind=\"connector\" pointer-events=\"none\"".into(),
-        };
         let (state, dash) = match s.brush {
             Brush::Full => ("full_privilege", ""),
             Brush::Double => ("partial_privilege", ""),
             Brush::Hidden => ("hidden", ""),
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
         };
+        let attrs = match &s.purpose {
+            Purpose::Answer(g) => {
+                self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word))
+            }
+            Purpose::Scope => {
+                let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
+                self.attributes("scope", site.first, site.last, std::slice::from_ref(word))
+            }
+            Purpose::Join => r#"data-rv-kind="connector" pointer-events="none""#.into(),
+        };
+        let ink = if matches!(s.purpose, Purpose::Answer(_)) {
+            format!(r#"data-rv-state="{state}""#)
+        } else {
+            r#"opacity="0.32""#.into()
+        };
         write!(
             self.out,
-            r#"<g {attrs} {who} data-rv-state="{state}" stroke="var(--ink)" fill="none">"#
+            r#"<g {attrs} {who} {ink} stroke="var(--ink)" fill="none">"#
         )
         .unwrap();
-        if s.gap.is_some() {
+        if !matches!(s.purpose, Purpose::Join) {
             write!(
                 self.out,
                 r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#

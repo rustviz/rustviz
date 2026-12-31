@@ -182,17 +182,28 @@ substitute rules out **all** drawings in the file. The listing can
 still display the symbols with the omission notice.
 
 **Selection lemma.** The [launcher](../src/steps/selection.rs)
-creates a private staging directory per invocation. A candidate must
-have loaded the selected file. With an explicit file there must be
-one answer. A single crate can read both its root and the selected
-module, so uniqueness alone proves too little. Compare the selected
-identity in the staged answer against the original `--file` path
+creates a private staging directory per invocation. For Cargo source
+selection, quantify only over driver sessions that stage a result
+there. Each has loaded the selected file for that session. The
+[staging rule](../src/steps/selection.rs) treats a non-executable target
+as a library and an executable with `CARGO_BIN_NAME` as a binary.
+An executable without that marker, in particular a build script,
+does not stage a candidate. Neither do other invocations of Cargo.
+A module may also be compiled by `build.rs` with a different
+definition of a type. The edit claim for the selected compilation
+says nothing about the result of making that edit in such a second
+compilation.
+
+With an explicit file there must be one answer. A single crate can
+read both its root and the selected module, so uniqueness alone
+proves too little. Compare the selected identity in the staged
+answer against the original `--file` path
 held by the launcher, independently of the driver's choice. A
 direct driver checks that identity before writing. For the default
-root prefer a unique library, otherwise
-a unique binary. In the presence of other candidates check that
-none of their input lists contains the selected root. Sharing or
-a tie fails the command. Only after Cargo reports success may the
+root prefer a unique library, otherwise a unique binary. In the
+presence of other candidates check that none of their input lists
+contains the selected root. Sharing or a tie fails the command.
+Only after Cargo reports success may the
 selected result and its own advice be delivered. Thus a late error
 in the same target or another target cannot leave a new published
 answer. Together these lemmas give S.
