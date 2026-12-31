@@ -229,6 +229,23 @@ fn svg_width(svg: &str) -> Option<u32> {
 	root[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
+// The counter is a position, shared by successive builds. Give the
+// chapter and both assets the same identity. Include both checked
+// strings so changing the drawing alone also changes the code URL.
+// NUL is impossible in either XML document.
+fn pair_version(code: &str, timeline: &str) -> String {
+	use sha2::{Digest, Sha256};
+	let mut digest = Sha256::new();
+	digest.update(code.as_bytes());
+	digest.update([0]);
+	digest.update(timeline.as_bytes());
+	format!("{:x}", digest.finalize())
+}
+
+fn stamp(svg: &str, version: &str) -> String {
+	svg.replacen("<svg ", &format!("<svg data-rv-version=\"{version}\" "), 1)
+}
+
 /// The figure: the code panel and the timeline side by side. The timeline
 /// keeps its full width (it can't be read squeezed), and the code panel's
 /// wrapper takes the rest, scrolling sideways when a line is too long
@@ -236,17 +253,17 @@ fn svg_width(svg: &str) -> Option<u32> {
 /// that is less (#1212): a timeline about as wide as the content column
 /// left it ~30px, with the code scrolled out of view. When both don't
 /// fit, the whole figure scrolls sideways instead.
-fn figure_div(id_attr: &str, height: i32, root: &str, dir: &str, code_width: Option<u32>) -> String {
+fn figure_div(id_attr: &str, height: i32, root: &str, dir: &str, version: &str, code_width: Option<u32>) -> String {
 	let floor = code_width.map_or("50%".to_owned(), |w| format!("min(50%, {w}px)"));
 	format!(
 		r#"<div class="flex-container vis_block"{id_attr}
       style="position:relative; margin-left:-75px; margin-right:-75px; display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: {height}px">
       <noscript>Turn on JavaScript to open the two RustViz panels.</noscript>
-      <template class="rv-pair">
+      <template class="rv-pair" data-rv-version="{version}">
       <div style="flex: 1 1 auto; min-width: {floor}; overflow-x: auto; overflow-y: hidden">
-      <object type="image/svg+xml" class="{dir} code_panel" data="{root}examples/{dir}/vis_code.svg" style="display: block; min-width: 100%">RustViz couldn’t load the code panel.</object>
+      <object type="image/svg+xml" class="{dir} code_panel" data="{root}examples/{dir}/vis_code.svg?rv={version}" style="display: block; min-width: 100%">RustViz couldn’t load the code panel.</object>
       </div>
-      <object type="image/svg+xml" class="{dir} tl_panel" data="{root}examples/{dir}/vis_timeline.svg" style="width: auto; flex-grow: 0; flex-shrink: 0" onmouseenter="helpers('{dir}')">RustViz couldn’t load the timeline.</object>
+      <object type="image/svg+xml" class="{dir} tl_panel" data="{root}examples/{dir}/vis_timeline.svg?rv={version}" style="width: auto; flex-grow: 0; flex-shrink: 0" onmouseenter="helpers('{dir}')">RustViz couldn’t load the timeline.</object>
       </template>
       </div>"#
 	)
@@ -289,9 +306,11 @@ fn rustviz_handler(
 				eprintln!("rustviz: {}:{}: {why}", source.0.display(), source.1 + row);
 			}
 			let code = rv.code_panel_string();
+			let timeline = rv.timeline_panel_string();
+			let version = pair_version(&code, &timeline);
 			let panels = fs::create_dir_all(&example_dir)
-				.and_then(|()| fs::write(example_dir.join("vis_code.svg"), &code))
-				.and_then(|()| fs::write(example_dir.join("vis_timeline.svg"), rv.timeline_panel_string()));
+				.and_then(|()| fs::write(example_dir.join("vis_code.svg"), stamp(&code, &version)))
+				.and_then(|()| fs::write(example_dir.join("vis_timeline.svg"), stamp(&timeline, &version)));
 			if let Err(e) = panels {
 				warn!("example {ex_counter} failed to write both panels: {e}");
 				return diagnostic("Error writing visualization", &e.to_string());
@@ -303,7 +322,7 @@ fn rustviz_handler(
 				.map(|id| format!(" data-rv-figure-id=\"{}\"", id))
 				.unwrap_or_default();
 			let visualization_div =
-				figure_div(&id_attr, rv.height(), root, &example_dir_str, svg_width(&code));
+				figure_div(&id_attr, rv.height(), root, &example_dir_str, &version, svg_width(&code));
 
 			format!(
 				"{}{}{}",
@@ -465,15 +484,34 @@ mod tests {
 	}
 
 	#[test]
+	fn one_revision_names_both_assets_and_their_exact_contents() {
+		let code = "<svg data-rv-panel=\"code\"><text>&amp;</text></svg>";
+		let timeline = "<svg data-rv-panel=\"timeline\"></svg>";
+		let rev = pair_version(code, timeline);
+		assert_ne!(rev, pair_version(code, "other drawing"));
+		assert_ne!(rev, pair_version("other code", timeline));
+		assert_ne!(pair_version("ab", "c"), pair_version("a", "bc"));
+		let stamp_attr = format!(" data-rv-version=\"{rev}\"");
+		for panel in [code, timeline] {
+			let asset = stamp(panel, &rev);
+			assert!(asset.starts_with(&format!("<svg{stamp_attr} ")));
+			assert_eq!(asset.replacen(&stamp_attr, "", 1), panel);
+		}
+		let div = figure_div("", 100, "../", "example-1", &rev, None);
+		assert!(div.contains(&format!("<template class=\"rv-pair\"{stamp_attr}>")));
+		assert_eq!(div.matches(&format!("?rv={rev}")).count(), 2);
+	}
+
+	#[test]
 	fn code_panel_keeps_a_floor_next_to_a_wide_timeline() {
 		// #1212: the code panel's wrapper gets at least half the row (or
 		// its own width), and the figure scrolls when both don't fit.
 		let svg = "<svg width=\"715px\" height=\"455px\" xmlns=\"http://www.w3.org/2000/svg\">";
 		assert_eq!(svg_width(svg), Some(715));
-		let div = figure_div("", 455, "../", "example-0", svg_width(svg));
+		let div = figure_div("", 455, "../", "example-0", "abc", svg_width(svg));
 		assert!(div.contains("min-width: min(50%, 715px)"), "{}", div);
 		for panel in ["code", "timeline"] {
-			assert!(div.contains(&format!("data=\"../examples/example-0/vis_{panel}.svg\"")));
+			assert!(div.contains(&format!("data=\"../examples/example-0/vis_{panel}.svg?rv=abc\"")));
 		}
 		assert!(!div.contains("min-width: 0;"), "{}", div);
 		assert!(
@@ -481,7 +519,7 @@ mod tests {
 			"{}",
 			div
 		);
-		assert!(figure_div("", 1, "", "e", None).contains("min-width: 50%"));
+		assert!(figure_div("", 1, "", "e", "abc", None).contains("min-width: 50%"));
 	}
 
 	#[test]
