@@ -22,6 +22,7 @@ mod code;
 mod contract;
 mod listing;
 mod marks;
+mod speech;
 #[cfg(test)]
 mod tests;
 mod tracks;
@@ -137,13 +138,10 @@ fn members<'a>(
             groups.entry(reason).or_default().push(r.name.clone());
         }
     }
-    ensure!(
-        page.notes
-            .iter()
-            .cloned()
-            .eq(groups.into_iter().map(|(n, names)| n.say(&names))),
-        "omission notices"
-    );
+    ensure!(groups.len() == page.notes.len(), "omission notices");
+    for ((reason, names), text) in groups.into_iter().zip(&page.notes) {
+        speech::notice(reason, &names, text).context("omission notice")?;
+    }
     Ok(bodies)
 }
 

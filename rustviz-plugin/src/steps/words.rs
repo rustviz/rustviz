@@ -47,7 +47,11 @@ pub enum Ground {
 }
 
 fn whole_noun(name: &str) -> String {
-    let article = if name.starts_with(['A', 'E', 'I', 'O']) || name.starts_with("r#") {
+    // Read a single initial as a letter, otherwise use the start
+    // of the first path component. The raw prefix is pronounced R.
+    let head = name.split([':', '#', ' ']).next().unwrap_or_default();
+    let letter = head.len() == 1 && "FHLMNRSXfhlmnrsx".contains(head);
+    let article = if name.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) || letter {
         "an"
     } else {
         "a"
@@ -167,7 +171,7 @@ impl Kind {
     fn at_gap(&self) -> String {
         if let Self::Value(Ground::Whole(w)) = self {
             let name = &w.name;
-            if name.chars().count() > 32 {
+            if name.chars().count() > 32 && !name.contains(" (L") {
                 if let Some((head, _)) = name.split_once('<') {
                     if matches!(head, "Vec" | "Box" | "Option") {
                         return whole_noun(&format!("{head}<…>"));
@@ -953,6 +957,15 @@ mod tests {
             ),
             (Full(x(), whole("Item", Transfer::Copy)), "x holds an Item."),
             (Full(x(), whole("Unit", Transfer::Move)), "x holds a Unit."),
+            (
+                Full(x(), whole("animals::Cat", Transfer::Move)),
+                "x holds an animals::Cat.",
+            ),
+            (
+                Full(x(), whole("own::Option", Transfer::Move)),
+                "x holds an own::Option.",
+            ),
+            (Full(x(), whole("M", Transfer::Move)), "x holds an M."),
             (
                 Parameter(x(), t.clone()),
                 "The caller moves a Ticket into x.",

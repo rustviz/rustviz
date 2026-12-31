@@ -170,13 +170,6 @@ fn supply<'a>(f: &'a Function, h: &'a History, id: Id) -> Result<&'a Kind> {
     )
 }
 
-fn index(n: usize) -> String {
-    n.to_string()
-        .bytes()
-        .map(|c| ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'][usize::from(c - b'0')])
-        .collect()
-}
-
 fn spelling(raw: &str) -> String {
     // Retain whole non-trivia tokens. Adjacent identifiers around
     // the qualification keyword "as" need separators.
@@ -390,7 +383,7 @@ impl Contract {
             let mut label = b.spelling.clone();
             if same.clone().count() > 1 {
                 let rank = same.filter(|v| v.token.start <= b.token.start).count();
-                label.push_str(&index(rank));
+                label.push_str(&speech::number(rank));
             }
             ensure!(label == b.label, "wrong declaration number");
             let mut title = vec![Sentence::at(
@@ -1124,11 +1117,7 @@ impl Contract {
                         ensure!(kind.needs_drop(), "drop without glue");
                         c.columns.push(Column {
                             kind: kind.clone(),
-                            label: format!(
-                                "the temporary {}{}",
-                                kind.spelling(),
-                                if n > 1 { index(n) } else { String::new() }
-                            ),
+                            label: speech::temporary(kind, n),
                             title: vec![],
                             shadows: vec![],
                             changes: vec![],
