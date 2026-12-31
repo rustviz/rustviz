@@ -15,6 +15,9 @@ pub(super) struct File {
     pub text: String,
     pub lines: Vec<usize>,
     pub hidden: BTreeSet<usize>,
+    // Last non-trivia token end before each written closing brace.
+    before_close: BTreeMap<usize, usize>,
+    markers: BTreeMap<usize, Marker>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -49,7 +52,7 @@ impl File {
         let text = file.src.as_deref()?.clone();
         let mut lines = vec![0];
         lines.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        Some(Self {
+        let mut selected = Self {
             start: file.start_pos,
             path: match &file.name {
                 FileName::Real(real) => real.local_path().map(|p| p.to_owned()),
@@ -58,7 +61,34 @@ impl File {
             text,
             lines,
             hidden: BTreeSet::new(),
-        })
+            before_close: BTreeMap::new(),
+            markers: BTreeMap::new(),
+        };
+        selected.index();
+        Some(selected)
+    }
+
+    // Lex once, even when the last expression of a block contains
+    // many more blocks. Comments cannot supply a brace or a value.
+    fn index(&mut self) {
+        let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
+        let mut last = offset;
+        for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
+            let end = offset + token.len as usize;
+            if token.kind == K::CloseBrace {
+                self.before_close.insert(offset, last);
+            }
+            match token.kind {
+                K::LineComment { doc_style: None } => {
+                    if let Some(kind) = marker(&self.text[offset..end]) {
+                        self.markers.insert(self.line(offset), kind);
+                    }
+                }
+                K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
+                _ => last = end,
+            }
+            offset = end;
+        }
     }
 
     fn line(&self, byte: usize) -> usize {
@@ -87,74 +117,14 @@ impl File {
         self.site(span).ok_or((Reason::MissingSource, span))
     }
 
-    // An expanded statement can have just the macro's call site,
-    // without its semicolon. In particular the destruction of an
-    // unkept format! result needs the real statement terminator.
-    pub fn statement(&self, span: Span, semi: bool) -> Check<Site> {
-        if !span.from_expansion() {
-            return self.written(span);
-        }
-        let call = span.source_callsite();
-        let site = self.written(call)?;
-        if semi {
-            let mut hi = call.hi();
-            for t in tokenize(&self.text[site.end..], FrontmatterAllowed::No) {
-                hi = hi + BytePos(t.len);
-                match t.kind {
-                    K::Whitespace
-                    | K::BlockComment { .. }
-                    | K::LineComment { .. }
-                    | K::CloseParen => continue,
-                    K::Semi => return self.written(call.with_hi(hi)),
-                    _ => break,
-                }
-            }
-        }
-        Ok(site)
-    }
-
-    // A macro call site can lose all surrounding parentheses.
-    // The last expression has no statement span to put them back.
-    // Account for the entire suffix up to the block's closing brace.
-    pub fn tail(&self, block: Site, start: usize, span: Span) -> Check<Site> {
-        if !span.from_expansion() {
-            return self.written(span);
-        }
-        let mut site = self.written(span.source_callsite())?;
-        let error = (Reason::MissingSource, span);
-        let prefix = self.text.get(start..site.start).ok_or(error)?;
-        let suffix = self.text.get(site.end..block.end - 1).ok_or(error)?;
-        let mut depth = 0;
-        let mut at = start;
-        for t in tokenize(prefix, FrontmatterAllowed::No) {
-            match t.kind {
-                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
-                K::Semi if depth == 0 => (),
-                K::OpenParen => {
-                    if depth == 0 {
-                        site.start = at;
-                        site.first = self.line(at);
-                    }
-                    depth += 1;
-                }
-                _ => return Err(error),
-            }
-            at += t.len as usize;
-        }
-        at = site.end;
-        for t in tokenize(suffix, FrontmatterAllowed::No) {
-            at += t.len as usize;
-            match t.kind {
-                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
-                K::CloseParen if depth > 0 => {
-                    depth -= 1;
-                    site.end = at;
-                    site.last = self.line(at - 1);
-                }
-                _ => return Err(error),
-            }
-        }
-        (depth == 0).then_some(site).ok_or(error)
+    pub fn statements(&self, span: Span) -> Check<Statements<'_>> {
+        let block = self.written(span)?;
+        Ok(Statements {
+            file: self,
+            span,
+            block,
+            start: block.start + 1,
+        })
     }
 
     // Read the actual MIR operand. Its enclosing parentheses have been
@@ -190,6 +160,74 @@ impl File {
 
     pub fn snippet(&self, s: Site) -> &str {
         &self.text[s.start..s.end]
+    }
+}
+
+/// Statement boundaries in one block. The cursor advances over
+/// statements, never over the producers of their values.
+pub(super) struct Statements<'a> {
+    file: &'a File,
+    span: Span,
+    pub block: Site,
+    start: usize,
+}
+
+impl Statements<'_> {
+    pub fn next(&mut self, s: &rustc_hir::Stmt<'_>) -> Check<Site> {
+        let mut span = s.span.source_callsite();
+        // An expanded statement can retain just the invocation.
+        // The drop of an unkept String needs the actual semicolon.
+        if s.span.from_expansion() && matches!(s.kind, rustc_hir::StmtKind::Semi(_)) {
+            let from = self.file.written(span)?.end;
+            let mut hi = span.hi();
+            for t in tokenize(&self.file.text[from..], FrontmatterAllowed::No) {
+                hi = hi + BytePos(t.len);
+                match t.kind {
+                    K::Whitespace
+                    | K::BlockComment { .. }
+                    | K::LineComment { .. }
+                    | K::CloseParen => continue,
+                    K::Semi => span = span.with_hi(hi),
+                    _ => (),
+                }
+                break;
+            }
+        }
+        let site = self.file.written(span)?;
+        self.start = site.end;
+        Ok(site)
+    }
+
+    // HIR tells us whether there is a tail. Take its full extent
+    // from the suffix of the block, independently of its expression
+    // form and of any grouping lost during expansion.
+    pub fn tail(self) -> Check<Site> {
+        let error = (Reason::MissingSource, self.span);
+        let &end = self
+            .file
+            .before_close
+            .get(&(self.block.end - 1))
+            .ok_or(error)?;
+        let suffix = self.file.text.get(self.start..end).ok_or(error)?;
+        let mut start = self.start;
+        for token in tokenize(suffix, FrontmatterAllowed::No) {
+            if !matches!(
+                token.kind,
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } | K::Semi
+            ) {
+                break;
+            }
+            start += token.len as usize;
+        }
+        if start >= end {
+            return Err(error);
+        }
+        Ok(Site {
+            start,
+            end,
+            first: self.file.line(start),
+            last: self.file.line(end - 1),
+        })
     }
 }
 
@@ -262,17 +300,7 @@ impl File {
         tcx: TyCtxt<'_>,
         owners: &[(LocalDefId, Site)],
     ) -> BTreeMap<u32, Omission> {
-        let mut markers = BTreeMap::new();
-        let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
-        for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
-            let end = offset + token.len as usize;
-            if matches!(token.kind, K::LineComment { doc_style: None }) {
-                if let Some(kind) = marker(&self.text[offset..end]) {
-                    markers.insert(self.line(offset), kind);
-                }
-            }
-            offset = end;
-        }
+        let markers = self.markers.clone();
         let mut out = BTreeMap::new();
         if markers.is_empty() {
             return out;

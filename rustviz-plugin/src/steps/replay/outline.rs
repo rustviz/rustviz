@@ -161,6 +161,30 @@ fn receipt(
     ))
 }
 
+// Check independently that the block extent is precisely the
+// compiled tail, allowing only matched grouping around its anchor.
+fn check_enclosure(file: &File, extent: Site, anchor: Site) -> Check<()> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let count = |range, expected| {
+        let text = file.text.get(range).ok_or(Error::Source)?;
+        let mut n = 0usize;
+        for token in tokenize(text, FrontmatterAllowed::No) {
+            match token.kind {
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+                k if k == expected => n += 1,
+                _ => return Err(Error::Source),
+            }
+        }
+        Ok(n)
+    };
+    let opens = count(extent.start..anchor.start, K::OpenParen)?;
+    let closes = count(anchor.end..extent.end, K::CloseParen)?;
+    if opens != closes {
+        return Err(Error::Source);
+    }
+    Ok(())
+}
+
 impl Outline {
     pub fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
@@ -210,14 +234,13 @@ impl Outline {
         }
         let mut blocks = Vec::new();
         for frame in syntax.blocks {
-            let scope = site(file, frame.span)?;
+            let mut ranges = file.statements(frame.span).map_err(|_| Error::Source)?;
+            let scope = ranges.block;
             blocks.push(scope);
             let mut start = scope.start + 1;
             let mut row = scope.first;
             for s in frame.stmts {
-                let next = file
-                    .statement(s.span, matches!(s.kind, S::Semi(_)))
-                    .map_err(|_| Error::Source)?;
+                let next = ranges.next(s).map_err(|_| Error::Source)?;
                 intervals.push(Between { start, row, next });
                 (start, row) = (next.end, next.last);
                 match s.kind {
@@ -232,7 +255,8 @@ impl Outline {
                 }
             }
             if let Some(e) = frame.expr {
-                let next = file.tail(scope, start, e.span).map_err(|_| Error::Source)?;
+                let next = ranges.tail().map_err(|_| Error::Source)?;
+                check_enclosure(file, next, site(file, e.span.source_callsite())?)?;
                 intervals.push(Between { start, row, next });
                 if !types.expr_ty(e).is_unit() {
                     continue;

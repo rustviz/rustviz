@@ -48,7 +48,7 @@ pub(super) struct Scope {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Enclosure {
     Terminal(Site),
-    Grouped(Site),
+    TailStatement(Site),
 }
 
 impl Scope {
@@ -58,8 +58,8 @@ impl Scope {
 
     pub fn tail_extent(&self) -> Option<Site> {
         match self.enclosure {
-            Some(Enclosure::Terminal(s) | Enclosure::Grouped(s)) => Some(s),
-            None => self.tail.as_ref().map(|e| e.site),
+            Some(Enclosure::Terminal(s) | Enclosure::TailStatement(s)) => Some(s),
+            None => None,
         }
     }
 
@@ -665,7 +665,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         if block.targeted_by_break || !matches!(block.rules, hir::BlockCheckMode::DefaultBlock) {
             return Err((Block, block.span));
         }
-        let site = self.file.written(block.span)?;
+        let mut ranges = self.file.statements(block.span)?;
+        let site = ranges.block;
         let mut statements = Vec::new();
         let mut enclosure = None;
         let mut tail = block.expr;
@@ -679,9 +680,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 _ => stmt.span,
             };
             source(self.cx, stmt.hir_id, here)?;
-            let statement = self
-                .file
-                .statement(stmt.span, matches!(stmt.kind, S::Semi(_)))?;
+            let statement = ranges.next(stmt)?;
             let action = match stmt.kind {
                 S::Let(l)
                     if l.els.is_none()
@@ -746,14 +745,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
 
         let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
-        if let (Some(e), Some(value)) = (block.expr, &tail) {
-            if e.span.from_expansion() {
-                let start = statements.last().map_or(site.start + 1, |s| s.site.end);
-                let extent = self.file.tail(site, start, e.span)?;
-                if extent != value.site {
-                    enclosure = Some(Enclosure::Grouped(extent));
-                }
-            }
+        if block.expr.is_some() {
+            enclosure = Some(Enclosure::TailStatement(ranges.tail()?));
         }
         for s in statements.iter().rev() {
             if let Action::Let { slot, .. } = s.action {

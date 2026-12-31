@@ -97,8 +97,9 @@ grouping parentheses too. The call can be alone on line 4 between
 an opening parenthesis on line 3 and a closing one on line 5.
 Only above line 3 and, for unit after adding a semicolon, below
 line 5 can a statement be inserted. HIR can lose both parentheses
-because the generated expression lies in a different file. Recover
-them between the preceding statement and the closing brace. Only
+because the generated expression lies in a different file. The
+[block rule](2-values.md) recovers them between the preceding
+statement and the closing brace. Only
 trivia and empty statements precede the opens, only trivia follows
 the closes, and the counts match. An explicit return already has
 its entire statement span. The second reader also checks that
