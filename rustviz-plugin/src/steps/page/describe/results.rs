@@ -20,11 +20,7 @@ impl Book<'_> {
         }
     }
 
-    pub(super) fn result_word(&self, call: Id) -> Word {
-        let Call { requires, path, .. } = &self.h.events[call].action else {
-            unreachable!()
-        };
-        let (to, target) = self.receipt_of(call);
+    pub(super) fn result_owners(&self, call: Id) -> Vec<String> {
         let mut owners = vec![];
         for k in &self.h.shared.results[&call] {
             let owner = self.h.shared.loans[k].owner;
@@ -33,14 +29,18 @@ impl Book<'_> {
                 owners.push(label.clone());
             }
         }
+        owners
+    }
+
+    pub(super) fn result_word(&self, call: Id) -> Word {
+        let Call { requires, path, .. } = &self.h.events[call].action else {
+            unreachable!()
+        };
+        let (to, target) = self.receipt_of(call);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
             to,
-            owners,
-            positions: requires
-                .iter()
-                .map(|r| (r.position + 1).to_string())
-                .collect(),
+            owners: self.result_owners(call),
         };
         let mut word = Word::new(Fact::Event(call), claim, *path);
         if let Some(token) = target {

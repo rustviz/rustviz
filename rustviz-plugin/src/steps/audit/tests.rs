@@ -778,10 +778,19 @@ fn a_result_cannot_lose_one_input_or_certify_a_target() {
         publish(&file, &records, page::render(&file, &records)).unwrap();
         for (old, new) in [
             ("[8,24,26]", "[8,20,22]"),
-            ("arguments 1 and 2.", "argument 1."),
-            ("It keeps x and y borrowed.", "It points to x."),
+            (
+                "using r keeps x and y borrowed.",
+                "using r keeps x borrowed.",
+            ),
+            (
+                "By longest’s signature, using r keeps x and y borrowed.",
+                "It points to x.",
+            ),
             ("so this borrow ends on L10.", "so this borrow ends on L9."),
-            ("the old value of y.", "the old value of x."),
+            (
+                "using z would keep x and y borrowed.",
+                "using z would keep y borrowed.",
+            ),
         ] {
             let mut p = page::render(&file, &records);
             assert!(p.timeline_panel.contains(old));

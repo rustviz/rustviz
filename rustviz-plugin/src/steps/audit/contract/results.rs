@@ -64,7 +64,6 @@ impl Contract {
             let call = &self.calls[&i].0;
             let (to, target) = uses.remove(&i).unwrap_or((Receipt::Unused, None));
             let mut previous = None;
-            let mut positions = vec![];
             let mut issues = BTreeSet::new();
             for r in requires {
                 ensure!(
@@ -72,7 +71,6 @@ impl Contract {
                     "repeated or reordered requirement"
                 );
                 previous = Some(r.position);
-                positions.push((r.position + 1).to_string());
                 let operand = args.get(r.position).context("missing argument position")?;
                 let k = match *operand {
                     Input::Constant => continue,
@@ -161,7 +159,6 @@ impl Contract {
             let claim = Claim::ReferenceResult {
                 call: call.clone(),
                 to,
-                positions,
                 owners,
             };
             let mut receipt = Sentence::event(i, claim, *path).to(target);

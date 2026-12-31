@@ -329,7 +329,6 @@ pub enum Claim {
     ReferenceResult {
         call: String,
         to: Receipt,
-        positions: Vec<String>,
         owners: Vec<String>,
     },
     CallBorrow {
@@ -359,7 +358,7 @@ pub enum Claim {
         owner: String,
     },
     Invalid {
-        via: Option<String>,
+        via: Option<(String, Vec<String>)>,
         name: String,
         owner: String,
         cause: Change,
@@ -517,12 +516,7 @@ impl Claim {
                     format!("{call} has returned, so {}", end_of_borrow(owner, *still))
                 }
             }
-            ReferenceResult {
-                call,
-                to,
-                positions,
-                owners,
-            } => {
+            ReferenceResult { call, to, owners } => {
                 let mut text = match to {
                     Receipt::Binding(name) => {
                         format!("{name} is assigned the immutable reference that {call} returns.")
@@ -537,19 +531,17 @@ impl Claim {
                         format!("The immutable reference that {call} returns isn’t used.")
                     }
                 };
-                if !owners.is_empty() && !matches!(to, Receipt::Unused) {
-                    text.push_str(&format!(" It keeps {} borrowed.", list(owners)));
-                }
-                if !positions.is_empty() {
-                    let inputs = if positions.len() == 1 {
-                        "argument"
-                    } else {
-                        "arguments"
-                    };
-                    text.push_str(&format!(
-                        " The signature ties the result to {inputs} {}.",
-                        list(positions)
-                    ));
+                if !owners.is_empty() {
+                    match to {
+                        Receipt::Binding(name) => text.push_str(&format!(
+                            " By {call}’s signature, using {name} keeps {} borrowed.",
+                            list(owners)
+                        )),
+                        Receipt::Argument(_) => {
+                            text.push_str(&format!(" Using it keeps {} borrowed.", list(owners)))
+                        }
+                        Receipt::Caller | Receipt::Unused => {}
+                    }
                 }
                 text
             }
@@ -607,8 +599,11 @@ impl Claim {
                     Change::Assignment => "was reassigned",
                     Change::End => "went out of scope",
                 };
-                let detail = via.as_ref().map_or_else(String::new, |call| {
-                    format!(" The result of {call} requires the old value of {owner}.")
+                let detail = via.as_ref().map_or_else(String::new, |(call, owners)| {
+                    format!(
+                        " By {call}’s signature, using {name} would keep {} borrowed.",
+                        list(owners)
+                    )
                 });
                 let mut sentence = format!("{owner} {change} on L{line}, so you can’t use {name}");
                 if let Some((spelling, by)) = hidden {

@@ -64,6 +64,29 @@ pub(super) struct Caption {
 
 // Check the participants and date independently of say(). Preserve
 // repetitions and declaration order, including numbered shadowed names.
+// Pick off the expected labels, one at a time, with the separator
+// determined by their number. This also rejects a duplicated owner.
+fn owners_on_page(mut text: &str, expected: &[String]) -> Result<()> {
+    ensure!(!expected.is_empty(), "no required owner");
+    for (j, name) in expected.iter().enumerate() {
+        let separator = if j == 0 {
+            ""
+        } else if expected.len() == 2 {
+            " and "
+        } else if j + 1 == expected.len() {
+            ", and "
+        } else {
+            ", "
+        };
+        text = text
+            .strip_prefix(separator)
+            .and_then(|s| s.strip_prefix(name))
+            .context("wrong required owner")?;
+    }
+    ensure!(text.is_empty(), "extra owner");
+    Ok(())
+}
+
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{Assembly, Change, Delivery, Product, Receipt, Referent, Supply};
     let product = |p: &Product| {
@@ -224,12 +247,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "wrong return"
             )
         }
-        Claim::ReferenceResult {
-            call,
-            to,
-            positions,
-            owners,
-        } => {
+        Claim::ReferenceResult { call, to, owners } => {
             let head = match to {
                 Receipt::Binding(x) => {
                     format!("{x} is assigned the immutable reference that {call} returns.")
@@ -244,38 +262,22 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     format!("The immutable reference that {call} returns isn’t used.")
                 }
             };
-            let mut tail = text
+            let tail = text
                 .strip_prefix(&head)
                 .context("wrong supplier or receiver")?;
-            let check_list = |s: &str, wanted: &[String]| {
-                s.replace(", and ", ", ")
-                    .replace(" and ", ", ")
-                    .split(", ")
-                    .eq(wanted.iter().map(String::as_str))
-            };
-            if !owners.is_empty() && !matches!(to, Receipt::Unused) {
-                let (names, left) = tail
-                    .strip_prefix(" It keeps ")
-                    .and_then(|s| s.split_once(" borrowed."))
-                    .context("missing owners")?;
-                ensure!(check_list(names, owners), "wrong owners");
-                tail = left;
-            }
-            if positions.is_empty() {
+            if owners.is_empty() || matches!(to, Receipt::Unused) {
                 ensure!(tail.is_empty(), "extra requirements");
             } else {
-                let rest = tail
-                    .strip_prefix(" The signature ties the result to ")
-                    .and_then(|s| {
-                        s.strip_prefix(if positions.len() == 1 {
-                            "argument "
-                        } else {
-                            "arguments "
-                        })
-                    })
-                    .and_then(|s| s.strip_suffix('.'))
-                    .context("no argument list")?;
-                ensure!(check_list(rest, positions), "wrong requirements");
+                let prefix = match to {
+                    Receipt::Binding(x) => format!(" By {call}’s signature, using {x} keeps "),
+                    Receipt::Argument(_) => " Using it keeps ".to_owned(),
+                    _ => bail!("local owners on an escaping result"),
+                };
+                let kept = tail
+                    .strip_prefix(&prefix)
+                    .and_then(|s| s.strip_suffix(" borrowed."))
+                    .context("missing owners")?;
+                owners_on_page(kept, owners)?;
             }
         }
         Claim::Reference(name, Referent::Result(call)) => ensure!(
@@ -311,22 +313,28 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 Change::Assignment => "was reassigned",
                 Change::End => "went out of scope",
             };
-            ensure!(
-                text.starts_with(&format!("{owner} {prefix} on L{line}, ")),
-                "wrong invalidation"
-            );
-            let tail = if let Some((spelling, by)) = hidden {
-                format!("{name}, and here {spelling} means {by}.")
+            let rest = text
+                .strip_prefix(&format!(
+                    "{owner} {prefix} on L{line}, so you can’t use {name}"
+                ))
+                .context("wrong invalidation")?;
+            let rest = if let Some((spelling, by)) = hidden {
+                rest.strip_prefix(&format!(", and here {spelling} means {by}"))
+                    .context("missing shadow")?
             } else {
-                format!("{name}.")
+                rest
             };
-            let via = via.as_ref().map_or_else(String::new, |call| {
-                format!(" The result of {call} requires the old value of {owner}.")
-            });
-            ensure!(
-                text.ends_with(&format!(" use {tail}{via}")),
-                "invalid reference"
-            );
+            if let Some((call, owners)) = via {
+                let names = rest
+                    .strip_prefix(&format!(
+                        ". By {call}’s signature, using {name} would keep "
+                    ))
+                    .and_then(|s| s.strip_suffix(" borrowed."))
+                    .context("no reason for the loss")?;
+                owners_on_page(names, owners)?;
+            } else {
+                ensure!(rest == ".", "unexpected result supplier");
+            }
         }
         Claim::Borrowed {
             owner,

@@ -135,7 +135,12 @@ impl Book<'_> {
             let Borrow { source, .. } = h.events[k].action else {
                 unreachable!()
             };
-            let via = self.via(origin, &mut links);
+            let via = if let Origin::Result(id) = origin {
+                let call = self.via(origin, &mut links).expect("result supplier");
+                Some((call, self.result_owners(id)))
+            } else {
+                None
+            };
             for &other in origin.issues(&h.shared.results) {
                 if other != k {
                     links.push(argument(h, other));

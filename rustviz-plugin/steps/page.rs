@@ -1501,7 +1501,7 @@ fn a_reference_result_has_one_arrow_and_a_range_for_each_requirement() {
             input += 1;
         } else if text.contains("that longest returns.") {
             assert_eq!(role, "copy");
-            assert_eq!(text,"r is assigned the immutable reference that longest returns. It keeps x and y borrowed. The signature ties the result to arguments 1 and 2.");
+            assert_eq!(text,"r is assigned the immutable reference that longest returns. By longest’s signature, using r keeps x and y borrowed.");
             assert_eq!(
                 d["pieces"],
                 json!([[[8, 12, 19]], [[8, 8, 9]], [[8, 20, 22]], [[8, 24, 26]]])
@@ -1532,7 +1532,7 @@ fn the_expired_result_names_the_move_and_links_both_issues() {
     let [z] = marks[..] else {
         panic!("expected the break after x = y")
     };
-    assert_eq!(z.attribute("data-tooltip-text"), Some("y moved on L17, so you can’t use z. The result of longest requires the old value of y."));
+    assert_eq!(z.attribute("data-tooltip-text"), Some("y moved on L17, so you can’t use z. By longest’s signature, using z would keep x and y borrowed."));
     assert_eq!(
         details(z)["pieces"],
         json!([
@@ -1549,11 +1549,53 @@ fn the_expired_result_names_the_move_and_links_both_issues() {
 #[test]
 fn a_forwarded_and_a_discarded_reference_each_get_a_result_sign() {
     for (file,phrase) in [
-        ("30/forward","The immutable reference that keep returns is passed to see. It keeps x and y borrowed."),
+        ("30/forward","The immutable reference that keep returns is passed to see. Using it keeps x and y borrowed."),
         ("30/last_use","The immutable reference that id returns isn’t used."),
     ] {
         let page=draw(file);
         let doc=Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
         assert_eq!(marks(&doc,"fn").filter(|m| m.attribute("data-tooltip-text").unwrap().contains(phrase)).count(),1);
+    }
+}
+
+#[test]
+fn link_each_input_but_name_only_the_distinct_owners() {
+    let page = draw("30/positions");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let copies: Vec<_> = marks(&doc, "arrow")
+        .filter(|m| {
+            m.attribute("data-rv-to-label") == Some("c")
+                && m.attribute("data-rv-event") == Some("copy")
+        })
+        .collect();
+    let [to_c] = copies[..] else {
+        panic!("missing call to both")
+    };
+    assert_eq!(to_c.attribute("data-tooltip-text"), Some("c is assigned the immutable reference that both returns. By both’s signature, using c keeps x borrowed."));
+    assert_eq!(
+        details(to_c)["pieces"],
+        json!([[[24, 12, 16]], [[24, 8, 9]], [[24, 17, 18]], [[24, 20, 21]]])
+    );
+
+    let page = draw("31/through");
+    let panel = page["timeline_panel"].as_str().unwrap();
+    assert!(panel.contains("By join’s signature, using q keeps x, y, and z borrowed."));
+    assert!(panel.contains("x was reassigned on L18, so you can’t use copy. By join’s signature, using copy would keep x, y, and z borrowed."));
+}
+
+#[test]
+fn a_static_result_does_not_credit_the_result_with_extending_a_borrow() {
+    let page = draw("31/permanent");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (label, call) in [("a", "fixed"), ("b", "keep"), ("c", "keep")] {
+        let mut received =
+            marks(&doc, "arrow").filter(|m| m.attribute("data-rv-to-label") == Some(label));
+        let arrow = received.next().unwrap();
+        assert_eq!(
+            arrow.attribute("data-tooltip-text").unwrap(),
+            format!("{label} is assigned the immutable reference that {call} returns.")
+        );
+        assert_eq!(details(arrow)["pieces"].as_array().unwrap().len(), 2);
+        assert!(received.next().is_none());
     }
 }

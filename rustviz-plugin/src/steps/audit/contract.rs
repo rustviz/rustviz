@@ -549,7 +549,18 @@ impl Contract {
                     let Action::Borrow { source, .. } = h.events[issue].action else {
                         bail!("invalid issue")
                     };
-                    let via = self.via(origin, &mut links)?;
+                    let via = if let Origin::Result(id) = origin {
+                        let call = self
+                            .via(origin, &mut links)?
+                            .context("missing result origin")?;
+                        let Claim::ReferenceResult { owners, .. } = &self.results[&id].claim else {
+                            bail!("invalid call")
+                        };
+                        ensure!(owners.contains(&owner.label), "missing invalidated owner");
+                        Some((call, owners.clone()))
+                    } else {
+                        None
+                    };
                     for &id in origin.issues(&h.shared.results) {
                         if id == issue {
                             continue;

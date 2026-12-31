@@ -397,10 +397,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let d = caption(mark, source);
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
-        if d.items[0].text.starts_with(&format!(
+        if let Some(tail) = d.items[0].text.strip_prefix(&format!(
             "{to} is assigned the immutable reference that {call} returns."
         )) {
-            assert!(results.insert(d.pieces[0].clone(), call).is_none());
+            let kept = if tail.is_empty() {
+                None
+            } else {
+                Some(
+                    tail.strip_prefix(&format!(" By {call}’s signature, using {to} keeps "))
+                        .and_then(|s| s.strip_suffix(" borrowed."))
+                        .unwrap()
+                        .to_owned(),
+                )
+            };
+            assert!(results.insert(d.pieces[0].clone(), (call, kept)).is_none());
         }
     }
     let mut headers = BTreeMap::new();
@@ -521,9 +531,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     };
                     let mut other_issues = vec![];
                     if let Some((via, rest)) = before.split_first() {
-                        let name = results[via];
-                        assert!(sentence.contains(&format!(
-                            " The result of {name} requires the old value of "
+                        let (call, kept) = &results[via];
+                        let owners = kept.as_deref().expect("a result loss needs an owner");
+                        assert!(sentence.ends_with(&format!(
+                            " By {call}’s signature, using {name} would keep {owners} borrowed."
                         )));
                         for evidence in rest {
                             let [at] = evidence[..] else {
@@ -533,7 +544,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             other_issues.push(source.bytes(shift, at));
                         }
                     } else {
-                        assert!(!sentence.contains(" The result of "));
+                        assert!(!sentence.contains(" would keep "));
                     }
                     assert!(issues.values().any(|arrows| arrows.contains(&issue[0])));
                     invalid = Some(Conflict {
@@ -548,7 +559,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     let [_, origin] = details.pieces.as_slice() else {
                         panic!("reference without call")
                     };
-                    let call = results[origin];
+                    let call = results[origin].0;
                     assert_eq!(
                         sentence,
                         &format!("{name} holds the immutable reference returned by {call}.")

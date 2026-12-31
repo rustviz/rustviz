@@ -105,7 +105,7 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
                 assert!(timeline.contains("r is copied to the caller."));
                 for (name, call) in [("w", "first_word"), ("p", "pick")] {
                     assert!(timeline.contains(&format!(
-                        "{name} is assigned the immutable reference that {call} returns. It keeps owned borrowed. The signature ties the result to argument 1."
+                        "{name} is assigned the immutable reference that {call} returns. By {call}’s signature, using {name} keeps owned borrowed."
                     )));
                 }
             }
