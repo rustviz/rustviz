@@ -1,5 +1,9 @@
 # Shared references in calls
 
+[Formatting](12-formatting.md) extends this rule to standard
+macros. Taking the address of a reference can also require the
+loan behind it.
+
 Start in [arguments](11/arguments.rs). In `send`, try to borrow x
 mutably just before `let k`. The last written r is already behind us.
 Rust refuses the edit but accepts a mutable borrow of r there.
