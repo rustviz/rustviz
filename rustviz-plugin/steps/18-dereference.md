@@ -285,6 +285,32 @@ nor an alias map. The following checks supplement those of 17.
    primitive update can witness different conflicts even when
    the instructions for checks are omitted.
 
+For the first conflict use the
+[trail search of 17](17-reborrows.md#the-first-conflict-on-a-trail).
+The new activities all have a single base and one projection.
+In the compiler table, reading there conflicts with an active
+mutable borrow of the same place. Taking a shared address does
+the same. The replacing drop and installation also conflict
+with a shared issue. A plain read through r does not conflict
+with a loan based on a different local. The earlier links of
+r's trail account for those other places. At the chosen point
+require the matched load, drop or store of the same pointer
+receipt. A necessary replacing drop must precede the store and
+supply a conflict of its own. For updates, compare the load
+with the [first use of the left operand](9-operators.md#which-instructions)
+even when it is in a check. Require the same target for the
+store of the computed result. The earlier read and the later
+store can now account for different obstructions on the same
+visible update.
+
+In [twice](18/through.rs) the old child is still named by q.
+Take away only the compiler entry for the replacing drop through
+r. The store is still a conflict, but is too late. Replay must
+stop. In the driver tests compare all five primitive updates of
+a signed, unsigned and floating target, direct and through a
+pointer, after both kinds of loan and under both settings of
+overflow checks.
+
 By induction on the ordinary instruction path, after each
 complete group the two accounts now agree on the next operands,
 the shallow states and their identities, the versions and the

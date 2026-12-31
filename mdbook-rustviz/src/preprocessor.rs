@@ -205,7 +205,9 @@ fn base64url(bytes: &[u8]) -> String {
 /// empty when `playground_url` is empty (links disabled). `code` is the
 /// figure's source exactly as written in the block.
 fn playground_link(playground_url: &str, code: &str) -> String {
-	if playground_url.is_empty() {
+	// A bare #code= opens the default example. Preserve every byte
+	// of a nonempty program, including an all-whitespace block.
+	if playground_url.is_empty() || code.is_empty() {
 		return String::new();
 	}
 	format!(
@@ -533,8 +535,10 @@ mod tests {
 	}
 
 	#[test]
-	fn empty_url_disables_link() {
+	fn a_link_needs_both_a_destination_and_some_source() {
 		assert_eq!(playground_link("", "fn main() {}"), "");
+		assert_eq!(playground_link("https://example.org/", ""), "");
+		assert!(playground_link("https://example.org/", " \n").contains("#code=IAo\""));
 	}
 
 	#[test]

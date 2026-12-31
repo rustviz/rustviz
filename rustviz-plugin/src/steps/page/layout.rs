@@ -51,12 +51,18 @@ pub(super) struct At<T> {
     pub item: T,
 }
 
+pub(super) enum Purpose {
+    Answer(Interval),
+    Scope,
+    Join,
+}
+
 pub(super) struct Stroke {
     pub slot: Slot,
     pub start: usize,
     pub end: usize,
     pub brush: Brush,
-    pub gap: Option<Interval>,
+    pub purpose: Purpose,
 }
 
 pub(super) struct Route {
@@ -378,8 +384,9 @@ impl Plan {
 
 impl Figure {
     // Independently for each column, merge the sorted dots with the
-    // disjoint insertion intervals. Only those intervals have hovers.
-    // A connector starts in the state immediately below its last dot.
+    // disjoint insertion intervals. Only those intervals have full
+    // ink. A receipt may precede the end of its let, in which case
+    // stop the scope explanation at the first track of the last row.
     fn connect(&mut self, rows: &[Row]) {
         let mut next: Vec<_> = std::mem::take(&mut self.body.intervals)
             .into_iter()
@@ -447,6 +454,10 @@ impl Figure {
                     .invalid
                     .map(|fact| dates[&fact])
                     .unwrap_or(usize::MAX);
+                let scope_end = self.body.columns[slot]
+                    .scope
+                    .as_ref()
+                    .map_or(0, |(decl, _)| rows[decl.last].first);
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
@@ -469,15 +480,21 @@ impl Figure {
                                 brush
                             }
                         };
-                        if let Some(g) = &gap {
+                        let purpose = if let Some(g) = gap.take() {
                             debug_assert_eq!((g.brush, end), (paint, bottom));
-                        }
+                            Purpose::Answer(g)
+                        } else if start < scope_end {
+                            bottom = bottom.min(scope_end);
+                            Purpose::Scope
+                        } else {
+                            Purpose::Join
+                        };
                         self.lines.push(Stroke {
                             slot,
                             start,
                             end: bottom,
                             brush: paint,
-                            gap: gap.take(),
+                            purpose,
                         });
                         start = bottom;
                     }
@@ -500,9 +517,9 @@ impl Figure {
     }
 }
 
-pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
+pub(super) fn place(line_count: usize, bodies: Vec<Body>) -> Scene {
     let mut width = 128;
-    let mut rows: Vec<_> = (0..lines.0.len()).map(|_| Row::default()).collect();
+    let mut rows: Vec<_> = (0..=line_count).map(|_| Row::default()).collect();
     let mut plans = Vec::new();
     // Start rows are ordered. Put each body beyond all earlier
     // ranges that still cover that row. Right edges on this stack
@@ -522,10 +539,7 @@ pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
         plans.push(plan);
     }
     let mut previous: Option<(usize, usize)> = None;
-    for (line, row) in rows.iter_mut().enumerate().skip(1) {
-        if lines.number(line) == 0 {
-            continue;
-        }
+    for row in rows.iter_mut().skip(1) {
         // Centre the text among its marks. The gap between the nearest
         // tracks must exceed the difference in half-heights or a mark
         // can lie closer to the neighbouring line. Reserve half a pitch

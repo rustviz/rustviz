@@ -87,11 +87,15 @@ fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
         .unwrap()
         .attribute("data-rv-drop")
         .is_none());
-    let long = marks(&timeline, "connector")
-        .find(|e| e.attribute("data-rv-label") == Some("x"))
+    let long = marks(&timeline, "scope")
+        .find(|&e| at(e, "10", "x"))
         .unwrap();
-    assert_eq!(long.attribute("data-rv-state"), Some("full_privilege"));
-    assert!(!long.has_attribute("data-rv-details"));
+    assert_eq!(long.attribute("data-rv-line-end"), Some("12"));
+    assert_eq!(
+        long.attribute("data-tooltip-text"),
+        Some("x comes into scope after the ; on L12.")
+    );
+    assert_eq!(faded(long), ["5"]);
 }
 
 #[test]
@@ -165,7 +169,7 @@ fn two_unit_writes_have_distinct_evidence_and_utf16_ranges_ignore_the_gutter() {
 }
 
 #[test]
-fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
+fn omitted_drawings_keep_all_rows_and_all_original_dates() {
     let page = draw("4/neighbors");
     assert_eq!(
         page["notes"],
@@ -175,13 +179,13 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
         ])
     );
     let code = page["code_panel"].as_str().unwrap();
-    assert!(!code.contains("hidden"));
+    assert!(code.contains("hidden"));
     assert!(code.contains("quiet"));
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(marks(&timeline, "header").any(|n| n.attribute("data-rv-label") == Some("v")));
-    assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("11")));
+    assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("14")));
     assert!(marks(&timeline, "line")
-        .any(|n| n.attribute("data-tooltip-text") == Some("s moved on L10, so you can’t use s.")));
+        .any(|n| n.attribute("data-tooltip-text") == Some("s moved on L13, so you can’t use s.")));
 }
 
 #[test]
@@ -349,8 +353,8 @@ fn all_review_files_have_both_panels_and_a_complete_inventory() {
             // Membership is always measured on the whole file.
             let expected = match (file, r["name"].as_str().unwrap()) {
                 ("1/authors", "first" | "second") => Some((3, false)),
-                ("1/authors", "intact" | "helper") => Some((9, true)),
-                ("1/authors", "outer" | "outer::nested") => Some((11, true)),
+                ("1/authors", "intact" | "helper") => Some((9, false)),
+                ("1/authors", "outer" | "outer::nested") => Some((11, false)),
                 ("1/authors", "one_line") => Some((24, false)),
                 _ => None,
             };
@@ -426,8 +430,10 @@ fn following_an_arrow_chain_follows_one_value() {
                     .map(|p| p.split_once(',').unwrap().1.parse().unwrap())
                     .collect();
                 n.attribute("data-rv-var") == key
-                    && n.attribute("data-rv-state") == Some("full_privilege_uninit")
                     && ends == ys
+                    && faded(n) == ["1.6", "1.6"]
+                    && n.children()
+                        .all(|path| path.attribute("stroke-dasharray") == Some("4 3"))
             }),
             "missing moved interval for {name} on {line}"
         );
@@ -1109,11 +1115,21 @@ fn center(dot: Node<'_, '_>) -> usize {
         .unwrap()
 }
 
-fn read_only_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
+fn faded(mark: Node<'_, '_>) -> Vec<String> {
+    assert_eq!(mark.attribute("opacity"), Some("0.32"));
+    assert!(!mark.has_attribute("data-rv-state"));
+    mark.children()
+        .filter(|p| p.attribute("class") != Some("hit"))
+        .map(|p| p.attribute("stroke-width").unwrap().to_owned())
+        .collect()
+}
+
+fn double_join_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
     assert!(from < to);
     assert!(marks(doc, "connector").any(|c| {
         c.attribute("data-rv-label") == Some(name)
-            && c.attribute("data-rv-state") == Some("partial_privilege")
+            && faded(c) == ["1.6", "1.6"]
+            && c.children().all(|p| !p.has_attribute("stroke-dasharray"))
             && c.first_element_child()
                 .unwrap()
                 .attribute("points")
@@ -1140,7 +1156,7 @@ fn two_addresses_share_a_return_but_keep_both_issues() {
         details(dots[1])["items"][0]["fact"],
         json!({"Direct":[2,1]})
     );
-    read_only_between(&doc, "x", center(dots[0]), center(dots[1]));
+    double_join_between(&doc, "x", center(dots[0]), center(dots[1]));
     let next = marks(&doc, "line").find(|&n| at(n, "29", "x")).unwrap();
     assert_eq!(next.attribute("data-rv-state"), Some("full_privilege"));
 }
@@ -1173,7 +1189,7 @@ fn copies(mut x: i32, y: i32) {
         assert_eq!(x.len() + y.len(), 4);
         assert!(details(x[0])["items"][0]["fact"]["Direct"].is_array());
         let last_input = center(*y.last().unwrap());
-        read_only_between(&doc, "x", center(x[0]), last_input);
+        double_join_between(&doc, "x", center(x[0]), last_input);
         assert!(last_input < center(*x.last().unwrap()));
     }
     for row in ["6", "7"] {
@@ -1618,8 +1634,8 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
         .collect::<Vec<_>>();
     dots.sort_by_key(|(y, _)| *y);
     assert_eq!(dots.len(), 3);
-    read_only_between(&doc, "values", dots[0].0, dots[1].0);
-    read_only_between(&doc, "values", dots[1].0, dots[2].0);
+    double_join_between(&doc, "values", dots[0].0, dots[1].0);
+    double_join_between(&doc, "values", dots[1].0, dots[2].0);
     assert_eq!(dots[2].1["items"][0]["fact"], json!({"Release":1}));
     assert_eq!(
         dots[2].1["items"][0]["text"],
@@ -1903,14 +1919,14 @@ fn a_type_limit_can_be_checked_at_a_signature_or_an_erased_binding() {
 }
 
 #[test]
-fn excerpts_remove_only_complete_items_and_print_advice_only_for_authors() {
+fn directives_keep_the_source_and_print_advice_only_for_authors() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/15/excerpts.rs");
     let out = super::driver("page", &path, &[], "--edition=2024", None);
     let log = String::from_utf8(out.stderr).unwrap();
     assert!(out.status.success(), "{log}");
     let p: Value = serde_json::from_slice(&out.stdout).unwrap();
     let notes: &Vec<Value> = p["author_warnings"].as_array().unwrap();
-    let expected = [17usize, 21, 31, 36, 39, 46, 48];
+    let expected = [13usize, 17, 21, 46, 48];
     assert_eq!(
         notes
             .iter()
@@ -1946,34 +1962,34 @@ fn excerpts_remove_only_complete_items_and_print_advice_only_for_authors() {
     let visible = include_str!("15/excerpts.rs")
         .split('\n')
         .enumerate()
-        .filter_map(|(i, line)| {
-            if matches!(i+1, 3..=10|12..=13) {
-                return None;
-            }
-            Some(if expected.contains(&(i + 1)) || i + 1 == 41 {
+        .map(|(i, line)| {
+            if expected.contains(&(i + 1)) || matches!(i + 1, 8 | 31 | 36 | 39 | 41) {
                 line.rsplit_once("//").unwrap().0
             } else {
                 line
-            })
+            }
         })
         .collect::<Vec<_>>();
     assert_eq!(lines, visible);
     let records = p["inventory"].as_array().unwrap();
-    for (name, line, hidden) in [
-        ("take", 8, true),
-        ("take::nested", 8, true),
-        ("prefix", 41, false),
-        ("prefix::child", 41, false),
+    for (name, line) in [
+        ("take", 8),
+        ("take::nested", 8),
+        ("shadow::make", 31),
+        ("beside", 36),
+        ("stays_too", 39),
+        ("prefix", 41),
+        ("prefix::child", 41),
     ] {
         let entry = records.iter().find(|e| e["name"] == name).unwrap();
         assert_eq!(entry["decision"], "Author");
         assert_eq!(entry["line"], line);
-        assert_eq!(entry["hidden"], hidden);
+        assert_eq!(entry["hidden"], false);
         assert!(entry["notice"].is_null());
     }
     assert_eq!(
         records.iter().filter(|e| e["decision"] == "Author").count(),
-        4
+        7
     );
     let art = p["timeline_panel"].as_str().unwrap();
     assert!(art.contains("t is copied into u."), "{:?}", p["notes"]);
@@ -1987,30 +2003,31 @@ fn excerpts_remove_only_complete_items_and_print_advice_only_for_authors() {
     assert_eq!(child["decision"], "Inside");
     assert!(child["proof"]["Ok"].is_object());
 }
+
 #[test]
-fn absent_definitions_must_have_no_alternative_in_the_excerpt() {
+fn both_spellings_request_the_same_projection() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let file = dir.path().join("excerpt.rs");
-    for (name,src,retained,hidden) in [
-        ("prelude", "fn drop(s:String)->String{s} // rustviz: hide\nstruct Option; // rustviz: hide\nfn call(s:String)->String{drop(s)}\n","drop",""),
-        ("glob","mod b{pub fn pick()->i32{3}}\nuse b::*;\nfn pick()->String {String::from(\"\")} // rustviz: hide\nfn seen(){let x=pick();}\n","pick",""),
-        ("impl","struct T;\nimpl T { fn foo(self){} } // rustviz: hide\nfn user(t:T){t.foo();}\n","foo",""),
-        ("outer","struct T;\nimpl T { // rustviz: hide\n fn unused(){}\n}\nfn live(s:String){let a=s;}\n","live","unused"),
-        ("nested_impl","struct T;\nfn helper(){ // rustviz: hide\n impl Drop for T {fn drop(&mut self){}}\n}\nfn live(t:T){}\n","helper",""),
-        ("private_module","pub mod aid { // rustviz: hide\n    pub fn consume(s:String){}\n}\nfn user(s:String){aid::consume(s);}\n","user","pub mod aid"),
-        ("public","/** API */\n#[allow(dead_code)]\npub // rustviz: hide\nfn gone(x:String) {}\nfn here(){}\n", "here","gone"),
-    ]{
-        std::fs::write(&file,src).unwrap();
-        let page=output("page",name,&file);
-        let source=page["code_panel"].as_str().unwrap();
-        assert!(source.contains(retained) && !source.contains("rustviz:"),"{name}");
-        if hidden.is_empty() {
-            assert_eq!(page["author_warnings"].as_array().map(Vec::len), Some(src.matches("rustviz:").count()),"{name}");
-            assert!(page["inventory"].as_array().unwrap().iter().all(|r|r["decision"]!="Author"),"{name}");
-        } else {
-            assert!(!source.contains(hidden) && !source.contains("API") && !source.contains("dead_code"),"{name} {}",page["author_warnings"]);
-            assert!(page["author_warnings"].is_null(),"{name}");
-        }
+    let file = dir.path().join("directives.rs");
+    for (name, input) in [
+        ("functions", include_str!("1/authors.rs")),
+        ("requests", include_str!("15/excerpts.rs")),
+        ("groups", include_str!("15/groups.rs")),
+        ("names", include_str!("15/notice_names.rs")),
+    ] {
+        let read = |s: String| {
+            std::fs::write(&file, s).unwrap();
+            output("page", name, &file)
+        };
+        // Change the requests and leave the quoted and block-comment
+        // examples in excerpts.rs byte for byte as they were.
+        let skipped = input
+            .replace("hide\n", "skip\n")
+            .replace("hide implementation", "skip implementation");
+        let alias = skipped
+            .replace("skip\n", "hide\n")
+            .replace("skip implementation", "hide implementation");
+        assert_ne!(skipped, alias);
+        assert!(read(skipped) == read(alias), "{name}");
     }
 }
 
@@ -2028,17 +2045,17 @@ fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
     let a = find("has an `if`");
     let b = find("block on the right");
     for dated in [
-        "f::g (L4)",
-        "same::g (L8, C6)",
-        "either::g (L12)",
-        "masked::g (L16)",
+        "f::g (L5)",
+        "same::g (L9, C6)",
+        "either::g (L13)",
+        "masked::g (L17)",
     ] {
         assert!(a.contains(dated) && !b.contains(dated), "{notes:?}");
     }
-    for dated in ["f::g (L5)", "same::g (L8, C29)"] {
+    for dated in ["f::g (L6)", "same::g (L9, C29)"] {
         assert!(b.contains(dated) && !a.contains(dated), "{notes:?}");
     }
-    assert!(!a.contains("(L11)") && !a.contains("(L15)"));
+    assert!(!a.contains("(L12)") && !a.contains("(L16)"));
     let art = page["timeline_panel"].as_str().unwrap();
     assert!(art.contains("x: i32, which can be copied."));
 }
@@ -2179,4 +2196,79 @@ fn the_two_halves_of_a_saved_copy_cross_the_excerpt_cut_together() {
         })
         .collect::<Vec<_>>();
     assert_eq!(stars, [("source", "8"), ("target", "8")]);
+}
+
+#[test]
+fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
+    let page = draw("15/lines");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let scopes: Vec<_> = marks(&doc, "scope").collect();
+    let dates: Vec<_> = scopes
+        .iter()
+        .map(|s| {
+            let label = s.attribute("data-rv-label").unwrap();
+            let last = s.attribute("data-rv-line-end").unwrap();
+            assert_eq!(
+                s.attribute("data-tooltip-text").unwrap(),
+                format!("{label} comes into scope after the ; on L{last}.")
+            );
+            assert!(s.first_element_child().unwrap().has_attribute("class"));
+            assert_eq!(details(*s)["items"][0]["pieces"], json!([1, 2]));
+            (label, last)
+        })
+        .collect();
+    assert_eq!(
+        dates,
+        [
+            ("price", "6"),
+            ("price₂", "14"),
+            ("total", "29"),
+            ("amount", "36")
+        ]
+    );
+    assert_eq!(
+        details(scopes[0])["pieces"],
+        json!([[[4, 8, 13]], [[6, 5, 6]]])
+    );
+    assert_eq!(
+        details(scopes[1])["pieces"],
+        json!([[[12, 8, 13]], [[14, 5, 6]]])
+    );
+    let start = marks(&doc, "dot").find(|&s| at(s, "5", "price")).unwrap();
+    let next = marks(&doc, "line").find(|&s| at(s, "6", "price")).unwrap();
+    assert_eq!(next.attribute("data-rv-state"), Some("partial_privilege"));
+    let mut shapes = BTreeSet::new();
+    for m in marks(&doc, "connector").chain(scopes.iter().copied()) {
+        let widths = faded(m);
+        let dash = m
+            .children()
+            .find(|n| n.attribute("class") != Some("hit"))
+            .unwrap()
+            .attribute("stroke-dasharray");
+        shapes.insert((widths, dash));
+    }
+    assert_eq!(
+        shapes,
+        BTreeSet::from([
+            (vec!["5".into()], None),
+            (vec!["4".into()], Some("0 7")),
+            (vec!["1.6".into(), "1.6".into()], None),
+            (vec!["1.6".into(), "1.6".into()], Some("4 3")),
+        ])
+    );
+    // No insertion inside the comment. The line still joins up at
+    // exactly the same height, but the scope sentence stops here.
+    let ends = |node: Node<'_, '_>| {
+        node.first_element_child()
+            .unwrap()
+            .attribute("points")
+            .unwrap()
+            .split(' ')
+            .map(|p| p.split_once(',').unwrap().1.parse::<usize>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ends(scopes[0]), [center(start), ends(next)[0]]);
+    let last = ends(scopes[3]);
+    assert!(marks(&doc, "connector")
+        .any(|m| m.attribute("data-rv-label") == Some("amount") && ends(m)[0] == last[1]));
 }

@@ -6,7 +6,6 @@ use super::*;
 struct Loans<'a> {
     h: &'a History,
     f: &'a Function,
-    grid: &'a Grid,
     file: &'a File,
     // Root first, strictly increasing in issue order.
     paths: BTreeMap<Id, Vec<Id>>,
@@ -18,7 +17,6 @@ impl Contract {
         file: &File,
         f: &Function,
         h: &History,
-        grid: &Grid,
     ) -> Result<BTreeMap<Slot, Sentence>> {
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
         for (&k, loan) in &h.shared.loans {
@@ -60,13 +58,7 @@ impl Contract {
             path.push(k);
             paths.insert(k, path);
         }
-        let loans = Loans {
-            h,
-            f,
-            grid,
-            file,
-            paths,
-        };
+        let loans = Loans { h, f, file, paths };
         loans.arguments(self)?;
         loans.releases(self)?;
         loans.gaps(self)?;
@@ -272,7 +264,7 @@ impl Loans<'_> {
     }
 
     fn gaps(&self, c: &mut Contract) -> Result<()> {
-        let (h, f, file, grid) = (self.h, self.f, self.file, self.grid);
+        let (h, f, file) = (self.h, self.f, self.file);
         let mut until = BTreeMap::new();
         for e in &h.shared.ends {
             ensure!(
@@ -491,7 +483,7 @@ impl Loans<'_> {
                         name,
                         owner: owner.label.clone(),
                         cause,
-                        line: grid.visible(date),
+                        line: date,
                         hidden,
                     }
                 } else if !answer.demands.is_empty() {
@@ -598,12 +590,12 @@ impl Loans<'_> {
                         owner: name,
                         holders,
                         several: due.len() > 1,
-                        until: grid.visible(h.events[last].row),
+                        until: h.events[last].row,
                         hidden,
                     }
                 } else if let Some(current) = other {
                     let value = match answer.state {
-                        State::Moved(i) => Hidden::Moved(grid.visible(h.events[i].row)),
+                        State::Moved(i) => Hidden::Moved(h.events[i].row),
                         State::Full(_) => Hidden::Full,
                         State::Empty => Hidden::Empty,
                     };
@@ -618,7 +610,7 @@ impl Loans<'_> {
                         State::Empty => Claim::Empty(name),
                         State::Moved(id) => Claim::Lost {
                             name,
-                            line: grid.visible(h.events[id].row),
+                            line: h.events[id].row,
                             mutable: b.mutable,
                         },
                         State::Full(receipt) if reference(&b.ty) => {
@@ -660,7 +652,7 @@ impl Loans<'_> {
     // Separate trace identity for each release, even when the final
     // obligation and several other events share a line.
     fn releases(&self, c: &mut Contract) -> Result<()> {
-        let (h, f, grid) = (self.h, self.f, self.grid);
+        let (h, f) = (self.h, self.f);
         if h.shared.ends.is_empty() {
             return Ok(());
         }
@@ -708,7 +700,7 @@ impl Loans<'_> {
                         access,
                         still,
                         last: f.bindings[s].label.clone(),
-                        line: grid.visible(row),
+                        line: row,
                         owner: label,
                     };
                     let word = Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));

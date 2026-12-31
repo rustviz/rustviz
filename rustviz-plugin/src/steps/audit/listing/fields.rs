@@ -1,0 +1,140 @@
+//! A producer and its consumer can agree on a truncated source
+//! expression. Recover written inputs by their HIR occurrences,
+//! including the fields for which no separate mark is needed.
+use super::*;
+use crate::steps::history::{Action, Constructor, Field};
+use rustc_hir::{
+    self as hir,
+    intravisit::{self, Visitor},
+    ExprKind as E,
+};
+use rustc_middle::ty;
+
+#[derive(Default)]
+struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
+
+impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
+    fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if e.span.from_expansion() {
+            // Macro expansions have separate invocation witnesses.
+            return;
+        }
+        if matches!(
+            e.kind,
+            E::Struct(..)
+                | E::Call(..)
+                | E::Tup(..)
+                | E::Path(..)
+                | E::Binary(..)
+                | E::AssignOp(..)
+                | E::Unary(hir::UnOp::Neg, _)
+        ) {
+            self.0.push(e);
+        }
+        intravisit::walk_expr(self, e);
+    }
+}
+
+pub(super) fn inspect(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    record: &Record,
+    locate: impl Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let Some(Ok(proof)) = &record.proof else {
+        return Ok(());
+    };
+    let proof = proof
+        .single()
+        .context("input check needs a straight history")?;
+    let mut wanted = BTreeMap::new();
+    for event in &proof.observed.events {
+        let span = match &event.action {
+            Action::Build { shape, site, .. } if shape.constructor != Constructor::EmptyVector => {
+                *site
+            }
+            Action::Compute { site, .. } => *site,
+            _ => continue,
+        };
+        ensure!(
+            wanted
+                .insert((span.start, span.end), (span, &event.action))
+                .is_none(),
+            "two producers at one expression"
+        );
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let types = tcx.typeck(record.def);
+    let mut syntax = Expressions::default();
+    syntax.visit_body(tcx.hir_body_owned_by(record.def));
+    for e in syntax.0 {
+        let Some(at) = locate(e.span) else { continue };
+        let Some((claimed, action)) = wanted.remove(&(at.start, at.end)) else {
+            continue;
+        };
+        ensure!(at == claimed, "expression rows");
+        let Action::Build { fields, .. } = action else {
+            ensure!(
+                matches!(
+                    e.kind,
+                    E::Binary(..) | E::AssignOp(..) | E::Unary(hir::UnOp::Neg, _)
+                ),
+                "calculation without an operator"
+            );
+            continue;
+        };
+        let input = |arg: &hir::Expr<'_>, field: &Field| -> Result<()> {
+            ensure!(
+                locate(arg.span.source_callsite()) == Some(field.expression),
+                "incomplete field expression"
+            );
+            Ok(())
+        };
+        match e.kind {
+            E::Struct(q, written, hir::StructTailExpr::None) => {
+                let ty::Adt(def, _) = *types.expr_ty(e).kind() else {
+                    bail!("not a record")
+                };
+                let variant = def.variant_of_res(types.qpath_res(q, e.hir_id));
+                ensure!(
+                    fields.len() == variant.fields.len() && written.len() == fields.len(),
+                    "wrong field count"
+                );
+                for (arg, item) in written.iter().zip(fields) {
+                    let given = &item.field;
+                    let position = types.field_index(arg.hir_id);
+                    let declared = variant.fields.get(position).context("unknown field")?;
+                    // The compiler resolves the name in NFC. The mark
+                    // retains the spelling at the use, including r#.
+                    let label = locate(arg.ident.span).context("field outside source")?;
+                    let word = fragment(file, label).context("missing field spelling")?;
+                    ensure!(
+                        declared.name == arg.ident.name
+                            && given.index == position.index()
+                            && given.label == Some(label)
+                            && given.name.as_deref() == Some(word),
+                        "wrong field name or position"
+                    );
+                    input(arg.expr, given)?;
+                }
+            }
+            E::Tup(args) | E::Call(_, args) => {
+                ensure!(args.len() == fields.len(), "wrong positional count");
+                for (i, (arg, item)) in args.iter().zip(fields).enumerate() {
+                    let field = &item.field;
+                    ensure!(
+                        field.index == i && field.label.is_none() && field.name.is_none(),
+                        "wrong positional field"
+                    );
+                    input(arg, field)?;
+                }
+            }
+            E::Path(_) if fields.is_empty() => (),
+            _ => bail!("missing constructor"),
+        }
+    }
+    ensure!(wanted.is_empty(), "missing full expression");
+    Ok(())
+}

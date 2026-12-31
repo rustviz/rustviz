@@ -213,6 +213,7 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
 struct Witness<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     file: &'a File,
+    locate: &'a dyn Fn(Span) -> Option<Site>,
     types: &'tcx ty::TypeckResults<'tcx>,
     at: Option<Site>,
     why: Reason,
@@ -221,7 +222,7 @@ struct Witness<'a, 'tcx> {
 
 impl<'tcx> Witness<'_, 'tcx> {
     fn examine(&mut self, t: Ty<'tcx>, span: Span) {
-        if self.found || self.file.site(span.source_callsite()) != self.at {
+        if self.found || (self.locate)(span.source_callsite()) != self.at {
             return;
         }
         if let Err((reason, _)) = lowered::classify(self.tcx, self.file, t, span) {
@@ -277,7 +278,14 @@ impl<'tcx> HirVisitor<'tcx> for Witness<'_, 'tcx> {
     }
 }
 
-fn types(tcx: TyCtxt<'_>, file: &File, r: &Record, measured: usize, limit: usize) -> Result<()> {
+fn types(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    r: &Record,
+    measured: usize,
+    limit: usize,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
     ensure!(
         measured > limit && matches!(limit, 512 | 4096),
         "type bound"
@@ -285,6 +293,7 @@ fn types(tcx: TyCtxt<'_>, file: &File, r: &Record, measured: usize, limit: usize
     let mut w = Witness {
         tcx,
         file,
+        locate,
         types: tcx.typeck(r.def),
         at: r.written.as_ref().err().and_then(|e| e.site),
         why: Reason::TypeLimit(measured, limit),
@@ -298,12 +307,17 @@ fn types(tcx: TyCtxt<'_>, file: &File, r: &Record, measured: usize, limit: usize
     Ok(())
 }
 
-pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
+pub(super) fn inspect(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    r: &Record,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
     let expected = match (&r.written, &r.lowered) {
         (Err(e), _) => match e.reason {
             Reason::MissingSource => Decision::Unchecked,
             Reason::TypeLimit(measured, limit) => {
-                types(tcx, file, r, measured, limit)?;
+                types(tcx, file, r, measured, limit, locate)?;
                 Decision::TooLarge {
                     dimension: "type",
                     measured,

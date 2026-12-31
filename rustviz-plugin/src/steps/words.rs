@@ -122,6 +122,8 @@ pub enum Kind {
 }
 
 impl Kind {
+    // Short forms for writing and drawing. The instruction reader
+    // and page check use the variants directly.
     pub const STRING: Self = Self::Value(Ground::String);
     pub const UNIT: Self = Self::Value(Ground::Unit);
     pub const STR: Self = Self::Shared(Ground::Str);
@@ -491,6 +493,7 @@ pub enum Claim {
     Heading(String, Kind),
     Fixed(String),
     FixedReference(String),
+    Scope(String, usize),
     Parameter(String, Kind),
     Empty(String),
     Full(String, Kind),
@@ -635,6 +638,7 @@ impl Claim {
                 }
                 title
             }
+            Scope(x, row) => format!("{x} comes into scope after the ; on L{row}."),
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             FixedReference(x) => format!(
                 "{x} isn’t mut, so you can’t reassign it. The mut in &mut is for writing through {x}."

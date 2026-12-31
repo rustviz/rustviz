@@ -68,7 +68,10 @@ pub(super) fn locate(
             let mut at = e.span.lo();
             let mut stack = vec![];
             let mut head = None;
-            for t in tokenize(file.snippet(outer), FrontmatterAllowed::No) {
+            for t in tokenize(
+                file.original_text(outer).ok_or(Error::Source)?,
+                FrontmatterAllowed::No,
+            ) {
                 let end = at + rustc_span::BytePos(t.len);
                 match t.kind {
                     K::OpenParen => stack.push(e.span.with_lo(at).with_hi(end)),
@@ -251,7 +254,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 None => (i, None, None),
                 Some((name, at)) => (
                     *labels.get(&name).ok_or(Error::Operand)?,
-                    Some(self.file.snippet(at).to_owned()),
+                    Some(self.file.original_text(at).ok_or(Error::Source)?.to_owned()),
                     Some(at),
                 ),
             };

@@ -44,6 +44,18 @@ fn unavailable(file: &str) -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, format!("{file} isn't compiled as part of this crate (check its `mod` declaration). The requested source file is unavailable."))
 }
 
+// One target can load both the requested module and its crate root.
+// The selected identity must be the one the caller asked for.
+fn check_file(requested: &str, selected: Option<&Identity>) -> io::Result<()> {
+    let expected = Identity::of(Path::new(requested))?;
+    if selected != Some(&expected) {
+        return Err(io::Error::other(format!(
+            "the compiler selected a different source file than {requested}"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn prepare(args: &mut RVPluginArgs, cell: &OnceCell<Request>) -> io::Result<()> {
     let request = Request {
         dir: tempfile::tempdir()?,
@@ -109,6 +121,9 @@ pub(super) fn write(
         }
     }
     let Some(dir) = &args.stage else {
+        if let Some(path) = args.file.as_deref() {
+            check_file(path, file.identity.as_ref())?;
+        }
         eprint!("{warnings}");
         return deliver(&text, save.as_deref());
     };
@@ -151,10 +166,12 @@ impl Request {
                 if matching.next().is_some() || (self.file.is_some() && files.len() > 1) {
                     return Err(ambiguous());
                 }
-                if files.len() > 1 {
-                    let inputs = |dir: &Path| -> io::Result<(Option<Identity>, Vec<Identity>)> {
-                        Ok(serde_json::from_slice(&fs::read(dir.join("inputs"))?)?)
-                    };
+                let inputs = |dir: &Path| -> io::Result<(Option<Identity>, Vec<Identity>)> {
+                    Ok(serde_json::from_slice(&fs::read(dir.join("inputs"))?)?)
+                };
+                if let Some(requested) = self.file.as_deref() {
+                    check_file(requested, inputs(&file.path())?.0.as_ref())?;
+                } else if files.len() > 1 {
                     let chosen = inputs(&file.path())?.0.ok_or_else(ambiguous)?;
                     for other in &files {
                         if other.path() != file.path() && inputs(&other.path())?.1.contains(&chosen)
@@ -218,4 +235,31 @@ fn deliver(text: &str, source: Option<&Path>) -> io::Result<()> {
         eprintln!("{note}");
     }
     Ok(())
+}
+
+#[test]
+fn one_reply_must_still_identify_the_requested_file() {
+    let lesson = tempfile::tempdir().unwrap();
+    let module = lesson.path().join("tickets.rs");
+    let root = lesson.path().join("lib.rs");
+    fs::write(&module, "pub fn read() {}").unwrap();
+    fs::write(&root, "mod tickets;").unwrap();
+    let request = Request {
+        dir: tempfile::tempdir().unwrap(),
+        file: Some(module.to_str().unwrap().to_owned()),
+        write: false,
+    };
+    let target = request.dir.path().join("lib-1");
+    fs::create_dir(&target).unwrap();
+    let inputs = [Identity::of(&root).unwrap(), Identity::of(&module).unwrap()];
+    let answer = |selected: &Identity| {
+        let record = serde_json::to_vec(&(Some(selected), &inputs)).unwrap();
+        fs::write(target.join("inputs"), record).unwrap();
+        request.select()
+    };
+    assert!(answer(&inputs[0])
+        .unwrap_err()
+        .to_string()
+        .contains("different source file"));
+    assert_eq!(answer(&inputs[1]).unwrap(), target);
 }

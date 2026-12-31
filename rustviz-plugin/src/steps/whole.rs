@@ -360,9 +360,8 @@ pub(super) fn names(tcx: TyCtxt<'_>, file: &File) -> BTreeMap<u32, Option<Title>
                 .def_ident_span(id)
                 .filter(|&s| !s.from_expansion())
                 .and_then(|s| file.site(s))
-                .filter(|s| !file.author.hidden.contains(&s.first))
                 .map(|s| {
-                    let row = s.first - file.author.hidden.range(..s.first).count();
+                    let row = s.first;
                     let col = file.text[file.lines[s.first - 1]..s.start]
                         .encode_utf16()
                         .count()

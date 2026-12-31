@@ -7,6 +7,7 @@ use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
     lowered,
+    words::Ground,
     written::{Place, Slot, Target},
     Kind,
 };
@@ -85,7 +86,7 @@ pub(super) fn site(file: &File, span: Span) -> Check<Site> {
     if span.from_expansion() {
         return Err(Error::Source);
     }
-    file.site(span).ok_or(Error::Source)
+    file.original_site(span).ok_or(Error::Source)
 }
 
 pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
@@ -313,7 +314,7 @@ impl Outline {
                 let (anchor, finish) = match s.kind {
                     S::Let(l) => {
                         let local = site(file, l.span)?;
-                        if !declaration(file.snippet(local)) {
+                        if !declaration(file.original_text(local).ok_or(Error::Source)?) {
                             return Err(Error::Source);
                         }
                         (local, End::Complete)
@@ -396,7 +397,7 @@ impl Outline {
                 return Err(Error::Binding);
             }
             if let Some(rhs) = init {
-                let (point, brace) = receipt(file, rhs, kind == Kind::UNIT, None)?;
+                let (point, brace) = receipt(file, rhs, kind == Kind::Value(Ground::Unit), None)?;
                 stores.push(Store {
                     target: Target::direct(Place { slot: index, token }),
                     point,

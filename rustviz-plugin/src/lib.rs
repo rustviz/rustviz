@@ -10,6 +10,7 @@ extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_lexer;
+extern crate rustc_lint;
 extern crate rustc_middle;
 extern crate rustc_mir_dataflow;
 extern crate rustc_mir_transform;
@@ -87,9 +88,8 @@ impl RustcPlugin for RVPlugin<'_> {
         mut compiler_args: Vec<String>,
         args: Self::Args,
     ) -> rustc_interface::interface::Result<()> {
-        compiler_args.extend(
-            "-Z identify-regions -Z mir-opt-level=0 -Z track-diagnostics=yes -Z maximal-hir-to-mir-coverage".split_whitespace().map(str::to_owned)
-        );
+        compiler_args
+            .extend(["-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned));
         let mut callbacks = RVCallbacks {
             args,
             library: false,

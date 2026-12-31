@@ -95,6 +95,7 @@ enum Decision {
     Inside,
     Author {
         line: usize,
+        // Retained for readers of the existing wire format. Always false.
         hidden: bool,
     },
     Outside,
@@ -229,6 +230,9 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             tcx.expn_that_defined(d.to_def_id()) == rustc_span::ExpnId::root()
                 && !headings.insert(site.start)
         });
+    // A literal elsewhere in the file can select the type of a
+    // local through a macro. Check the entire input once.
+    let substituted = file.text.chars().any(|c| file::xml_char(c) != c);
     file.author = author::plan(tcx, file, &owners);
     file.names = whole::names(tcx, file);
     let explain = |(reason, span): (Reason, Span)| Exclusion {
@@ -242,13 +246,12 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             // A macro can keep the original spans of every token it
             // forwards, even when it discards or reorders other tokens.
             // Ask the resolver which expansion created the definition.
-            let item = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(d));
-            let boundary = if repeated {
+            let boundary = if substituted {
+                Some((Reason::Substitution, tcx.def_span(d)))
+            } else if repeated {
                 Some((Reason::Repeated, tcx.def_span(d)))
             } else if tcx.expn_that_defined(d.to_def_id()) != rustc_span::ExpnId::root() {
                 Some((Reason::Expansion, tcx.def_span(d)))
-            } else if file.substitution(item) {
-                Some((Reason::Substitution, item))
             } else {
                 facts::drop_hint(tcx, d).map(|at| (Reason::DropHint, at))
             };
@@ -297,7 +300,15 @@ pub(super) fn emit(
     if tcx.dcx().has_errors().is_some() {
         return;
     }
-    let Some(mut file) = File::select(tcx, args.file.as_deref(), reads) else {
+    let inputs = match reads.inputs() {
+        Ok(list) => list,
+        Err(e) => {
+            tcx.dcx()
+                .err(format!("rustviz: cannot identify the source inputs: {e}"));
+            return;
+        }
+    };
+    let Some(mut file) = File::select(tcx, args.file.as_deref(), inputs) else {
         if args.stage.is_some() {
             return;
         }
@@ -315,6 +326,14 @@ pub(super) fn emit(
     };
     match json {
         Ok(text) => {
+            if tcx.dcx().has_errors().is_some() {
+                return;
+            }
+            if let Err(e) = reads.verify(&file.inputs) {
+                tcx.dcx()
+                    .err(format!("rustviz: cannot verify the source inputs: {e}"));
+                return;
+            }
             if let Err(e) = selection::write(tcx, args, &file, text) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }

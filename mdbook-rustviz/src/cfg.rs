@@ -12,8 +12,8 @@ pub struct Cfg {
 	#[serde(default = "Cfg::default_code_block")]
 	pub code_block: String,
 
-	/// Playground that the "Open in Playground" link under each figure
-	/// points at. The empty string disables the links.
+	/// Playground for the links under nonempty examples.
+	/// The empty string disables the links.
 	#[serde(alias = "playground-url")]
 	#[serde(default = "Cfg::default_playground_url")]
 	pub playground_url: String,
