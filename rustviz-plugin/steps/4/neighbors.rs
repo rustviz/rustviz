@@ -6,7 +6,7 @@ fn hidden() { // rustviz: hide
 fn quiet(x: String) {
     x; // rustviz: skip
 }
-fn borrow(v: &String) {}
+fn borrow(v: &mut String) {}
 fn flow(b: bool) { if b {} }
 
 fn visible(s:String) {

@@ -12,6 +12,8 @@ pub(super) type Id = usize;
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
     pub events: Vec<Event>,
+    #[serde(skip_serializing_if = "Shared::empty")]
+    pub shared: Shared,
     pub gaps: Vec<Gap>,
     #[serde(skip_serializing_if = "outer_only")]
     pub closes: Vec<Close>,
@@ -71,6 +73,16 @@ pub(super) enum Action {
         source: Place,
         receipt: Id,
         mode: Mode,
+    },
+    Borrow {
+        source: Place,
+        receipt: Id,
+    },
+    /// The inspection of a completed reference initializer follows
+    /// any inner destructions, even without another written use.
+    Inspect {
+        slot: Slot,
+        receipt: Id,
     },
     Compute {
         site: Site,
@@ -155,9 +167,69 @@ pub(super) struct Answer {
     pub state: State,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hidden_by: Option<Slot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub demands: Vec<Demand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invalid: Option<Loss>,
     pub read: bool,
     pub exclusive: bool,
     /// Copy types use the read question instead.
     pub take: Option<bool>,
     pub assign: bool,
+}
+
+/// A declaration gets at most one reference. Its supplier is fixed
+/// even after the last actual use or the loss of its referent.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub(super) struct Shared {
+    pub references: std::collections::BTreeMap<Slot, Reference>,
+    /// Keyed by the Borrow event, separately for each occurrence of &x.
+    pub loans: std::collections::BTreeMap<Id, Loan>,
+}
+
+impl Shared {
+    fn empty(&self) -> bool {
+        self.references.is_empty() && self.loans.is_empty()
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) enum Origin {
+    Parameter(Slot),
+    Literal,
+    Issue(Id),
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) enum Loss {
+    Move(Id),
+    Replace(Id),
+    Close(Slot),
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Reference {
+    pub installed: Id,
+    pub origin: Origin,
+    pub lost: Option<Loss>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Loan {
+    pub owner: Slot,
+    pub receipt: Id,
+    /// Last operation demanding this particular shared borrow.
+    pub end: Id,
+    pub by: Holder,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(super) enum Holder {
+    Named(Slot),
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Demand {
+    pub issue: Id,
+    pub by: Holder,
 }

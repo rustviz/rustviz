@@ -1,5 +1,6 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! normal chain is ordered by successors, never by block number.
+use super::words::Ground;
 use super::{Check, DefKind, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
@@ -161,23 +162,23 @@ fn size(
 fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
     let types = &tcx.types;
     [
-        (types.unit, Kind::Unit),
-        (types.bool, Kind::Bool),
-        (types.i8, Kind::I8),
-        (types.i16, Kind::I16),
-        (types.i32, Kind::I32),
-        (types.i64, Kind::I64),
-        (types.i128, Kind::I128),
-        (types.isize, Kind::Isize),
-        (types.u8, Kind::U8),
-        (types.u16, Kind::U16),
-        (types.u32, Kind::U32),
-        (types.u64, Kind::U64),
-        (types.u128, Kind::U128),
-        (types.usize, Kind::Usize),
-        (types.f32, Kind::F32),
-        (types.f64, Kind::F64),
-        (types.char, Kind::Char),
+        (types.unit, Kind::UNIT),
+        (types.bool, Kind::Value(Ground::Bool)),
+        (types.i8, Kind::Value(Ground::I8)),
+        (types.i16, Kind::Value(Ground::I16)),
+        (types.i32, Kind::Value(Ground::I32)),
+        (types.i64, Kind::Value(Ground::I64)),
+        (types.i128, Kind::Value(Ground::I128)),
+        (types.isize, Kind::Value(Ground::Isize)),
+        (types.u8, Kind::Value(Ground::U8)),
+        (types.u16, Kind::Value(Ground::U16)),
+        (types.u32, Kind::Value(Ground::U32)),
+        (types.u64, Kind::Value(Ground::U64)),
+        (types.u128, Kind::Value(Ground::U128)),
+        (types.usize, Kind::Value(Ground::Usize)),
+        (types.f32, Kind::Value(Ground::F32)),
+        (types.f64, Kind::Value(Ground::F64)),
+        (types.char, Kind::Value(Ground::Char)),
     ]
     .into_iter()
     .find_map(|(ty, kind)| (ty == t).then_some(kind))
@@ -189,12 +190,22 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
     }
     if matches!(t.kind(),ty::Adt(d,args) if args.is_empty() && Some(d.did())==tcx.lang_items().string())
     {
-        return Ok(Kind::String);
+        return Ok(Kind::STRING);
+    }
+    if let ty::Ref(_, inner, rustc_hir::Mutability::Not) = *t.kind() {
+        if inner.is_str() {
+            return Ok(Kind::STR);
+        }
+        if !inner.is_ref() {
+            if let Kind::Value(ground) = classify(tcx, inner, at)? {
+                return Ok(Kind::Shared(ground));
+            }
+        }
     }
     Err((Type, at))
 }
 
-fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
+fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span, root: bool) -> Check<()> {
     if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
         return Err((FunctionItem, at));
     }
@@ -209,10 +220,23 @@ fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
     if !sig.is_fn_trait_compatible() || tcx.is_const_fn(id) {
         return Err((Header, at));
     }
+    let mut lifetimes = BTreeSet::new();
     for &t in sig.inputs() {
-        classify(tcx, t, at)?;
+        if classify(tcx, t, at)?.is_reference() {
+            let ty::Ref(r, _, _) = *t.kind() else {
+                return Err((Type, at));
+            };
+            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
+                return Err((Generic, at));
+            };
+            if !root || !lifetimes.insert(arg.var) {
+                return Err((Call, at));
+            }
+        }
     }
-    classify(tcx, sig.output(), at)?;
+    if classify(tcx, sig.output(), at)?.is_reference() {
+        return Err((Type, at));
+    }
     Ok(())
 }
 
@@ -228,6 +252,12 @@ fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
     match o {
         Operand::Copy(p) | Operand::Move(p) => place(*p, at),
         Operand::Constant(c) if scalar(tcx, c.const_.ty()).is_some() => Ok(()),
+        Operand::Constant(c)
+            if matches!(c.const_, mir::Const::Val(mir::ConstValue::Slice { .. }, t)
+            if classify(tcx,t,at) == Ok(Kind::STR)) =>
+        {
+            Ok(())
+        }
         _ => Err((UnsupportedOperand, at)),
     }
 }
@@ -251,6 +281,14 @@ fn statement<'tcx>(tcx: TyCtxt<'tcx>, s: &mir::Statement<'tcx>, cleanup: bool) -
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
                 Rvalue::Use(o) => operand(tcx, o, at),
+                Rvalue::Ref(_, mir::BorrowKind::Shared, p) if !cleanup => {
+                    // The path pass below checks both declared types.
+                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) {
+                        Ok(())
+                    } else {
+                        place(*p, at)
+                    }
+                }
                 Rvalue::Aggregate(k, fields)
                     if matches!(**k, mir::AggregateKind::Tuple) && fields.is_empty() =>
                 {
@@ -294,6 +332,7 @@ fn construction<'tcx>(
 /// a second ordinary path. Every such edge must lead into cleanup.
 /// There is no forgotten suffix after return and no unwritten loop.
 fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+    let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut normal = Vec::new();
     let mut unwind_blocks = BTreeSet::new();
     let mut visited = BTreeSet::new();
@@ -320,6 +359,28 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
             }
             for s in &block.statements {
                 statement(tcx, s, cleanup)?;
+                if let S::Assign(pair) = &s.kind {
+                    let dst = pair.0.local;
+                    if b.local_decls[dst].ty.is_ref() && !installed.insert(dst) {
+                        return Err((SecondReference, s.source_info.span));
+                    }
+                    if let Rvalue::Ref(_, _, p) = pair.1 {
+                        let decl = &b.local_decls[p.local];
+                        if !p.projection.is_empty() {
+                            let dest = b.local_decls[dst].ty;
+                            if !matches!((decl.ty.kind(),dest.kind()),
+                              (ty::Ref(_,a,mir::Mutability::Not),ty::Ref(_,b,mir::Mutability::Not)) if a==b)
+                            {
+                                return Err((Projection, s.source_info.span));
+                            }
+                        } else if decl.ty.is_ref()
+                            || !(decl.is_user_variable()
+                                || (1..=b.arg_count).contains(&p.local.index()))
+                        {
+                            return Err((UnsupportedValue, s.source_info.span));
+                        }
+                    }
+                }
             }
             if at.from_expansion() {
                 return Err((Expansion, at));
@@ -364,7 +425,7 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                         return Err((Call, at));
                     };
                     place(*destination, at)?;
-                    if params.is_empty() && signature(tcx, id, at).is_ok() {
+                    if params.is_empty() && signature(tcx, id, at, false).is_ok() {
                         for arg in args.iter() {
                             operand(tcx, &arg.node, arg.span)?;
                         }
@@ -404,7 +465,7 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
-    signature(tcx, id.to_def_id(), tcx.def_span(id))?;
+    signature(tcx, id.to_def_id(), tcx.def_span(id), true)?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {

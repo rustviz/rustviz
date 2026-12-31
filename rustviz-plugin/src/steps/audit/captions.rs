@@ -7,6 +7,7 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    Release(Id),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -15,7 +16,7 @@ pub(super) enum Fact {
 #[derive(Clone)]
 pub(super) struct Sentence {
     pub fact: Fact,
-    claim: Claim,
+    pub claim: Claim,
     sites: Vec<Site>,
 }
 
@@ -34,7 +35,7 @@ impl Sentence {
 
     pub fn to(mut self, site: Option<Site>) -> Self {
         if let Some(s) = site {
-            if s != self.sites[0] {
+            if !self.sites.contains(&s) {
                 self.sites.push(s);
             }
         }
@@ -55,6 +56,79 @@ pub(super) struct Item {
 pub(super) struct Caption {
     pub items: Vec<Item>,
     pieces: Vec<Vec<[usize; 3]>>,
+}
+
+// Check the participants and date independently of say(). Preserve
+// repetitions and declaration order, including numbered shadowed names.
+fn names(claim: &Claim, text: &str) -> Result<()> {
+    use crate::steps::words::{Change, Referent};
+    match claim {
+        Claim::Borrow { name, owner } => ensure!(
+            text == format!("{name} borrows {owner} immutably."),
+            "borrow endpoints"
+        ),
+        Claim::Reference(name, Referent::Local(owner)) => ensure!(
+            text == format!("{name} is an immutable reference to {owner}."),
+            "wrong referent"
+        ),
+        Claim::Release { last, owner } => ensure!(
+            text.starts_with(&format!("{last} isn’t used "))
+                && text.ends_with(&format!(" of {owner} ends here.")),
+            "release endpoints"
+        ),
+        Claim::Invalid {
+            name,
+            owner,
+            cause,
+            line,
+            hidden,
+        } => {
+            let prefix = match cause {
+                Change::Move => "moved",
+                Change::Assignment => "was reassigned",
+                Change::End => "went out of scope",
+            };
+            ensure!(
+                text.starts_with(&format!("{owner} {prefix} on L{line}, ")),
+                "wrong invalidation"
+            );
+            let tail = if let Some((spelling, by)) = hidden {
+                format!("{name}, and here {spelling} means {by}.")
+            } else {
+                format!("{name}.")
+            };
+            ensure!(text.ends_with(&format!(" use {tail}")), "invalid reference");
+        }
+        Claim::Borrowed {
+            owner,
+            holders,
+            until,
+            hidden,
+        } => {
+            let (head, tail) = if let Some((spelling, by)) = hidden {
+                (
+                    format!("{owner} still has its value, but here {spelling} means {by}. "),
+                    String::new(),
+                )
+            } else {
+                (
+                    String::new(),
+                    format!(" Until L{until}, you can only read {owner} or borrow it immutably."),
+                )
+            };
+            let list = text
+                .strip_prefix(&format!("{head}{owner} is borrowed immutably by "))
+                .and_then(|t| t.strip_suffix(&format!(".{tail}")))
+                .context("owner or date")?;
+            let ordered = list.replace(", and ", ", ").replace(" and ", ", ");
+            ensure!(
+                ordered.split(", ").eq(holders.iter().map(String::as_str)),
+                "wrong set or order of holders"
+            );
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 impl Caption {
@@ -82,6 +156,8 @@ impl Caption {
         let mut actual = self.items.iter();
         for sentence in expected {
             let item = actual.next().context("missing sentence")?;
+            names(&sentence.claim, &item.text)
+                .with_context(|| format!("wrong participants for {:?}", sentence.fact))?;
             // Check the three name positions against the declarations
             // even if the shared vocabulary itself swapped two names.
             if let Claim::Shadow {

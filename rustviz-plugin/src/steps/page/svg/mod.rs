@@ -363,10 +363,18 @@ impl Artist<'_> {
         let to = hash(self.fig.body.owner, arrow.to);
         let label = xml(&self.label(arrow.to));
         let attrs = self.attributes("arrow", a.row, a.row, std::slice::from_ref(&arrow.word));
+        use crate::steps::words::Claim;
         let event = match arrow.from {
+            _ if matches!(arrow.word.claim, Claim::Borrow { .. }) => "borrow",
+            _ if matches!(arrow.word.fact, Fact::Release(_)) => "end_borrow",
             Port::Caller => "init_ref_param",
             _ if arrow.moved => "move",
             _ => "copy",
+        };
+        let dash = if matches!(event, "borrow" | "end_borrow") {
+            r#" stroke-dasharray="5 3""#
+        } else {
+            ""
         };
         let width = if arrow.moved { 4 } else { 2 };
         let points = a.item.points(a.y);
@@ -381,6 +389,6 @@ impl Artist<'_> {
         let angle = ((y as f64) - (v as f64))
             .atan2((x as f64) - (u as f64))
             .to_degrees();
-        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/></g>"#).unwrap();
+        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/></g>"#).unwrap();
     }
 }

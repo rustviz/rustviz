@@ -125,19 +125,19 @@ fn dot(el: Element<'_>, x: Px, drop: bool) -> Result<Px> {
 
 // Match whole changes, allowing adjacent changes to share a dot
 // on their common row. A replacement must accompany its receipt.
-fn column(
+fn dots(
     history: &History,
     grid: &mut Grid,
     geo: &mut Geometry,
     slot: Slot,
     col: &Column,
-    axis: Axis<'_>,
-) -> Result<()> {
+    axis: Vec<Mark<'_>>,
+) -> Result<BTreeMap<Px, Option<Access>>> {
     let mut changes = col.changes.as_slice();
     let x = geo.columns[slot];
     let mut states = BTreeMap::new();
     let mut previous = 0;
-    for mut mark in axis.dots {
+    for mut mark in axis {
         let row = changes.first().context("extra dot")?.row;
         let count = mark.caption()?.items.len();
         let (mut n, mut words) = (0, 0);
@@ -150,8 +150,9 @@ fn column(
             // second Read. A closure can only be the last change.
             if n > 0 && change.after.is_some() {
                 ensure!(
-                    matches!(history.events[change.order].action,
-                        history::Action::Read { source, .. } if source.slot == slot),
+                    !matches!(change.words[0].fact, Fact::Release(_))
+                        && matches!(history.events[change.order].action,
+                        history::Action::Read { source, .. }|history::Action::Borrow{source,..} if source.slot == slot),
                     "write on an occupied dot"
                 );
             }
@@ -179,6 +180,19 @@ fn column(
         states.insert(y, group.last().context("empty dot")?.after);
     }
     ensure!(changes.is_empty() && !states.is_empty(), "missing dot");
+    Ok(states)
+}
+
+// A reference can lose its referent at a dot on a later column.
+// Measure all dots first, then cut at precisely that height.
+fn strokes(
+    grid: &Grid,
+    x: Px,
+    invalid: Option<Px>,
+    states: BTreeMap<Px, Option<Access>>,
+    col: &Column,
+    strokes: Vec<Mark<'_>>,
+) -> Result<()> {
     // Partition vertically at the union of the observed dot centers
     // and the required gap boundaries. The last dot before a segment
     // determines its shape independently of any insertion answer.
@@ -201,6 +215,9 @@ fn column(
     let mut count = 0;
     let mut hidden = BTreeMap::new();
     let (&first, &last) = (boundaries.first().unwrap(), boundaries.last().unwrap());
+    if let Some(y) = invalid.filter(|&y| first < y && y < last) {
+        boundaries.insert(y);
+    }
     for (y, delta) in cover {
         let start = count == 0;
         count += delta;
@@ -222,7 +239,7 @@ fn column(
         );
         boundaries.extend([a, b]);
     }
-    let mut lines = axis.strokes.into_iter();
+    let mut lines = strokes.into_iter();
     for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
         let state = states
             .range(..=a)
@@ -230,6 +247,7 @@ fn column(
             .and_then(|(_, v)| *v)
             .context("stroke outside lifetime")?;
         let state = match (hidden.range(..=a).next_back(), state) {
+            _ if invalid.is_some_and(|y| y <= a) => Access::None,
             (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
             _ => state,
         };
@@ -315,8 +333,10 @@ fn arrows(
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
     for mut mark in arrows {
-        let Fact::Event(id) = mark.caption()?.items[0].fact else {
-            bail!("arrow without event")
+        let id = match mark.caption()?.items[0].fact {
+            Fact::Event(i) => i,
+            Fact::Release(k) => geo.release(k)?,
+            _ => bail!("arrow without event"),
         };
         ensure!(seen.insert(id), "repeated arrow");
         let t = c.transfers.get(&id).context("unexpected arrow")?;
@@ -329,6 +349,10 @@ fn arrows(
             "data-rv-event",
             if t.from == Subject::Caller {
                 "init_ref_param"
+            } else if matches!(t.word.fact, Fact::Release(_)) {
+                "end_borrow"
+            } else if matches!(t.word.claim, Claim::Borrow { .. }) {
+                "borrow"
             } else if t.moves {
                 "move"
             } else {
@@ -481,18 +505,41 @@ fn body(
             }
         }
     }
+    let mut lines = vec![];
     for (slot, axis) in columns.into_iter().enumerate() {
-        column(
+        let states = dots(
             member.h,
             grid,
             &mut geo,
             slot,
             &contract.columns[slot],
-            axis,
+            axis.dots,
         )
-        .with_context(|| format!("column {slot}"))?;
+        .with_context(|| format!("dots of column {slot}"))?;
+        lines.push((states, axis.strokes));
     }
+    // A self-transfer dates the move at the arrow and the write
+    // at the dot. Either date may be required by another column.
     arrows(grid, &mut geo, owner, &contract, routes)?;
+    for (slot, (states, paths)) in lines.into_iter().enumerate() {
+        let invalid = member
+            .h
+            .shared
+            .references
+            .get(&slot)
+            .and_then(|r| r.lost)
+            .map(|l| geo.invalid(l))
+            .transpose()?;
+        strokes(
+            grid,
+            geo.columns[slot],
+            invalid,
+            states,
+            &contract.columns[slot],
+            paths,
+        )
+        .with_context(|| format!("lines of column {slot}"))?;
+    }
     signs(grid, &mut geo, owner, &contract, glyphs)?;
     geo.finish(width)
 }

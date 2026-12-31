@@ -59,7 +59,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
             Action::Compute { args, .. } => (args, boundary[i]),
             Action::Call { args, result, .. } => (
                 args,
-                if *result == Kind::String {
+                if *result == Kind::STRING {
                     i
                 } else {
                     boundary[i]
@@ -157,11 +157,13 @@ pub(super) fn finish(
                 let winner = current[&var.name];
                 let hidden_by = (winner != slot).then_some(winner);
                 let read = hidden_by.is_none() && matches!(state, State::Full(_));
-                let take = (var.kind == Kind::String)
+                let take = (var.kind == Kind::STRING)
                     .then(|| read && matches!(state,State::Full(id) if !used[id]));
                 slots.push(Answer {
                     state,
                     hidden_by,
+                    demands: vec![],
+                    invalid: None,
                     read,
                     exclusive: var.mutable && read,
                     take,
@@ -200,6 +202,7 @@ pub(super) fn finish(
         .map(|changes| changes.last().map(|&(_, state)| state).ok_or(Error::Scope))
         .collect::<Check<Vec<_>>>()?;
     Ok(History {
+        shared: Default::default(),
         events,
         gaps,
         closes,

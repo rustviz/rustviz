@@ -24,6 +24,8 @@ Induct on the expression. A literal leaves slots alone. A read requires a full s
 
 At each cut, save all slots in scope. The questions below apply to the selected binding. A hidden one keeps its state and allows none of these actions by that name. A backward pass retains just the first later read or write per slot. No alias or branch can change that answer. For [gaps](2/gaps.rs) on line 11, try these four questions.
 
+These conditions apply without references. [Shared borrows](10-shared.md) add restrictions on access to the owner and on extending a reference.
+
 | Insertion | Exact condition | Why |
 |---|---|---|
 | Read | Full | The value exists and nothing borrows it. |

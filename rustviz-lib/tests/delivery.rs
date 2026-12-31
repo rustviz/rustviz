@@ -35,6 +35,16 @@ fn accounting(
             assert!(gap(r, "ready", 15));
             assert!(!gap(r, "t", 15));
         }
+        "expiry" => {
+            assert!(gap(r, "r", 7));
+            assert!(!gap(r, "r", 8));
+            assert!(gap(r, "q", 13));
+            assert!(!gap(r, "q", 14));
+            assert!(gap(r, "r", 22));
+            assert!(!gap(r, "r", 23));
+            assert!(!gap(r, "r", 29));
+            assert!(gap(r, "x", 29));
+        }
         "names" => {
             assert!(gap(r, "x₁", 5));
             assert!(!gap(r, "x₁", 7));
@@ -152,6 +162,26 @@ fn moves_and_omissions_reach_the_library() {
             "end",
             include_str!("../../rustviz-plugin/steps/8/end.rs"),
             (3, 0, 2),
+        ),
+        (
+            "copies",
+            include_str!("../../rustviz-plugin/steps/10/copies.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "expiry",
+            include_str!("../../rustviz-plugin/steps/10/expiry.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "inputs",
+            include_str!("../../rustviz-plugin/steps/10/inputs.rs"),
+            (3, 0, 2),
+        ),
+        (
+            "hidden",
+            include_str!("../../rustviz-plugin/steps/10/hidden.rs"),
+            (2, 0, 0),
         ),
         (
             "tokens",

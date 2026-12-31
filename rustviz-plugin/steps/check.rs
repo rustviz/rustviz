@@ -321,7 +321,7 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
     assert_eq!(
         ledger(&rows),
         [
-            ("reference", "Outside"),
+            ("reference", "Inside"),
             ("branch", "Outside"),
             ("again", "Inside"),
             ("block", "Inside"),
@@ -822,7 +822,7 @@ fn compiler_spans_recover_raw_names_and_qualified_calls() {
         ]
     );
     assert_eq!(p[2]["written"]["Err"]["reason"], "Adjustment");
-    assert_eq!(p[2]["lowered"]["Err"]["reason"], "Type");
+    assert_eq!(p[2]["lowered"]["Err"]["reason"], "Call");
     let e = &p[1]["values"]["Ok"]["events"];
     assert_eq!(e[1]["row"], 10);
     assert_eq!(e[2]["path"]["first"], 8);
@@ -1181,4 +1181,244 @@ fn only_transfers_need_room_on_their_row() {
     let events = sum["values"]["Ok"]["events"].as_array().unwrap();
     assert_eq!(events.iter().filter(|e| e["op"] == "Read").count(), 16);
     assert_eq!(events.iter().filter(|e| e["op"] == "Compute").count(), 15);
+}
+
+#[test]
+fn each_reference_has_one_supplier_and_only_future_reads_keep_it_live() {
+    let bodies = checked("10/copies");
+    assert_eq!(
+        ledger(&bodies),
+        [
+            ("siblings", "Inside"),
+            ("separate", "Inside"),
+            ("same_row", "Inside"),
+            ("immutable", "Inside"),
+            ("layers", "Inside")
+        ]
+    );
+    let h = &bodies[0]["values"]["Ok"];
+    let shared = &h["shared"];
+    for r in shared["references"].as_object().unwrap().values() {
+        assert_eq!(r["origin"], json!({"Issue":1}));
+        assert_eq!(r["lost"], json!({"Replace":19}));
+    }
+    assert_eq!(
+        shared["loans"]["1"],
+        json!({"owner":0,"receipt":0,"end":16,"by":{"Named":5}})
+    );
+    for (line, slots) in [
+        (5, vec![1]),
+        (6, vec![1, 2]),
+        (7, vec![1, 2, 3]),
+        (8, vec![1, 3]),
+        (9, vec![3]),
+    ] {
+        let x = &gap(h, line)[0];
+        let list = slots
+            .into_iter()
+            .map(|s| json!({"issue":1,"by":{"Named":s}}))
+            .collect::<Vec<_>>();
+        assert_eq!(x["demands"], json!(list));
+        assert_eq!(
+            (&x["read"], &x["exclusive"], &x["assign"]),
+            (&json!(true), &json!(false), &json!(false))
+        );
+    }
+    assert_eq!(gap(h, 10)[0]["exclusive"], true);
+    assert_eq!(gap(h, 10)[1]["read"], true);
+    assert_eq!(gap(h, 11)[1]["read"], false);
+    let parallel = &bodies[1]["values"]["Ok"];
+    assert_eq!(
+        gap(parallel, 16)[0]["demands"],
+        json!([{"issue":1,"by":{"Named":1}},{"issue":4,"by":{"Named":2}}])
+    );
+    assert_eq!(
+        gap(parallel, 17)[0]["demands"],
+        json!([{"issue":4,"by":{"Named":2}}])
+    );
+    assert_eq!(gap(parallel, 17)[0]["exclusive"], false);
+    assert_eq!(gap(parallel, 18)[0]["exclusive"], true);
+    for body in &bodies {
+        let loans = &body["proof"]["Ok"]["loans"];
+        for (k, entry) in body["values"]["Ok"]["shared"]["loans"].as_object().unwrap() {
+            let w = &loans["issues"][k];
+            assert!(w["index"].is_number() && w["reserve"].is_array() && w["last"].is_array());
+            assert!(entry["end"].as_u64().unwrap() > k.parse::<u64>().unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_completed_initializer_and_a_first_assignment_have_different_ends() {
+    let bodies = checked("10/expiry");
+    let after = &bodies[0]["values"]["Ok"];
+    assert_eq!(
+        ops(after)[4..8],
+        [("Borrow", 6), ("Write", 6), ("Drop", 7), ("Inspect", 7)]
+    );
+    assert_eq!(after["shared"]["loans"]["4"]["end"], 7);
+    let ended = &bodies[2]["values"]["Ok"];
+    assert_eq!(ops(ended)[2..4], [("Borrow", 21), ("Write", 21)]);
+    assert_eq!(ended["shared"]["loans"]["2"]["end"], 3);
+    assert_eq!(gap(ended, 23)[0]["read"], true);
+    assert_eq!(gap(ended, 24)[0]["invalid"], json!({"Close":1}));
+    let moved = &bodies[3]["values"]["Ok"];
+    assert_eq!(gap(moved, 30)[2]["invalid"], json!({"Move":5}));
+    let hidden = checked("10/hidden");
+    let h = &hidden[0]["values"]["Ok"];
+    let both = gap(h, 8);
+    assert_eq!(both[0]["demands"], json!([{"issue":1,"by":{"Named":1}}]));
+    assert_eq!(both[0]["hidden_by"], 2);
+    assert_eq!(both[1]["hidden_by"], 3);
+    let old = &gap(h, 13)[1];
+    assert_eq!(old["invalid"], json!({"Move":12}));
+    assert_eq!(old["hidden_by"], 5);
+}
+
+#[test]
+fn shared_inputs_and_literals_have_no_local_loan() {
+    let bodies = checked("10/inputs");
+    assert_eq!(
+        ledger(&bodies),
+        [
+            ("incoming", "Inside"),
+            ("literals", "Inside"),
+            ("later", "Inside"),
+            ("second", "Outside"),
+            ("twice", "Outside")
+        ]
+    );
+    for body in &bodies[..2] {
+        let shared = &body["values"]["Ok"]["shared"];
+        assert_eq!(shared["loans"], json!({}));
+        assert!(shared["references"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|r| r["lost"].is_null()));
+    }
+    assert_eq!(
+        bodies[0]["values"]["Ok"]["shared"]["references"]["4"]["origin"],
+        json!({"Parameter":1})
+    );
+    assert_eq!(
+        bodies[1]["values"]["Ok"]["shared"]["references"]["1"]["origin"],
+        "Literal"
+    );
+    assert!(bodies[2]["proof"]["Ok"]["loans"]["flows"]
+        .as_object()
+        .unwrap()
+        .values()
+        .any(|r| r.as_array().unwrap().len() >= 3));
+    for body in &bodies[3..] {
+        for check in ["written", "lowered"] {
+            assert_eq!(body[check]["Err"]["reason"], "SecondReference");
+        }
+    }
+}
+
+#[test]
+fn only_one_layer_without_a_written_lifetime() {
+    let p = membership(
+        "reference_boundary",
+        r#"
+#![allow(unused)]
+type Number=i32;
+type Fixed=&'static i32;
+fn ground(n:&Number){let s=n;}
+fn hidden(r:Fixed){}
+fn explicit<'a>(r:&'a i32){}
+fn local(n:i32){let r:&'_ i32=&n;}
+fn nested(r:&&str){}
+fn change(x:&mut String){}
+fn read(r:&i32){let n=*r;}
+fn reborrow(r:&i32){let n=&*r;}
+fn converted(x:String){let r:&str=&x;}
+fn temporary(){let r=&3;}
+fn result(x:&String)->&String{x}
+fn unused(x:i32){&x;}
+"#,
+    );
+    assert_eq!(
+        ledger(&p),
+        [
+            ("ground", "Inside"),
+            ("hidden", "Outside"),
+            ("explicit", "Outside"),
+            ("local", "Outside"),
+            ("nested", "Outside"),
+            ("change", "Outside"),
+            ("read", "Outside"),
+            ("reborrow", "Outside"),
+            ("converted", "Outside"),
+            ("temporary", "Outside"),
+            ("result", "Outside"),
+            ("unused", "Outside"),
+        ]
+    );
+}
+
+#[test]
+fn take_and_assignment_have_their_own_questions() {
+    // In changed an inserted move can fail because of a future issue
+    // or a *current* loan. Once q has been inspected, it can succeed.
+    let records = checked("10/expiry");
+    let src = include_str!("10/expiry.rs");
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("edit.rs");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for (body, row, slot, edit, denial) in [
+        (1usize, 12u64, 0usize, "x;", Some(("E0382", 13, 12))),
+        (1, 13, 0, "x;", Some(("E0505", 13, 12))),
+        (1, 14, 0, "x;", None),
+        (1usize, 12u64, 0usize, "x = String::new();", None),
+        (1, 13, 0, "x = String::new();", Some(("E0506", 13, 12))),
+        (1, 14, 0, "x = String::new();", None),
+        (2, 19, 0, "r = &0;", Some(("E0384", 22, 19))),
+        (2, 24, 0, "r = &0;", Some(("E0384", 24, 21))),
+        // A stale but mutable reference can receive an independent value.
+        (5, 41, 1, "r = &0;", None),
+    ] {
+        let h = &records[body]["values"]["Ok"];
+        let key = if edit == "x;" { "take" } else { "assign" };
+        let permitted = gap(h, row)[slot][key].as_bool().unwrap();
+        let mut lines: Vec<_> = src.lines().collect();
+        lines.insert(row as usize - 1, edit);
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let out = Command::new(&rustc)
+            .args([
+                "--edition=2024",
+                "--crate-type=lib",
+                "--emit=metadata",
+                "--error-format=json",
+                "--out-dir",
+            ])
+            .arg(dir.path())
+            .arg(&file)
+            .output()
+            .unwrap();
+        let diagnostics = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(denial.is_none(), permitted, "{edit} on {row}");
+        assert_eq!(out.status.success(), permitted, "{diagnostics}");
+        if let Some((code, primary, other)) = denial {
+            assert_eq!(out.status.code(), Some(1));
+            let mut count = 0;
+            for line in diagnostics.lines() {
+                let d: Value = serde_json::from_str(line).unwrap();
+                if d["level"] != "error" || d["spans"] == json!([]) {
+                    continue;
+                }
+                assert_eq!(d["code"]["code"], code, "{diagnostics}");
+                let spans = d["spans"].as_array().unwrap();
+                assert!(spans
+                    .iter()
+                    .any(|s| s["is_primary"] == true && s["line_start"] == primary));
+                assert!(spans
+                    .iter()
+                    .any(|s| s["is_primary"] == false && s["line_start"] == other));
+                count += 1;
+            }
+            assert_eq!(count, 1, "{diagnostics}");
+        }
+    }
 }

@@ -7,10 +7,13 @@ use super::{
 };
 use serde::Serialize;
 
+mod carriers;
+
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
     MissingReceipt(Slot),
     MissingResult,
+    Carrier,
 }
 
 type Check<T> = Result<T, Error>;
@@ -83,7 +86,7 @@ impl Frame<'_> {
             return Err(Error::MissingReceipt(slot));
         };
         let row = source.token.first;
-        let owned = self.f.bindings[slot].ty == Kind::String;
+        let owned = self.f.bindings[slot].ty == Kind::STRING;
         let mode = if owned { Mode::Move } else { Mode::Copy };
         let id = self.emit(
             row,
@@ -103,7 +106,7 @@ impl Frame<'_> {
     }
 
     fn destroy(&mut self, slot: Slot, row: usize, cause: Cause) {
-        if self.f.bindings[slot].ty == Kind::String {
+        if self.f.bindings[slot].ty == Kind::STRING {
             if let State::Full(value) = self.slots[slot] {
                 self.emit(row, Drop { value, cause });
             }
@@ -223,6 +226,23 @@ impl Frame<'_> {
                 row: None,
             }),
             Form::Read(place) => self.read(*place),
+            Form::Borrow(place) => {
+                let State::Full(receipt) = self.slots[place.slot] else {
+                    return Err(Error::MissingReceipt(place.slot));
+                };
+                let row = place.token.first;
+                let id = self.emit(
+                    row,
+                    Borrow {
+                        source: *place,
+                        receipt,
+                    },
+                );
+                Ok(Pending {
+                    input: Input::From(id),
+                    row: Some(row),
+                })
+            }
             Form::Calculate { op, args } => self.compute(e, *op, args),
             Form::Update { target, op, value } => self.update(e, *target, *op, value),
             Form::Assign { target, value } => {
@@ -290,11 +310,23 @@ impl Frame<'_> {
                         self.emit(token.first, Empty { slot });
                     }
                 }
+                if self.f.bindings[slot].ty.is_reference() {
+                    if let Some(init) = value {
+                        let State::Full(receipt) = self.slots[slot] else {
+                            return Err(Error::Carrier);
+                        };
+                        let row = match &init.form {
+                            Form::Block(b) => b.block.last,
+                            _ => self.events[receipt].row,
+                        };
+                        self.emit(row, Inspect { slot, receipt });
+                    }
+                }
                 self.active.push(slot);
             }
             Statement::Evaluate(e) => {
                 let result = self.eval(e)?;
-                if e.ty == Kind::String {
+                if e.ty == Kind::STRING {
                     let Input::From(value) = result.input else {
                         return Err(Error::MissingResult);
                     };
@@ -326,7 +358,7 @@ impl Frame<'_> {
             last = s.site.last;
         }
         let end = body.block.last;
-        let after = ty == Kind::Unit && body.terminal.is_none();
+        let after = ty == Kind::UNIT && body.terminal.is_none();
         if let Some(tail) = &body.tail {
             self.gap(last, body.terminal.unwrap_or(tail.site).first);
             last = tail.site.last;
@@ -344,7 +376,7 @@ impl Frame<'_> {
             }
             pending
         } else {
-            let unit_end = (ty == Kind::Unit && !outer).then_some(end);
+            let unit_end = (ty == Kind::UNIT && !outer).then_some(end);
             let mut result = match &body.tail {
                 Some(e) => self.expression(e, unit_end)?,
                 None => Pending {
@@ -373,7 +405,7 @@ impl Frame<'_> {
                     None
                 }
                 Destination::Caller => {
-                    if ty != Kind::Unit || result.input != Input::Constant {
+                    if ty != Kind::UNIT || result.input != Input::Constant {
                         let row = result.row.ok_or(Error::MissingResult)?;
                         self.emit(
                             row,
@@ -421,8 +453,10 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
         frame.slots[slot] = State::Full(id);
     }
     frame.scope(&f.body, f.result, Destination::Caller, true)?;
+    let shared = carriers::predict(f, &frame.events, &frame.closes)?;
     Ok(History {
-        gaps: answer(f, &frame.events, frame.cuts),
+        gaps: answer(f, &frame.events, frame.cuts, &shared),
+        shared,
         exit: frame.slots,
         closes: frame.closes,
         events: frame.events,
@@ -431,7 +465,7 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
 
 // Scan each suffix only as far as the following cut. A write erases
 // dependency on the old value. A later drop is never a demand for it.
-fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
+fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Vec<Gap> {
     #[derive(Clone, Copy, PartialEq)]
     enum Next {
         Demand,
@@ -443,7 +477,10 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
     for cut in cuts.into_iter().rev() {
         for event in events[cut.at..end].iter().rev() {
             match &event.action {
-                Read { source, .. } => next[source.slot] = Some(Next::Demand),
+                Read { source, .. } | Borrow { source, .. } => {
+                    next[source.slot] = Some(Next::Demand)
+                }
+                Inspect { slot, .. } => next[*slot] = Some(Next::Demand),
                 Write { target, .. } => next[target.slot] = Some(Next::Store),
                 Enter { .. }
                 | Empty { .. }
@@ -455,30 +492,58 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
         }
         end = cut.at;
         let mut meanings = std::collections::BTreeMap::new();
+        let mut waiting = std::collections::BTreeMap::<Slot, Vec<Demand>>::new();
         for &slot in &cut.active {
             meanings.insert(&f.bindings[slot].name, slot);
-        }
-        let slots = cut
-            .active
-            .iter()
-            .zip(cut.states)
-            .map(|(&slot, state)| {
-                let binding = &f.bindings[slot];
-                let current = meanings[&binding.name];
-                let visible = current == slot;
-                let read = visible && matches!(state, State::Full(_));
-                Answer {
-                    state,
-                    hidden_by: (!visible).then_some(current),
-                    read,
-                    exclusive: read && binding.mutable,
-                    take: (binding.ty == Kind::String)
-                        .then_some(read && next[slot] != Some(Next::Demand)),
-                    assign: visible
-                        && (binding.mutable || (state == State::Empty && next[slot].is_none())),
+            if next[slot] == Some(Next::Demand) {
+                if let Some(Reference {
+                    origin: Origin::Issue(issue),
+                    installed,
+                    ..
+                }) = shared.references.get(&slot)
+                {
+                    if *installed < cut.at {
+                        let owner = shared.loans[issue].owner;
+                        waiting.entry(owner).or_default().push(Demand {
+                            issue: *issue,
+                            by: Holder::Named(slot),
+                        });
+                    }
                 }
-            })
-            .collect();
+            }
+        }
+        let slots =
+            cut.active
+                .iter()
+                .zip(cut.states)
+                .map(|(&slot, state)| {
+                    let binding = &f.bindings[slot];
+                    let current = meanings[&binding.name];
+                    let visible = current == slot;
+                    let invalid = shared.references.get(&slot).and_then(|r| r.lost).filter(
+                        |loss| match *loss {
+                            Loss::Move(k) | Loss::Replace(k) => k < cut.at,
+                            Loss::Close(owner) => f.bindings[owner].scope.last < cut.first,
+                        },
+                    );
+                    let demands = waiting.remove(&slot).unwrap_or_default();
+                    let free = demands.is_empty();
+                    let read = visible && matches!(state, State::Full(_)) && invalid.is_none();
+                    Answer {
+                        invalid,
+                        demands,
+                        state,
+                        hidden_by: (!visible).then_some(current),
+                        read,
+                        exclusive: free && read && binding.mutable,
+                        take: (binding.ty == Kind::STRING)
+                            .then_some(free && read && next[slot] != Some(Next::Demand)),
+                        assign: free
+                            && visible
+                            && (binding.mutable || (state == State::Empty && next[slot].is_none())),
+                    }
+                })
+                .collect();
         gaps.push(Gap {
             first: cut.first,
             last: cut.last,

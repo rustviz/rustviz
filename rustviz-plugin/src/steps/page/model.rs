@@ -3,11 +3,12 @@
 use super::*;
 use crate::steps::words::Claim;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    Release(Id),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -40,6 +41,7 @@ impl Word {
 pub(super) struct Column {
     pub label: String,
     pub heading: Vec<Word>,
+    pub invalid: Option<Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
 }
 
@@ -53,7 +55,7 @@ pub(super) enum Brush {
 
 pub(super) struct Dot {
     pub slot: Slot,
-    // The first dot of a value must not merge into an older value.
+    // A new value must not merge into the previous dot.
     pub installs: bool,
     pub words: Vec<Word>,
     pub drop: Option<Id>,

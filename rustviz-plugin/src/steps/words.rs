@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum Kind {
+pub enum Ground {
     I8,
     I16,
     I32,
@@ -23,9 +23,10 @@ pub enum Kind {
     Bool,
     Unit,
     String,
+    Str,
 }
 
-impl Kind {
+impl Ground {
     pub fn spelling(self) -> &'static str {
         match self {
             Self::I8 => "i8",
@@ -46,6 +47,7 @@ impl Kind {
             Self::Bool => "bool",
             Self::Unit => "()",
             Self::String => "String",
+            Self::Str => "str",
         }
     }
 
@@ -69,6 +71,39 @@ impl Kind {
             Self::Bool => "a bool",
             Self::Unit => "a unit value",
             Self::String => "a String",
+            Self::Str => "a string slice",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Kind {
+    Shared(Ground),
+    // Keep the representation of all earlier value types.
+    #[serde(untagged)]
+    Value(Ground),
+}
+
+impl Kind {
+    pub const STRING: Self = Self::Value(Ground::String);
+    pub const UNIT: Self = Self::Value(Ground::Unit);
+    pub const STR: Self = Self::Shared(Ground::Str);
+
+    pub fn is_reference(self) -> bool {
+        matches!(self, Self::Shared(_))
+    }
+
+    pub fn spelling(self) -> String {
+        match self {
+            Self::Value(t) => t.spelling().into(),
+            Self::Shared(t) => format!("&{}", t.spelling()),
+        }
+    }
+
+    fn noun(self) -> String {
+        match self {
+            Self::Value(t) => t.noun().into(),
+            Self::Shared(t) => format!("an immutable reference to {}", t.noun()),
         }
     }
 }
@@ -103,7 +138,43 @@ pub enum Hidden {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Referent {
+    Local(String),
+    External(Ground),
+    Literal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Change {
+    Move,
+    Assignment,
+    End,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    Borrow {
+        name: String,
+        owner: String,
+    },
+    Reference(String, Referent),
+    Borrowed {
+        owner: String,
+        holders: Vec<String>,
+        until: usize,
+        hidden: Option<(String, String)>,
+    },
+    Release {
+        last: String,
+        owner: String,
+    },
+    Invalid {
+        name: String,
+        owner: String,
+        cause: Change,
+        line: usize,
+        hidden: Option<(String, String)>,
+    },
     Shadow {
         name: String,
         value: Hidden,
@@ -138,7 +209,7 @@ impl Claim {
         use Claim::*;
         match self {
             Heading(x, ty) => {
-                let action = if *ty == Kind::String {
+                let action = if *ty == Kind::STRING {
                     "moved"
                 } else {
                     "copied"
@@ -147,12 +218,64 @@ impl Claim {
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             Parameter(x, ty) => {
-                let action = if *ty == Kind::String {
+                let action = if *ty == Kind::STRING {
                     "moves"
                 } else {
                     "copies"
                 };
                 format!("The caller {action} {} into {x}.", ty.noun())
+            }
+            Borrow { name, owner } => format!("{name} borrows {owner} immutably."),
+            Reference(name, referent) => {
+                let object = match referent {
+                    Referent::Local(x) => x,
+                    Referent::External(ty) => ty.noun(),
+                    Referent::Literal => "a string literal",
+                };
+                format!("{name} is an immutable reference to {object}.")
+            }
+            Borrowed {
+                owner,
+                holders,
+                until,
+                hidden,
+            } => {
+                let names = match holders.as_slice() {
+                    [first] => first.clone(),
+                    [a, b] => format!("{a} and {b}"),
+                    [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+                    [] => unreachable!("a live loan has a holder"),
+                };
+                let loan = format!("{owner} is borrowed immutably by {names}.");
+                if let Some((spelling, by)) = hidden {
+                    format!("{owner} still has its value, but here {spelling} means {by}. {loan}")
+                } else {
+                    format!(
+                        "{loan} Until L{until}, you can only read {owner} or borrow it immutably."
+                    )
+                }
+            }
+            Release { last, owner } => format!(
+                "{last} isn’t used after this, so the immutable borrow of {owner} ends here."
+            ),
+            Invalid {
+                name,
+                owner,
+                cause,
+                line,
+                hidden,
+            } => {
+                let change = match cause {
+                    Change::Move => "moved",
+                    Change::Assignment => "was reassigned",
+                    Change::End => "went out of scope",
+                };
+                let mut sentence = format!("{owner} {change} on L{line}, so you can’t use {name}");
+                if let Some((spelling, by)) = hidden {
+                    sentence.push_str(&format!(", and here {spelling} means {by}"));
+                }
+                sentence.push('.');
+                sentence
             }
             Empty(x) => format!("{x} has no value yet."),
             Owns(x) => format!("{x} owns a String."),
@@ -182,6 +305,9 @@ impl Claim {
                 };
                 format!("{name} {before} here {spelling} means {by}.")
             }
+            Assigned(x, Kind::STR) => {
+                format!("{x} is assigned an immutable reference to a string literal.")
+            }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
@@ -189,7 +315,7 @@ impl Claim {
             Result(f, To::Caller) => format!("The String from {f} moves to the caller."),
             Result(f, to) => format!("{f} moves a String {}.", to.phrase()),
             Return(ty) => {
-                let mut noun = ty.noun().to_owned();
+                let mut noun = ty.noun();
                 noun[..1].make_ascii_uppercase();
                 format!("{noun} is returned to the caller.")
             }
@@ -243,7 +369,7 @@ impl Notice {
     pub fn say(self, names: &[String]) -> String {
         let one = names.len() == 1;
         let reason = match self {
-            Self::Outside => "this version only shows simple moves and copies",
+            Self::Outside => "this version only shows simple moves, copies and immutable borrows",
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
@@ -263,6 +389,106 @@ impl Notice {
 mod tests {
     use super::*;
 
+    #[test]
+    fn shared_references() {
+        use Claim::*;
+        let r = || "r".to_owned();
+        let x = || "x".to_owned();
+        let kind = Kind::Shared(Ground::String);
+        assert_eq!(Heading(r(), kind).say(), "r: &String, which can be copied.");
+        assert_eq!(
+            Parameter(r(), kind).say(),
+            "The caller copies an immutable reference to a String into r."
+        );
+        assert_eq!(
+            Reference(r(), Referent::External(Ground::String)).say(),
+            "r is an immutable reference to a String."
+        );
+        assert_eq!(
+            Assigned(r(), Kind::STR).say(),
+            "r is assigned an immutable reference to a string literal."
+        );
+        assert_eq!(
+            Reference(r(), Referent::Literal).say(),
+            "r is an immutable reference to a string literal."
+        );
+        assert_eq!(
+            Borrow {
+                name: r(),
+                owner: x()
+            }
+            .say(),
+            "r borrows x immutably."
+        );
+        assert_eq!(
+            Reference(r(), Referent::Local(x())).say(),
+            "r is an immutable reference to x."
+        );
+        let active = |holders, hidden| {
+            Borrowed {
+                owner: x(),
+                holders,
+                until: 7,
+                hidden,
+            }
+            .say()
+        };
+        assert_eq!(
+            active(vec![r()], None),
+            "x is borrowed immutably by r. Until L7, you can only read x or borrow it immutably."
+        );
+        assert_eq!(active(vec![r(),"q".into()],None),"x is borrowed immutably by r and q. Until L7, you can only read x or borrow it immutably.");
+        assert_eq!(active(vec![r(),"q".into(),"s".into()],None),"x is borrowed immutably by r, q, and s. Until L7, you can only read x or borrow it immutably.");
+        assert_eq!(
+            Borrowed {
+                owner: "x₁".into(),
+                holders: vec![r()],
+                until: 7,
+                hidden: Some((x(), "x₂".into()))
+            }
+            .say(),
+            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r."
+        );
+        assert_eq!(
+            Release {
+                last: r(),
+                owner: x()
+            }
+            .say(),
+            "r isn’t used after this, so the immutable borrow of x ends here."
+        );
+        let expired = |cause| {
+            Invalid {
+                name: r(),
+                owner: x(),
+                cause,
+                line: 9,
+                hidden: None,
+            }
+            .say()
+        };
+        assert_eq!(expired(Change::Move), "x moved on L9, so you can’t use r.");
+        assert_eq!(
+            expired(Change::Assignment),
+            "x was reassigned on L9, so you can’t use r."
+        );
+        assert_eq!(
+            expired(Change::End),
+            "x went out of scope on L9, so you can’t use r."
+        );
+        assert_eq!(
+            Invalid {
+                name: "r₁".into(),
+                owner: x(),
+                line: 9,
+                cause: Change::Move,
+                hidden: Some((r(), "r₂".into()))
+            }
+            .say(),
+            "x moved on L9, so you can’t use r₁, and here r means r₂."
+        );
+    }
+
     // Both the writer and the reader use say(). Keep the approved words
     // here as literals, including the article and the destination.
     #[test]
@@ -271,8 +497,8 @@ mod tests {
         let x = || "x".into();
         for (ty, state, expected) in [
             (
-                Kind::I32,
-                Holds(x(), Kind::I32),
+                Kind::Value(Ground::I32),
+                Holds(x(), Kind::Value(Ground::I32)),
                 [
                     "x: i32, which can be copied.",
                     "The caller copies an i32 into x.",
@@ -282,8 +508,8 @@ mod tests {
                 ],
             ),
             (
-                Kind::Bool,
-                Holds(x(), Kind::Bool),
+                Kind::Value(Ground::Bool),
+                Holds(x(), Kind::Value(Ground::Bool)),
                 [
                     "x: bool, which can be copied.",
                     "The caller copies a bool into x.",
@@ -293,8 +519,8 @@ mod tests {
                 ],
             ),
             (
-                Kind::Unit,
-                Holds(x(), Kind::Unit),
+                Kind::UNIT,
+                Holds(x(), Kind::UNIT),
                 [
                     "x: (), which can be copied.",
                     "The caller copies a unit value into x.",
@@ -304,7 +530,7 @@ mod tests {
                 ],
             ),
             (
-                Kind::String,
+                Kind::STRING,
                 Owns(x()),
                 [
                     "x: String, which can be moved.",
@@ -385,29 +611,29 @@ mod tests {
         ] {
             assert_eq!(claim.say(), expected, "{claim:?}");
         }
-        assert_eq!(temporary(Kind::String, 1), "the temporary String");
-        assert_eq!(temporary(Kind::String, 2), "the temporary String₂");
-        assert_eq!(temporary(Kind::String, 10), "the temporary String₁₀");
+        assert_eq!(temporary(Kind::STRING, 1), "the temporary String");
+        assert_eq!(temporary(Kind::STRING, 2), "the temporary String₂");
+        assert_eq!(temporary(Kind::STRING, 10), "the temporary String₁₀");
     }
 
     #[test]
     fn primitive_names_and_articles() {
         for (ty, text, phrase) in [
-            (Kind::I8, "i8", "an i8"),
-            (Kind::I16, "i16", "an i16"),
-            (Kind::I32, "i32", "an i32"),
-            (Kind::I64, "i64", "an i64"),
-            (Kind::I128, "i128", "an i128"),
-            (Kind::Isize, "isize", "an isize"),
-            (Kind::U8, "u8", "a u8"),
-            (Kind::U16, "u16", "a u16"),
-            (Kind::U32, "u32", "a u32"),
-            (Kind::U64, "u64", "a u64"),
-            (Kind::U128, "u128", "a u128"),
-            (Kind::Usize, "usize", "a usize"),
-            (Kind::F32, "f32", "an f32"),
-            (Kind::F64, "f64", "an f64"),
-            (Kind::Char, "char", "a char"),
+            (Kind::Value(Ground::I8), "i8", "an i8"),
+            (Kind::Value(Ground::I16), "i16", "an i16"),
+            (Kind::Value(Ground::I32), "i32", "an i32"),
+            (Kind::Value(Ground::I64), "i64", "an i64"),
+            (Kind::Value(Ground::I128), "i128", "an i128"),
+            (Kind::Value(Ground::Isize), "isize", "an isize"),
+            (Kind::Value(Ground::U8), "u8", "a u8"),
+            (Kind::Value(Ground::U16), "u16", "a u16"),
+            (Kind::Value(Ground::U32), "u32", "a u32"),
+            (Kind::Value(Ground::U64), "u64", "a u64"),
+            (Kind::Value(Ground::U128), "u128", "a u128"),
+            (Kind::Value(Ground::Usize), "usize", "a usize"),
+            (Kind::Value(Ground::F32), "f32", "an f32"),
+            (Kind::Value(Ground::F64), "f64", "an f64"),
+            (Kind::Value(Ground::Char), "char", "a char"),
         ] {
             assert_eq!(ty.spelling(), text);
             assert_eq!(ty.noun(), phrase);
@@ -420,8 +646,8 @@ mod tests {
         for (notice, one, both) in [
             (
                 Notice::Outside,
-                "Not drawn, because this version only shows simple moves and copies: `a`.",
-                "Not drawn, because this version only shows simple moves and copies: `a`, `m::b`.",
+                "Not drawn, because this version only shows simple moves, copies and immutable borrows: `a`.",
+                "Not drawn, because this version only shows simple moves, copies and immutable borrows: `a`, `m::b`.",
             ),
             (
                 Notice::Crowded,

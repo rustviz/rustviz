@@ -35,6 +35,8 @@ pub(super) struct Var {
     pub declared: Site,
     pub scope: Site,
     pub uninitialized: bool,
+    pub local: Local,
+    pub initializer_close: Option<usize>,
 }
 
 pub(super) struct Between {
@@ -67,6 +69,7 @@ pub(super) struct Outline {
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub stores: VecDeque<Store>,
+    pub borrows: VecDeque<Place>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
@@ -84,6 +87,7 @@ pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
 struct Syntax<'tcx> {
     blocks: Vec<&'tcx hir::Block<'tcx>>,
     assignments: Vec<&'tcx hir::Expr<'tcx>>,
+    addresses: Vec<&'tcx hir::Expr<'tcx>>,
     calculations: Vec<(&'tcx hir::Expr<'tcx>, &'tcx hir::Expr<'tcx>)>,
     calls: Vec<&'tcx hir::Expr<'tcx>>,
 }
@@ -96,6 +100,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         match e.kind {
             E::Assign(..) => self.assignments.push(e),
+            E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
                 self.assignments.push(e);
                 self.calculations.push((e, rhs));
@@ -255,7 +260,7 @@ impl Outline {
                 return Err(Error::Binding);
             }
             if let Some(rhs) = init {
-                let (point, brace) = receipt(file, rhs, kind == Kind::Unit, None)?;
+                let (point, brace) = receipt(file, rhs, kind == Kind::UNIT, None)?;
                 stores.push(Store {
                     place: Place { slot: index, token },
                     point,
@@ -271,11 +276,28 @@ impl Outline {
                 declared,
                 scope,
                 uninitialized,
+                local,
+                initializer_close: match init.map(|e| &e.kind) {
+                    Some(E::Block(frame, _)) => Some(site(file, frame.span)?.last),
+                    _ => None,
+                },
             });
             slot[local.index()] = Some(index);
         }
         if !declarations.is_empty() {
             return Err(Error::Binding);
+        }
+        let mut borrows = VecDeque::new();
+        for expression in syntax.addresses {
+            let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
+                return Err(Error::Binding);
+            };
+            let Res::Local(id) = p.res else {
+                return Err(Error::Binding);
+            };
+            let slot = *ids.get(&id).ok_or(Error::Binding)?;
+            let token = token(file, expression.span, false)?;
+            borrows.push_back(Place { slot, token });
         }
         let mut updates = HashMap::new();
         for e in syntax.assignments {
@@ -345,6 +367,7 @@ impl Outline {
             tail,
             vars,
             slot,
+            borrows,
             stores: stores.into(),
             calculations: calculations.into(),
             calls,

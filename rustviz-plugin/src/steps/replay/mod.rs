@@ -1,6 +1,7 @@
 //! Reconstruct the history from the compiler's actual operands,
 //! ordinary successors and elaborated drops. The proposed events
 //! enter only in compare(). No calls into the source interpreter.
+mod loans;
 mod outline;
 mod questions;
 mod runtime;
@@ -26,6 +27,10 @@ pub(super) enum Error {
     Source,
     Binding,
     Scope,
+    Loan {
+        step: usize,
+        reason: &'static str,
+    },
     RuntimePath,
     RuntimeDrop,
     Ownership,
@@ -52,6 +57,12 @@ pub(super) struct Proof {
     answers: usize,
     /// Original blocks in the order that rustc retained these drops.
     drops: Vec<usize>,
+    #[serde(skip_serializing_if = "loans::Evidence::empty")]
+    loans: loans::Evidence,
+    /// Retain the compiler history as the independent source of
+    /// obligations for the reader of the serialized page.
+    #[serde(skip)]
+    pub(super) observed: History,
 }
 
 struct Value {
@@ -63,6 +74,10 @@ struct Machine<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     file: &'a File,
     body: &'a Body<'tcx>,
+    facts: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
+    path: Vec<mir::Location>,
+    /// Number of completed MIR operations at each event.
+    points: Vec<usize>,
     outline: Outline,
     program: &'a Program,
     events: Vec<Event>,
@@ -83,6 +98,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let id = self.events.len();
         self.events.push(Event { row, action });
         self.parts.push(part);
+        self.points.push(self.path.len());
         id
     }
 
@@ -157,7 +173,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             let part = store.point;
             let row = match (store.brace, &value.input) {
-                (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::Unit => b.last,
+                (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::UNIT => b.last,
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
                 _ => value.row.unwrap_or(target.token.first),
             };
@@ -174,7 +190,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     },
                 );
             }
-            if self.named[slot].is_some() && self.outline.vars[slot].kind == Kind::String {
+            if self.named[slot].is_some() && self.outline.vars[slot].kind == Kind::STRING {
                 return Err(Error::Ownership);
             }
             let receipt = self.record(
@@ -294,6 +310,30 @@ impl<'tcx> Machine<'_, 'tcx> {
             S::Assign(a) => {
                 let value = match &a.1 {
                     Rvalue::Use(arg) => self.operand(arg, span)?,
+                    Rvalue::Ref(_, mir::BorrowKind::Shared, p)
+                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                    {
+                        // Read this reference once, or forward the exact
+                        // supplier of a scratch. No new public loan.
+                        self.operand(&Operand::Copy(mir::Place::from(p.local)), span)?
+                    }
+                    Rvalue::Ref(_, mir::BorrowKind::Shared, p) => {
+                        let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
+                        let outer = site(self.file, span)?;
+                        if self.outline.named(p.local) != Some(source.slot)
+                            || source.token.start < outer.start
+                            || source.token.end > outer.end
+                        {
+                            return Err(Error::Binding);
+                        }
+                        let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
+                        let row = source.token.first;
+                        let id = self.record(source.token.end, row, Borrow { source, receipt });
+                        Value {
+                            input: Input::From(id),
+                            row: Some(row),
+                        }
+                    }
                     // Membership permits just the zero-field tuple.
                     Rvalue::Aggregate(..) => Value {
                         input: Input::Constant,
@@ -318,7 +358,26 @@ impl<'tcx> Machine<'_, 'tcx> {
                     return Err(Error::Ownership);
                 }
             }
-            S::Nop | S::FakeRead(..) | S::AscribeUserType(..) => {}
+            S::FakeRead(pair) => {
+                if let Some(slot) = self.outline.named(pair.1.local) {
+                    let v = &self.outline.vars[slot];
+                    if v.kind.is_reference() {
+                        let receipt = self.named[slot].ok_or(Error::Ownership)?;
+                        let row = v.initializer_close.unwrap_or(self.events[receipt].row);
+                        self.record(v.declared.end, row, Inspect { slot, receipt });
+                    }
+                }
+            }
+            S::AscribeUserType(pair, _) => {
+                // An explicit type can add one last use right after ForLet.
+                if let Some(slot) = self.outline.named(pair.0.local) {
+                    if matches!(self.events.last().map(|e|&e.action),Some(Inspect{slot:s,..}) if slot==*s)
+                    {
+                        *self.points.last_mut().ok_or(Error::Order)? = self.path.len();
+                    }
+                }
+            }
+            S::Nop => {}
             _ => return Err(Error::Operand),
         }
         Ok(())
@@ -383,7 +442,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
-    fn walk(mut self) -> Check<History> {
+    fn trace(&mut self) -> Check<History> {
         for slot in 0..self.body.arg_count {
             let row = self.outline.vars[slot].token.first;
             let receipt = self.record(0, row, Enter { slot });
@@ -403,12 +462,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                     block: bb,
                     statement_index,
                 };
+                self.path.push(loc);
                 if let Some(&step) = self.program.steps.get(&loc) {
                     self.arithmetic(loc, step)?;
                 } else {
                     self.statement(s)?;
                 }
             }
+            self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
             bb = match &t.kind {
                 T::Goto { target } => *target,
@@ -491,7 +552,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() {
             return Err(Error::RuntimeDrop);
         }
-        if !self.outline.stores.is_empty()
+        if !self.outline.borrows.is_empty()
+            || !self.outline.stores.is_empty()
             || !self.outline.calculations.is_empty()
             || !self.outline.calls.is_empty()
             || !self.outline.discards.is_empty()
@@ -502,7 +564,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             .named
             .iter()
             .zip(&self.outline.vars)
-            .any(|(value, var)| value.is_some() && var.kind == Kind::String)
+            .any(|(value, var)| value.is_some() && var.kind == Kind::STRING)
             || self
                 .scratch
                 .iter()
@@ -511,7 +573,18 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Ownership);
         }
-        questions::finish(self.file, &self.outline, self.events, self.parts)
+        questions::finish(
+            self.file,
+            &self.outline,
+            std::mem::take(&mut self.events),
+            std::mem::take(&mut self.parts),
+        )
+    }
+
+    fn walk(mut self) -> Check<(History, loans::Evidence)> {
+        let mut h = self.trace()?;
+        let proof = loans::check(&self, &mut h)?;
+        Ok((h, proof))
     }
 }
 
@@ -539,6 +612,11 @@ fn agree(proposed: &History, observed: &History) -> Check<()> {
     compare("events", &proposed.events, &observed.events)?;
     compare("gaps", &proposed.gaps, &observed.gaps)?;
     compare("closes", &proposed.closes, &observed.closes)?;
+    compare(
+        "shared",
+        std::slice::from_ref(&proposed.shared),
+        std::slice::from_ref(&observed.shared),
+    )?;
     compare("exit", &proposed.exit, &observed.exit)
 }
 
@@ -594,6 +672,9 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             tcx,
             file,
             body,
+            facts,
+            points: vec![],
+            path: vec![],
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,
@@ -608,13 +689,15 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
 
     fn verify(self, proposed: &History) -> Check<Proof> {
         let drops = self.retained.iter().map(|bb| bb.index()).collect();
-        let observed = self.walk()?;
+        let (observed, loans) = self.walk()?;
         agree(proposed, &observed)?;
         Ok(Proof {
             events: observed.events.len(),
             gaps: observed.gaps.len(),
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
             drops,
+            loans,
+            observed,
         })
     }
 }

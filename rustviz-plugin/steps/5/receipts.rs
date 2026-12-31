@@ -12,5 +12,5 @@ fn receipts(mut x: String, y: String) {
     ));
 }
 
-fn borrow(s: &String) {}
+fn borrow(s: &mut String) {}
 fn empty() {}

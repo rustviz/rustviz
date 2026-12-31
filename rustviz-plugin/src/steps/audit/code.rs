@@ -165,7 +165,9 @@ impl Links {
                         mode: history::Mode::Update,
                         ..
                     } => {}
-                    Read { source, .. } => add(source.token.start, Subject::Slot(source.slot)),
+                    Read { source, .. } | Borrow { source, .. } => {
+                        add(source.token.start, Subject::Slot(source.slot))
+                    }
                     Call { path, .. } => {
                         grid.call_colors
                             .entry(path.start)

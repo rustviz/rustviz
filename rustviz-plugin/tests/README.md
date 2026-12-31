@@ -28,7 +28,7 @@ previous tests and tables remain available in the base revision.
 The tests read the public XML, inventory, notice groups, mark identities,
 source text and evidence ranges. With `RV3_ORACLE=1` (also `RV_ORACLE=1`),
 they ask rustc about each [offered gap](../steps/2-values.md#read-a-gap)
-with two separate edits. The [delivery check](../steps/5-delivery.md)
+with separate shared and mutable uses. For [references](../steps/10-shared.md) they also insert a use by value. The [delivery check](../steps/5-delivery.md)
 also runs in the plugin on every page, independently of these tests.
 
 ## Reproducing a failure

@@ -12,6 +12,7 @@ fn discarded() -> History {
     };
     let source = Place { slot: 0, token };
     History {
+        shared: Shared::default(),
         events: vec![
             Event {
                 row: 1,
@@ -40,6 +41,8 @@ fn discarded() -> History {
                 cut: 1,
                 active: vec![0],
                 slots: vec![Answer {
+                    demands: vec![],
+                    invalid: None,
                     hidden_by: None,
                     state: State::Full(0),
                     read: true,
@@ -54,6 +57,8 @@ fn discarded() -> History {
                 cut: 3,
                 active: vec![0],
                 slots: vec![Answer {
+                    demands: vec![],
+                    invalid: None,
                     hidden_by: None,
                     state: State::Moved(1),
                     read: false,
@@ -184,6 +189,39 @@ fn the_instructions_follow_silent_reads_through_scalar_calls() {
                 ),
                 "{name}"
             );
+        }
+    });
+}
+
+#[test]
+fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("10/copies", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "separate")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let wrong: [fn(&mut History); 7] = [
+            |h| h.shared.references.get_mut(&3).unwrap().origin = Origin::Issue(4),
+            |h| h.shared.references.get_mut(&2).unwrap().lost = None,
+            |h| h.shared.loans.get_mut(&1).unwrap().end += 1,
+            |h| h.shared.loans.get_mut(&4).unwrap().by = Holder::Named(1),
+            |h| {
+                h.shared.loans.remove(&4);
+            },
+            |h| {
+                h.gaps[2].slots[0].demands.remove(0);
+            },
+            |h| h.gaps[3].slots[0].exclusive = true,
+        ];
+        for (i, corrupt) in wrong.into_iter().enumerate() {
+            let mut proposal = values::evaluate(&f).unwrap();
+            corrupt(&mut proposal);
+            let result = check(tcx, &file, def, &f, &proposal, &chain.arithmetic);
+            assert!(matches!(result, Err(Error::Different { .. })), "damage {i}");
         }
     });
 }

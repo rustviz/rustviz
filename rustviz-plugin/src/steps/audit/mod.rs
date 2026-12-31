@@ -83,11 +83,14 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
         let (drawn, why) = match r.decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
                 let f = r.written.as_ref().ok().context("missing function")?;
-                let h = r
-                    .values
+                // The artist reads the source proposal. Derive this
+                // contract from the independently reconstructed walk.
+                let h = &r
+                    .proof
                     .as_ref()
                     .and_then(|v| v.as_ref().ok())
-                    .context("missing history")?;
+                    .context("missing replay")?
+                    .observed;
                 let shared = [i.wrapping_sub(1), i + 1].into_iter().any(|j| {
                     records
                         .get(j)

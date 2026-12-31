@@ -149,6 +149,13 @@ impl Track {
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
     fn busy(&self, dots: &[Dot], route: Option<&Route>, x: &[usize]) -> bool {
+        // A release can follow the inspection of a completed let.
+        // Even an unrelated drop inside the initializer must stand
+        // above it. Do not coalesce the next effect into it either.
+        let release = |r: &Route| matches!(r.arrow.word.fact, Fact::Release(_));
+        if route.is_some_and(release) || self.arrows.last().is_some_and(release) {
+            return true;
+        }
         let crosses = |lo, hi| {
             self.spans
                 .range(..hi)
@@ -347,22 +354,37 @@ impl Figure {
                 changes.into_iter().peekable()
             })
             .collect();
+        let mut dates = BTreeMap::new();
+        for dot in &self.dots {
+            for word in &dot.item.words {
+                dates.insert(word.fact, dot.y);
+            }
+        }
         let mut hidden = vec![false; self.x.len()];
         let mut cursor = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
             if let Some((mut start, brush)) = cursor[slot] {
+                let invalid = self.body.columns[slot]
+                    .invalid
+                    .map(|fact| dates[&fact])
+                    .unwrap_or(usize::MAX);
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
                         while let Some((_, hide)) = points.next_if(|&(at, _)| at <= start) {
                             hidden[slot] = hide;
                         }
-                        let bottom = points.peek().map_or(end, |&(at, _)| at.min(end));
-                        let paint = if hidden[slot] && brush != Brush::Missing {
-                            Brush::Hidden
+                        let mut bottom = points.peek().map_or(end, |&(at, _)| at.min(end));
+                        let paint = if invalid <= start {
+                            Brush::Missing
                         } else {
-                            brush
+                            bottom = bottom.min(invalid);
+                            if hidden[slot] && brush != Brush::Missing {
+                                Brush::Hidden
+                            } else {
+                                brush
+                            }
                         };
                         if let Some(g) = &gap {
                             debug_assert_eq!((g.brush, end), (paint, bottom));

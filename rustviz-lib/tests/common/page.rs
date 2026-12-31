@@ -1,7 +1,7 @@
 //! Read the installed plugin's public result, including empty pages.
 //! These tests use only the two SVGs, public inventory and source.
 //! The stricter history-to-geometry comparison runs in the plugin.
-use super::rustc::rustc_errors;
+use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, Function, Notice, Rustviz};
 use std::collections::{BTreeMap, BTreeSet};
@@ -224,30 +224,167 @@ fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
     d
 }
 
-// Ask about the full Rust program with exactly one use added. A
-// leading separator terminates a unit tail if necessary and is an
-// empty statement in the other gaps. No probe can affect another.
-fn probe(source: &Source<'_>, row: usize, name: &str, mutable: bool, allowed: bool) {
-    let mut edit = source.text.to_owned();
-    let borrow = if mutable { "&mut " } else { "&" };
-    let stmt = format!("; let _ = {borrow}{name};\n");
-    let offset = source.physical[row];
-    edit.insert_str(offset, &stmt);
-    let errors = rustc_errors(&edit).unwrap();
-    let context = || format!("after row {row}, {stmt}expected allowed={allowed}, got {errors:?}");
-    assert_eq!(errors.is_empty(), allowed, "{}", context());
-    for (code, line, _, _) in &errors {
-        assert_eq!(line.map(|n| n as usize), Some(row + 1), "{}", context());
-        assert!(
-            matches!(code.as_deref(), Some("E0381" | "E0382"))
-                || mutable && code.as_deref() == Some("E0596"),
-            "{}",
-            context()
-        );
+type Bytes = std::ops::Range<usize>;
+
+impl Source<'_> {
+    // The delivered links use visible rows and UTF-16. The compiler
+    // reports byte offsets in the physical, edited program.
+    fn bytes(&self, shift: usize, [n, a, b]: [usize; 3]) -> Bytes {
+        let start = self.physical[shift + n - 1];
+        let at = |unit| {
+            let mut offset = start;
+            let mut count = 0;
+            for c in self.text[start..].chars() {
+                if count == unit {
+                    break;
+                }
+                count += c.len_utf16();
+                offset += c.len_utf8();
+            }
+            assert_eq!(count, unit);
+            offset
+        };
+        at(a)..at(b)
+    }
+}
+
+struct Conflict {
+    code: &'static str,
+    issued: Bytes,
+    lost: Bytes,
+}
+
+struct Question<'a> {
+    spelling: &'a str,
+    read: bool,
+    exclusive: bool,
+    fixed: bool,
+    active: Vec<Bytes>,
+    invalid: Option<Conflict>,
+}
+
+fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
+    let n = |k: &str| span[k].as_u64().unwrap() as usize;
+    n("byte_start") <= at.start && n("byte_end") >= at.end
+}
+
+// A leading separator finishes a unit tail. Every test gets a fresh
+// copy of the complete program. A discarded reference expression
+// exercises an actual by-value use, unlike a wildcard assignment.
+impl Question<'_> {
+    fn check(&self, source: &Source<'_>, row: usize, op: &str) {
+        let name = self.spelling;
+        let stmt = format!("; {op}{name};\n");
+        let mutable = op.ends_with("&mut ");
+        let allowed = if mutable { self.exclusive } else { self.read };
+        let mut edit = source.text.to_owned();
+        let offset = source.physical[row];
+        edit.insert_str(offset, &stmt);
+        let start = offset + 2 + op.len();
+        let inserted = start..start + name.len();
+        let errors = diagnostics(&edit).unwrap();
+        let context =
+            || format!("after row {row}, {stmt}expected allowed={allowed}, got {errors:?}");
+        assert_eq!(errors.is_empty(), allowed, "{}", context());
+        let mut expired = false;
+        let mut loan = false;
+        for err in &errors {
+            let code = err["code"]["code"].as_str().unwrap_or("");
+            let spans = err["spans"].as_array().unwrap();
+            let primary = |site: &Bytes| {
+                spans
+                    .iter()
+                    .any(|s| s["is_primary"] == true && covers(s, site))
+            };
+            let secondary = |site: &Bytes| {
+                spans
+                    .iter()
+                    .any(|s| s["is_primary"] == false && covers(s, site))
+            };
+            if let Some(c) = self
+                .invalid
+                .as_ref()
+                .filter(|_| matches!(code, "E0505" | "E0506" | "E0597"))
+            {
+                let later = spans.iter().any(|s| {
+                    s["is_primary"] == false
+                        && covers(s, &inserted)
+                        && s["label"]
+                            .as_str()
+                            .is_some_and(|label| label.contains("later used"))
+                });
+                // Extending the loan across a move *and* a later
+                // assignment can produce two diagnostics. Every one
+                // must connect this issue to exactly the added use.
+                // At least one must also prove the first conflict.
+                let end = code == "E0597";
+                assert!(
+                    later
+                        && if end {
+                            primary(&c.issued)
+                        } else {
+                            secondary(&c.issued)
+                        },
+                    "{}",
+                    context()
+                );
+                if c.code == code
+                    && if end {
+                        secondary(&c.lost)
+                    } else {
+                        primary(&c.lost)
+                    }
+                {
+                    expired = true;
+                } else {
+                    assert!(
+                        spans.iter().any(|s| {
+                            let start = s["byte_start"].as_u64().unwrap() as usize;
+                            let stop = s["byte_end"].as_u64().unwrap() as usize;
+                            s["is_primary"] == !end
+                                && c.issued.end <= start
+                                && stop <= offset
+                                && s["label"].as_str().is_some_and(|label| match code {
+                                    "E0505" => label.contains("move out of"),
+                                    "E0506" => label.contains("assigned to here"),
+                                    _ => label.contains("dropped here"),
+                                })
+                        }),
+                        "{}",
+                        context()
+                    );
+                }
+            } else {
+                assert!(primary(&inserted), "{}", context());
+                match code {
+                    "E0381" | "E0382" if !self.read && self.invalid.is_none() => {}
+                    "E0596" if mutable && self.fixed => {}
+                    "E0502" if mutable && self.active.iter().any(secondary) => {
+                        loan = true;
+                    }
+                    _ => panic!("{}", context()),
+                }
+            }
+        }
+        assert_eq!(expired, self.invalid.is_some(), "{}", context());
+        if mutable && !self.fixed && !self.active.is_empty() {
+            assert!(loan, "{}", context());
+        }
     }
 }
 
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
+    // The diagram paints lines first. Recover possible issues for
+    // the subject of each line independently of the text on it.
+    let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
+    for mark in group
+        .children()
+        .filter(|n| n.attribute("data-rv-event") == Some("borrow"))
+    {
+        let from = mark.attribute("data-rv-var").unwrap();
+        let evidence = caption(mark, source);
+        issues.entry(from).or_default().push(evidence.pieces[0][0]);
+    }
     let mut headers = BTreeMap::new();
     let mut visible_names = BTreeSet::new();
     let mut winners = BTreeSet::new();
@@ -278,7 +415,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let [token] = details.pieces[0][..] else {
                     panic!("declaration on several rows")
                 };
-                assert!(headers.insert(slot, (a, name, token)).is_none());
+                let reference = details.items[0].text.starts_with(&format!("{name}: &"));
+                let fixed = details.items.len() == 2;
+                assert!(headers
+                    .insert(slot, (a, name, token, reference, fixed))
+                    .is_none());
             }
             "arrow" => {
                 assert!(mark.has_attribute("data-rv-to"));
@@ -296,21 +437,53 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             }
             "fn" => assert!(mark.children().any(|n| n.text() == Some("ƒ"))),
             "line" => {
-                let &(heading, label, token) = headers.get(slot).expect("stroke with no binding");
+                let &(heading, label, token, reference, fixed) =
+                    headers.get(slot).expect("stroke with no binding");
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
-                let other = match details.pieces.len() {
-                    1 => None,
-                    2 => {
-                        let [by] = details.pieces[1][..] else {
-                            panic!("long shadow link")
-                        };
-                        assert!(token < by);
-                        assert!(details.items[0].text.contains("here "));
-                        Some(by)
-                    }
-                    _ => panic!("unexpected gap evidence"),
+                let sentence = &details.items[0].text;
+                let other = if sentence.contains(" here ") && sentence.contains(" means ") {
+                    let [by] = details.pieces[1][..] else {
+                        panic!("long shadow link")
+                    };
+                    assert!(token < by);
+                    Some(by)
+                } else {
+                    None
                 };
+                let shift = f.heading.first - heading;
+                let mut active = vec![];
+                let mut invalid = None;
+                if sentence.contains(" is borrowed immutably by ") {
+                    assert!(details.pieces.len() >= 2);
+                    active = issues[slot]
+                        .iter()
+                        .map(|&p| source.bytes(shift, p))
+                        .collect();
+                    assert!(!active.is_empty());
+                } else if reference && sentence.contains(", so you can’t use ") {
+                    let code = if sentence.contains(" moved on L") {
+                        "E0505"
+                    } else if sentence.contains(" was reassigned on L") {
+                        "E0506"
+                    } else {
+                        assert!(sentence.contains(" went out of scope on L"));
+                        "E0597"
+                    };
+                    let [.., issue, loss] = details.pieces.as_slice() else {
+                        panic!("no conflict")
+                    };
+                    assert_eq!(details.pieces.len(), 4 + usize::from(other.is_some()));
+                    invalid = Some(Conflict {
+                        code,
+                        issued: source.bytes(shift, issue[0]),
+                        lost: source.bytes(shift, loss[0]),
+                    });
+                } else if reference && sentence.contains(" is an immutable reference to ") {
+                    assert!(matches!(details.pieces.len(), 1 | 2));
+                } else {
+                    assert_eq!(details.pieces.len(), 1 + usize::from(other.is_some()));
+                }
                 assert_eq!(label, name);
                 assert!(a < b && a >= heading);
                 let (read, exclusive) = match mark.attribute("data-rv-state").unwrap() {
@@ -322,6 +495,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     }
                     "full_privilege_uninit" => (false, false),
                     s => panic!("unknown line state {s}"),
+                };
+                if !active.is_empty() && other.is_none() {
+                    assert!(read && !exclusive);
+                }
+                if invalid.is_some() {
+                    assert!(!read && !exclusive);
+                }
+                let question = Question {
+                    spelling: &spelling,
+                    read,
+                    exclusive,
+                    fixed,
+                    active,
+                    invalid,
                 };
                 // The gap from visible rows a through b offers insertion
                 // before every row in (a,b]. Check every break it spans.
@@ -349,9 +536,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     }
                     assert!(visible_names.insert((row, token)));
                     if oracle {
-                        probe(source, row, &spelling, false, read);
-                        probe(source, row, &spelling, true, exclusive);
+                        question.check(source, row, "let _ = &");
+                        question.check(source, row, "let _ = &mut ");
                         r.probes += 2;
+                        if reference {
+                            question.check(source, row, "");
+                            r.probes += 1;
+                        }
                     }
                 }
             }
@@ -432,7 +623,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     assert_eq!(reasons.len(), rv.notes().len());
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
-            Notice::Outside => "this version only shows simple moves and copies",
+            Notice::Outside => "this version only shows simple moves, copies and immutable borrows",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",

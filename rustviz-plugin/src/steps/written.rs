@@ -1,5 +1,6 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
     self as hir,
@@ -102,6 +103,7 @@ pub(super) enum Form {
     },
     Literal(Site),
     Read(Place),
+    Borrow(Place),
     Assign {
         target: Place,
         value: Box<Expr>,
@@ -118,24 +120,32 @@ pub(super) enum Form {
 
 fn kind(tcx: TyCtxt<'_>, t: Ty<'_>, span: Span) -> Check<Kind> {
     match t.kind() {
-        ty::Int(ty::IntTy::I8) => Ok(Kind::I8),
-        ty::Int(ty::IntTy::I16) => Ok(Kind::I16),
-        ty::Int(ty::IntTy::I32) => Ok(Kind::I32),
-        ty::Int(ty::IntTy::I64) => Ok(Kind::I64),
-        ty::Int(ty::IntTy::I128) => Ok(Kind::I128),
-        ty::Int(ty::IntTy::Isize) => Ok(Kind::Isize),
-        ty::Uint(ty::UintTy::U8) => Ok(Kind::U8),
-        ty::Uint(ty::UintTy::U16) => Ok(Kind::U16),
-        ty::Uint(ty::UintTy::U32) => Ok(Kind::U32),
-        ty::Uint(ty::UintTy::U64) => Ok(Kind::U64),
-        ty::Uint(ty::UintTy::U128) => Ok(Kind::U128),
-        ty::Uint(ty::UintTy::Usize) => Ok(Kind::Usize),
-        ty::Float(ty::FloatTy::F32) => Ok(Kind::F32),
-        ty::Float(ty::FloatTy::F64) => Ok(Kind::F64),
-        ty::Char => Ok(Kind::Char),
-        ty::Bool => Ok(Kind::Bool),
-        ty::Tuple(fields) if fields.is_empty() => Ok(Kind::Unit),
-        ty::Adt(a, _) if tcx.is_lang_item(a.did(), hir::LangItem::String) => Ok(Kind::String),
+        ty::Int(ty::IntTy::I8) => Ok(Kind::Value(Ground::I8)),
+        ty::Int(ty::IntTy::I16) => Ok(Kind::Value(Ground::I16)),
+        ty::Int(ty::IntTy::I32) => Ok(Kind::Value(Ground::I32)),
+        ty::Int(ty::IntTy::I64) => Ok(Kind::Value(Ground::I64)),
+        ty::Int(ty::IntTy::I128) => Ok(Kind::Value(Ground::I128)),
+        ty::Int(ty::IntTy::Isize) => Ok(Kind::Value(Ground::Isize)),
+        ty::Uint(ty::UintTy::U8) => Ok(Kind::Value(Ground::U8)),
+        ty::Uint(ty::UintTy::U16) => Ok(Kind::Value(Ground::U16)),
+        ty::Uint(ty::UintTy::U32) => Ok(Kind::Value(Ground::U32)),
+        ty::Uint(ty::UintTy::U64) => Ok(Kind::Value(Ground::U64)),
+        ty::Uint(ty::UintTy::U128) => Ok(Kind::Value(Ground::U128)),
+        ty::Uint(ty::UintTy::Usize) => Ok(Kind::Value(Ground::Usize)),
+        ty::Float(ty::FloatTy::F32) => Ok(Kind::Value(Ground::F32)),
+        ty::Float(ty::FloatTy::F64) => Ok(Kind::Value(Ground::F64)),
+        ty::Char => Ok(Kind::Value(Ground::Char)),
+        ty::Bool => Ok(Kind::Value(Ground::Bool)),
+        ty::Tuple(fields) if fields.is_empty() => Ok(Kind::UNIT),
+        ty::Adt(a, _) if tcx.is_lang_item(a.did(), hir::LangItem::String) => Ok(Kind::STRING),
+        ty::Ref(_, inner, m) if !m.is_mut() => match inner.kind() {
+            ty::Str => Ok(Kind::STR),
+            ty::Ref(..) => Err((Type, span)),
+            _ => match kind(tcx, *inner, span)? {
+                Kind::Value(ground) => Ok(Kind::Shared(ground)),
+                Kind::Shared(_) => Err((Type, span)),
+            },
+        },
         _ => Err((Type, span)),
     }
 }
@@ -228,7 +238,18 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
     {
         return Err((Header, sig.span));
     }
-    if !generics.params.is_empty() || !generics.predicates.is_empty() {
+    // Only the independent late-bound regions that rustc introduces
+    // for elided input lifetimes may appear in a signature.
+    if !generics.predicates.is_empty()
+        || generics.params.iter().any(|p| {
+            !matches!(
+                p.kind,
+                hir::GenericParamKind::Lifetime {
+                    kind: hir::LifetimeParamKind::Elided(hir::MissingLifetimeKind::Ampersand)
+                }
+            )
+        })
+    {
         return Err((Generic, sig.span));
     }
     let signature = tcx
@@ -236,10 +257,43 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
         .instantiate_identity()
         .skip_norm_wip()
         .skip_binder();
-    for &t in signature.inputs() {
-        kind(tcx, t, sig.span)?;
+    let mut regions = BTreeSet::new();
+    if signature.inputs().len() != sig.decl.inputs.len() {
+        return Err((Header, sig.span));
     }
-    kind(tcx, signature.output(), sig.decl.output.span())
+    for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
+        if kind(tcx, t, sig.span)?.is_reference() {
+            if !root {
+                return Err((Call, syntax.span));
+            }
+            reference_type(syntax)?;
+            let ty::Ref(r, _, _) = *t.kind() else {
+                return Err((Type, syntax.span));
+            };
+            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound) = r.kind() else {
+                return Err((Generic, syntax.span));
+            };
+            if !regions.insert(bound.var) {
+                return Err((Generic, syntax.span));
+            }
+        }
+    }
+    if regions.len() != generics.params.len() {
+        return Err((Generic, sig.span));
+    }
+    let result = kind(tcx, signature.output(), sig.decl.output.span())?;
+    if result.is_reference() {
+        return Err((Type, sig.decl.output.span()));
+    }
+    Ok(result)
+}
+
+fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
+    match t.kind {
+        hir::TyKind::Ref(lifetime, _) if lifetime.syntax == hir::LifetimeSyntax::Implicit => Ok(()),
+        hir::TyKind::Infer(()) => Ok(()),
+        _ => Err((Type, t.span)),
+    }
 }
 
 // A local supplied to an operator is read without a mark. Keep
@@ -262,6 +316,7 @@ struct Reader<'a, 'tcx> {
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
     changes: Vec<usize>,
+    references: BTreeSet<Slot>,
     pending: Vec<(Slot, usize, Span)>,
 }
 
@@ -307,8 +362,22 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     fn plain(&self, e: &hir::Expr<'tcx>) -> Check<Site> {
         source(self.cx, e.hir_id, e.span)?;
-        if !self.types.expr_adjustments(e).is_empty() {
-            return Err((Adjustment, e.span));
+        use ty::adjustment::{Adjust, Adjustment as Step, AutoBorrow, AutoBorrowMutability};
+        match self.types.expr_adjustments(e) {
+            [] => {}
+            // With a type annotation rustc can reborrow an existing &T.
+            // This pair changes only the region. Never follow an
+            // overloaded dereference or change the pointee type.
+            [Step {
+                kind: Adjust::Deref(ty::adjustment::DerefAdjustKind::Builtin),
+                target: inner,
+            }, Step {
+                kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+                target,
+            }] if [self.types.expr_ty(e), *target]
+                .iter()
+                .all(|t| matches!(t.kind(),ty::Ref(_,v,hir::Mutability::Not) if v==inner)) => {}
+            _ => return Err((Adjustment, e.span)),
         }
         self.file.written(e.span)
     }
@@ -394,10 +463,15 @@ impl<'tcx> Reader<'_, 'tcx> {
                     return Err((Call, f.span));
                 };
                 self.plain(arg)?;
+                // The special String constructor takes a literal constant
+                // directly, without an intermediate reference value.
+                if !self.types.expr_adjustments(arg).is_empty() {
+                    return Err((Adjustment, arg.span));
+                }
                 let E::Lit(lit) = arg.kind else {
                     return Err((Call, arg.span));
                 };
-                if ty != Kind::String
+                if ty != Kind::STRING
                     || !self
                         .cx
                         .is_diagnostic_item(rustc_span::Symbol::intern("from_fn"), id)
@@ -438,6 +512,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // Reserve the lexical number now. Only a completed let
                     // can be found by a subsequent use of this spelling.
                     let slot = self.bind(l.pat, stmt.span, site)?;
+                    if self.bindings[slot].ty.is_reference() {
+                        if let Some(ty) = l.ty {
+                            reference_type(ty)?;
+                        }
+                        if l.init.is_some() {
+                            self.installation(slot, l.pat.span)?;
+                        }
+                    }
                     let value = l.init.map(|e| self.expr(e, Use::Finish)).transpose()?;
                     self.activate(slot);
                     Action::Let { slot, value }
@@ -457,7 +539,18 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 S::Semi(e) | S::Expr(e) => {
                     let value = self.expr(e, Use::Finish)?;
-                    if value.ty == Kind::String {
+                    if value.ty.is_reference() {
+                        let mut leaf = &value;
+                        while let Form::Block(frame) = &leaf.form {
+                            leaf = frame.tail.as_ref().ok_or((Type, e.span))?;
+                        }
+                        // A written loan must supply a variable. A discarded
+                        // copy is still a read, even with no new carrier.
+                        if matches!(leaf.form, Form::Borrow(_)) {
+                            return Err((Expression, e.span));
+                        }
+                    }
+                    if value.ty == Kind::STRING {
                         self.discards.push(self.file.written(stmt.span)?);
                     }
                     Action::Evaluate(value)
@@ -487,6 +580,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
+    fn installation(&mut self, slot: Slot, span: Span) -> Check<()> {
+        if self.bindings[slot].ty.is_reference() && !self.references.insert(slot) {
+            return Err((SecondReference, span));
+        }
+        Ok(())
+    }
+
     fn activate(&mut self, slot: Slot) {
         self.visible
             .entry(self.bindings[slot].name.clone())
@@ -506,14 +606,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if arg.ty != ty
                     || !matches!(
                         ty,
-                        Kind::I8
-                            | Kind::I16
-                            | Kind::I32
-                            | Kind::I64
-                            | Kind::I128
-                            | Kind::Isize
-                            | Kind::F32
-                            | Kind::F64
+                        Kind::Value(Ground::I8)
+                            | Kind::Value(Ground::I16)
+                            | Kind::Value(Ground::I32)
+                            | Kind::Value(Ground::I64)
+                            | Kind::Value(Ground::I128)
+                            | Kind::Value(Ground::Isize)
+                            | Kind::Value(Ground::F32)
+                            | Kind::Value(Ground::F64)
                     )
                 {
                     return Err((Type, e.span));
@@ -544,16 +644,17 @@ impl<'tcx> Reader<'_, 'tcx> {
         let comparison = matches!(op, O::Eq | O::Ne | O::Lt | O::Le | O::Gt | O::Ge);
         let input = kind(self.cx, self.types.expr_ty(left), left.span)?;
         let expected = if comparison {
-            Kind::Bool
+            Kind::Value(Ground::Bool)
         } else if compound {
-            Kind::Unit
+            Kind::UNIT
         } else {
             input
         };
         if ty != expected
             || self.types.expr_ty(left) != self.types.expr_ty(right)
-            || matches!(input, Kind::Unit | Kind::String)
-            || (!comparison && matches!(input, Kind::Char | Kind::Bool))
+            || matches!(input, Kind::UNIT | Kind::STRING | Kind::Shared(_))
+            || (!comparison
+                && matches!(input, Kind::Value(Ground::Char) | Kind::Value(Ground::Bool)))
         {
             return Err((Type, e.span));
         }
@@ -595,6 +696,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 Form::Read(place)
             }
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) => {
+                let source = self.place(place)?;
+                if !ty.is_reference() || self.bindings[source.slot].ty.is_reference() {
+                    return Err((Type, e.span));
+                }
+                self.charge(source.token);
+                Form::Borrow(source)
+            }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(site),
             E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_)) => {
@@ -614,6 +723,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Assign(left, right, _) => {
                 let value = Box::new(self.expr(right, Use::Finish)?);
                 let target = self.place(left)?;
+                self.installation(target.slot, left.span)?;
                 self.changes[target.slot] += 1;
                 Form::Assign { value, target }
             }
@@ -630,7 +740,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // A String result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
-        if usage == Use::Finish || ty == Kind::String {
+        if usage == Use::Finish || ty == Kind::STRING {
             self.finish(base)?;
         }
         Ok(Expr { site, ty, form })
@@ -650,6 +760,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
         changes: vec![],
+        references: BTreeSet::new(),
         pending: vec![],
     };
     let e = body.value;
@@ -660,6 +771,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     let site = file.written(block.span)?;
     for param in body.params {
         let slot = r.bind(param.pat, param.span, site)?;
+        r.installation(slot, param.span)?;
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }

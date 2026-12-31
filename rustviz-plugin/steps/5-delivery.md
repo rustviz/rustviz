@@ -2,12 +2,12 @@
 
 Run `cargo test --locked -p rustviz-plugin --lib` and `cargo test --locked -p rustviz-plugin --test steps`. From a crate containing [receipts](5/receipts.rs), run `cargo rv-plugin` for the page, or `cargo rv-plugin --lesson checked` for the input to the drawing. [Part 4](4-page.md) has a local viewer. The [wire format](../docs/element-ids.md) describes the fields.
 
-**Scope changed.** The earlier implementation attempted borrow lifetimes, branches, loops, projections, destructuring, closures and other Rust features. The new one shows [straight-line moves and copies](1-membership.md). The wider tooltip, geometry and loan assertions depended on that old implementation and its `RV3_FACTS` schema. This change retires that schema and those claims. The Rust inputs remain in the test collection. Unsupported neighbors must be accounted for, including when none of the functions can be drawn.
+**Scope changed.** The earlier implementation attempted borrow lifetimes, branches, loops, projections, destructuring, closures and other Rust features. The new one shows [straight-line moves and copies](1-membership.md) and [shared borrows](10-shared.md). The wider tooltip, geometry and loan assertions depended on that old implementation and its `RV3_FACTS` schema. This change retires that schema and those claims. The Rust inputs remain in the test collection. Unsupported neighbors must be accounted for, including when none of the functions can be drawn.
 
 The [integration suites](../tests/README.md) still compile the original
 Rust inputs, including the Book, issue pairs, inline examples and
 variants. They check both panels and all notices. Linux CI also compiles
-a shared use and a mutable use separately at each offered break. [Issue
+a shared use and a mutable use separately at each offered break. References get a further use by value. [Issue
 1620](../tests/rv3_issues/1620_same_var_assign_oneline.rs) pins the visual
 order of three receipts, two replacements and the closing drop. The
 earlier issue assertions remain as evidence on disk. A notice for a

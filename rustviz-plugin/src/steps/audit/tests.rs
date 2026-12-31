@@ -328,8 +328,22 @@ fn an_omission_requires_a_distinct_operand() {
             args.as_slice(),
             &[history::Input::From(2), history::Input::From(3)]
         );
-        // Let both readers see the same corrupt claim. Both inputs
-        // name the first read and leave the second one unaccounted for.
+        // Independently poison both histories. Both inputs name the
+        // first read and leave the second one unaccounted for.
+        args[1] = history::Input::From(2);
+        let checked = &mut records
+            .iter_mut()
+            .find(|r| r.name == "only")
+            .unwrap()
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .observed;
+        let history::Action::Compute { args, .. } = &mut checked.events[4].action else {
+            panic!("checked a + b")
+        };
         args[1] = history::Input::From(2);
         let p = page::render(&file, &records);
         let error = publish(&file, &records, p).unwrap_err();
@@ -350,5 +364,65 @@ fn a_continued_underline_must_skip_indentation() {
         first(&mut p.timeline_panel, "[21,8,10]", "[21,0,10]");
         Document::parse(&p.timeline_panel).unwrap();
         assert!(publish(&file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn the_checked_loan_reaches_the_page_even_if_the_drawing_input_changes() {
+    // Change only the source-side proposal *after* replay has succeeded.
+    // The serialized page is now internally consistent with the wrong
+    // history. A checker using that same history would publish it.
+    with_compiler("10/copies", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = page::render(&file, &records);
+        publish(&file, &records, draft).unwrap();
+        let change = |records: &mut [Record], damage: fn(&mut History)| {
+            let target = records.iter_mut().find(|r| r.name == "separate").unwrap();
+            let h = target.values.as_mut().unwrap().as_mut().unwrap();
+            damage(h);
+        };
+        // Before a = r, both r and s are needed. Omit r without
+        // changing the owner's access, final date or winning name.
+        change(&mut records, |h| {
+            h.gaps[2].slots[0].demands.remove(0);
+        });
+        let page = page::render(&file, &records);
+        let err = publish(&file, &records, page).unwrap_err();
+        assert!(format!("{err:#}").contains("Gap(2, 0)"), "{err:#}");
+    });
+}
+
+#[test]
+fn every_return_arrow_owes_an_issue_and_a_last_reader() {
+    with_compiler("10/copies", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (old, new) in [
+            ("data-rv-event=\"end_borrow\"", "data-rv-event=\"copy\""),
+            ("stroke-dasharray=\"5 3\"", "stroke-dasharray=\"4 3\""),
+            ("&quot;Release&quot;:1", "&quot;Release&quot;:4"),
+            ("last isn’t used after this", "s isn’t used after this"),
+            ("Until L9,", "Until L8,"),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(old), "no {old}");
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "accepted {new}");
+        }
+        let h = records
+            .iter_mut()
+            .find(|r| r.name == "separate")
+            .unwrap()
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        h.shared.loans.get_mut(&1).unwrap().by = history::Holder::Named(1);
+        assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
 }

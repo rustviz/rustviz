@@ -23,7 +23,10 @@ pub(super) struct Geometry {
     pub columns: Vec<Px>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
-    order: BTreeMap<(Id, usize), Px>,
+    order: BTreeMap<(Id, usize, usize), Px>,
+    count: usize,
+    releases: BTreeMap<Id, Id>,
+    closed: BTreeMap<Slot, Px>,
     closing: BTreeMap<Slot, usize>,
     barriers: BTreeSet<Id>,
     events: BTreeMap<(Slot, Id), Px>,
@@ -47,6 +50,9 @@ impl Geometry {
             },
             columns: vec![],
             order: BTreeMap::new(),
+            count: h.events.len(),
+            releases: h.shared.loans.iter().map(|(&k, l)| (k, l.end)).collect(),
+            closed: BTreeMap::new(),
             barriers: h.closes.iter().map(|c| c.cut).collect(),
             closing: h
                 .closes
@@ -63,11 +69,36 @@ impl Geometry {
         }
     }
 
-    pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
+    pub fn release(&self, issue: Id) -> Result<Id> {
         ensure!(
-            self.order
-                .insert((index, usize::MAX), y)
-                .is_none_or(|old| old == y),
+            self.releases.contains_key(&issue),
+            "release without an issue"
+        );
+        Ok(self.count + issue)
+    }
+
+    pub fn invalid(&self, loss: history::Loss) -> Result<Px> {
+        use history::Loss::*;
+        match loss {
+            Move(k) | Replace(k) => self.order.get(&(k, usize::MAX, 0)),
+            Close(s) => self.closed.get(&s),
+        }
+        .copied()
+        .context("missing cause of invalidation")
+    }
+
+    pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
+        let key = if let Some(issue) = index.checked_sub(self.count) {
+            (
+                *self.releases.get(&issue).context("unaccounted release")?,
+                usize::MAX,
+                issue + 1,
+            )
+        } else {
+            (index, usize::MAX, 0)
+        };
+        ensure!(
+            self.order.insert(key, y).is_none_or(|old| old == y),
             "inconsistent tracks"
         );
         Ok(())
@@ -79,10 +110,14 @@ impl Geometry {
             "overlaid dots"
         );
         for effect in changes {
-            if matches!(effect.words[0].fact, Fact::End(_)) {
+            if let Fact::Release(issue) = effect.words[0].fact {
+                self.date(self.release(issue)?, y)?;
+            } else if matches!(effect.words[0].fact, Fact::End(_)) {
+                self.closed.insert(s, y);
                 let key = (
                     effect.order,
                     *self.closing.get(&s).context("missing scope")?,
+                    0,
                 );
                 ensure!(
                     self.order.insert(key, y).is_none_or(|at| at == y),
@@ -92,12 +127,15 @@ impl Geometry {
                 self.date(effect.order, y)?;
             }
             for sentence in &effect.words {
-                if let Fact::Event(id) = sentence.fact {
-                    ensure!(
-                        self.events.insert((s, id), y).is_none(),
-                        "repeated event at dot"
-                    );
-                }
+                let id = match sentence.fact {
+                    Fact::Event(i) => i,
+                    Fact::Release(k) => self.release(k)?,
+                    _ => continue,
+                };
+                ensure!(
+                    self.events.insert((s, id), y).is_none(),
+                    "repeated event at dot"
+                );
             }
         }
         Ok(())
@@ -134,15 +172,15 @@ impl Geometry {
         use Subject::*;
         let [hit, shaft, head] = children(el)?;
         let path = shaft.attribute("points").context("no shaft")?;
-        leaf(
-            shaft,
-            "polyline",
-            &[
-                ("class", "shaft arrow-shaft"),
-                ("points", path),
-                ("stroke-width", if t.moves { "4" } else { "2" }),
-            ],
-        )?;
+        let mut attrs = vec![
+            ("class", "shaft arrow-shaft"),
+            ("points", path),
+            ("stroke-width", if t.moves { "4" } else { "2" }),
+        ];
+        if matches!(t.word.claim, Claim::Borrow { .. } | Claim::Release { .. }) {
+            attrs.push(("stroke-dasharray", "5 3"));
+        }
+        leaf(shaft, "polyline", &attrs)?;
         leaf(
             hit,
             "polyline",
@@ -251,6 +289,13 @@ impl Geometry {
         );
         ensure!(self.pending.is_empty(), "missing function sign");
         ensure!(self.order.values().is_sorted(), "effects out of order");
+        let mut previous = None;
+        for (&(_, _, release), &y) in &self.order {
+            if let Some((z, r)) = previous {
+                ensure!(z < y || (release == 0 && r == 0), "release sharing a track");
+            }
+            previous = Some((y, release));
+        }
         for (&y, xs) in &self.signs {
             let mut previous = None;
             for &x in xs {

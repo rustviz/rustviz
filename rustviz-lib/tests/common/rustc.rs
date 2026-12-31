@@ -44,16 +44,16 @@ fn rustc_version() -> &'static str {
 }
 
 /// Cache rustc's errors for an edition-2024 library, including successful empty lists.
-pub(crate) fn rustc_errors(src: &str) -> Result<Vec<Diag>, String> {
+pub(crate) fn diagnostics(src: &str) -> Result<Vec<serde_json::Value>, String> {
     let tc = toolchain();
     let mut h = DefaultHasher::new();
-    ("rv-oracle-3", tc.as_str(), rustc_version(), src).hash(&mut h);
+    ("rv-oracle-4", tc.as_str(), rustc_version(), src).hash(&mut h);
     let key = format!("{:016x}{:08x}", h.finish(), src.len());
     let dir = cache_dir();
     let cached = dir.join(format!("{}.json", key));
     if let Some(d) = std::fs::read_to_string(&cached)
         .ok()
-        .and_then(|s| serde_json::from_str::<Vec<Diag>>(&s).ok())
+        .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok())
     {
         return Ok(d);
     }
@@ -106,6 +106,40 @@ pub(crate) fn rustc_errors(src: &str) -> Result<Vec<Diag>, String> {
         if v["level"] != "error" {
             continue;
         }
+        if v["code"].is_null() && v["spans"].as_array().is_none_or(Vec::is_empty) {
+            continue; // summary, without any source diagnosis
+        }
+        // Some errors point back to an earlier move or write and
+        // identify the inserted use only in a secondary span. Keep
+        // all offsets, labels and expansion chains for the page test.
+        diags.push(v);
+    }
+    if diags.iter().any(|v| v["code"]["code"] == "E0463") {
+        return Err("rustc can't find a crate (E0463): toolchain setup".to_owned());
+    }
+    if !out.status.success() && diags.is_empty() {
+        return Err(format!(
+            "rustc failed: {}",
+            stderr.chars().take(400).collect::<String>()
+        ));
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let part = dir.join(format!(
+        "{}.{}.{:?}.tmp",
+        key,
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    if serde_json::to_string(&diags).is_ok_and(|j| std::fs::write(&part, j).is_ok()) {
+        let _ = std::fs::rename(&part, &cached);
+    }
+    Ok(diags)
+}
+
+// The older oracle uses only a projection of the full diagnostics.
+pub(crate) fn rustc_errors(src: &str) -> Result<Vec<Diag>, String> {
+    let mut diags = vec![];
+    for v in diagnostics(src)? {
         let code = v["code"]["code"].as_str().map(str::to_owned);
         let line = v["spans"].as_array().and_then(|ss| {
             ss.iter()
@@ -139,28 +173,6 @@ pub(crate) fn rustc_errors(src: &str) -> Result<Vec<Diag>, String> {
             .filter_map(|s| s["line_start"].as_u64().map(|l| l as u32))
             .collect();
         diags.push((code, line, msg, later));
-    }
-    if diags
-        .iter()
-        .any(|(c, _, _, _)| c.as_deref() == Some("E0463"))
-    {
-        return Err("rustc can't find a crate (E0463): toolchain setup".to_owned());
-    }
-    if !out.status.success() && diags.is_empty() {
-        return Err(format!(
-            "rustc failed: {}",
-            stderr.chars().take(400).collect::<String>()
-        ));
-    }
-    let _ = std::fs::create_dir_all(&dir);
-    let part = dir.join(format!(
-        "{}.{}.{:?}.tmp",
-        key,
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    if serde_json::to_string(&diags).is_ok_and(|j| std::fs::write(&part, j).is_ok()) {
-        let _ = std::fs::rename(&part, &cached);
     }
     Ok(diags)
 }

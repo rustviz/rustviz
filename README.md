@@ -1,9 +1,9 @@
 # RustViz
 
 **RustViz** draws an interactive timeline beside Rust source. This
-branch starts with moves and copies. Follow a String into a function,
-see what gets dropped when a name is reassigned, or compare passing
-an integer with passing a String.
+branch shows moves, copies and immutable borrows. Follow a String into
+a function, see what gets dropped when a name is reassigned, or find
+the last copy that keeps a variable borrowed.
 
 The plugin reads the source and rustc's instructions for the same file.
 A timeline must pass [the instruction check](rustviz-plugin/steps/3-instructions.md)
@@ -128,9 +128,10 @@ RV3_ORACLE=1 cargo test -p rustviz-lib --locked -- --nocapture
 ```
 
 For each visible line segment that describes a binding between statements,
-the [fixture tests](rustviz-plugin/tests/README.md) compile two versions
-of the program at each offered line break. One adds a shared borrow, the
-other a mutable borrow. They check whether rustc accepts the edit and
+the [fixture tests](rustviz-plugin/tests/README.md) compile separate
+edits at each offered line break. They add a shared borrow, a mutable
+borrow and, for a reference, a use by value. They check whether rustc
+accepts the edit and
 where it reports any expected rejection. This includes uninitialized
 bindings and immutable bindings. The test cannot check a claim that has
 no insertion point. The plugin checks the history and the serialized
@@ -297,7 +298,12 @@ treated like the function's last expression. [Arithmetic and comparisons](rustvi
 show where the result goes. A read used only in a calculation or
 comparison has no mark. A compile error gives rustc's diagnostic.
 
-Functions using borrows, projections, control flow, closures or macros
+[Shared references](rustviz-plugin/steps/10-shared.md) can be copied.
+A dashed arrow shows a borrow and the arrow back shows where it ends.
+The reference can remain usable until its source moves, changes or goes
+out of scope. References receive at most one value in this lesson.
+
+Functions using mutable borrows, projections, control flow, closures or macros
 such as `println!` generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function
 silently omits that function's whole timeline.

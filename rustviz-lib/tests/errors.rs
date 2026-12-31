@@ -86,7 +86,7 @@ fn a_valid_loop_guard_has_one_notice_and_no_panic() {
         assert!(!stderr.contains(noise), "{noise:?} leaked into stderr:\n{stderr}");
     }
     let page = render(GUARD_ASSIGNS_REFERENCE_IN_LOOP).unwrap();
-    assert_eq!(page.notes(), &["Not drawn, because this version only shows simple moves and copies: `main`."]);
+    assert_eq!(page.notes(), &["Not drawn, because this version only shows simple moves, copies and immutable borrows: `main`."]);
     assert_eq!(page.inventory().len(), 1);
     let main = &page.inventory()[0];
     assert_eq!(main.name, "main");

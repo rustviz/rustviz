@@ -170,7 +170,7 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
     assert_eq!(
         page["notes"],
         json!([
-            "Not drawn, because this version only shows simple moves and copies: `borrow`, `flow`.",
+            "Not drawn, because this version only shows simple moves, copies and immutable borrows: `borrow`, `flow`.",
             "Not drawn, because too much happens on one line: `busy`."
         ])
     );
@@ -900,4 +900,80 @@ fn a_calculated_return_links_its_expression_and_keeps_its_result_type() {
     assert!(marks(&doc, "arrow")
         .any(|n| n.attribute("data-tooltip-text") == Some("A bool is returned to the caller.")));
     assert!(!marks(&doc, "dot").any(|n| at(n, "13", "x") || at(n, "14", "y")));
+}
+
+#[test]
+fn release_follows_the_copy_or_inner_destruction_and_never_transfers_a_value() {
+    let page = draw("10/expiry");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let issue = marks(&doc, "arrow").find(|&n| at(n, "6", "x")).unwrap();
+    assert_eq!(issue.attribute("data-rv-event"), Some("borrow"));
+    assert_eq!(
+        issue.attribute("data-tooltip-text"),
+        Some("r borrows x immutably.")
+    );
+    let end = marks(&doc, "arrow").find(|&n| at(n, "7", "r")).unwrap();
+    assert_eq!(end.attribute("data-rv-event"), Some("end_borrow"));
+    assert_eq!(end.attribute("data-rv-to"), issue.attribute("data-rv-var"));
+    assert_eq!(end.attribute("data-rv-var"), issue.attribute("data-rv-to"));
+    assert_eq!(details(end)["items"][0]["fact"], json!({"Release":4}));
+    let height = |n: Node<'_, '_>| {
+        n.first_element_child()
+            .unwrap()
+            .attribute("cy")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let drop = marks(&doc, "dot").find(|&n| at(n, "7", "y")).unwrap();
+    let released = marks(&doc, "dot").find(|&n| at(n, "7", "r")).unwrap();
+    assert!(height(drop) < height(released));
+    assert!(drop.has_attribute("data-rv-drop") && !released.has_attribute("data-rv-drop"));
+    for (row, what) in [
+        ("8", "x moved on L8"),
+        ("14", "x was reassigned on L14"),
+        ("23", "n went out of scope on L23"),
+        ("29", "x moved on L28"),
+    ] {
+        let stale = marks(&doc, "line").find(|&n| at(n, row, "r")).unwrap();
+        assert_eq!(
+            stale.attribute("data-rv-state"),
+            Some("full_privilege_uninit")
+        );
+        assert_eq!(
+            details(stale)["items"][0]["text"],
+            format!("{what}, so you can’t use r.")
+        );
+        assert_eq!(details(stale)["pieces"].as_array().unwrap().len(), 4);
+    }
+}
+
+#[test]
+fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
+    let p = draw("10/hidden");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, name, state, sentence) in [
+        (
+            "7",
+            "x₁",
+            "hidden",
+            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r₁.",
+        ),
+        (
+            "12",
+            "r₁",
+            "full_privilege_uninit",
+            "x₁ moved on L12, so you can’t use r₁, and here r means r₃.",
+        ),
+        (
+            "13",
+            "r₁",
+            "full_privilege_uninit",
+            "x₁ moved on L12, so you can’t use r₁.",
+        ),
+    ] {
+        let line = marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+        assert_eq!(line.attribute("data-rv-state"), Some(state));
+        assert_eq!(line.attribute("data-tooltip-text"), Some(sentence));
+    }
 }

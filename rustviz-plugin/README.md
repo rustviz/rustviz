@@ -1,7 +1,7 @@
 # rustviz-plugin
 
 The compiler-integrated heart of [RustViz](https://github.com/rustviz/rustviz).
-This `rustc_private` plugin checks straight-line moves and copies against
+This `rustc_private` plugin checks straight-line moves, copies and immutable borrows against
 rustc. It emits two SVGs, their height, an inventory of the functions
 in the selected file and any notices as one JSON object for
 [`rustviz-lib`](https://crates.io/crates/rustviz-lib). Built on Will
@@ -23,8 +23,8 @@ Each of those routes calls into the binaries this crate produces
 
 This lesson shows calls, moves, copies, reassignments and drops for
 `String`, [integers, `f32`, `f64`, `char`](steps/7-scalars.md), `bool`
-and `()`. It assumes ordinary execution reaches each operation.
-RustViz compiles the example without running it. A body using borrows, branches or other features beyond the lesson gets a
+and `()`. It also shows [immutable references and their copies](steps/10-shared.md). It assumes ordinary execution reaches each operation.
+RustViz compiles the example without running it. A body using mutable borrows, branches or other features beyond the lesson gets a
 notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave a function out silently. `// rustviz: hide` on a function's
 heading also removes its source rows when no other code shares them.

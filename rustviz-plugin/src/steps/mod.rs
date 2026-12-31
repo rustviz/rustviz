@@ -49,6 +49,7 @@ pub(super) enum Reason {
     UnsupportedStatement,
     Expression,
     ChangedOperand,
+    SecondReference,
     Adjustment,
     Call,
     Projection,
@@ -271,6 +272,7 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
 
 #[cfg(test)]
 mod tests {
+    use super::words::Ground;
     use super::*;
 
     #[test]
@@ -290,7 +292,7 @@ mod tests {
             },
             discards: vec![],
             in_comment: Default::default(),
-            result: Kind::Unit,
+            result: Kind::UNIT,
             parameters: 1,
             bindings: vec![written::Binding {
                 name: "n".into(),
@@ -299,7 +301,7 @@ mod tests {
                 declared: site,
                 scope: site,
                 token: site,
-                ty: Kind::I32,
+                ty: Kind::Value(Ground::I32),
                 mutable: false,
             }],
             busiest: Some((1, 1)),
@@ -317,16 +319,19 @@ mod tests {
                 normal: vec![0],
                 cleanup: Default::default(),
                 parameters: 1,
-                result: Kind::Unit,
+                result: Kind::UNIT,
                 size: Default::default(),
             };
             decide(None, &f, &Ok(chain))
         };
-        assert!(matches!(compare(1, Kind::I32, false), Decision::Inside));
+        assert!(matches!(
+            compare(1, Kind::Value(Ground::I32), false),
+            Decision::Inside
+        ));
         for fail in [
-            compare(2, Kind::I32, false),
-            compare(1, Kind::Bool, false),
-            compare(1, Kind::I32, true),
+            compare(2, Kind::Value(Ground::I32), false),
+            compare(1, Kind::Value(Ground::Bool), false),
+            compare(1, Kind::Value(Ground::I32), true),
             decide(None, &f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),
         ] {
             assert!(matches!(fail, Decision::Unchecked));
