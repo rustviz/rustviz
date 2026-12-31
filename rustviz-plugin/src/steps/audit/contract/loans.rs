@@ -140,8 +140,10 @@ impl Loans<'_> {
         Ok(match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
             Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
-            Action::Read { source, .. } => source.token,
-            Action::Write { target, .. } => target.token,
+            Action::Read { source, .. } | Action::Load { source, .. } => source.token,
+            Action::Write { target, .. }
+            | Action::Store { target, .. }
+            | Action::DropThrough { target, .. } => target.token,
             Action::Complete { call } => match h.events[call].action {
                 Action::Call { path, .. } if call > k => path,
                 _ => bail!("missing call"),
@@ -202,7 +204,12 @@ impl Loans<'_> {
         }
         let mut last = BTreeMap::new();
         for (at, event) in h.events.iter().enumerate() {
-            if let Action::Read { receipt, .. } | Action::Borrow { receipt, .. } = event.action {
+            if let Action::Read { receipt, .. }
+            | Action::Borrow { receipt, .. }
+            | Action::Load { receipt, .. }
+            | Action::Store { receipt, .. }
+            | Action::DropThrough { receipt, .. } = event.action
+            {
                 last.insert(receipt, at);
             }
         }
@@ -330,7 +337,27 @@ impl Loans<'_> {
                         Loss::Replace(k) => {
                             // A replacing drop conflicts before the actual
                             // store. They must pay for the same dot.
-                            let store = if owner.ty.needs_drop() {
+                            let store = if initial.through {
+                                match h.events[k].action {
+                                    Action::DropThrough { target, receipt }
+                                        if target.slot == x
+                                            && receipt == h.shared.loans[&issue].receipt =>
+                                    {
+                                        c.columns[x]
+                                            .changes
+                                            .iter()
+                                            .find(|c| c.destruction == Some(k))
+                                            .context("missing indirect drop")?
+                                            .order
+                                    }
+                                    Action::Store { receipt, .. }
+                                        if receipt == h.shared.loans[&issue].receipt =>
+                                    {
+                                        k
+                                    }
+                                    _ => bail!("wrong indirect store"),
+                                }
+                            } else if owner.ty.needs_drop() {
                                 ensure!(
                                     matches!(h.events[k].action, Action::Drop {
                                     value, cause: Cause::Replace(s)
@@ -346,7 +373,9 @@ impl Loans<'_> {
                             } else {
                                 k
                             };
-                            let Action::Write { target, .. } = h.events[store].action else {
+                            let (Action::Write { target, .. } | Action::Store { target, .. }) =
+                                h.events[store].action
+                            else {
                                 bail!("missing write")
                             };
                             ensure!(h.events[k].row == h.events[store].row, "split replacement");
@@ -380,11 +409,16 @@ impl Loans<'_> {
                             (why, h.events[k].row)
                         }
                         Loss::Read(k) => {
-                            let Action::Read {
+                            let (Action::Read {
                                 source,
                                 mode: Mode::Copy,
                                 ..
-                            } = h.events[k].action
+                            }
+                            | Action::Load {
+                                source,
+                                implicit: false,
+                                ..
+                            }) = h.events[k].action
                             else {
                                 bail!("missing read")
                             };
@@ -399,10 +433,15 @@ impl Loans<'_> {
                             (Why::Read, h.events[k].row)
                         }
                         Loss::Update(k) => {
-                            let Action::Write {
+                            let (Action::Write {
                                 target,
                                 input: Input::Computed(id),
-                            } = h.events[k].action
+                            }
+                            | Action::Store {
+                                target,
+                                input: Input::Computed(id),
+                                ..
+                            }) = h.events[k].action
                             else {
                                 bail!("missing update")
                             };
@@ -412,7 +451,7 @@ impl Loans<'_> {
                                     && id + 1 == k
                                     && issue < id
                                     && k < gap.cut
-                                    && matches!(h.events[id-1].action,Action::Read{source,mode:Mode::Update,..} if source==target),
+                                    && matches!(h.events[id-1].action,Action::Read{source,mode:Mode::Update,..} | Action::Load{source,implicit:true,..} if source==target),
                                 "different compound store"
                             );
                             links.push(target.token);
@@ -439,6 +478,7 @@ impl Loans<'_> {
                     };
                     Claim::Invalid {
                         through: initial.through,
+                        mutable: b.mutable,
                         name,
                         owner: owner.label.clone(),
                         cause,

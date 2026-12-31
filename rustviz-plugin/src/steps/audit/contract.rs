@@ -3,12 +3,14 @@
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod construction;
+mod indirect;
 mod loans;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
     words::{
-        temporary, BorrowKind, Change as Why, Exit, Ground, Hidden, Referent, Restriction, To,
+        temporary, BorrowKind, Change as Why, Exit, Ground, Hidden, Pointee, ReadFor, Referent,
+        Restriction, To, WriteFrom,
     },
     written,
 };
@@ -149,6 +151,7 @@ pub(super) struct Contract {
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
     fresh: BTreeMap<Id, (Id, written::Place)>,
+    indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
 }
 
 fn spelling(raw: &str) -> String {
@@ -237,7 +240,12 @@ impl Contract {
             Action::Read {
                 source, ref mode, ..
             } => (Slot(source.slot), source.token, matches!(mode, Mode::Move)),
-            Action::Borrow { source, .. } => (Slot(source.slot), source.token, false),
+            Action::Borrow { source, .. }
+            | Action::Load {
+                source,
+                implicit: false,
+                ..
+            } => (Slot(source.slot), source.token, false),
             Action::Call {
                 path, ref result, ..
             } => (Call(id), path, result.moves()),
@@ -255,77 +263,111 @@ impl Contract {
             To::Named(self.name(dest).into())
         };
         let who = self.name(from).to_owned();
-        let claim = match (from, moves) {
-            (Slot(_), true) => Claim::Move(who, target),
-            (Slot(_), false) if matches!(e.action, Action::Borrow { .. }) => match dest {
-                Slot(slot) => {
-                    let Action::Borrow { access, .. } = e.action else {
-                        bail!("missing loan")
-                    };
-                    let kind = &self.columns[slot].kind;
-                    ensure!(
-                        kind.is_reference() && access.kind != BorrowKind::Reserved,
-                        "borrow destination"
-                    );
-                    let weakened =
-                        access.kind == BorrowKind::Mutable && matches!(kind, Kind::Shared(_));
-                    ensure!(
-                        weakened
-                            == h.shared.forwarded.get(&id).is_some_and(|v| v
-                                .last()
-                                .is_some_and(|a| a.kind == BorrowKind::Shared)),
-                        "wrong reference permission"
-                    );
-                    Claim::Borrow {
-                        access,
-                        weakened,
-                        owner: who,
-                        name: self.name(dest).into(),
-                    }
+        let mut link = None;
+        let indirect = match to {
+            Destination::Binding(write, place, drop) => {
+                if matches!(e.action, Action::Load { direct: None, .. })
+                    && (self.indirect.contains_key(&write)
+                        || h.shared.contents[&id].root == place.slot
+                        || h.shared.ends_after(id))
+                {
+                    ensure!(drop.is_none(), "destruction of a saved copy");
+                    return self.saved(h, id, write, place);
                 }
-                Call(i) => {
-                    ensure!(
-                        h.shared
-                            .arguments
-                            .get(&id)
-                            .is_some_and(|a| a.issue == id && a.call == i),
-                        "misdirected direct borrow"
-                    );
-                    let Action::Borrow { access, .. } = e.action else {
-                        bail!("missing loan")
-                    };
-                    Claim::CallBorrow {
-                        weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
-                            steps.iter().any(|s| s.kind == BorrowKind::Shared)
-                        }),
-                        access,
-                        joined: false,
-                        still: false,
-                        owner: who,
-                        call: self.name(dest).into(),
-                    }
-                }
-                _ => bail!("borrow without receiver"),
-            },
-            (Slot(_), false) => Claim::Copy(who, target),
-            (Call(_), _) => {
-                let Action::Call { result, .. } = &e.action else {
-                    bail!("missing result")
-                };
-                if !scalar(result) {
-                    Claim::Result(who, result.clone(), target)
-                } else {
-                    match dest {
-                        Call(_) => return Ok(()), // directly forwarded scalar
-                        Caller if *result == Kind::UNIT => return Ok(()),
-                        Caller => Claim::Return(result.clone()),
-                        _ => Claim::Assigned(self.name(dest).into(), result.clone()),
-                    }
-                }
+                self.indirect.get(&write)
             }
-            _ => bail!("unexpected producer"),
+            _ => None,
         };
-        let word = Sentence::event(id, claim, origin).to(token);
+        let claim = if let Some((p, site)) = indirect {
+            link = *site;
+            let (ty, src) = match from {
+                Call(_) => {
+                    let Action::Call { result, .. } = &e.action else {
+                        bail!("missing producer")
+                    };
+                    (result.clone(), WriteFrom::Call(who))
+                }
+                Slot(s) => (self.columns[s].kind.clone(), WriteFrom::Binding(who)),
+                _ => bail!("unsupported indirect input"),
+            };
+            ensure!(ty.moves() == moves, "wrong transfer to pointee");
+            Claim::IndirectWrite(p.clone(), ty, src)
+        } else if let Some((p, site)) = self.indirect.get(&id) {
+            link = *site;
+            Claim::IndirectCopy(p.clone(), ReadFor::Transfer(target))
+        } else {
+            match (from, moves) {
+                (Slot(_), true) => Claim::Move(who, target),
+                (Slot(_), false) if matches!(e.action, Action::Borrow { .. }) => match dest {
+                    Slot(slot) => {
+                        let Action::Borrow { access, .. } = e.action else {
+                            bail!("missing loan")
+                        };
+                        let kind = &self.columns[slot].kind;
+                        ensure!(
+                            kind.is_reference() && access.kind != BorrowKind::Reserved,
+                            "borrow destination"
+                        );
+                        let weakened =
+                            access.kind == BorrowKind::Mutable && matches!(kind, Kind::Shared(_));
+                        ensure!(
+                            weakened
+                                == h.shared.forwarded.get(&id).is_some_and(|v| v
+                                    .last()
+                                    .is_some_and(|a| a.kind == BorrowKind::Shared)),
+                            "wrong reference permission"
+                        );
+                        Claim::Borrow {
+                            access,
+                            weakened,
+                            owner: who,
+                            name: self.name(dest).into(),
+                        }
+                    }
+                    Call(i) => {
+                        ensure!(
+                            h.shared
+                                .arguments
+                                .get(&id)
+                                .is_some_and(|a| a.issue == id && a.call == i),
+                            "misdirected direct borrow"
+                        );
+                        let Action::Borrow { access, .. } = e.action else {
+                            bail!("missing loan")
+                        };
+                        Claim::CallBorrow {
+                            weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
+                                steps.iter().any(|s| s.kind == BorrowKind::Shared)
+                            }),
+                            access,
+                            joined: false,
+                            still: false,
+                            owner: who,
+                            call: self.name(dest).into(),
+                        }
+                    }
+                    _ => bail!("borrow without receiver"),
+                },
+                (Slot(_), false) => Claim::Copy(who, target),
+                (Call(_), _) => {
+                    let Action::Call { result, .. } = &e.action else {
+                        bail!("missing result")
+                    };
+                    if !scalar(result) {
+                        Claim::Result(who, result.clone(), target)
+                    } else {
+                        match dest {
+                            Call(_) => return Ok(()), // directly forwarded scalar
+                            Caller if *result == Kind::UNIT => return Ok(()),
+                            Caller => Claim::Return(result.clone()),
+                            _ => Claim::Assigned(self.name(dest).into(), result.clone()),
+                        }
+                    }
+                }
+                _ => bail!("unexpected producer"),
+            }
+        };
+        let word = Sentence::event(id, claim, origin).to(token).to(link);
 
         if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
             // Only a direct argument read immediately before the
@@ -333,9 +375,13 @@ impl Contract {
             let last = args.iter().find_map(|v| match *v {
                 Input::From(k)
                     if k + 1 == id
+                        && !h.shared.ends_after(k)
                         && h.departures().all(|end| end.cut != id)
                         && h.events[k].row == row
-                        && matches!(h.events[k].action, Action::Read { .. }) =>
+                        && matches!(
+                            h.events[k].action,
+                            Action::Read { .. } | Action::Load { .. }
+                        ) =>
                 {
                     Some(k)
                 }
@@ -375,7 +421,23 @@ impl Contract {
         match to {
             Destination::Binding(write, p, drop) => {
                 ensure!(row == h.events[write].row, "transfer dates differ");
-                self.columns[p.slot].install(write, row, word.clone(), drop.map(|d| (d, p.token)));
+                if self.indirect.contains_key(&write) {
+                    let col = &mut self.columns[p.slot];
+                    col.changes.push(Change {
+                        order: write,
+                        row,
+                        words: vec![word.clone()],
+                        destruction: drop,
+                        after: Some(col.full),
+                    });
+                } else {
+                    self.columns[p.slot].install(
+                        write,
+                        row,
+                        word.clone(),
+                        drop.map(|d| (d, p.token)),
+                    );
+                }
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             _ => {}
@@ -476,6 +538,7 @@ impl Contract {
         let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f)?;
+        c.contents(f, h)?;
         c.constructions(f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
@@ -556,6 +619,24 @@ impl Contract {
                                         );
                                         f.bindings[source.slot].ty.clone()
                                     }
+                                    Load {
+                                        source,
+                                        implicit,
+                                        ref result,
+                                        ..
+                                    } => {
+                                        if implicit {
+                                            ensure!(
+                                                pos == 0
+                                                    && k + 1 == i
+                                                    && matches!(h.events.get(i+1).map(|e|&e.action),
+                                             Some(Store{target,input:Input::Computed(by),..}) if *by==i && *target==source),
+                                                "wrong indirect update"
+                                            )
+                                        }
+                                        c.load(h, k, ReadFor::Calculation, None)?;
+                                        result.clone()
+                                    }
                                     Call { ref result, .. } => result.clone(),
                                     _ => bail!("invalid arithmetic input"),
                                 }
@@ -578,7 +659,7 @@ impl Contract {
                     }
                 }
                 Build { .. } => c.fields(h, i, &mut seen)?,
-                Write { target, input } => {
+                Write { target, input } | Store { target, input, .. } => {
                     let slot = target.slot;
                     let dropped = if let Some((s, j)) = replacement.take() {
                         let tuple = j + 2 == i
@@ -592,9 +673,48 @@ impl Contract {
                     } else {
                         None
                     };
+                    if let Store { receipt, .. } = e.action {
+                        ensure!(
+                            c.receives(i, slot)?.needs_drop() == dropped.is_some(),
+                            "wrong projected destruction"
+                        );
+                        if let Some(old) = dropped {
+                            ensure!(
+                                matches!(h.events[old].action,DropThrough{target:p,receipt:r} if p==*target&&r==receipt),
+                                "different replaced object"
+                            )
+                        }
+                    } else if let Some(old) = dropped {
+                        ensure!(
+                            matches!(h.events[old].action, Drop { .. }),
+                            "direct and indirect replacement mixed"
+                        )
+                    }
                     match *input {
                         Input::From(k) => {
                             c.use_input(h, k, Destination::Binding(i, *target, dropped), &mut seen)?
+                        }
+                        Input::Constant | Input::Computed(_) if c.indirect.contains_key(&i) => {
+                            let (p, site) = &c.indirect[&i];
+                            let ty = c.receives(i, slot)?;
+                            let col = &mut c.columns[slot];
+                            ensure!(scalar(&ty) && dropped.is_none(), "not a scalar assignment");
+                            let origin = if let Input::Computed(k) = *input {
+                                ensure!(
+                                    Self::calculated(h, k, i, &mut seen)?.0 == ty,
+                                    "wrong calculation target"
+                                );
+                                WriteFrom::Calculation
+                            } else {
+                                WriteFrom::Literal
+                            };
+                            let word = Sentence::event(
+                                i,
+                                Claim::IndirectWrite(p.clone(), ty, origin),
+                                target.token,
+                            )
+                            .to(*site);
+                            col.add(i, row, word, col.full)
                         }
                         Input::Constant | Input::Computed(_) => {
                             let b = &f.bindings[slot];
@@ -644,10 +764,17 @@ impl Contract {
                             );
                             c.free.insert(id, (e.row, None, word));
                         }
+                        Load {
+                            implicit: false, ..
+                        } => c.load(h, id, ReadFor::Unused, None)?,
                         Build { .. } => c.unused(h, id)?,
                         _ => bail!("unrecognized unused value"),
                     }
                 }
+                DropThrough { target, .. } => ensure!(
+                    replacement.replace((target.slot, i)).is_none(),
+                    "two outstanding replacement drops"
+                ),
                 Drop { value, cause } => match *cause {
                     Cause::Replace(s) => ensure!(
                         f.bindings[s].ty.needs_drop() && replacement.replace((s, i)).is_none(),
@@ -720,7 +847,7 @@ impl Contract {
                     );
                 }
                 Inspect { .. } | Complete { .. } => {}
-                Read { .. } | Borrow { .. } => {} // charged to the consumer, if any
+                Read { .. } | Borrow { .. } | Load { .. } => {} // charged to the consumer, if any
             }
         }
         ensure!(
@@ -748,6 +875,12 @@ impl Contract {
                     let col = &mut c.columns[source.slot];
                     col.add(id, e.row, Sentence::event(id, copy, source.token), col.full);
                 }
+                Load {
+                    implicit: false,
+                    result,
+                    ..
+                } if scalar(result) => c.load(h, id, ReadFor::Unused, None)?,
+                Load { .. } => bail!("indirect read without a consumer"),
                 Borrow { .. } => bail!("borrow without a consumer"),
                 Read { .. } => bail!("move without a consumer"),
                 Build { .. } => bail!("construction without a consumer"),

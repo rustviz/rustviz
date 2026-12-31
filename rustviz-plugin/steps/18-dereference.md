@@ -1,0 +1,377 @@
+# What changed when I wrote through r?
+
+```rust
+fn reset(mut s: String) {
+    let r = &mut s;
+    *r = give(r);
+}
+```
+
+In [reset](18/filling.rs), the call may change s. When it
+returns, Rust drops the String then in s, installs the result
+and eventually drops that result. There is one installation of s
+in the borrow checker's account of **variables**, at entry. Even
+between the replacing drop and the store, its move path is
+initialized. Which String was dropped cannot be recovered from
+that fact.
+
+We need two reaching definitions. A **receipt** answers which
+installation of a variable is still available. A **version**
+answers what we last learned about the contents of a ground
+place. A transfer of an address can change its holder without
+changing the version. A store through that address changes the
+version without changing either the owner's or the holder's
+receipt. A call may force a new description even if the program
+would in fact leave the contents alone.
+
+## Which programs?
+
+Extend [17](17-reborrows.md), on the same single normal path.
+Take T from the sized, reference-free values of [13](13-wholes.md)
+with the extensions of 14 and 15. A place for this step is
+exactly `*r` for a name r with type `&T` or `&mut T`. Require
+one built-in dereference of that name, with no coercion of the
+base, user operation, field, subscript or further projection.
+Parentheses are immaterial. The earlier reborrow forms retain
+their own rule.
+
+* Read this place by value exactly for Copy T. Allow the same
+  consumers as for a named copy, including a field of a value
+  being built, a primitive calculation, a call argument, a
+  discard and a return.
+* Allow `*r = e` for `r: &mut T`. The mutability of the binding
+  r does not matter. For `+=`, `-=`, `*=`, `/=` and `%=` require
+  the primitive operation of [9](9-operators.md). Keep the
+  exclusion on block right sides of assignments.
+* Add the inherent `String::push` with one char to the method
+  rule of [16](16-exclusive.md). As for `push_str`, identify
+  the method, receiver, argument type and actual adjustments.
+  Make no inference about the subsequent length.
+
+Thus the dereference of a Box as a place and a call that
+returns an address both remain outside. An expression block
+giving a mutable reference receives its own notice. The
+signature, source, type, temporary and size restrictions of the
+previous steps still apply. Charge a written indirect access at
+the token of its base. A compound target contributes once.
+
+## A · A value and its location
+
+Index events by evaluation order. For each reference receipt p,
+write R(p) for a root. Give each reference parameter its own
+external root, labelled by its entry, and each ground declaration
+its own local root. A direct address of x has root x. An address
+of `*r` has the root of the receipt used for r. Copies, moves,
+weakening and the private forwarding steps transmit the root
+unchanged. We need no location for a string literal used as
+`&str`. External roots identify routes into the caller. In
+particular two shared inputs need not designate different
+objects. No write in this language proceeds through either one.
+
+R is a function. A use selects one visible declaration and one
+reaching receipt. By 17 each supplier chain ends in an input or
+direct address, with at most one installation for each pointer.
+Every step above follows an earlier supplier. An old receipt can
+still answer this question after that name goes out of scope.
+No operation forms an address by selecting between objects or
+retrieves one from a ground value.
+
+Write V(a) for the latest version of a ground root a,
+initially defined for inputs by their entry indices. Each
+observation records (a, V(a)) **before** the operation. Interpret
+the following equations on successful completion.
+
+| Operation at i | Observation and effect |
+|---|---|
+| Direct installation of x | V(x) becomes i. |
+| Direct copy or move from x, or drop of x | Observe x. A move or drop clears the version. |
+| Read `*r` using receipt p | Observe R(p). Supply a copy of those contents. |
+| Replace `*r` | Observe R(p). Pay for the old destruction if due. The store i makes V(R(p)) equal i. |
+| Call at i | Collect the effective mutable arguments in parameter order and observe their roots together. For each such a set V(a) to i, meaning “contents on return”. |
+
+A direct read or drop has its receipt as its implicit version
+unless a separate observation says otherwise. The two indices
+may diverge any number of times. At a projected replacement the
+drop and store name the same old version. Between them the value need no
+longer exist. Only the installation, including a possible private
+tuple assembly from ready inputs, can follow on this path.
+No observation of a still available old value is licensed at
+the intermediate point.
+
+For the call rule use the final permission supplied to each
+argument. In particular an initial mutable borrow weakened to
+a shared argument does not grant a write to the callee. By
+activation, two arguments granting mutable access cannot use
+the same local root. Deriving a second such argument requires
+an incompatible access through a common supplier or moving
+a receipt still needed by the first. The same reasoning applies
+to descendants of a single external input. The rules concern
+the caller's operations and what its references permit. They do
+not count instructions in the callee, or assert a physical change
+of bits.
+
+These equations maintain the asserted meanings by induction.
+Direct operations are those of the previous steps. A successful
+indirect read needs the receipt but spends neither pointer nor
+pointee. An indirect assignment evaluates its source first.
+Consequently even when its source uses r, the replacement
+observes the state **after** evaluation. No operation following
+the pointer can reinitialize r or its owner in the shallow
+account. The new result occupies exactly the place selected by
+R. The only other write access that can reach such a place is
+an effective mutable argument, covered by the last case. A
+returned ground value is a separate operand. A version is local
+to its root, so the result of `give` and the contents left in
+s by `give` remain distinct even with one call index.
+
+In [through](18/through.rs), `twice` consequently has two
+projected drops followed by a direct exit drop. The intermediate
+close of q destroys no String. In `same_name`, the source
+spelling x means the inner x while the referent of r is still
+the outer x. In `ticket`, a move is required and no destruction
+is due.
+
+## C · Which loan is needed?
+
+Retain the characterization by paths of suppliers in 17. Count
+as uses of a reference each copy through it, each store
+through it and the preceding replacing drop when present. A
+compound assignment uses it for the implicit read and the
+store. These requirements include *future destinations*. In
+`*r = f({ ... })` a statement break in the argument can still
+have a future use of r even though the left side occurs earlier
+in the text.
+
+For necessity, a dereference uses the initialized base of its
+place, also in destination position. The address must survive
+to this use. The same assignment and reborrow edges as in 17
+propagate demand back to each supplier. For sufficiency, neither
+a copy of a ground value nor a write to one carries a new
+reference forward. The new operations introduce no fresh loan,
+assignment of a pointer, region-bearing aggregate or use by a
+later destructor of such a pointer. The replacing drop uses the
+same address as the store. The failure path can install the
+saved replacement during unwinding. It adds no use beyond a
+break on the normal path that was not already required by the
+normal store. The earlier argument exhausts all remaining
+seeds. As before, intersect demand with issue and actual place
+kills. The last observation through a pointer can end its loan
+without changing the stored value of that pointer.
+
+## B · One edit at a break
+
+Apply the visibility, typing and single-edit conditions of 17.
+Use a fresh named destination in a value question. A wildcard
+may leave the place unread. Require the base to be full and its
+derivation extendible to this point. Test the proposed access
+against the restrictions on that **place**, regardless of how
+long the original owner remains restricted.
+
+| Proposed edit | Additional conditions |
+|---|---|
+| `let t = *r;` | T is Copy and there is no active exclusive loan on `*r`. |
+| `*r = fresh();` | r has mutable reference type and there is no loan on `*r`, including a reservation. |
+| `*r += 1;` at a suitable primitive type | Same as the preceding store. |
+
+The supplier is independent and well typed. No proposed use
+extends past the statement. The copy has the same read
+conflicts as a short shared borrow through the pointer. Moving
+a non-Copy value out through either reference is forbidden.
+The store requires exclusive access but leaves both
+initializations and all needed address paths available. The
+fresh ground replacement and its possible destruction add no
+region requirement. A primitive update also reads its target.
+With an independent operand, exclusive access suffices for that
+read too. This proves both directions for the new questions.
+The separate shallow-reassignment and move questions for r
+itself remain as in 17.
+
+To decide whether a dormant loan can extend, count each new
+access in the prefix. Reading through the parent obstructs an
+exclusive child. A replacing drop, or the store in its absence,
+obstructs both kinds. An update reads *after* its right operand,
+then writes. A mutable child can fail already at the implicit
+read. A shared child can fail at the write. No reservation
+precedes the right operand of a primitive update. Thus with
+`let q = &mut *r;` the statement `*r += *q;` succeeds, while
+`*r = *r + *q;` fails. With a shared child the latter succeeds
+too. The two access dates explain the difference between
+`before` and `after` in [stars](18/stars.rs).
+
+In [chain](18/sequence.rs) insert a copy into a fresh name at
+each indicated break, keeping all later statements in place.
+
+| Before | Can copy x | Can copy `*r` | Can copy `*q` |
+|---|---|---|---|
+| `*q = 5;` | no | no | yes |
+| `*r += 1;` | no | yes | yes |
+| `let z = x;` | yes | yes | no |
+| `let w = z;` | yes | no | no |
+
+The second row admits a new use of q even though the original
+loan has already ended. The third crosses the update. The fourth
+also crosses the read of x. An unusable value in a mutable
+reference **binding** does not preclude assigning a fresh one.
+
+## D1 · A second account from the instructions
+
+Use the pinned compiler of [1](1-membership.md), edition 2024.
+The source interpreter applies A directly. For a named assignment
+the existing slot determines whether a replacement is due.
+For a projected assignment the referent must already exist, and
+its ground type determines the obligation. Keep the explicit
+order of the primitive and construction cases. In particular the
+compiler assembles a tuple from its ready operands *after* the
+replacing drop. A constructed Option is ready *before* that drop.
+See [filling](18/filling.rs).
+
+The instruction reader receives neither a proposed list of uses
+nor an alias map. The following checks supplement those of 17.
+
+1. **Places.** Recognize a direct local or one `Deref` of a
+   named reference. Recover the inner type from the base's MIR
+   declaration. Require mutable access at a destination or
+   replacing drop, and Copy at a projected value operand.
+   Reborrowing through a temporary, extracting a checked arithmetic
+   result and the compiler's private format places retain their
+   own, separate recognition rules. None can pay for a source
+   read through a pointer.
+2. **Dates.** In an independent visit to the body list the
+   written dereferences. Subtract assignment targets and address
+   operands by expression identity. A projected copy must match
+   one remaining base token of the right declaration in the
+   operand span. Consume it once. Match destinations by their
+   complete places and inside-out completion order. Recognize
+   arithmetic groups with their actual result type, checking all
+   guard constants, repeated operands and scratch uses as in 9.
+   An implicit target operand in such a group must be a copy of
+   the exact eventual destination. Charge it after the right
+   operand. Earlier guard inspections of this same place add no
+   source occurrence. No user effect or break separates them.
+3. **Two effects at one instruction.** In `let n = *q;` the
+   copy can initialize n in the very instruction that last uses
+   q. This remains true for a tail with that destination.
+   Compare the source's initializer rule with equality of the
+   actual instruction positions. Record the receiving slot in
+   this case. A written `n = *q;` instead reads to a temporary,
+   then stores. Both orders have a read followed by a receipt.
+   Only the second can have an intervening loan end. As before,
+   an edit at a unit tail can insert a semicolon and intercept
+   delivery to an as yet invisible binding.
+4. **Destruction and initialization.** Match a retained drop
+   with the very same dereference in the elaborated body. Check
+   the successful installation and the duplicate store on the
+   unwind edge, when present. Only the former supplies a new
+   version here. At every step compare the named roots with
+   `MaybeUninitializedPlaces` and `EverInitializedPlaces`.
+   A projected access requires the reaching receipt of the
+   pointer. No move path through that reference records a
+   replacement of the owner. Thus a shallow move, a second
+   pointer receipt or a missing old destruction could not
+   silently implement an indirect store.
+5. **Contents.** Carry the addressed root in the instruction
+   reader's reference values from entry and actual `Ref`
+   operations through its transfers. Collect mutable inputs at
+   the actual call from the final arguments, in order. Replay
+   the sequence of ground definitions, consulting these
+   independently derived addresses and grants at each projected
+   access and call. Compare the full tables of observations and
+   grants with A, including the direct reads and drops of changed
+   contents.
+6. **Demand.** Check the loan sets on both sides of the
+   instructions, the lifetime edges to each carrier and its
+   future uses. Compare all public demands, permissions, ends
+   and first conflicts. In particular the read and write of a
+   primitive update can witness different conflicts even when
+   the instructions for checks are omitted.
+
+By induction on the ordinary instruction path, after each
+complete group the two accounts now agree on the next operands,
+the shallow states and their identities, the versions and the
+obligations still open. A silent instruction must justify its
+silence under the existing instruction rules. Earlier scalar
+copies without a mark still need the stability check of 9 and
+16. In particular, to change a pending x through a new mutable
+pointer one must first expose x to a mutable borrower. There
+is no pre-existing address usable for that purpose across a
+direct read of x. Copies through pointers are always dated.
+Each extra walk is bounded by the place, use and loan budgets
+of 17. A version table requires at most one entry per slot,
+event or argument. No path enumeration over aliases is needed.
+
+## D2 · Reading the page
+
+The star belongs to a dot on the pointer's column. It selects
+the contents reached on that **use**. The arrow into a starred
+dot therefore carries a ground value. The pointer survives.
+A triangle at the same dot accounts for the old value's
+destruction. As in 13, the obligation is to drop a whole of
+this type. It says nothing about which variant is present or
+which destructors a particular execution will call. A move
+without a drop has no triangle. The heading
+distinguishes the transfer rule for the pointer from the answer
+about copying its pointee.
+
+Follow the receiving arrows to recover the supplier of each
+pointer, stopping at an input or an address of a ground slot.
+In this walk ignore arrows into stars. This is a functional
+relation by A. Follow the links from a starred access to the
+written base and, when local, the actual ground declaration.
+A shadow can change the spelling's current meaning without
+changing that destination. For an external root report what the
+pointer points to. There is no column for the caller's object.
+
+In [copy_out](18/copy_out.rs) compare the copy into n with the
+one into the parameter y in [later](18/sequence.rs). The arrow
+to n and its two dots precede release. For y, the starred read
+and the receiving dot have each other's links, with the release
+between them. Two pointer accesses in `*r = *q;` similarly
+require two dots, even if the names coincide. A call cannot
+share a sign with its last input across a release. A compound
+target has a starred read and a starred installation. Hover over
+each in [stars](18/stars.rs).
+
+The third reader takes its obligations from the independently
+replayed path. Reconstruct the address of each supplier by
+following transfers afresh. Recompute the latest version of each
+object, the call grants and the entries required in both tables.
+Classify each dot by the actual event and column that it pays
+for. Check the star's strokes relative to its centre and check
+the triangle separately. Neither a neighbouring dot nor a
+release sharing a date can stand in for it. Require the same
+source roles and links in each occurrence of a transfer and the
+full order of the effects, using the checked simultaneous
+receipt rule above.
+
+## E and F · Accounting in both directions
+
+Classify each new obligation by its consumer. A load contributes
+one dated read on the pointer. For a simple transfer this is the
+source dot of the arrow. For a field it is the contribution
+under the construction rule of 14. A calculation, an unkept
+copy or a separately saved read has its own dot. A store
+contributes the receiving dot for the corresponding ground
+value, with the associated drop exactly when required. Granting
+a callee write access contributes the borrow and its end under
+16 and 17. Updating the description of unknown contents at that
+call creates no extra assertion of a store. These cases exhaust
+the additional effects. They leave the previous requirements for
+all other receipts, uses, closes and gaps intact.
+
+Conversely a star has to be accounted for by exactly one such
+access. To decode it, read the direction, words, participants,
+source links and destruction mark. In the exceptional case of a
+saved copy match the read and receipt using their two sites.
+An ordinary release records the end of a restriction. It cannot
+supply an operand. Thus one can recover each public transfer,
+its place, order and drop obligation, and follow the changes to
+each object's last known contents. The permission to take a
+copy comes from the heading together with the line at a break.
+The line states whether one can use the current pointer.
+For a mutable binding lent through its dereference it also
+distinguishes reassignment from a write to the referent. The
+underlying loan checks still distinguish a reservation from
+activation. An explanation of why an earlier reference is
+unusable can truthfully say “borrowed mutably” for either
+obstruction. No outcome inside a call, private scratch index
+or numeric event identity is required of the student.

@@ -336,6 +336,7 @@ impl Product {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Supply {
+    Through(Pointee),
     Move(String),
     Copy(String),
     Call(String, Kind),
@@ -353,6 +354,7 @@ pub enum Assembly {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Delivery {
+    Through(Pointee),
     Named(String),
     Replace(String),
     Call(String),
@@ -361,7 +363,57 @@ pub enum Delivery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Pointee {
+    pub pointer: String,
+    pub owner: Option<String>,
+}
+impl Pointee {
+    fn copied(&self, dest: &str) -> String {
+        let r = &self.pointer;
+        match &self.owner {
+            Some(x) => format!("{x} is copied{dest} through {r}"),
+            None => format!("What {r} points to is copied{dest}"),
+        }
+    }
+    fn receive(&self, verb: &str, drop: bool) -> String {
+        let r = &self.pointer;
+        let (target, old) = match &self.owner {
+            Some(x) => (format!("{x} through {r}"), format!(" of {x}")),
+            None => (format!("what {r} points to"), String::new()),
+        };
+        let mut text = format!("{verb} into {target}.");
+        if drop {
+            text.push_str(&format!(" The old value{old} is dropped first."));
+        }
+        text
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ReadFor {
+    Transfer(To),
+    Calculation,
+    Assignment,
+    Unused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum WriteFrom {
+    Binding(String),
+    Call(String),
+    Literal,
+    Calculation,
+    Saved(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    IndirectCopy(Pointee, ReadFor),
+    IndirectWrite(Pointee, Kind, WriteFrom),
+    SavedCopy {
+        pointer: String,
+        owner: String,
+    },
     Contribute {
         from: Supply,
         position: String,
@@ -419,6 +471,7 @@ pub enum Claim {
     },
     Invalid {
         through: bool,
+        mutable: bool,
         name: String,
         owner: String,
         cause: Change,
@@ -456,6 +509,15 @@ pub enum Claim {
     TemporaryEnd(Kind, usize),
 }
 
+fn unavailable(name: &str, mutable: bool) -> String {
+    let end = if mutable {
+        " until you assign it a new value"
+    } else {
+        ""
+    };
+    format!("so you can’t use {name}{end}")
+}
+
 fn names(list: &[String]) -> String {
     match list {
         [first] => first.clone(),
@@ -484,6 +546,29 @@ impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
         match self {
+            IndirectCopy(purpose, use_of_copy) => match use_of_copy {
+                ReadFor::Transfer(to) => {
+                    format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
+                }
+                ReadFor::Calculation => format!("{} for this calculation.", purpose.copied("")),
+                ReadFor::Assignment => format!("{} before the assignment.", purpose.copied("")),
+                ReadFor::Unused => format!("{} and the copy isn’t kept.", purpose.copied("")),
+            },
+            IndirectWrite(target, ty, from) => {
+                let how = match from {
+                    WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
+                    WriteFrom::Binding(y) => format!("{y} is copied"),
+                    WriteFrom::Call(f) if ty.moves() => format!("{f} moves {}", ty.noun()),
+                    WriteFrom::Call(f) => format!("The result of {f} goes"),
+                    WriteFrom::Literal => "This value goes".into(),
+                    WriteFrom::Calculation => "The result of this calculation goes".into(),
+                    WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
+                };
+                target.receive(&how, ty.needs_drop())
+            }
+            SavedCopy { pointer, owner } => {
+                format!("The copy read through {pointer} goes into {owner}.")
+            }
             Contribute {
                 from,
                 position,
@@ -501,6 +586,7 @@ impl Claim {
                 };
                 let verb = |ty: &Kind| if ty.moves() { "moves" } else { "goes" };
                 let action = match from {
+                    Supply::Through(p) => p.copied(""),
                     Supply::Move(x) => format!("{x} moves"),
                     Supply::Copy(x) => format!("{x} is copied"),
                     Supply::Call(f, ty) => format!("The result of {f} {}", verb(ty)),
@@ -517,6 +603,9 @@ impl Claim {
                 let complete = format!("◇{number} is complete.");
                 let verb = if ty.moves() { "moves" } else { "goes" };
                 match to {
+                    Delivery::Through(p) => {
+                        p.receive(&format!("◇{number} {verb}"), ty.needs_drop())
+                    }
                     Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
                     Delivery::Replace(x) => {
                         format!("◇{number} moves into {x}. The old value of {x} is dropped first.")
@@ -528,7 +617,19 @@ impl Claim {
             }
             Heading(x, ty) => {
                 let action = if ty.moves() { "moved" } else { "copied" };
-                format!("{x}: {}, which can be {action}.", ty.spelling())
+                let mut title = format!("{x}: {}, which can be {action}.", ty.spelling());
+                if let Kind::Mutable(t) | Kind::Shared(t) = ty {
+                    if !matches!(t, Ground::Str) {
+                        let value = Kind::Value(t.clone());
+                        if value.moves() {
+                            title
+                                .push_str(&format!(" You can’t move {} out through {x}.", t.noun()))
+                        } else {
+                            title.push_str(&format!(" You can copy {} through {x}.", t.noun()))
+                        }
+                    }
+                }
+                title
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             FixedReference(x) => format!(
@@ -665,13 +766,11 @@ impl Claim {
                     );
                 }
                 if through {
-                    if restriction.replace {
-                        loan.push(format!("You can replace {owner}."));
-                    }
-                    loan.push(if active {
-                        format!("You can’t move {owner} or read or write through it here.")
-                    } else {
-                        format!("You can read through {owner}, but you can’t write through it or move it here.")
+                    loan.push(match (restriction.replace, active) {
+                        (true,true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
+                        (false,true) => format!("You can’t move {owner} or read or write through it here."),
+                        (true,false) => format!("You can reassign {owner} or read through it, but you can’t write through it or move it here."),
+                        (false,false) => format!("You can read through {owner}, but you can’t write through it or move it here.")
                     });
                 } else if active {
                     return loan.join(" ");
@@ -711,6 +810,7 @@ impl Claim {
             ),
             Invalid {
                 through,
+                mutable,
                 name,
                 owner,
                 cause,
@@ -721,22 +821,22 @@ impl Claim {
                     Change::Move => "moved",
                     Change::Assignment => "was reassigned",
                     Change::End => "went out of scope",
-                    Change::Borrow => "was borrowed mutably",
-                    Change::Activation => "was borrowed exclusively",
+                    Change::Borrow | Change::Activation | Change::Reservation => {
+                        "was borrowed mutably"
+                    }
                     Change::Read => "was read",
                     Change::SharedBorrow => "was borrowed immutably",
                     Change::Update => "was updated",
-                    Change::Reservation => "was reserved for a mutable borrow",
                 };
-                let subject = if *through
-                    && !matches!(cause, Change::Move | Change::Assignment | Change::End)
-                {
+                let subject = if *through && !matches!(cause, Change::Move | Change::End) {
                     format!("The value behind {owner}")
                 } else {
                     owner.clone()
                 };
-                let mut sentence =
-                    format!("{subject} {change} on L{line}, so you can’t use {name}");
+                let mut sentence = format!(
+                    "{subject} {change} on L{line}, {}",
+                    unavailable(name, *mutable)
+                );
                 if let Some((spelling, by)) = hidden {
                     sentence.push_str(&format!(", and here {spelling} means {by}"));
                 }
@@ -749,14 +849,7 @@ impl Claim {
                 name,
                 line,
                 mutable,
-            } => {
-                let end = if *mutable {
-                    " until you assign it a new value"
-                } else {
-                    ""
-                };
-                format!("{name} moved on L{line}, so you can’t use {name}{end}.")
-            }
+            } => format!("{name} moved on L{line}, {}.", unavailable(name, *mutable)),
             Shadow {
                 name,
                 value,
@@ -846,6 +939,7 @@ pub enum Notice {
     If,
     Match,
     BlockAssignment,
+    MutableBlock,
     Impl,
     Crowded,
     TooLong,
@@ -862,6 +956,7 @@ impl Notice {
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
             Self::BlockAssignment => "an assignment has a block on the right",
+            Self::MutableBlock => "a block gives a mutable reference",
             Self::Impl if one => "it’s inside an `impl`",
             Self::Impl => "each is inside an `impl`",
             Self::Crowded => "too much happens on one line",
@@ -891,7 +986,7 @@ mod tests {
         let kind = Kind::Shared(Ground::String);
         assert_eq!(
             Heading(r(), kind.clone()).say(),
-            "r: &String, which can be copied."
+            "r: &String, which can be copied. You can’t move a String out through r."
         );
         assert_eq!(
             Parameter(r(), kind).say(),
@@ -1003,6 +1098,7 @@ mod tests {
         let expired = |cause| {
             Invalid {
                 through: false,
+                mutable: false,
                 name: r(),
                 owner: x(),
                 cause,
@@ -1023,6 +1119,7 @@ mod tests {
         assert_eq!(
             Invalid {
                 through: false,
+                mutable: false,
                 name: "r₁".into(),
                 owner: x(),
                 line: 9,
@@ -1386,6 +1483,11 @@ mod tests {
                 Notice::BlockAssignment,
                 "Not drawn, because an assignment has a block on the right: `a`.",
                 "Not drawn, because an assignment has a block on the right: `a`, `m::b`.",
+            ),
+            (
+                Notice::MutableBlock,
+                "Not drawn, because a block gives a mutable reference: `a`.",
+                "Not drawn, because a block gives a mutable reference: `a`, `m::b`.",
             ),
             (
                 Notice::Impl,

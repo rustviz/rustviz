@@ -1,10 +1,10 @@
-//! Each ordinary shared argument has a dedicated temporary and
+//! Each ordinary reference argument has a dedicated temporary and
 //! one last constraint to its own instance of a bound input region.
 use super::{bad, position, Check, Origin, PoloniusInput, Walk};
 use crate::steps::history::{Action::*, *};
 use rustc_middle::{
     mir::{self, Operand},
-    ty::TyCtxt,
+    ty::{self, TyCtxt},
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,6 +128,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let &(point, region) = edges.get(&c.region).ok_or(bad(i, "formal region"))?;
                 if point != table.mid_index(loc).as_usize() || !taken.insert(region) {
                     return Err(bad(i, "call constraint"));
+                }
+                if matches!(
+                    b.local_decls[p.local].ty.kind(),
+                    ty::Ref(_, _, mir::Mutability::Mut)
+                ) {
+                    let root = c.root.ok_or(bad(i, "unnamed mutable argument"))?;
+                    self.writes.entry(call).or_default().push(root);
                 }
                 self.evidence.formals.push(Formal {
                     call,

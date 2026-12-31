@@ -691,7 +691,7 @@ fn checked(file: &str) -> Vec<Value> {
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|e| e["op"] == "Drop")
+                .filter(|e| e["op"] == "Drop" || e["op"] == "DropThrough")
                 .count();
             assert_eq!(proof["drops"].as_array().unwrap().len(), drops);
         } else {
@@ -1364,7 +1364,7 @@ fn unused(x:i32){&x;}
             ("local", "Outside"),
             ("nested", "Outside"),
             ("change", "Inside"),
-            ("read", "Outside"),
+            ("read", "Inside"),
             ("reborrow", "Outside"),
             ("converted", "Outside"),
             ("temporary", "Outside"),
@@ -2013,6 +2013,7 @@ fn after(x:i32) -> i32 { x }
 }
 
 mod construction;
+mod dereference;
 mod exclusive;
 mod reborrows;
 mod vectors;

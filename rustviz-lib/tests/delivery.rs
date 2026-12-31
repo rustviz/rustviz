@@ -141,6 +141,26 @@ fn accounting(
             assert!(!gap(r, "x", 9));
             assert!(gap(r, "x", 11));
         }
+        "through" => {
+            assert!(!gap(r, "x", 5) && gap(r, "r", 5));
+            assert!(gap(r, "x", 6) && gap(r, "r", 6));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("y moves into x through r. The old value of x is dropped first."));
+        }
+        "sequence" => {
+            assert!(!gap(r, "r", 5) && gap(r, "q", 5));
+            assert!(!gap(r, "x", 6) && gap(r, "r", 6) && gap(r, "q", 6));
+            assert!(gap(r, "x", 7) && gap(r, "r", 7) && !gap(r, "q", 7));
+            assert!(!gap(r, "r", 8));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("so you can’t use old until you assign it a new value."));
+        }
+        "copy_out" => {
+            assert!(!gap(r, "x", 8) && gap(r, "x", 9));
+            assert!(gap(r, "q", 9) && !gap(r, "q", 10));
+        }
         "handoff" => {
             assert!(rv
                 .timeline_panel_string()
@@ -513,12 +533,42 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "through",
+            include_str!("../../rustviz-plugin/steps/18/through.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "stars",
+            include_str!("../../rustviz-plugin/steps/18/stars.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "sequence",
+            include_str!("../../rustviz-plugin/steps/18/sequence.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "filling",
+            include_str!("../../rustviz-plugin/steps/18/filling.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "copy_out",
+            include_str!("../../rustviz-plugin/steps/18/copy_out.rs"),
+            (7, 0, 0),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),
         ),
     ]
     .map(|(name, src, counts)| (name.to_owned(), src.to_owned(), counts));
+    // An accounting assertion selects its source by this label.
+    let mut labels = std::collections::BTreeSet::new();
+    for (label, ..) in &examples {
+        assert!(labels.insert(label), "ambiguous control {label}");
+    }
     common::run("controls", &examples, "RV_JOBS", accounting);
 }
 

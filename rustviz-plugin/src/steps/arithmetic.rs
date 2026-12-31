@@ -40,6 +40,7 @@ struct Decoder<'a, 'tcx> {
 #[derive(Clone, Copy)]
 struct Set<'a, 'tcx> {
     dst: Local,
+    output: Ty<'tcx>,
     value: &'a R<'tcx>,
 }
 
@@ -69,6 +70,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
         };
         Some(Set {
             dst: pair.0.local,
+            output: lowered::place_type(self.body, pair.0, true)?,
             value: &pair.1,
         })
     }
@@ -94,9 +96,8 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
     fn ty(&self, op: &O<'tcx>) -> Option<Ty<'tcx>> {
         match op {
             O::Constant(c) => Some(c.const_.ty()),
-            O::Move(p) | O::Copy(p) if p.projection.is_empty() => {
-                Some(self.body.local_decls[p.local].ty)
-            }
+            O::Move(p) if p.projection.is_empty() => Some(self.body.local_decls[p.local].ty),
+            O::Copy(p) => lowered::place_type(self.body, *p, false),
             _ => None,
         }
     }
@@ -363,7 +364,7 @@ pub(super) fn read<'tcx>(
                 R::UnaryOp(..) | R::BinaryOp(..) => {
                     let g = d.group(first).ok_or(invalid)?;
                     let last = d.set(g.len - 1).ok_or(invalid)?;
-                    if body.local_decls[last.dst].ty != g.result {
+                    if last.output != g.result {
                         return Err(invalid);
                     }
                     let last_point = d.path[g.len - 1];

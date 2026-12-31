@@ -97,7 +97,7 @@ fn heading(el: Element<'_>, y: Px, name: &str, instance: bool) -> Result<Px> {
     Ok(x)
 }
 
-fn dot(el: Element<'_>, x: Px, drop: bool) -> Result<Px> {
+fn dot(el: Element<'_>, x: Px, drop: bool, through: bool) -> Result<Px> {
     let mut marks = el.children();
     let circle = marks.next().context("missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
@@ -117,6 +117,28 @@ fn dot(el: Element<'_>, x: Px, drop: bool) -> Result<Px> {
             marks.next().context("missing destruction mark")?,
             "polygon",
             &[("class", "notch"), ("points", &corners)],
+        )?;
+    }
+    if through {
+        let rays = format!(
+            "M {} {} v 8 M {} {} l 7 4 M {} {} l 7 -4",
+            x + 10,
+            y - 14,
+            x + 7,
+            y - 12,
+            x + 7,
+            y - 8
+        );
+        leaf(
+            marks.next().context("missing star")?,
+            "path",
+            &[
+                ("d", &rays),
+                ("fill", "none"),
+                ("stroke", "var(--ink)"),
+                ("stroke-width", "2"),
+                ("stroke-linecap", "round"),
+            ],
         )?;
     }
     ensure!(marks.next().is_none(), "extra shape on dot");
@@ -172,7 +194,24 @@ fn dots(
             mark.tag.expect("data-rv-destruction", d.to_string())?;
         }
         mark.tag.finish()?;
-        let y = dot(mark.el, x, drop.is_some())?;
+        // The consumer gives us the installation date and the
+        // source instruction gives us the access date. Require
+        // exactly one star on that column and no unrelated dot.
+        // A release is ordered immediately after its last use. The
+        // two can therefore have the same event index. Only the
+        // event's own change can pay for its access to the pointee.
+        let through = group.iter().any(|c| {
+            let Fact::Event(_) = c.words[0].fact else {
+                return false;
+            };
+            match &history.events[c.order].action {
+                history::Action::Load { source, .. } => source.slot == slot,
+                history::Action::Store { target, .. } => target.slot == slot,
+                _ => false,
+            }
+        });
+        ensure!(!through || group.len() == 1, "combined indirect accesses");
+        let y = dot(mark.el, x, drop.is_some(), through)?;
         grid.use_track(row, y)?;
         geo.dot(slot, y, group)?;
         ensure!(y > previous, "dots out of order");

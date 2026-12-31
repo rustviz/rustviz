@@ -130,9 +130,9 @@ pub(super) fn method<'tcx>(
                 (string
                     && tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_push_str"), id)
                     && matches!(extra.kind(),ty::Ref(_,t,mir::Mutability::Not) if t.is_str()))
-                    || (vector
-                        && tcx.item_name(id).as_str() == "push"
-                        && actual[0].as_type() == Some(*extra))
+                    || (tcx.item_name(id).as_str() == "push"
+                        && ((string && *extra == tcx.types.char)
+                            || (vector && actual[0].as_type() == Some(*extra))))
             }
             _ => false,
         }

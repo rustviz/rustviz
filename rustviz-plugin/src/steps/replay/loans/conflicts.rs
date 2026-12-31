@@ -71,6 +71,34 @@ impl Walk<'_, '_> {
                         Loss::Update(j + 2)
                     }
                 },
+                Load {
+                    source, implicit, ..
+                } if source.slot == owner && exclusive => {
+                    if implicit {
+                        if !matches!(h.events.get(j+2).map(|e| &e.action),
+                            Some(Store{target,input:Input::Computed(c),..}) if *c==j+1 && *target==source)
+                        {
+                            return Err(bad(j, "unpaired indirect update"));
+                        }
+                        Loss::Update(j + 2)
+                    } else {
+                        Loss::Read(j)
+                    }
+                }
+                DropThrough { target, receipt } if target.slot == owner => {
+                    let point = self.points[j] - 1;
+                    let loc = self.path[point];
+                    let block = &self.facts.body[loc.block];
+                    if receipt != loan.receipt
+                        || loc.statement_index != block.statements.len()
+                        || !matches!(block.terminator().kind,mir::TerminatorKind::Drop{place,replace:true,..}
+                           if place==original.borrowed_place())
+                    {
+                        return Err(bad(point, "wrong indirect replacement"));
+                    }
+                    Loss::Replace(j)
+                }
+                Store { target, .. } if target.slot == owner => Loss::Replace(j),
                 Drop {
                     value: old,
                     cause: Cause::Replace(s),

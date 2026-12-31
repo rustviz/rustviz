@@ -136,6 +136,18 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                 }
                 | Borrow {
                     source, receipt, ..
+                }
+                | Load {
+                    source, receipt, ..
+                }
+                | Store {
+                    target: source,
+                    receipt,
+                    ..
+                }
+                | DropThrough {
+                    target: source,
+                    receipt,
                 } => {
                     if roots[source.slot].full != Some(receipt) {
                         return Err(bad(source.slot));

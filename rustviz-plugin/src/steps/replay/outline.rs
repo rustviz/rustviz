@@ -7,7 +7,7 @@ use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
     lowered,
-    written::{Place, Slot},
+    written::{Place, Slot, Target},
     Kind,
 };
 use rustc_hir::{
@@ -24,7 +24,7 @@ use rustc_middle::{
 use rustc_span::{BytePos, Span};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
 };
 
 pub(super) struct Var {
@@ -46,7 +46,7 @@ pub(super) struct Between {
 }
 
 pub(super) struct Store {
-    pub place: Place,
+    pub target: Target,
     pub point: usize,
     pub brace: Option<Site>,
 }
@@ -59,7 +59,7 @@ pub(super) struct Call {
 
 pub(super) struct Calculation {
     pub site: Site,
-    pub target: Option<Place>,
+    pub target: Option<Target>,
     pub last: Option<usize>,
 }
 
@@ -73,6 +73,7 @@ pub(super) struct Outline {
     pub builds: VecDeque<super::construction::SiteOfBuild>,
     pub stores: VecDeque<Store>,
     pub borrows: VecDeque<Place>,
+    pub loads: BTreeMap<usize, Place>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
@@ -91,6 +92,7 @@ struct Syntax<'tcx> {
     blocks: Vec<&'tcx hir::Block<'tcx>>,
     assignments: Vec<&'tcx hir::Expr<'tcx>>,
     addresses: Vec<&'tcx hir::Expr<'tcx>>,
+    stars: Vec<&'tcx hir::Expr<'tcx>>,
     calculations: Vec<(&'tcx hir::Expr<'tcx>, &'tcx hir::Expr<'tcx>)>,
     calls: Vec<&'tcx hir::Expr<'tcx>>,
     potential: Vec<&'tcx hir::Expr<'tcx>>,
@@ -109,6 +111,9 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             return;
         }
         match e.kind {
+            E::Unary(hir::UnOp::Deref, _) => {
+                self.stars.push(e);
+            }
             E::Assign(..) => self.assignments.push(e),
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
@@ -368,7 +373,7 @@ impl Outline {
             if let Some(rhs) = init {
                 let (point, brace) = receipt(file, rhs, kind == Kind::UNIT, None)?;
                 stores.push(Store {
-                    place: Place { slot: index, token },
+                    target: Target::direct(Place { slot: index, token }),
                     point,
                     brace,
                 });
@@ -412,10 +417,13 @@ impl Outline {
         syntax.addresses.sort_by_key(|e| e.span.lo());
         syntax.addresses.dedup_by_key(|e| e.hir_id);
         let mut borrows = VecDeque::new();
-        for address in syntax.addresses {
-            let expression = match address.kind {
-                E::Unary(hir::UnOp::Deref, ptr) => ptr,
-                _ => address,
+        // Of the written dereferences, remove those that form
+        // places for a borrow or a store. The remaining occurrences
+        // must each be reached by a distinct copy instruction.
+        let place = |e: &hir::Expr<'tcx>| -> Check<Target> {
+            let (expression, through) = match e.kind {
+                E::Unary(hir::UnOp::Deref, ptr) => (ptr, true),
+                _ => (e, false),
             };
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
                 return Err(Error::Binding);
@@ -425,7 +433,15 @@ impl Outline {
             };
             let slot = *ids.get(&id).ok_or(Error::Binding)?;
             let token = token(file, expression.span, false)?;
-            borrows.push_back(Place { slot, token });
+            Ok(Target {
+                place: Place { slot, token },
+                through,
+            })
+        };
+        let mut places = HashSet::new();
+        for address in syntax.addresses {
+            places.insert(address.hir_id);
+            borrows.push_back(place(address)?.place);
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
@@ -434,16 +450,10 @@ impl Outline {
                 E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
                 _ => return Err(Error::Destination),
             };
-            let E::Path(hir::QPath::Resolved(_, p)) = left.kind else {
-                return Err(Error::Binding);
-            };
-            let Res::Local(id) = p.res else {
-                return Err(Error::Binding);
-            };
-            let slot = *ids.get(&id).ok_or(Error::Binding)?;
-            let token = token(file, left.span, false)?;
+            places.insert(left.hir_id);
+            let target = place(left)?;
             if matches!(e.kind, E::AssignOp(..)) {
-                updates.insert(e.hir_id, Place { slot, token });
+                updates.insert(e.hir_id, target);
             } else if let E::Assign(
                 _,
                 rhs @ hir::Expr {
@@ -455,22 +465,29 @@ impl Outline {
             {
                 direct.insert(
                     rhs.hir_id,
-                    (
-                        Place { slot, token },
-                        site(file, left.span)?,
-                        site(file, e.span)?,
-                    ),
+                    (target, site(file, left.span)?, site(file, e.span)?),
                 );
             }
             stores.push(Store {
-                place: Place { slot, token },
+                target,
                 point: site(file, e.span)?.end,
                 brace: None,
             });
         }
+        let mut loads = BTreeMap::new();
+        for e in syntax
+            .stars
+            .into_iter()
+            .filter(|e| !places.contains(&e.hir_id))
+        {
+            let source = place(e)?.place;
+            if loads.insert(source.token.start, source).is_some() {
+                return Err(Error::Operand);
+            }
+        }
         // Inside-out on equal ends, even when the left tokens are
         // written in the reverse order of their actual writes.
-        stores.sort_by_key(|s| (s.point, Reverse(s.place.token.start)));
+        stores.sort_by_key(|s| (s.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
             // A block forces its consumer to wait. An immediate literal
@@ -613,6 +630,7 @@ impl Outline {
             vars,
             slot,
             borrows,
+            loads,
             stores: stores.into(),
             calculations: calculations.into(),
             calls,

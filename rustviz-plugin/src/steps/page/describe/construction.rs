@@ -158,6 +158,12 @@ impl Book<'_> {
             Element::Produced(k) => {
                 let e = &self.h.events[*k];
                 let (origin, from, source, moved) = match &e.action {
+                    Load { source, .. } => (
+                        source.token,
+                        Supply::Through(self.pointed(*k, source.slot)),
+                        Some(Port::Column(source.slot)),
+                        false,
+                    ),
                     Read { source, mode, .. } => {
                         let name = self.f.bindings[source.slot].label.clone();
                         let moved = *mode == Mode::Move;
@@ -213,7 +219,12 @@ impl Book<'_> {
             } else {
                 self.access(s, (k, None))
             };
-            dots.push(self.named(s, word.clone(), brush));
+            if matches!(self.h.events[k].action, Load { .. }) {
+                word = self.link_owner(k, word);
+                dots.push(self.starred(k, s, word.clone()));
+            } else {
+                dots.push(self.named(s, word.clone(), brush));
+            }
         }
         if let Port::Column(s) = recipient {
             // The name starts with no whole value. Only the final
@@ -265,6 +276,9 @@ impl Book<'_> {
         let from = Port::Build(id, n);
         let named = |s: Slot| self.body.columns[s].label.clone();
         let to = match self.to[id] {
+            Destination::Store(write, p) if matches!(self.h.events[write].action, Store { .. }) => {
+                Delivery::Through(self.pointed(write, p.slot))
+            }
             Destination::Store(write, p) => match self.replaced(write) {
                 Some(_) => Delivery::Replace(named(p.slot)),
                 None => Delivery::Named(named(p.slot)),
@@ -290,7 +304,12 @@ impl Book<'_> {
             word = word.also(site)
         }
         let dots = match self.to[id] {
-            Destination::Store(write, p) => vec![self.receipt(write, p, word.clone())],
+            Destination::Store(write, p) => {
+                if matches!(self.h.events[write].action, Store { .. }) {
+                    word = self.link_owner(write, word)
+                }
+                vec![self.receipt(write, p, word.clone())]
+            }
             Destination::Temporary(s) => vec![self.named(s, word.clone(), Brush::Double)],
             _ => vec![],
         };

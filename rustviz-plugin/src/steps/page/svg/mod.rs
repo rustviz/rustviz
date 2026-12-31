@@ -351,6 +351,12 @@ impl Artist<'_> {
             )
             .unwrap();
         }
+        if d.item.through {
+            // Entirely above the arrow and beside the stem. Use
+            // strokes so the symbol never depends on font metrics.
+            let (cx, cy) = (x + 10, y - 10);
+            write!(self.out,r#"<path d="M {cx} {} v 8 M {} {} l 7 4 M {} {} l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>"#,cy-4,cx-3,cy-2,cx-3,cy+2).unwrap();
+        }
         self.out.push_str("</g>");
     }
 

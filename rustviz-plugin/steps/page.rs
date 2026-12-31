@@ -1637,7 +1637,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     );
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
-        "s was borrowed exclusively on L21, so you can’t use old."
+        "s was borrowed mutably on L21, so you can’t use old."
     );
     assert_eq!(
         details(line("25", "s"))["items"][0]["text"],

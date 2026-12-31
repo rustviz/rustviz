@@ -66,6 +66,7 @@ pub(super) enum Reason {
     If,
     Match,
     BlockAssignment,
+    MutableBlock,
     Branch,
     Cycle,
     Detached,
@@ -130,6 +131,7 @@ impl Record {
             Some(Reason::If) => Notice::If,
             Some(Reason::Match) => Notice::Match,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
+            Some(Reason::MutableBlock) => Notice::MutableBlock,
             Some(Reason::ImplItem) => Notice::Impl,
             _ => Notice::Outside,
         }

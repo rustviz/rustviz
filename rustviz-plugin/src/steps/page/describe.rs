@@ -1,10 +1,12 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
 mod construction;
+mod indirect;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, Change, Claim, Exit, Hidden, Referent, Restriction, To,
+    temporary, BorrowKind, Change, Claim, Exit, Hidden, Pointee, ReadFor, Referent, Restriction,
+    To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
@@ -69,9 +71,14 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
         }
         Loss::Replace(id) => match h.events[id].action {
             Write {
+                target,
+                input: Input::From(k),
+            }
+            | Store {
+                target,
                 input: Input::From(k),
                 ..
-            } => Fact::Event(k),
+            } if !indirect::separate(h, k, id, target) => Fact::Event(k),
             _ => Fact::Event(id),
         },
     })
@@ -79,15 +86,15 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
 
 fn argument(h: &History, operand: Id) -> Site {
     match h.events[operand].action {
-        Read { source, .. } | Borrow { source, .. } => source.token,
+        Read { source, .. } | Borrow { source, .. } | Load { source, .. } => source.token,
         _ => unreachable!("saved reference operand"),
     }
 }
 
 fn last_use(f: &Function, h: &History, end: Id) -> Site {
     match h.events[end].action {
-        Read { source, .. } => source.token,
-        Write { target, .. } => target.token,
+        Read { source, .. } | Load { source, .. } => source.token,
+        Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => target.token,
         Inspect { slot, .. } => f.bindings[slot].token,
         Retire { slot } => last_byte(f.bindings[slot].scope),
         Complete { call } => {
@@ -136,7 +143,7 @@ impl Book<'_> {
                     let target = h.events[i..]
                         .iter()
                         .find_map(|e| match e.action {
-                            Write { target, .. } => Some(target),
+                            Write { target, .. } | Store { target, .. } => Some(target),
                             _ => None,
                         })
                         .expect("a replacement has an installation");
@@ -149,7 +156,7 @@ impl Book<'_> {
                 Loss::SharedBorrow(i) => (Change::SharedBorrow, h.events[i].row, argument(h, i)),
                 Loss::Reservation(i) => (Change::Reservation, h.events[i].row, argument(h, i)),
                 Loss::Update(i) => {
-                    let Write { target, .. } = h.events[i].action else {
+                    let (Write { target, .. } | Store { target, .. }) = h.events[i].action else {
                         unreachable!()
                     };
                     (Change::Update, h.events[i].row, target.token)
@@ -161,6 +168,7 @@ impl Book<'_> {
             links.extend([owner.token, source.token, site]);
             Claim::Invalid {
                 through: access.through,
+                mutable: var.mutable,
                 name,
                 owner: owner.label.clone(),
                 cause,
@@ -371,8 +379,9 @@ pub(super) fn body(
             // The implicit copy shares its single token with the write.
             Read {
                 mode: Mode::Update, ..
-            } => {}
-            Read { source, .. } | Borrow { source, .. } => {
+            }
+            | Load { implicit: true, .. } => {}
+            Read { source, .. } | Borrow { source, .. } | Load { source, .. } => {
                 // The capture is a tooltip range inside a string.
                 // Its source is one literal, never a styled name.
                 let capture = h.shared.arguments.get(&id).is_some_and(|w| {
@@ -416,7 +425,7 @@ pub(super) fn body(
                     }
                 }
             }
-            Write { target, input } => {
+            Write { target, input } | Store { target, input, .. } => {
                 if let Input::From(i) = input {
                     to[*i] = Destination::Store(id, *target);
                 }
@@ -498,6 +507,7 @@ impl Book<'_> {
         Dot {
             slot,
             installs: false,
+            through: false,
             words: vec![word],
             drop: None,
             after: Some(after),
@@ -542,13 +552,18 @@ impl Book<'_> {
                 Drop {
                     cause: Cause::Replace(_),
                     ..
-                }
+                } | DropThrough { .. }
             )
         })
     }
 
     fn receipt(&self, write: Id, target: Place, word: Word) -> Dot {
         let slot = target.slot;
+        if matches!(self.h.events[write].action, Store { .. }) {
+            let mut dot = self.starred(write, slot, word);
+            dot.drop = self.replaced(write);
+            return dot;
+        }
         let mut dot = self.named(slot, word, held(self.f, slot));
         dot.installs = true;
         if let Some(prev) = self.replaced(write) {
@@ -806,7 +821,12 @@ impl Book<'_> {
         let owner = (!base.ty.is_mutable_reference()).then(|| base.label.clone());
         let mut keep = std::collections::BTreeSet::new();
         for e in &h.events[end.after + 1..] {
-            let (Read { receipt, .. } | Borrow { receipt, .. }) = e.action else {
+            let (Read { receipt, .. }
+            | Borrow { receipt, .. }
+            | Load { receipt, .. }
+            | Store { receipt, .. }
+            | DropThrough { receipt, .. }) = e.action
+            else {
                 continue;
             };
             if receipt >= end.after {
@@ -929,6 +949,12 @@ impl Book<'_> {
         let row = self.h.events[id].row;
         let moved = ty.moves();
         let receiver = self.to[id];
+        if let Destination::Store(write, target) = receiver {
+            if matches!(self.h.events[write].action, Store { .. }) {
+                self.transfer_through(id, from, token, ty, write, target);
+                return;
+            }
+        }
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
                 if self
@@ -1067,6 +1093,7 @@ impl Book<'_> {
                     dots.push(Dot {
                         slot,
                         installs: false,
+                        through: false,
                         words: std::iter::once(Word::new(
                             Fact::End(slot),
                             claim,
@@ -1171,6 +1198,18 @@ impl Book<'_> {
                     );
                     continue;
                 }
+                Load { source, .. } => {
+                    self.read_through(id, *source);
+                    continue;
+                }
+                Store { target, input, .. } | Write { target, input } if matches!(input, Input::From(k) if indirect::separate(h,*k,id,*target)) => {
+                    self.receive_copy(id, *target, input)
+                }
+                Store {
+                    target,
+                    input: input @ (Input::Constant | Input::Computed(_)),
+                    ..
+                } => self.store_result(id, *target, input),
                 Read { source, .. } => {
                     self.supply(
                         id,
@@ -1223,6 +1262,7 @@ impl Book<'_> {
                     Dot {
                         slot,
                         installs: false,
+                        through: false,
                         words: vec![Word::new(fact, end, token)],
                         drop: Some(id),
                         after: None,
@@ -1243,7 +1283,12 @@ impl Book<'_> {
                 }
                 // The supplying transfer, replacement dot or closing
                 // dot already accounts for these instructions.
-                Compute { .. } | Write { .. } | Return { .. } | Drop { .. } => continue,
+                Compute { .. }
+                | Write { .. }
+                | Return { .. }
+                | Drop { .. }
+                | Store { .. }
+                | DropThrough { .. } => continue,
             };
             self.body.moments.push(Moment::dots(row, vec![dot]));
         }

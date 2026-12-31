@@ -126,15 +126,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })
             }
             E::AddrOf(hir::BorrowKind::Ref, m, target) => {
-                let (base, through) = if let E::Unary(hir::UnOp::Deref, ptr) = target.kind {
-                    self.plain(target)?;
-                    let base = self.place(ptr)?;
-                    if !self.bindings[base.slot].ty.is_mutable_reference()
-                        || self.types.type_dependent_def_id(target.hir_id).is_some()
-                    {
-                        return Err((Projection, target.span));
-                    }
-                    (base, true)
+                let (base, through) = if matches!(target.kind, E::Unary(hir::UnOp::Deref, _)) {
+                    // The reborrows covered here derive from an
+                    // exclusive reference, including `&*r`.
+                    (self.dereference(target, true)?, true)
                 } else {
                     let base = self.place(target)?;
                     if self.bindings[base.slot].ty.is_reference() {
@@ -196,14 +191,8 @@ impl<'tcx> Reader<'_, 'tcx> {
                         && result == length
                         && mode == BorrowKind::Shared
                 }
-                "push_str" => {
-                    string
-                        && rest.len() == 1
-                        && result == Kind::UNIT
-                        && mode == BorrowKind::Reserved
-                }
-                "push" => {
-                    vector
+                operation @ ("push" | "push_str") => {
+                    (string || vector && operation == "push")
                         && rest.len() == 1
                         && result == Kind::UNIT
                         && mode == BorrowKind::Reserved

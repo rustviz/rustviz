@@ -42,6 +42,12 @@ The first moves the reference. The second borrows through it. You
 can use r again after q's last use in the second example. See
 [the two timelines](steps/17/handoff.rs).
 
+A star on a dot shows an [access through a reference](steps/18-dereference.md).
+In `*r = y;`, the star is on r's column. The value of y goes into
+the place r points to. The triangle inside that dot means Rust drops
+the previous value first. Compare [two replacements](steps/18/through.rs)
+and try [a copy through r](steps/18/copy_out.rs).
+
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
 return. A body using field access, branches or other features beyond

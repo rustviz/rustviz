@@ -178,10 +178,14 @@ impl Route {
 }
 
 impl Track {
-    fn releases(dots: &[Dot]) -> bool {
-        dots.iter()
-            .flat_map(|d| &d.words)
-            .any(|w| matches!(w.fact, Fact::Release(_) | Fact::Storage(..)))
+    // A pointed access must keep its own star and order, including
+    // a saved copy before a second access on the same source line.
+    fn separate(dots: &[Dot]) -> bool {
+        dots.iter().any(|d| d.through)
+            || dots
+                .iter()
+                .flat_map(|d| &d.words)
+                .any(|w| matches!(w.fact, Fact::Release(_) | Fact::Storage(..)))
     }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
@@ -190,7 +194,7 @@ impl Track {
         // Even an unrelated drop inside the initializer must stand
         // above it. Do not coalesce the next effect into it either.
         // A direct call borrow ends with just a dot on the owner.
-        if Self::releases(dots) || self.closed {
+        if Self::separate(dots) || self.closed {
             return true;
         }
         let crosses = |lo, hi| {
@@ -234,7 +238,7 @@ impl Track {
         // Sibling arguments may share a track. A result or
         // replacement must stand below the last of them.
         self.closed = self.closed
-            || Self::releases(&dots)
+            || Self::separate(&dots)
             || route.as_ref().is_some_and(|r| !r.arrow.returns.is_empty());
         for mut d in dots {
             let at = x[d.slot];

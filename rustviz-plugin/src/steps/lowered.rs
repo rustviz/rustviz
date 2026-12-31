@@ -292,8 +292,33 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
-fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
+// Exactly the place used by one value access. Reborrows through
+// anonymous pointers have a separate discipline in borrowing.
+pub(super) fn place_type<'tcx>(b: &Body<'tcx>, p: Place<'tcx>, write: bool) -> Option<Ty<'tcx>> {
+    let d = &b.local_decls[p.local];
+    if p.projection.is_empty() {
+        return Some(d.ty);
+    }
+    let ty::Ref(_, inner, m) = *d.ty.kind() else {
+        return None;
+    };
+    (matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
+        && (d.is_user_variable() || (1..=b.arg_count).contains(&p.local.index()))
+        && (!write || m.is_mut())
+        && !inner.is_ref()
+        && !inner.is_str())
+    .then_some(inner)
+}
+
+fn operand<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
     match o {
+        Operand::Copy(p) if !p.projection.is_empty() => {
+            let t = place_type(b, *p, false).ok_or((Projection, at))?;
+            if classify(tcx, t, at)?.moves() {
+                return Err((UnsupportedOperand, at));
+            }
+            Ok(())
+        }
         Operand::Copy(p) | Operand::Move(p) => place(*p, at),
         Operand::Constant(c) if scalar(tcx, c.const_.ty()).is_some() => Ok(()),
         Operand::Constant(c)
@@ -323,16 +348,22 @@ fn statement<'tcx>(
             place(pair.1, at)
         }
         S::Assign(pair) => {
-            place(pair.0, at)?;
+            let result = place_type(b, pair.0, true).ok_or((Projection, at))?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
-                // operation and every projected payload on this path.
+                // operation and every projected result on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
-                Rvalue::Use(o) => operand(tcx, o, at),
-                Rvalue::Ref(..) if !cleanup => Ok(()), // checked with the installation below
+                Rvalue::Use(o) => {
+                    operand(tcx, b, o, at)?;
+                    if o.ty(&b.local_decls, tcx) != result && !result.is_ref() {
+                        return Err((Type, at));
+                    }
+                    Ok(())
+                }
+                Rvalue::Ref(..) if !cleanup => place(pair.0, at), // checked with the installation below
                 Rvalue::Aggregate(k, fields) => {
-                    aggregate::check(tcx, b, pair.0.local, k, &fields.raw, at)
+                    aggregate::check(tcx, b, result, k, &fields.raw, at)
                 }
                 _ => Err((UnsupportedValue, at)),
             }
@@ -492,7 +523,10 @@ fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                     replace,
                     ..
                 } => {
-                    place(*p, at)?;
+                    place_type(b, *p, true).ok_or((Projection, at))?;
+                    if !p.projection.is_empty() && !*replace {
+                        return Err((Projection, at));
+                    }
                     if *replace {
                         let mir::UnwindAction::Cleanup(other) = unwind else {
                             return Err((Cleanup, at));
@@ -567,7 +601,10 @@ fn instructions<'tcx>(
             statement(tcx, b, s, cleanup)?;
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
-                if b.local_decls[dst].ty.is_ref() && !installed.insert(dst) {
+                if pair.0.projection.is_empty()
+                    && b.local_decls[dst].ty.is_ref()
+                    && !installed.insert(dst)
+                {
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
@@ -608,7 +645,7 @@ fn instructions<'tcx>(
                 || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
             {
                 for arg in args.iter() {
-                    operand(tcx, &arg.node, arg.span)?;
+                    operand(tcx, b, &arg.node, arg.span)?;
                 }
             } else if !string(tcx, id, params, args, result) {
                 return Err((Call, at));

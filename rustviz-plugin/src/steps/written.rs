@@ -121,6 +121,25 @@ pub(super) struct Place {
     pub token: Site,
 }
 
+/// The name r always denotes its binding. Only the explicit
+/// dereference writes through it to a separate place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Target {
+    #[serde(flatten)]
+    pub place: Place,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub through: bool,
+}
+
+impl Target {
+    pub fn direct(place: Place) -> Self {
+        Self {
+            place,
+            through: false,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Ingredient {
     pub field: Field,
@@ -147,12 +166,13 @@ pub(super) enum Form {
         args: Vec<Expr>,
     },
     Update {
-        target: Place,
+        target: Target,
         op: Operator,
         value: Box<Expr>,
     },
     Literal(Site),
     Read(Place),
+    Load(Place),
     Borrow {
         #[serde(flatten)]
         source: Place,
@@ -162,7 +182,7 @@ pub(super) enum Form {
         forward: Option<Forwarding>,
     },
     Assign {
-        target: Place,
+        target: Target,
         value: Box<Expr>,
     },
     Format {
@@ -503,6 +523,42 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.local(e)
     }
 
+    fn dereference(&self, e: &hir::Expr<'tcx>, mutable: bool) -> Check<Place> {
+        self.plain(e)?;
+        let E::Unary(hir::UnOp::Deref, ptr) = e.kind else {
+            return Err((Projection, e.span));
+        };
+        let base = self.place(ptr)?;
+        let ty::Ref(_, inner, m) = *self.types.expr_ty(ptr).kind() else {
+            return Err((Projection, e.span));
+        };
+        if (mutable && !m.is_mut())
+            || inner.is_str()
+            || self.types.expr_ty(e) != inner
+            || self.types.type_dependent_def_id(e.hir_id).is_some()
+            || !self.types.expr_adjustments(ptr).is_empty()
+        {
+            return Err((Projection, e.span));
+        }
+        Ok(base)
+    }
+
+    fn destination(&mut self, e: &hir::Expr<'tcx>) -> Check<Target> {
+        if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
+            let place = self.dereference(e, true)?;
+            self.charge(place.token);
+            Ok(Target {
+                place,
+                through: true,
+            })
+        } else {
+            let place = self.place(e)?;
+            self.installation(place.slot, e.span)?;
+            self.changes[place.slot] += 1;
+            Ok(Target::direct(place))
+        }
+    }
+
     fn local(&self, e: &hir::Expr<'tcx>) -> Check<Place> {
         let E::Path(hir::QPath::Resolved(_, path)) = e.kind else {
             return Err((Projection, e.span));
@@ -826,12 +882,12 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     // The HIR of (a, b) = t is itself a block, even in u = ((a, b) = t).
     // Require the delimiters of a source block before naming one.
-    fn block_rhs(&self, rhs: &hir::Expr<'tcx>) -> Check<()> {
-        let E::Block(block, _) = rhs.kind else {
+    fn exclude_block(&self, expr: &hir::Expr<'tcx>, reason: super::Reason) -> Check<()> {
+        let E::Block(block, _) = expr.kind else {
             return Ok(());
         };
-        if rhs.span.from_expansion() {
-            return Err((Expansion, rhs.span));
+        if expr.span.from_expansion() {
+            return Err((Expansion, expr.span));
         }
         let text = self.file.snippet(self.file.written(block.span)?);
         let synthesized = matches!(
@@ -840,11 +896,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if matches!(local.source, hir::LocalSource::AssignDesugar)
         );
         let why = if !synthesized && text.starts_with('{') && text.ends_with('}') {
-            BlockAssignment
+            reason
         } else {
             Expression
         };
-        Err((why, rhs.span))
+        Err((why, expr.span))
     }
 
     fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
@@ -919,14 +975,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, e.span));
         }
         if compound {
-            self.block_rhs(right)?;
-            let target = self.place(left)?;
+            self.exclude_block(right, BlockAssignment)?;
             let base = self.pending.len();
             let value = Box::new(self.expr(right, Use::Arithmetic)?);
             // The implicit target read is here, after the RHS.
             // Only inputs of this update finish before its own write.
             self.finish(base)?;
-            self.changes[target.slot] += 1;
+            let target = self.destination(left)?;
             Ok(Form::Update { target, op, value })
         } else {
             Ok(Form::Calculate {
@@ -954,6 +1009,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             e.span,
         )?;
         if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+            self.exclude_block(e, MutableBlock)?;
             return self.reference(e, ty);
         }
         let site = self.plain(e)?;
@@ -979,6 +1035,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 Form::Read(place)
             }
+            E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
+                let place = self.dereference(e, false)?;
+                self.charge(place.token);
+                Form::Load(place)
+            }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(site),
             E::Tup(_) | E::Struct(_, _, hir::StructTailExpr::None) => self.construction(e)?,
@@ -995,12 +1056,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             // share a row with a move made before that close.
             E::Assign(left, right, _) => {
                 if !right.span.from_expansion() {
-                    self.block_rhs(right)?;
+                    self.exclude_block(right, BlockAssignment)?;
                 }
                 let value = Box::new(self.expr(right, Use::Finish)?);
-                let target = self.place(left)?;
-                self.installation(target.slot, left.span)?;
-                self.changes[target.slot] += 1;
+                let target = self.destination(left)?;
                 Form::Assign { value, target }
             }
             E::Call(f, args) => self.call(e, f, args, ty.clone())?,

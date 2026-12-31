@@ -27,7 +27,9 @@ impl History {
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
         match &self.events.get(id)?.action {
             Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
-            Action::Call { result, .. } | Action::Build { result, .. } => Some(result),
+            Action::Call { result, .. }
+            | Action::Build { result, .. }
+            | Action::Load { result, .. } => Some(result),
             _ => None,
         }
     }
@@ -167,6 +169,32 @@ pub(super) enum Action {
         source: Place,
         receipt: Id,
         mode: Mode,
+    },
+    /// Copy the whole value behind this pointer. An implicit
+    /// read belongs to one built-in compound update.
+    Load {
+        source: Place,
+        receipt: Id,
+        result: Kind,
+        implicit: bool,
+        /// Copy and first receipt of this binding occur in one
+        /// instruction. A loan required by the copy can expire
+        /// only after the receipt, even when a gap can intercept
+        /// a unit before the new name is visible.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direct: Option<Slot>,
+    },
+    /// Retained drop before a projected store. The receipt
+    /// identifies the pointer, never the departing contents.
+    DropThrough {
+        target: Place,
+        receipt: Id,
+    },
+    /// Install new contents without installing a pointer.
+    Store {
+        target: Place,
+        receipt: Id,
+        input: Input,
     },
     Borrow {
         source: Place,
@@ -328,9 +356,31 @@ pub(super) struct Shared {
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
+    /// Dereferences, and ordinary uses whose contents no longer
+    /// follow just from the slot receipt. A Store observes the old
+    /// contents and starts a new version on normal completion.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub contents: std::collections::BTreeMap<Id, Contents>,
+    /// Effective mutable arguments in operand order. Each grants
+    /// permission to change an object, with unknown outcome.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
+}
+
+/// A local object or the referent of an incoming pointer. Its
+/// latest description can be an Enter, Write, Store or opaque Call.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Contents {
+    pub root: Slot,
+    pub since: Id,
 }
 
 impl Shared {
+    /// Ends are ordered by the last obligation, then by issue.
+    pub fn ends_after(&self, event: Id) -> bool {
+        self.ends.binary_search_by_key(&event, |e| e.after).is_ok()
+    }
+
     pub fn weakens(&self, issue: Id) -> bool {
         self.forwarded
             .get(&issue)
@@ -356,6 +406,8 @@ impl Shared {
             && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.arguments.is_empty()
+            && self.contents.is_empty()
+            && self.writable.is_empty()
     }
 }
 

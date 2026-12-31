@@ -328,8 +328,15 @@ An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
 `vec![]` needs no inputs. Lists with elements and repeat counts are
 outside the lesson.
 
-Functions using mutable borrows, projections, control flow, closures or
-unsupported macros generally get a notice. Other functions in the same
+Follow a [mutable borrow](rustviz-plugin/steps/16-exclusive.md) into a
+call, or [lend through a reference](rustviz-plugin/steps/17-reborrows.md)
+and see how long the original borrow lasts. A star by a dot marks
+a [read or write through a reference](rustviz-plugin/steps/18-dereference.md).
+In `*r = y;` the dot is on r's column, but the value goes into the
+place r points to.
+
+Functions using field access, control flow, closures or unsupported
+macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function
 silently omits that function's whole timeline.
 

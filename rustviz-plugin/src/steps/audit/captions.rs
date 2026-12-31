@@ -69,7 +69,8 @@ pub(super) struct Caption {
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{
-        Assembly, BorrowKind, Change, Delivery, Ground, Product, Referent, Supply,
+        Assembly, BorrowKind, Change, Delivery, Ground, Pointee, Product, ReadFor, Referent,
+        Supply, To, WriteFrom,
     };
     let ground = |description: &str, ty: &Ground| {
         let ty = match ty {
@@ -128,7 +129,79 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             format!("this immutable borrow of {owner} ends here.")
         }
     };
+    fn copied(p: &Pointee, to: &str) -> String {
+        let r = &p.pointer;
+        if let Some(name) = &p.owner {
+            format!("{name} is copied{to} through {r}")
+        } else {
+            format!("What {r} points to is copied{to}")
+        }
+    }
+    fn store<'a>(p: &Pointee, ty: &Kind, text: &'a str) -> Result<&'a str> {
+        let r = &p.pointer;
+        let suffix = match (&p.owner, ty.needs_drop()) {
+            (Some(x), true) => {
+                format!(" into {x} through {r}. The old value of {x} is dropped first.")
+            }
+            (Some(x), false) => format!(" into {x} through {r}."),
+            (None, true) => format!(" into what {r} points to. The old value is dropped first."),
+            (None, false) => format!(" into what {r} points to."),
+        };
+        text.strip_suffix(&suffix)
+            .context("wrong replacement or target")
+    }
     match claim {
+        Claim::IndirectCopy(p, purpose) => {
+            let (destination, tail) = match purpose {
+                ReadFor::Transfer(To::Named(x)) => (format!(" into {x}"), "."),
+                ReadFor::Transfer(To::Caller) => (" to the caller".into(), "."),
+                ReadFor::Calculation => (String::new(), " for this calculation."),
+                ReadFor::Assignment => (String::new(), " before the assignment."),
+                ReadFor::Unused => (String::new(), " and the copy isn’t kept."),
+            };
+            ensure!(
+                text.strip_suffix(tail) == Some(copied(p, &destination).as_str()),
+                "wrong indirect copy"
+            )
+        }
+        Claim::SavedCopy {
+            pointer: r,
+            owner: x,
+        } => ensure!(
+            text == format!("The copy read through {r} goes into {x}."),
+            "wrong write back"
+        ),
+        Claim::IndirectWrite(p, ty, source) => {
+            let verb = store(p, ty, text)?;
+            match source {
+                WriteFrom::Binding(name) => {
+                    let op = if ty.moves() { "moves" } else { "is copied" };
+                    ensure!(verb == format!("{name} {op}"), "wrong incoming binding")
+                }
+                WriteFrom::Call(name) if ty.moves() => {
+                    let noun = verb
+                        .strip_prefix(&format!("{name} moves "))
+                        .context("wrong incoming result")?;
+                    ensure!(
+                        matches!(ty,Kind::Value(t) if ground(noun,t)),
+                        "wrong result type"
+                    )
+                }
+                WriteFrom::Call(name) => ensure!(
+                    verb == format!("The result of {name} goes"),
+                    "wrong scalar result"
+                ),
+                WriteFrom::Literal => ensure!(verb == "This value goes", "wrong constant"),
+                WriteFrom::Calculation => ensure!(
+                    verb == "The result of this calculation goes",
+                    "wrong calculation"
+                ),
+                WriteFrom::Saved(q) => ensure!(
+                    verb == format!("The copy read through {q} goes"),
+                    "wrong saved copy"
+                ),
+            }
+        }
         Claim::Contribute {
             from,
             position,
@@ -136,6 +209,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             assembly,
         } => {
             let origin = match from {
+                Supply::Through(p) => copied(p, ""),
                 Supply::Move(x) => format!("{x} moves"),
                 Supply::Copy(x) => format!("{x} is copied"),
                 Supply::Call(f, ty) => format!(
@@ -186,6 +260,13 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 .strip_prefix(&first)
                 .context("wrong completed product")?;
             match to {
+                Delivery::Through(p) => {
+                    let verb = store(p, ty, rest)?;
+                    ensure!(
+                        verb == if ty.moves() { " moves" } else { " goes" },
+                        "wrong indirect delivery"
+                    )
+                }
                 Delivery::Replace(x) => ensure!(
                     ty.needs_drop()
                         && rest
@@ -308,10 +389,40 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 Referent::Literal => bail!("mutable reference to a literal"),
             }
         }
-        Claim::Heading(x, Kind::Mutable(ty)) => ensure!(
-            text == format!("{x}: &mut {}, which can be moved.", ty.spelling()),
-            "mutable parameter heading"
-        ),
+        Claim::Heading(x, kind @ (Kind::Mutable(ty) | Kind::Shared(ty))) => {
+            let (mode, transfer) = if matches!(kind, Kind::Mutable(_)) {
+                ("mut ", "moved")
+            } else {
+                ("", "copied")
+            };
+            let rest = text
+                .strip_prefix(&format!(
+                    "{x}: &{mode}{}, which can be {transfer}.",
+                    ty.spelling()
+                ))
+                .context("wrong pointer heading")?;
+            if matches!(ty, Ground::Str) {
+                ensure!(rest.is_empty(), "unsized contents");
+            } else {
+                use crate::steps::words::Transfer;
+                let by_value = match ty {
+                    Ground::String => false,
+                    Ground::Whole(w) => w.transfer == Transfer::Copy,
+                    _ => true,
+                };
+                let noun = if by_value {
+                    rest.strip_prefix(" You can copy ")
+                        .and_then(|s| s.strip_suffix(&format!(" through {x}.")))
+                } else {
+                    rest.strip_prefix(" You can’t move ")
+                        .and_then(|s| s.strip_suffix(&format!(" out through {x}.")))
+                };
+                ensure!(
+                    noun.is_some_and(|part| ground(part, ty)),
+                    "wrong transfer through pointer"
+                )
+            }
+        }
         Claim::Parameter(x, Kind::Mutable(ty)) => {
             let noun = text
                 .strip_prefix("The caller passes a mutable reference to ")
@@ -377,6 +488,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
         Claim::Read(x) => ensure!(text == format!("{x} is read here."), "wrong read"),
         Claim::Invalid {
             through,
+            mutable,
             name,
             owner,
             cause,
@@ -387,27 +499,34 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 Change::Move => "moved",
                 Change::Assignment => "was reassigned",
                 Change::End => "went out of scope",
-                Change::Borrow => "was borrowed mutably",
-                Change::Activation => "was borrowed exclusively",
+                Change::Activation | Change::Reservation | Change::Borrow => "was borrowed mutably",
                 Change::SharedBorrow => "was borrowed immutably",
                 Change::Read => "was read",
                 Change::Update => "was updated",
-                Change::Reservation => "was reserved for a mutable borrow",
             };
             let subject = match (through, cause) {
-                (false, _) | (_, Change::Move | Change::End | Change::Assignment) => owner.clone(),
+                (false, _) | (_, Change::Move | Change::End) => owner.clone(),
                 (true, _) => format!("The value behind {owner}"),
             };
             ensure!(
                 text.starts_with(&format!("{subject} {prefix} on L{line}, ")),
                 "wrong invalidation"
             );
-            let tail = if let Some((spelling, by)) = hidden {
-                format!("{name}, and here {spelling} means {by}.")
+            let until = if *mutable {
+                " until you assign it a new value"
             } else {
-                format!("{name}.")
+                ""
             };
-            ensure!(text.ends_with(&format!(" use {tail}")), "invalid reference");
+            let hidden = hidden
+                .as_ref()
+                .map(|(spelling, by)| format!(", and here {spelling} means {by}"))
+                .unwrap_or_default();
+            ensure!(
+                text == format!(
+                    "{subject} {prefix} on L{line}, so you can’t use {name}{until}{hidden}."
+                ),
+                "invalid reference"
+            );
         }
         Claim::Borrowed {
             restriction,
@@ -493,14 +612,14 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 .strip_prefix(&format!(" {end} ends on L{until}."))
                 .context("loan date")?;
             if hidden.is_none() {
-                if restriction.replace {
-                    ensure!(restriction.through, "replacement under a direct loan");
-                    rest = rest
-                        .strip_prefix(&format!(" You can replace {owner}."))
-                        .context("shallow replacement")?;
-                }
+                ensure!(
+                    !restriction.replace || restriction.through,
+                    "replacement under a direct loan"
+                );
                 let active = matches!(restriction.mutable, Some((_, BorrowKind::Mutable)));
                 let required=match (restriction.through,active) {
+                    (true,true) if restriction.replace=>format!(" You can reassign {owner}, but you can’t move it or read or write through it here."),
+                    (true,false) if restriction.replace=>format!(" You can reassign {owner} or read through it, but you can’t write through it or move it here."),
                     (true,true)=>format!(" You can’t move {owner} or read or write through it here."),
                     (true,false)=>format!(" You can read through {owner}, but you can’t write through it or move it here."),
                     (false,true)=>String::new(),

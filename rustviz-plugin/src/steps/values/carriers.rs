@@ -200,6 +200,27 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 operands.insert(id, r.origin);
                 (slot, *receipt)
             }
+            Load {
+                source,
+                receipt,
+                implicit,
+                ..
+            } => {
+                let loss = if *implicit {
+                    Loss::Update(id + 2)
+                } else {
+                    Loss::Read(id)
+                };
+                pending[source.slot].access(&mut losses, id, loss);
+                (source.slot, *receipt)
+            }
+            Store {
+                target, receipt, ..
+            }
+            | DropThrough { target, receipt } => {
+                pending[target.slot].access(&mut losses, id, Loss::Replace(id));
+                (target.slot, *receipt)
+            }
             Inspect { slot, receipt } => (*slot, *receipt),
             Retire { slot } => {
                 retired.insert(*slot, id);
@@ -276,4 +297,117 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             .obstruct(issue, cause);
     }
     Ok(shared)
+}
+
+// Follow suppliers even when an intermediate pointer was moved
+// or its name is no longer in scope. Shared inputs need not be
+// distinct. No mutable target can alias another input in use.
+fn referent(shared: &Shared, mut receipt: Id) -> Check<usize> {
+    loop {
+        let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
+        match r.origin {
+            Origin::Parameter(s) => return Ok(s),
+            Origin::Literal => return Err(Error::Carrier),
+            Origin::Issue(k) => {
+                let loan = &shared.loans[&k];
+                if !shared.references.contains_key(&loan.receipt) {
+                    return Ok(loan.owner);
+                }
+                if loan.receipt >= receipt {
+                    return Err(Error::Carrier);
+                }
+                receipt = loan.receipt
+            }
+        }
+    }
+}
+
+// A slot receipt answers "is it initialized?". A different history
+// answers "what is there now?". Only an ordinary write starts both
+// at once. Dereferences and opaque calls leave both slots occupied.
+pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> Check<()> {
+    let mut versions = vec![None; f.bindings.len()];
+    for (id, e) in events.iter().enumerate() {
+        let at = |root: usize| -> Check<Contents> {
+            Ok(Contents {
+                root,
+                since: versions[root].ok_or(Error::Carrier)?,
+            })
+        };
+        match &e.action {
+            Enter { slot }
+            | Write {
+                target: Place { slot, .. },
+                ..
+            } => versions[*slot] = Some(id),
+            Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
+                let root = referent(shared, *receipt)?;
+                shared.contents.insert(id, at(root)?);
+                if matches!(e.action, Store { .. }) {
+                    versions[root] = Some(id);
+                }
+            }
+            Call { args, .. } => {
+                let mut granted = vec![];
+                for input in args {
+                    let Input::From(k) = *input else { continue };
+                    let root = match events[k].action {
+                        Borrow {
+                            source,
+                            receipt,
+                            access,
+                        } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
+                            if access.through {
+                                referent(shared, receipt)?
+                            } else {
+                                source.slot
+                            }
+                        }
+                        Read {
+                            source,
+                            receipt,
+                            mode: Mode::Move,
+                        } if f.bindings[source.slot].ty.is_mutable_reference() => {
+                            referent(shared, receipt)?
+                        }
+                        _ => continue,
+                    };
+                    granted.push(at(root)?)
+                }
+                if !granted.is_empty() {
+                    for c in &granted {
+                        if versions[c.root].replace(id) != Some(c.since) {
+                            return Err(Error::Carrier);
+                        }
+                    }
+                    shared.writable.insert(id, granted);
+                }
+            }
+            Read {
+                source: Place { slot, .. },
+                receipt,
+                ..
+            }
+            | Drop {
+                value: receipt,
+                cause: Cause::Exit(slot) | Cause::Replace(slot),
+            } if !f.bindings[*slot].ty.is_reference() => {
+                let c = at(*slot)?;
+                if c.since != *receipt {
+                    shared.contents.insert(id, c);
+                }
+                if !matches!(
+                    e.action,
+                    Read {
+                        mode: Mode::Copy | Mode::Update,
+                        ..
+                    }
+                ) {
+                    versions[*slot] = None
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

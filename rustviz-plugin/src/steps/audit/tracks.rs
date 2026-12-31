@@ -99,7 +99,20 @@ impl Geometry {
             columns: vec![],
             order: BTreeMap::new(),
             count: h.events.len(),
-            releases: h.shared.ends.iter().map(|e| e.after).collect(),
+            // A direct copy has two obligations in one instruction.
+            // Its release follows both, with the arrow touching
+            // the original read and the exact receiving dot.
+            releases: h
+                .shared
+                .ends
+                .iter()
+                .map(|e| match h.events[e.after].action {
+                    history::Action::Load {
+                        direct: Some(_), ..
+                    } => e.after + 1,
+                    _ => e.after,
+                })
+                .collect(),
             storage: BTreeSet::new(),
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),

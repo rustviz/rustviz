@@ -500,6 +500,7 @@ pub enum Notice {
     If,
     Match,
     BlockAssignment,
+    MutableBlock,
     Impl,
     Crowded,
     TooLong,
@@ -721,10 +722,9 @@ fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::Joi
 ///   deadlock against us.
 /// * On Unix and Windows the launcher and its descendants run in their
 ///   own process group or job, which is stopped at the deadline or on
-///   cancellation. Launchers that daemonize their payload
-///   (e.g. `docker run`, whose container outlives a killed client) must
-///   also be bounded from the inside; `rv-runner.sh` wraps the plugin in
-///   `timeout` for that reason.
+///   cancellation. Some launchers start work that can outlive the
+///   client, as with a container started by `docker run`. To bound
+///   that work too, `rv-runner.sh` wraps the plugin in `timeout`.
 fn run_with_deadline(
     mut cmd: Command,
     code_str: &str,

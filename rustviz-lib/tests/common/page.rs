@@ -382,6 +382,14 @@ impl Question<'_> {
                     "E0499" if mutable && self.active.iter().any(secondary) => {
                         loan = true;
                     }
+                    "E0503"
+                        if !self.read
+                            && pointed
+                            && !op.contains('&')
+                            && self.active.iter().any(secondary) =>
+                    {
+                        loan = true;
+                    }
                     "E0502" if (mutable || !self.read) && self.active.iter().any(secondary) => {
                         loan = true;
                     }
@@ -416,6 +424,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         })
         .map(|n| n.attribute("data-rv-var").unwrap())
         .collect();
+    // A transfer ending at a star delivers a value through
+    // the pointer. Match the actual receiving dot by occurrence,
+    // even on a row with several transfers to the same name.
+    let mut stars = BTreeSet::new();
+    for dot in group.children().filter(|n| {
+        n.attribute("data-rv-kind") == Some("dot") && n.children().any(|m| m.has_tag_name("path"))
+    }) {
+        let slot = dot.attribute("data-rv-var").unwrap();
+        assert!(pointers.contains(slot));
+        let d = caption(dot, source);
+        let id = d.items[0].fact["Event"].as_u64().unwrap();
+        assert!(stars.insert((slot, id)));
+    }
     for mark in group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("arrow"))
@@ -428,7 +449,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to").unwrap();
         let evidence = caption(mark, source);
         let site = evidence.pieces[0][0];
-        if pointers.contains(to) {
+        if pointers.contains(to)
+            && !evidence.items[0].fact["Event"]
+                .as_u64()
+                .is_some_and(|id| stars.contains(&(to, id)))
+        {
             assert!(suppliers
                 .insert(to, (from, (event == "borrow").then_some(site)))
                 .is_none());
@@ -450,6 +475,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         issues.entry(from).or_default().push(site);
     }
     let mut headers = BTreeMap::new();
+    let mut copies = BTreeSet::new();
+    // A named local asks rustc to supply the value. A wildcard
+    // could inspect the place without ever copying its contents.
+    let mut fresh = String::from("__rv_copy");
+    while source.text.contains(&fresh) {
+        fresh.push('_');
+    }
+    let load = format!("let {fresh} = *");
     let mut visible_names = BTreeSet::new();
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
@@ -481,6 +514,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 };
                 let reference = details.items[0].text.starts_with(&format!("{name}: &"));
                 let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
+                if reference && details.items[0].text.contains(". You can copy ") {
+                    copies.insert(slot);
+                }
                 let fixed = details.items.len() == 2;
                 assert!(headers
                     .insert(slot, (a, name, token, reference, pointer, fixed))
@@ -595,17 +631,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     } else if sentence.contains(" was read on L") {
                         assert!(was_mutable);
                         "E0503"
-                    } else if sentence.contains(" was borrowed mutably on L")
-                        || sentence.contains(" was reserved for a mutable borrow on L")
-                    {
+                    } else if sentence.contains(" was borrowed mutably on L") {
                         if was_mutable {
                             "E0499"
                         } else {
                             "E0502"
                         }
-                    } else if sentence.contains(" was borrowed exclusively on L")
-                        || sentence.contains(" was borrowed immutably on L")
-                    {
+                    } else if sentence.contains(" was borrowed immutably on L") {
                         "E0502"
                     } else {
                         assert!(sentence.contains(" went out of scope on L"));
@@ -699,6 +731,17 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             question.check(source, row, "");
                             r.probes += 1;
                         }
+                        // Before initialization a typed dereference
+                        // may lack an expected type (let q; ...).
+                        if copies.contains(slot)
+                            && (read
+                                || moved_pointer
+                                || !question.active.is_empty()
+                                || question.invalid.is_some())
+                        {
+                            question.check(source, row, &load);
+                            r.probes += 1;
+                        }
                     }
                 }
             }
@@ -775,6 +818,10 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
                 }
+                Some(Notice::MutableBlock) => {
+                    assert!(normalized[f.heading.end..].contains('{'));
+                    Some(Notice::MutableBlock)
+                }
                 Some(Notice::Impl) => {
                     assert!(normalized[..f.heading.start].contains("impl"));
                     Some(Notice::Impl)
@@ -803,6 +850,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Match if names.len() == 1 => "it has a `match`",
             Notice::Match => "each has a `match`",
             Notice::BlockAssignment => "an assignment has a block on the right",
+            Notice::MutableBlock => "a block gives a mutable reference",
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
             Notice::Impl => "each is inside an `impl`",
             Notice::Crowded => "too much happens on one line",

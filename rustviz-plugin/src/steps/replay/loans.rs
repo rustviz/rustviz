@@ -4,6 +4,7 @@
 mod activation;
 mod calls;
 mod conflicts;
+mod contents;
 mod format;
 mod relations;
 
@@ -146,6 +147,9 @@ impl Regions {
 }
 
 struct Carrier {
+    /// Origin of the contents, propagated only along actual MIR
+    /// places. Literal strings have no named place.
+    root: Option<Slot>,
     /// Every tracked ancestor in issuance order, including private
     /// reborrows. Origin names the most recent public supplier.
     trail: Vec<usize>,
@@ -172,6 +176,7 @@ struct Walk<'a, 'tcx> {
     points: &'a [usize],
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
+    writes: BTreeMap<Id, Vec<Slot>>,
     file: &'a super::File,
     /// For a loan of *r only the lifetime of that base matters to a
     /// primary kill. Continue tracking its other ancestors separately.
@@ -215,12 +220,14 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         points: &m.points,
         carriers: BTreeMap::new(),
         saved: BTreeMap::new(),
+        writes: BTreeMap::new(),
         dead: BTreeMap::new(),
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
     walk.suppliers(m.tcx, h, input)?;
     walk.arguments(m.tcx, h, input)?;
+    walk.contents(h)?;
     walk.activations(h)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h)?;
@@ -506,6 +513,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             self.carriers.insert(
                 l,
                 Carrier {
+                    root: Some(slot),
                     trail: vec![],
                     receipt: Some(receipt),
                     origin,
@@ -535,17 +543,20 @@ impl<'tcx> Walk<'_, 'tcx> {
             };
             let S::Assign(a) = &s.kind else { continue };
             let dest = a.0.local;
-            if !b.local_decls[dest].ty.is_ref() || self.formats.private.contains_key(&dest) {
+            if !a.0.projection.is_empty()
+                || !b.local_decls[dest].ty.is_ref()
+                || self.formats.private.contains_key(&dest)
+            {
                 continue;
             }
             let point = table.mid_index(loc).as_usize();
-            if !defs.contains(&(dest, point)) || !a.0.projection.is_empty() {
+            if !defs.contains(&(dest, point)) {
                 return Err(bad(i, "definition"));
             }
             let region = self.region(dest, &regions)?;
             let mut base = None;
             let mut trail = Vec::new();
-            let (origin, from) = match &a.1 {
+            let (origin, from, root) = match &a.1 {
                 Rvalue::Ref(r, kind, p)
                     if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
                 {
@@ -572,6 +583,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     trail.clone_from(&source.trail);
                     base = Some(source.region);
                     let parent = source.origin;
+                    let root = source.root;
                     let ty::Ref(_, _, mutability) = *b.local_decls[p.local].ty.kind() else {
                         return Err(bad(i, "reborrow base"));
                     };
@@ -583,20 +595,24 @@ impl<'tcx> Walk<'_, 'tcx> {
                             return Err(bad(i, "reborrow identity"));
                         }
                         trail.push(index);
-                        (public.map_or(parent, Origin::Issue), via)
+                        (public.map_or(parent, Origin::Issue), via, root)
                     } else {
                         if map.contains_key(&loc) || *kind != mir::BorrowKind::Shared {
                             return Err(bad(i, "ignored reborrow"));
                         }
-                        (parent, via)
+                        (parent, via, root)
                     }
                 }
-                Rvalue::Ref(..) => {
+                Rvalue::Ref(_, _, p) => {
+                    let owner = self
+                        .outline
+                        .named(p.as_local().ok_or(Error::Operand)?)
+                        .ok_or(Error::Binding)?;
                     let (index, region, Some(k)) = self.reserve(h, i, &issues)? else {
                         return Err(bad(i, "missing public issue"));
                     };
                     trail.push(index);
-                    (Origin::Issue(k), region)
+                    (Origin::Issue(k), region, Some(owner))
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
@@ -608,7 +624,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if !t.is_str() {
                         return Err(bad(i, "literal type"));
                     }
-                    (Origin::Literal, v.as_usize())
+                    (Origin::Literal, v.as_usize(), None)
                 }
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty() {
@@ -635,7 +651,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .get(&p.local)
                         .ok_or(bad(i, "missing supplier"))?;
                     trail.clone_from(&source.trail);
-                    (source.origin, source.region)
+                    (source.origin, source.region, source.root)
                 }
                 _ => return Err(bad(i, "unsupported supplier")),
             };
@@ -661,6 +677,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 .insert(
                     dest,
                     Carrier {
+                        root,
                         trail,
                         origin,
                         region,
@@ -849,6 +866,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                     Write { target, .. } => (target.slot, after),
                     Read {
                         source, receipt, ..
+                    }
+                    | Load {
+                        source, receipt, ..
+                    }
+                    | Store {
+                        target: source,
+                        receipt,
+                        ..
+                    }
+                    | DropThrough {
+                        target: source,
+                        receipt,
                     } => (source.slot, receipt),
                     Inspect { slot, receipt } => (slot, receipt),
                     _ => return None,
@@ -1027,7 +1056,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
                 if let State::Full(id) = a.state {
                     if let Some(t) = &mut a.take {
-                        if last_issue.get(&id).is_some_and(|&k| k >= g.cut) {
+                        // A future dereference uses its pointer even
+                        // when no later instruction borrows it.
+                        if last_issue.get(&id).is_some_and(|&k| k >= g.cut)
+                            || self
+                                .carriers
+                                .get(&self.outline.vars[slot].local)
+                                .is_some_and(|c| c.receipt == Some(id) && c.live(lo))
+                        {
                             *t = false;
                         }
                     }
@@ -1085,7 +1121,7 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 prove(&m, &input, &mut h)
             };
             attempt(|_| {}).unwrap();
-            let damage: [fn(&mut PoloniusInput); 5] = [
+            let edits: [fn(&mut PoloniusInput); 5] = [
                 |raw| {
                     raw.loan_issued_at.pop().unwrap();
                 },
@@ -1094,10 +1130,10 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 |raw| raw.var_defined_at.clear(),
                 |raw| raw.subset_base.clear(),
             ];
-            for (i, change) in damage.into_iter().enumerate() {
+            for (i, change) in edits.into_iter().enumerate() {
                 assert!(
                     matches!(attempt(change), Err(Error::Loan { .. })),
-                    "{name} damage {i}"
+                    "{name} alteration {i}"
                 );
             }
         }
