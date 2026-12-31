@@ -4,32 +4,14 @@
 use super::*;
 use crate::steps::words::{
     Assembly, Change, Delivery, Exit, Ground, Hidden, Product, Referent, Supply, To,
-    Transfer as Behaviour,
 };
-
-// The MIR classification checks Copy and glue on every public type.
-fn behaviour(ty: &Kind) -> Behaviour {
-    match ty {
-        Kind::Value(Ground::Whole(w)) => w.transfer,
-        Kind::Value(Ground::String) => Behaviour::MoveWithDrop,
-        _ => Behaviour::Copy,
-    }
-}
-
-fn moves(ty: &Kind) -> bool {
-    behaviour(ty) != Behaviour::Copy
-}
-
-fn drops(ty: &Kind) -> bool {
-    behaviour(ty) == Behaviour::MoveWithDrop
-}
 
 fn string(ty: &Kind) -> bool {
     matches!(ty, Kind::Value(Ground::String))
 }
 
 fn verb(ty: &Kind) -> &'static str {
-    if moves(ty) {
+    if takes(ty) {
         "moves"
     } else {
         "goes"
@@ -289,7 +271,7 @@ impl Reader<'_> {
     fn received(&mut self, f: &str, t: &Kind, to: &To) -> Result<()> {
         if matches!(to, To::Caller) && string(t) {
             self.take(format!("The String from {f} moves"))?;
-        } else if moves(t) {
+        } else if takes(t) {
             self.take(format!("{f} moves "))?;
             self.noun(t, false, false)?;
         } else if matches!(to, To::Caller) {
@@ -314,7 +296,7 @@ impl Reader<'_> {
                 })
             }
             Exit::Moved(line) => {
-                ensure!(moves(t), "move on a Copy type");
+                ensure!(takes(t), "move on a Copy type");
                 if string(t) {
                     self.take(format!(
                         ". Its String moved on L{line}, so it owns nothing to drop"
@@ -332,7 +314,7 @@ impl Reader<'_> {
             Function(f) => return self.take(f),
             Heading(x, t) => {
                 self.take(format!("{x}: {}, which can be ", spelled(t)))?;
-                self.take(if moves(t) { "moved" } else { "copied" })?;
+                self.take(if takes(t) { "moved" } else { "copied" })?;
             }
             Fixed(x) => {
                 self.take(x)?;
@@ -340,7 +322,7 @@ impl Reader<'_> {
             }
             Parameter(x, t) => {
                 self.take("The caller ")?;
-                self.take(if moves(t) { "moves " } else { "copies " })?;
+                self.take(if takes(t) { "moves " } else { "copies " })?;
                 self.noun(t, false, false)?;
                 self.take(format!(" into {x}"))?;
             }
@@ -553,7 +535,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::steps::words::Whole;
+    use crate::steps::words::{Transfer as Behaviour, Whole};
     use std::rc::Rc;
 
     #[test]

@@ -21,10 +21,7 @@ fn product(h: &History, id: Id) -> Result<Product> {
     Ok(match &shape.constructor {
         Constructor::Variant { name, .. } => Product::Variant(result.clone(), name.clone()),
         Constructor::EmptyVector => {
-            ensure!(
-                fields.is_empty() && result.needs_drop(),
-                "invalid empty vector"
-            );
+            ensure!(fields.is_empty() && drops(result), "invalid empty vector");
             Product::EmptyVector(result.clone())
         }
         Constructor::Tuple | Constructor::Struct => Product::Plain(result.clone()),
@@ -46,7 +43,7 @@ impl Contract {
             };
             ensure!(
                 event.row == site.last
-                    && !result.is_reference()
+                    && !reference(result)
                     && whole(result)
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
@@ -209,9 +206,9 @@ impl Contract {
                     let (origin, supply, port, moves) = match &e.action {
                         Action::Read { source, mode, .. } => {
                             let b = &self.columns[source.slot];
-                            let by_move = b.kind.moves();
+                            let by_move = takes(&b.kind);
                             ensure!(
-                                !b.kind.is_reference()
+                                !reference(&b.kind)
                                     && *mode != Mode::Update
                                     && (*mode == Mode::Move) == by_move,
                                 "wrong field access"
@@ -235,7 +232,7 @@ impl Contract {
                                 *path,
                                 Supply::Call(self.name(port).to_owned(), result.clone()),
                                 Some(port),
-                                result.moves(),
+                                takes(result),
                             )
                         }
                         Action::Compute { site, .. } => (*site, Supply::Calculation, None, false),
@@ -246,7 +243,7 @@ impl Contract {
                                 shape.head,
                                 Supply::Built(number, result.clone()),
                                 Some(port),
-                                result.moves(),
+                                takes(result),
                             )
                         }
                         _ => bail!("wrong field producer"),
@@ -448,7 +445,7 @@ impl Contract {
                         row,
                         from,
                         to,
-                        moves: result.moves(),
+                        moves: takes(result),
                         word,
                         sign
                     }
