@@ -150,10 +150,7 @@ fn main() {
         assert_eq!(report.author, 0);
         let both = matches!(case, "parameter" | "field_reference" | "method");
         let whole = matches!(case, "shared" | "two_shared" | "print_scalars");
-        assert_eq!(
-            page.notes().len(),
-            usize::from(!whole) + usize::from(case == "method")
-        );
+        assert_eq!(page.notes().len(), usize::from(!whole));
         assert_eq!(
             page.inventory()
                 .iter()
@@ -172,9 +169,13 @@ fn main() {
         if case == "method" {
             let functions = page.inventory();
             assert_eq!(functions[0].name, "Rectangle::area");
-            assert_eq!(functions[0].notice, Some(rustviz_lib::Notice::Impl));
+            // The shared receiver is supported. The arithmetic on
+            // fields and the method call inside println! still need
+            // the same general notice. Keep both names in order.
+            assert_eq!(functions[0].notice, Some(rustviz_lib::Notice::Outside));
             assert_eq!(functions[1].name, "print_area");
             assert_eq!(functions[1].notice, Some(rustviz_lib::Notice::Outside));
+            assert!(page.notes()[0].ends_with("`Rectangle::area`, `print_area`."));
             assert!(panel.contains("r now holds a Rectangle."));
             assert!(panel.contains("print_area borrows r immutably until it returns."));
             assert!(!panel.contains("data-rv-drop="));
