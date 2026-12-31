@@ -139,8 +139,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                 Some(row) => row,
                 None => token(self.file, span, false)?.first,
             };
-            let part = self.outline.tail.ok_or(Error::Scope)?;
-            self.record(part, row, Return { input: value.input });
+            self.outline.tail.ok_or(Error::Scope)?;
+            // The return place receives its value after every edit
+            // cut, including one after a tail of type unit.
+            self.record(
+                self.outline.items.len() + 1,
+                row,
+                Return { input: value.input },
+            );
         } else if let Some(slot) = self.outline.named(dst) {
             let target = self.outline.stores.pop_front().ok_or(Error::Destination)?;
             if target.slot != slot {
@@ -373,7 +379,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Ownership);
         }
-        questions::finish(&self.outline, self.events, self.parts)
+        questions::finish(self.file, &self.outline, self.events, self.parts)
     }
 }
 
@@ -410,40 +416,49 @@ pub(super) fn check(
     f: &Function,
     proposed: &History,
 ) -> Check<Proof> {
-    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
-    let body = &facts.body;
-    let outline = Outline::read(tcx, file, def, body)?;
-    if outline.vars.len() != f.bindings.len()
-        || outline.block != f.block
-        || outline.vars.iter().zip(&f.bindings).any(|(v, b)| {
-            v.name != b.name || v.token != b.token || v.kind != b.ty || v.mutable != b.mutable
+    Machine::load(tcx, file, def, f)?.verify(proposed)
+}
+
+impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
+    fn load(tcx: TyCtxt<'tcx>, file: &'a File, def: LocalDefId, f: &Function) -> Check<Self> {
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let body = &facts.body;
+        let outline = Outline::read(tcx, file, def, body)?;
+        if outline.vars.len() != f.bindings.len()
+            || outline.block != f.block
+            || outline.vars.iter().zip(&f.bindings).any(|(v, b)| {
+                v.name != b.name || v.token != b.token || v.kind != b.ty || v.mutable != b.mutable
+            })
+        {
+            return Err(Error::Binding);
+        }
+        let retained = runtime::drops(tcx, body)?;
+        Ok(Self {
+            tcx,
+            file,
+            body,
+            named: vec![None; outline.vars.len()],
+            scratch: (0..body.local_decls.len()).map(|_| None).collect(),
+            outline,
+            retained,
+            replacement: None,
+            last_store: None,
+            events: Vec::new(),
+            parts: Vec::new(),
         })
-    {
-        return Err(Error::Binding);
     }
-    let retained = runtime::drops(tcx, body)?;
-    let drops = retained.iter().map(|bb| bb.index()).collect();
-    let observed = Machine {
-        tcx,
-        file,
-        body,
-        named: vec![None; outline.vars.len()],
-        scratch: (0..body.local_decls.len()).map(|_| None).collect(),
-        outline,
-        retained,
-        replacement: None,
-        last_store: None,
-        events: Vec::new(),
-        parts: Vec::new(),
+
+    fn verify(self, proposed: &History) -> Check<Proof> {
+        let drops = self.retained.iter().map(|bb| bb.index()).collect();
+        let observed = self.walk()?;
+        agree(proposed, &observed)?;
+        Ok(Proof {
+            events: observed.events.len(),
+            gaps: observed.gaps.len(),
+            answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
+            drops,
+        })
     }
-    .walk()?;
-    agree(proposed, &observed)?;
-    Ok(Proof {
-        events: observed.events.len(),
-        gaps: observed.gaps.len(),
-        answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
-        drops,
-    })
 }
 
 #[cfg(test)]

@@ -692,6 +692,71 @@ fn check_each_previous_example_against_the_instructions() {
 }
 
 #[test]
+fn rustc_judges_one_inserted_statement_at_a_time() {
+    let records = checked("2/gaps");
+    let body = &records[1];
+    let h = &body["values"]["Ok"];
+    let src = include_str!("2/gaps.rs");
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("edits.rs");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let mut trials = 0;
+    for (line, slot, name) in [
+        (11, 1, "s"),
+        (11, 2, "t"),
+        (11, 3, "fixed"),
+        (11, 4, "spare"),
+        (16, 2, "t"),
+        (16, 5, "ready"),
+    ] {
+        let answer = &gap(h, line)[slot];
+        let value = if name == "fixed" {
+            "1"
+        } else {
+            "String::from(\"new\")"
+        };
+        for (key, edit) in [
+            ("read", format!("let _ = &{name};")),
+            ("exclusive", format!("let _ = &mut {name};")),
+            ("take", format!("drop({name});")),
+            ("assign", format!("{name} = {value};")),
+        ] {
+            if key == "take" && name == "fixed" {
+                continue;
+            }
+            let allowed = answer[key].as_bool().unwrap();
+            let mut lines: Vec<_> = src.lines().collect();
+            lines.insert(line as usize - 1, &edit);
+            std::fs::write(&file, lines.join("\n")).unwrap();
+            let output = Command::new(&rustc)
+                .args([
+                    "--edition=2021",
+                    "--crate-type=lib",
+                    "--emit=metadata",
+                    "--color=never",
+                    "--out-dir",
+                ])
+                .arg(dir.path())
+                .arg(&file)
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success() {
+                assert!(
+                    ["E0381", "E0382", "E0384", "E0596"]
+                        .iter()
+                        .any(|code| err.contains(&format!("error[{code}]"))),
+                    "L{line} {edit}: {err}"
+                );
+            }
+            assert_eq!(output.status.success(), allowed, "L{line} {edit}: {err}");
+            trials += 1;
+        }
+    }
+    assert_eq!(trials, 23);
+}
+
+#[test]
 fn elaboration_removes_vacant_drops_without_conflating_replacements_and_exit() {
     let p = checked("3/replace");
     assert_eq!(ledger(&p), [("take", "Inside"), ("fresh", "Inside")]);
