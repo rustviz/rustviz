@@ -758,6 +758,7 @@ pub enum Notice {
     If,
     Match,
     BlockAssignment,
+    Impl,
     Crowded,
     TooLong,
     Unchecked,
@@ -773,6 +774,8 @@ impl Notice {
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
             Self::BlockAssignment => "an assignment has a block on the right",
+            Self::Impl if one => "it’s inside an `impl`",
+            Self::Impl => "each is inside an `impl`",
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
@@ -1289,6 +1292,11 @@ mod tests {
                 Notice::BlockAssignment,
                 "Not drawn, because an assignment has a block on the right: `a`.",
                 "Not drawn, because an assignment has a block on the right: `a`, `m::b`.",
+            ),
+            (
+                Notice::Impl,
+                "Not drawn, because it’s inside an `impl`: `a`.",
+                "Not drawn, because each is inside an `impl`: `a`, `m::b`.",
             ),
             (
                 Notice::Crowded,

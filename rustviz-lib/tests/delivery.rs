@@ -159,6 +159,19 @@ fn accounting(
             assert!(gap(r, "θ", 18));
             assert!(gap(r, "文字", 18));
         }
+        "reasons" => {
+            let rows = rv
+                .inventory()
+                .iter()
+                .filter_map(|row| row.notice.as_ref())
+                .collect::<Vec<_>>();
+            use rustviz_lib::Notice::{BlockAssignment, Impl, Outside};
+            assert_eq!(
+                rows,
+                [&Impl, &Outside, &Outside, &Outside, &BlockAssignment]
+            );
+            assert_eq!(rv.notes().len(), 3);
+        }
         "notices" => {
             use rustviz_lib::Notice::{BlockAssignment, If, Match, Outside};
             let reasons: Vec<_> = rv
@@ -438,6 +451,11 @@ fn moves_and_omissions_reach_the_library() {
             "permissions",
             include_str!("../../rustviz-plugin/steps/16/permissions.rs"),
             (7, 0, 0),
+        ),
+        (
+            "reasons",
+            include_str!("../../rustviz-plugin/steps/16/reasons.rs"),
+            (2, 0, 5),
         ),
         (
             "tokens",

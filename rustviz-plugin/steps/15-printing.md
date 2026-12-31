@@ -131,7 +131,17 @@ as `_#1`.
 
 An outside function can supply a more specific notice when the
 source reader stopped at a written `if`, `match` or assignment with
-a block on the right. This is one sufficient reason for exclusion.
+a block on the right. Demand the delimiters of the source block.
+Destructuring assignment is also lowered to a block, with a let
+introduced by `AssignDesugar`. Its span can be entirely ordinary
+source. The let identifies the translation even if a span has
+surprising endpoints. See [pair and ignore](16/reasons.rs).
+For a function defined in an `impl` the enclosing item already
+settles membership. Check the definition itself. Neither calling
+such a function nor defining a trait's default method makes that
+body an impl item.
+
+Each notice names one sufficient reason for exclusion.
 Use the recorded rejection, never a search for syntax elsewhere in
 the function. The [mixed example](15/notices.rs) has a later `if`
 in `pattern`. Its binding already failed. A loop and a lowered

@@ -680,6 +680,10 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
                 }
+                Some(Notice::Impl) => {
+                    assert!(normalized[..f.heading.start].contains("impl"));
+                    Some(Notice::Impl)
+                }
                 _ => Some(Notice::Outside),
             },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
@@ -704,6 +708,8 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Match if names.len() == 1 => "it has a `match`",
             Notice::Match => "each has a `match`",
             Notice::BlockAssignment => "an assignment has a block on the right",
+            Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
+            Notice::Impl => "each is inside an `impl`",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",

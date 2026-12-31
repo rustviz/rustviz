@@ -44,6 +44,7 @@ use words::Kind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Reason {
     FunctionItem,
+    ImplItem,
     Header,
     Generic,
     Expansion,
@@ -129,6 +130,7 @@ impl Record {
             Some(Reason::If) => Notice::If,
             Some(Reason::Match) => Notice::Match,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
+            Some(Reason::ImplItem) => Notice::Impl,
             _ => Notice::Outside,
         }
     }

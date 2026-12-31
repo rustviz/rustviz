@@ -193,3 +193,34 @@ fn the_shared_address_ends_before_the_push_activates() {
     check_edit(src, h, 50, 1, "read", "view;", &[("E0502", 46, 45)]);
     check_edit(src, h, 51, 0, "exclusive", "&mut words;", &[]);
 }
+
+#[test]
+fn an_impl_item_is_neither_its_caller_nor_a_trait_declaration() {
+    let cases = membership(
+        "impl_or_trait",
+        r#"
+struct P(u8);
+trait Score {
+    fn default_score() -> u8 { 0 }
+    fn score() -> u8;
+}
+impl Score for P {
+    fn score() -> u8 { 1 }
+}
+impl P {
+    fn new(n: u8) -> P { P(n) }
+}
+fn use_it() -> P { P::new(2) }
+fn free(n: u8) -> P { P(n) }
+"#,
+    );
+    let reasons: Vec<_> = cases
+        .iter()
+        .map(|v| v["written"]["Err"]["reason"].clone())
+        .collect();
+    assert_eq!(
+        json!(reasons),
+        json!(["FunctionItem", "ImplItem", "ImplItem", "Call", null])
+    );
+    assert_eq!(cases[4]["decision"], "Inside");
+}

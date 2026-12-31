@@ -312,8 +312,11 @@ impl<'hir> Visitor<'hir> for WrittenTypes {
 // operations outside this lesson. Do not recursively check callees.
 fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>>) -> Check<Kind> {
     let span = tcx.def_span(d);
-    let hir::Node::Item(item) = tcx.hir_node_by_def_id(d) else {
-        return Err((FunctionItem, span));
+    let item = match tcx.hir_node_by_def_id(d) {
+        hir::Node::Item(item) => item,
+        // A callee's parent says nothing about the caller's.
+        hir::Node::ImplItem(_) if root.is_some() => return Err((ImplItem, span)),
+        _ => return Err((FunctionItem, span)),
     };
     let hir::ItemKind::Fn {
         sig,
@@ -815,6 +818,29 @@ impl<'tcx> Reader<'_, 'tcx> {
             .push(slot);
     }
 
+    // The HIR of (a, b) = t is itself a block, even in u = ((a, b) = t).
+    // Require the delimiters of a source block before naming one.
+    fn block_rhs(&self, rhs: &hir::Expr<'tcx>) -> Check<()> {
+        let E::Block(block, _) = rhs.kind else {
+            return Ok(());
+        };
+        if rhs.span.from_expansion() {
+            return Err((Expansion, rhs.span));
+        }
+        let text = self.file.snippet(self.file.written(block.span)?);
+        let synthesized = matches!(
+            block.stmts.first().map(|s| &s.kind),
+            Some(hir::StmtKind::Let(local))
+                if matches!(local.source, hir::LocalSource::AssignDesugar)
+        );
+        let why = if !synthesized && text.starts_with('{') && text.ends_with('}') {
+            BlockAssignment
+        } else {
+            Expression
+        };
+        Err((why, rhs.span))
+    }
+
     fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
         use hir::BinOpKind as B;
         use Operator as O;
@@ -887,16 +913,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, e.span));
         }
         if compound {
-            if matches!(right.kind, E::Block(..)) {
-                return Err((
-                    if right.span.from_expansion() {
-                        Expansion
-                    } else {
-                        BlockAssignment
-                    },
-                    right.span,
-                ));
-            }
+            self.block_rhs(right)?;
             let target = self.place(left)?;
             let base = self.pending.len();
             let value = Box::new(self.expr(right, Use::Arithmetic)?);
@@ -979,12 +996,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             // Replacement of a value after an inner close cannot
             // share a row with a move made before that close.
-            E::Assign(_, rhs, _)
-                if !rhs.span.from_expansion() && matches!(rhs.kind, E::Block(..)) =>
-            {
-                return Err((BlockAssignment, rhs.span))
-            }
             E::Assign(left, right, _) => {
+                if !right.span.from_expansion() {
+                    self.block_rhs(right)?;
+                }
                 let value = Box::new(self.expr(right, Use::Finish)?);
                 let target = self.place(left)?;
                 self.installation(target.slot, left.span)?;
