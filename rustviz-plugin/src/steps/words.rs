@@ -550,7 +550,7 @@ impl Claim {
                 format!("The String from {f} moves to the caller.")
             }
             Result(f, ty, to) if ty.moves() => format!("{f} moves {} {}.", ty.noun(), to.phrase()),
-            Result(f, ty, To::Named(x)) => format!("{f} supplies {} to {x}.", ty.noun()),
+            Result(f, ty, To::Named(x)) => format!("The {} from {f} goes into {x}.", ty.spelling()),
             Result(f, ty, To::Caller) => format!("{f} returns {} to the caller.", ty.noun()),
             Return(ty) => {
                 let mut noun = ty.noun();
@@ -955,7 +955,7 @@ mod tests {
             ),
             (
                 Result("pair".into(), pair, To::Named(x())),
-                "pair supplies a (i32, bool) to x.",
+                "The (i32, bool) from pair goes into x.",
             ),
             (
                 Replaced(x(), p.clone()),
