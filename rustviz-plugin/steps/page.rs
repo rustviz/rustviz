@@ -1981,3 +1981,26 @@ fn follow_an_arm_from_the_old_binding_to_the_new_one() {
     assert_eq!(ends.len(), 2);
     assert!(ends.iter().all(|n| n.children().count() == 1));
 }
+
+#[test]
+fn the_first_leg_of_if_let_points_to_the_pattern() {
+    let page = draw("24/is_none");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let legs = marks(&tl, "leg")
+        .filter(|n| n.attribute("data-rv-label") == Some("s"))
+        .collect::<Vec<_>>();
+    assert_eq!(legs.len(), 2);
+    assert_eq!(
+        legs[0].attribute("data-tooltip-text"),
+        Some("The if block.")
+    );
+    assert_eq!(legs[0].attribute("data-rv-ways"), Some("1"));
+    assert_eq!(details(legs[0])["pieces"], json!([[[5, 11, 15]]]));
+    assert_eq!(legs[1].attribute("data-rv-ways"), Some("2"));
+    assert_eq!(details(legs[1])["pieces"], json!([[[5, 4, 6]]]));
+    let dot = marks(&tl, "dot").find(|&n| at(n, "5", "p")).unwrap();
+    assert_eq!(dot.attribute("data-tooltip-text"), Some("p is read here."));
+    assert_eq!(dot.attribute("data-rv-ways"), Some("3"));
+    let end = marks(&tl, "dot").find(|&n| at(n, "9", "s")).unwrap();
+    assert_eq!(end.attribute("data-rv-drop-ways"), Some("2"));
+}

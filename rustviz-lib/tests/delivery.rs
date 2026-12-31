@@ -192,6 +192,31 @@ fn accounting(
             assert_eq!(rv.notes().len(), 3);
             assert!(rv.code_panel_string().contains("choose"));
         }
+        "is_none" => {
+            assert!(gap(r, "p", 7) && !gap(r, "s", 7));
+            assert!(!gap(r, "p", 8) && gap(r, "after", 8));
+        }
+        "if_value" => {
+            assert!(gap(r, "z", 14) && gap(r, "d", 14));
+            assert!(!gap(r, "x", 14) && !gap(r, "y", 14));
+            assert!(gap(r, "after", 15) && !gap(r, "d", 15));
+        }
+        "if_chain" => {
+            assert!(!gap(r, "x", 9) && !gap(r, "y", 9));
+            assert!(gap(r, "x", 13) && !gap(r, "x", 17));
+        }
+        "if_subject" => {
+            assert!(gap(r, "x", 15) && gap(r, "y", 15));
+            assert!(gap(r, "s", 17) && !gap(r, "s", 19));
+        }
+        "if_bits" => {
+            assert!(!gap(r, "x", 7) && gap(r, "y", 7));
+            assert!(!gap(r, "y", 10) && !gap(r, "s", 14));
+        }
+        "if_boundaries" => {
+            assert!(gap(r, "p", 4) && !gap(r, "s", 4));
+            assert!(r.gaps.iter().all(|g| g.row < 7 || g.row > 21));
+        }
         "choose_one" => {
             assert!(gap(r, "x", 4) && gap(r, "y", 4));
             assert!(!gap(r, "x", 9) && !gap(r, "y", 9) && gap(r, "z", 9));
@@ -356,6 +381,36 @@ fn moves_and_omissions_reach_the_library() {
             "parallel_calls",
             include_str!("../../rustviz-plugin/steps/21/parallel_calls.rs"),
             (2, 0, 0),
+        ),
+        (
+            "is_none",
+            include_str!("../../rustviz-plugin/steps/24/is_none.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "if_value",
+            include_str!("../../rustviz-plugin/steps/24/if_value.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "if_chain",
+            include_str!("../../rustviz-plugin/steps/24/if_chain.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "if_subject",
+            include_str!("../../rustviz-plugin/steps/24/if_subject.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "if_bits",
+            include_str!("../../rustviz-plugin/steps/24/if_bits.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "if_boundaries",
+            include_str!("../../rustviz-plugin/steps/24/if_boundaries.rs"),
+            (2, 0, 4),
         ),
         (
             "choose_one",

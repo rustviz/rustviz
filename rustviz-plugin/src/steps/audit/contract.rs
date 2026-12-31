@@ -1262,10 +1262,15 @@ impl Contract {
                             let kind = &f.bindings[source.slot].ty;
                             let tag = matches!(
                                 turn.fork.arms.first().map(|a| a.label),
-                                Some(Label::Case {
-                                    selector: Selector::Variant(_),
-                                    ..
-                                })
+                                Some(
+                                    Label::Case {
+                                        selector: Selector::Variant(_),
+                                        ..
+                                    } | Label::Let {
+                                        selector: Selector::Variant(_),
+                                        ..
+                                    }
+                                )
                             );
                             ensure!(
                                 if tag {

@@ -3,7 +3,7 @@
 //! group to account for exactly the contributing local event IDs.
 use super::*;
 use crate::steps::{
-    history::{Action, Label, Mode, State},
+    history::{Action, Label, Mode, Selector, State},
     words::Exit,
 };
 
@@ -339,6 +339,18 @@ impl<'a> Family<'a> {
                             "bad pattern range"
                         );
                         (Claim::Arm(i + 1), pattern)
+                    }
+                    (Label::Let { pattern, selector }, Some(s)) => {
+                        ensure!(
+                            i == 0
+                                && selector != Selector::Rest
+                                && span.start < pattern.start
+                                && pattern.end < fork.syntax.test.start
+                                && fork.syntax.test.end <= s.start
+                                && file.snippet(s).starts_with('{'),
+                            "bad if let pattern"
+                        );
+                        (Claim::Then, pattern)
                     }
                     (Label::Then, Some(s)) => {
                         ensure!(file.snippet(s).starts_with('{'), "no then block");

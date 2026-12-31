@@ -7,6 +7,74 @@ use crate::steps::{
 };
 
 impl<'tcx> Reader<'_, 'tcx> {
+    // A scalar may be computed. For a variant test retain the
+    // identity of the named place inspected by the discriminant.
+    fn subject(
+        &mut self,
+        input: &hir::Expr<'tcx>,
+        reason: crate::steps::Reason,
+    ) -> Check<(Box<Expr>, Option<usize>)> {
+        let test = Box::new(self.expr(input, Use::Finish)?);
+        let count = match *self.types.expr_ty(input).kind() {
+            ty::Bool => Some(2),
+            ty::Int(..) | ty::Uint(..) | ty::Char => None,
+            ty::Adt(d, _)
+                if d.is_enum()
+                    && (d.did().is_local()
+                        || Some(d.did()) == self.cx.lang_items().option_type())
+                    && matches!(test.form, Form::Read(_)) =>
+            {
+                Some(d.variants().len())
+            }
+            _ => return Err((reason, input.span)),
+        };
+        Ok((test, count))
+    }
+
+    fn pattern(
+        &self,
+        input: &hir::Expr<'tcx>,
+        pat: &hir::Pat<'tcx>,
+        reason: crate::steps::Reason,
+    ) -> Check<(Site, Selector)> {
+        source(self.cx, pat.hir_id, pat.span)?;
+        let bad = (reason, pat.span);
+        let ty = self.types.expr_ty(input);
+        if self.types.node_type(pat.hir_id) != ty {
+            return Err(bad);
+        }
+        let pattern = self.file.written(pat.span)?;
+        let selector = match pat.kind {
+            P::Wild => Selector::Rest,
+            P::Expr(p) => {
+                source(self.cx, p.hir_id, p.span)?;
+                match (p.kind, *ty.kind()) {
+                    (
+                        hir::PatExprKind::Lit { lit, negated },
+                        ty::Int(..) | ty::Uint(..) | ty::Char | ty::Bool,
+                    ) => Selector::Bits(self.bits(lit.node, ty, negated, p.span)?),
+                    (hir::PatExprKind::Path(q), ty::Adt(d, _)) => {
+                        let Res::Def(
+                            DefKind::Ctor(hir::def::CtorOf::Variant, hir::def::CtorKind::Const),
+                            id,
+                        ) = self.types.qpath_res(&q, p.hir_id)
+                        else {
+                            return Err(bad);
+                        };
+                        let index = d.variant_index_with_ctor_id(id);
+                        if !d.variant(index).fields.is_empty() {
+                            return Err(bad);
+                        }
+                        Selector::Variant(index.index())
+                    }
+                    _ => return Err(bad),
+                }
+            }
+            _ => return Err(bad),
+        };
+        Ok((pattern, selector))
+    }
+
     /// One tested literal or variant is required. A wildcard on
     /// its own can mention an uninitialized place without reading it.
     pub(super) fn matching(
@@ -18,67 +86,17 @@ impl<'tcx> Reader<'_, 'tcx> {
         if alternatives.len() < 2 {
             return Err((Match, input.span));
         }
-        let ty = self.types.expr_ty(input);
-        let test = Box::new(self.expr(input, Use::Finish)?);
-        let count = match *ty.kind() {
-            ty::Bool => Some(2),
-            ty::Int(..) | ty::Uint(..) | ty::Char => None,
-            ty::Adt(d, _)
-                if d.is_enum()
-                    && (d.did().is_local()
-                        || Some(d.did()) == self.cx.lang_items().option_type())
-                    && matches!(test.form, Form::Read(_)) =>
-            {
-                Some(d.variants().len())
-            }
-            _ => return Err((Match, input.span)),
-        };
+        let (test, count) = self.subject(input, Match)?;
         let mut arms = Vec::new();
         let mut seen = BTreeSet::new();
         let mut rest = false;
         for a in alternatives {
             source(self.cx, a.hir_id, a.span)?;
-            let pat = a.pat;
-            source(self.cx, pat.hir_id, pat.span)?;
-            let bad = (Match, pat.span);
-            if rest || a.guard.is_some() || self.types.node_type(pat.hir_id) != ty {
-                return Err(bad);
+            let (pattern, selector) = self.pattern(input, a.pat, Match)?;
+            if rest || a.guard.is_some() || (selector != Selector::Rest && !seen.insert(selector)) {
+                return Err((Match, a.pat.span));
             }
-            let pattern = self.file.written(pat.span)?;
-            let selector = match pat.kind {
-                P::Wild => {
-                    rest = true;
-                    Selector::Rest
-                }
-                P::Expr(p) => {
-                    source(self.cx, p.hir_id, p.span)?;
-                    match (p.kind, *ty.kind()) {
-                        (
-                            hir::PatExprKind::Lit { lit, negated },
-                            ty::Int(..) | ty::Uint(..) | ty::Char | ty::Bool,
-                        ) => Selector::Bits(self.bits(lit.node, ty, negated, p.span)?),
-                        (hir::PatExprKind::Path(q), ty::Adt(d, _)) => {
-                            let Res::Def(
-                                DefKind::Ctor(hir::def::CtorOf::Variant, hir::def::CtorKind::Const),
-                                id,
-                            ) = self.types.qpath_res(&q, p.hir_id)
-                            else {
-                                return Err(bad);
-                            };
-                            let index = d.variant_index_with_ctor_id(id);
-                            if !d.variant(index).fields.is_empty() {
-                                return Err(bad);
-                            }
-                            Selector::Variant(index.index())
-                        }
-                        _ => return Err(bad),
-                    }
-                }
-                _ => return Err(bad),
-            };
-            if !rest && !seen.insert(selector) {
-                return Err(bad);
-            }
+            rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
                 body: Some(self.expr(a.body, Use::Finish)?),
@@ -126,10 +144,23 @@ impl<'tcx> Reader<'_, 'tcx> {
                 _ => false,
             }
         }
-        if has_let(test) {
-            return Err((If, test.span));
-        }
-        let test = Box::new(self.expr(test, Use::Finish)?);
+        let (test, first) = if let E::Let(l) = test.kind {
+            self.plain(test)?;
+            let (pattern, selector) = self.pattern(l.init, l.pat, If)?;
+            if l.ty.is_some() || selector == Selector::Rest {
+                return Err((If, l.pat.span));
+            }
+            let (input, count) = self.subject(l.init, If)?;
+            if count == Some(1) {
+                return Err((If, l.pat.span));
+            }
+            (input, Label::Let { pattern, selector })
+        } else {
+            if has_let(test) {
+                return Err((If, test.span));
+            }
+            (Box::new(self.expr(test, Use::Finish)?), Label::Then)
+        };
         let yes = self.expr(yes, Use::Finish)?;
         let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
         self.choice(
@@ -137,7 +168,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             test,
             vec![
                 Alternative {
-                    label: Label::Then,
+                    label: first,
                     body: Some(yes),
                 },
                 Alternative {

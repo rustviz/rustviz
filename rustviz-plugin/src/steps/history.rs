@@ -42,6 +42,7 @@ pub(super) struct Arm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Label {
     Then,
+    Let { pattern: Site, selector: Selector },
     Else,
     Skip,
     Case { pattern: Site, selector: Selector },

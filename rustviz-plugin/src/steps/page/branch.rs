@@ -358,6 +358,7 @@ impl Fold {
                         let arm = self.trail(group, f, lines, file);
                         let (claim, token) = match a.label {
                             Label::Case { pattern, .. } => (Claim::Arm(i + 1), pattern),
+                            Label::Let { pattern, .. } => (Claim::Then, pattern),
                             Label::Then => {
                                 let s = a.body.unwrap();
                                 (

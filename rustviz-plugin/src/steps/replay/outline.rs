@@ -182,8 +182,16 @@ impl<'tcx> Route<'tcx> {
             }
             let mut alternatives = vec![];
             let subject = match (e.kind, &switch.matching) {
-                (E::If(cond, yes, no), None) => {
-                    alternatives.push((Label::Then, Some(yes)));
+                (E::If(cond, yes, no), table) => {
+                    let (label, input) = match (cond.kind, table) {
+                        (E::Let(l), Some(table)) => {
+                            let at = site(file, l.pat.span)?;
+                            (table.accept(at).ok_or(Error::Choices)?, l.init)
+                        }
+                        (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
+                        (_, None) => (Label::Then, cond),
+                    };
+                    alternatives.push((label, Some(yes)));
                     alternatives.push((
                         if no.is_some() {
                             Label::Else
@@ -192,7 +200,7 @@ impl<'tcx> Route<'tcx> {
                         },
                         no,
                     ));
-                    cond
+                    input
                 }
                 (E::Match(cond, arms, hir::MatchSource::Normal), Some(table)) => {
                     for (index, a) in arms.iter().enumerate() {

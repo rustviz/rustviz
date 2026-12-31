@@ -1194,3 +1194,16 @@ fn the_receiver_starts_inside_the_arms() {
         }
     });
 }
+
+#[test]
+fn a_let_leg_cannot_use_the_subject_as_its_pattern() {
+    with_compiler("24/is_none", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        assert!(p.timeline_panel.contains("[[[5,11,15]]]"));
+        p.timeline_panel = p.timeline_panel.replace("[[[5,11,15]]]", "[[[5,18,19]]]");
+        assert!(publish(&file, &records, p).is_err());
+    });
+}

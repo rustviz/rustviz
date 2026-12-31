@@ -84,6 +84,12 @@ legs has only the lower circle in its `fork`, with only the lower
 slant in each `leg`. Its first dot starts the stroke on that way.
 Other columns, including a bare fork, retain both ends.
 
+For [`if let`](../steps/24-if-let.md), the first label is `Let`.
+Its `pattern` and `selector` have the same meanings as on `Case`.
+The first leg links that pattern. The second label is `Else` or
+`Skip`. In both a match and a refutable let the test site belongs
+to the subject, so on `if let` it follows the pattern.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

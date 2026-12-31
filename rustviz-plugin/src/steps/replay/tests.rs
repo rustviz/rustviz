@@ -693,3 +693,32 @@ fn two_results_on_the_same_line_have_distinct_suppliers() {
         ));
     });
 }
+
+#[test]
+fn the_tested_literal_controls_which_edge_is_the_candidate() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("24/if_bits", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        for (name, expected) in [("same_line", 0), ("literal", 1)] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut proposed = values::evaluate(&f).unwrap();
+            assert_eq!(check(tcx, &file, def, &f, &proposed, &p).unwrap().len(), 2);
+            for h in proposed.values_mut() {
+                let Label::Let { selector, .. } = &mut h.turns[0].fork.arms[0].label else {
+                    unreachable!()
+                };
+                assert_eq!(*selector, Selector::Bits(expected));
+                *selector = Selector::Bits(1 - expected);
+            }
+            assert!(matches!(
+                check(tcx, &file, def, &f, &proposed, &p),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}
