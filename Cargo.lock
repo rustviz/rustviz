@@ -1950,12 +1950,22 @@ dependencies = [
  "clap",
  "handlebars",
  "log",
+ "roxmltree",
  "rustc_plugin",
  "rustc_utils",
+ "rustviz-words",
  "serde",
  "serde_json",
  "simplelog",
  "tempfile",
+ "unicode-width",
+]
+
+[[package]]
+name = "rustviz-words"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

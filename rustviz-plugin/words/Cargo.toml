@@ -1,0 +1,9 @@
+[package]
+name = "rustviz-words"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde = {version = "1", features = ["derive"]}

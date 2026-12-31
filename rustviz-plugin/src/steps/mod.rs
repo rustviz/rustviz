@@ -24,13 +24,7 @@ pub(crate) enum Trace {
     Checked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) enum Kind {
-    I32,
-    Bool,
-    Unit,
-    String,
-}
+use rustviz_words::Kind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Reason {
