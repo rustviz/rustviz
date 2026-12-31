@@ -312,6 +312,13 @@ a literal template and whole variables. For example, `println!("{x}")`
 borrows x until the call returns. A calculation such as
 `println!("{}", x + 1)` is outside this lesson.
 
+[Whole values](rustviz-plugin/steps/13-wholes.md) include tuples, the
+program's own structs and enums, `Option`, `Box` and `Vec`. You can move
+a value, pass it to a function, return it or borrow it as a whole.
+`Box::new(x)` and `Vec::new()` are supported. A triangle marks a drop
+that Rust keeps. Moving a value and dropping it are separate questions.
+Try the [Ticket example](rustviz-plugin/steps/13/tickets.rs).
+
 Functions using mutable borrows, projections, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function
