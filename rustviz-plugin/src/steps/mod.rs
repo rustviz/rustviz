@@ -8,8 +8,10 @@ use rustc_span::Span;
 use serde::{Deserialize, Serialize};
 
 mod file;
+mod history;
 mod lowered;
 pub(crate) mod selection;
+mod values;
 mod written;
 use file::{File, Site};
 
@@ -17,6 +19,7 @@ use file::{File, Site};
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Trace {
     Membership,
+    Values,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -92,6 +95,8 @@ struct Record {
     decision: Decision,
     written: Result<written::Function, Exclusion>,
     lowered: Result<lowered::Chain, Exclusion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    values: Option<Result<history::History, values::Error>>,
 }
 
 // The first point at which the two recognizers meet. The name
@@ -187,6 +192,7 @@ fn read(tcx: TyCtxt<'_>, file: &File) -> Vec<Record> {
                 decision,
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
+                values: None,
             }
         })
         .collect()
@@ -204,11 +210,15 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
             .err("rustviz: the requested source file is unavailable in this crate");
         return;
     };
-    let records = read(tcx, &file);
-    let output = match trace {
-        Trace::Membership => serde_json::to_string(&records),
-    };
-    match output {
+    let mut records = read(tcx, &file);
+    if let Trace::Values = trace {
+        for record in &mut records {
+            if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
+                record.values = Some(values::evaluate(f));
+            }
+        }
+    }
+    match serde_json::to_string(&records) {
         Ok(text) => match &args.stage {
             None => println!("{text}"),
             Some(dir) => {

@@ -22,7 +22,8 @@ Each of those routes calls into the binaries this crate produces
 
 ## Reviewing the moves lesson
 
-Start with [which functions the lesson accepts](steps/1-membership.md).
+Start with [which functions the lesson accepts](steps/1-membership.md),
+then [follow each value](steps/2-values.md).
 The trace is opt-in and runs through the plugin driver.
 
 ## Installing

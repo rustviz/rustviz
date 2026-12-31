@@ -51,7 +51,7 @@ pub(super) struct Expr {
     pub form: Form,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Place {
     pub slot: Slot,
     pub token: Site,

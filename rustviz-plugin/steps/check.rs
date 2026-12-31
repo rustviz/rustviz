@@ -28,7 +28,13 @@ fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
         mode,
         source.file_stem().unwrap().to_str().unwrap()
     );
+    // Two tests may ask the same question about the same file in
+    // parallel. Give each compiler its own metadata output.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static INVOCATION: AtomicUsize = AtomicUsize::new(0);
+    let unique = INVOCATION.fetch_add(1, Ordering::Relaxed);
     let output = Command::new(env!("CARGO_BIN_EXE_rv-plugin-driver"))
+        .arg(format!("-Cextra-filename=-{}-{unique}", std::process::id()))
         .args([
             "--edition=2021",
             "--crate-type=lib",
@@ -372,4 +378,224 @@ fn the_lexical_limit_charges_each_read_at_its_own_token() {
     assert_eq!(rows[1]["limit"], 16);
     assert_eq!(rows[2]["written"]["Ok"]["busiest"], json!([12, 16]));
     assert_eq!(rows[4]["written"]["Ok"]["busiest"], json!([18, 11]));
+}
+
+fn histories(example: &str) -> Vec<Value> {
+    trace("values", example)
+        .into_iter()
+        .map(|mut row| {
+            assert_eq!(row["decision"], "Inside", "{row}");
+            assert!(row["values"]["Ok"].is_object(), "{row}");
+            row["values"]["Ok"].take()
+        })
+        .collect()
+}
+
+fn ops(h: &Value) -> Vec<(&str, u64)> {
+    h["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["op"].as_str().unwrap(), e["row"].as_u64().unwrap()))
+        .collect()
+}
+
+fn gap(h: &Value, row: u64) -> &Value {
+    let g = h["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["first"].as_u64().unwrap() <= row && row <= g["last"].as_u64().unwrap())
+        .unwrap();
+    &g["slots"]
+}
+
+#[test]
+fn pending_arguments_keep_their_own_receipt_across_an_assignment() {
+    let h = histories("2/pending");
+    let p = &h[1];
+    assert_eq!(
+        ops(p),
+        [
+            ("Enter", 7),
+            ("Enter", 7),
+            ("Empty", 8),
+            ("Read", 9),
+            ("Read", 9),
+            ("Write", 9),
+            ("Read", 9),
+            ("Call", 9),
+            ("Write", 9),
+            ("Read", 10),
+            ("Return", 10),
+        ]
+    );
+    let e = &p["events"];
+    assert_eq!(e[3]["receipt"], 0);
+    assert_eq!(e[6]["receipt"], 5);
+    assert_eq!(e[7]["args"], json!([{"From":3},"Constant",{"From":6}]));
+    assert_eq!(e[8]["input"], json!({"From":7}));
+    assert_eq!(p["exit"], json!([{"Moved":6},{"Moved":4},{"Moved":9}]));
+
+    // In x=x the old value has just left. In x=y that same value
+    // remains in x until the assignment destroys it.
+    let r = &h[2];
+    assert_eq!(
+        ops(r),
+        [
+            ("Enter", 13),
+            ("Enter", 13),
+            ("Read", 14),
+            ("Write", 14),
+            ("Read", 15),
+            ("Drop", 15),
+            ("Write", 15),
+            ("Read", 16),
+            ("Drop", 16),
+        ]
+    );
+    assert_eq!(r["events"][5]["cause"], json!({"Replace":0}));
+    assert_eq!(r["events"][5]["value"], 3);
+    assert_eq!(r["events"][8]["cause"], "Discard");
+    assert_eq!(r["events"][8]["value"], 7);
+    assert_eq!(gap(r, 14)[0]["take"], false);
+    assert_eq!(gap(r, 15)[0]["take"], true);
+}
+
+#[test]
+fn call_results_flow_to_one_consumer_and_only_live_strings_drop() {
+    let h = histories("2/results");
+    let p = &h[1];
+    assert_eq!(
+        ops(p),
+        [
+            ("Enter", 7),
+            ("Enter", 7),
+            ("Call", 8),
+            ("Call", 8),
+            ("Write", 8),
+            ("Call", 11),
+            ("Write", 11),
+            ("Call", 12),
+            ("Call", 12),
+            ("Drop", 12),
+            ("Drop", 13),
+            ("Drop", 13),
+            ("Drop", 13),
+            ("Drop", 13),
+        ]
+    );
+    let e = &p["events"];
+    assert_eq!(e[2]["args"], json!(["Constant"]));
+    assert_eq!(e[3]["args"], json!([{"From":2}]));
+    assert_eq!(e[4]["input"], json!({"From":3}));
+    assert_eq!(e[9]["cause"], "Discard");
+    assert_eq!(e[9]["value"], 8);
+    for (i, (slot, value)) in [(3, 6), (2, 4), (1, 1), (0, 0)].into_iter().enumerate() {
+        assert_eq!(e[10 + i]["cause"], json!({"Exit":slot}));
+        assert_eq!(e[10 + i]["value"], value);
+    }
+    // No insertion between the contributing token and the end of
+    // the literal. Kept already has a value at the first real gap.
+    assert_eq!(p["gaps"][1]["first"], 11);
+    assert_eq!(gap(p, 11)[2]["state"], json!({"Full":4}));
+    assert_eq!(ops(&h[2]), [("Call", 16), ("Call", 16), ("Return", 16)]);
+    assert_eq!(h[2]["events"][2]["input"], json!({"From":1}));
+    assert_eq!(h[2]["gaps"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn each_gap_combines_its_current_state_with_the_first_later_use_or_store() {
+    let h = histories("2/gaps");
+    let p = &h[1];
+    let e = &p["events"];
+    for i in [6, 7] {
+        assert_eq!(e[i]["mode"], "Copy");
+        assert_eq!(e[i]["receipt"], 0);
+    }
+    assert_ne!(e[6]["source"]["token"], e[7]["source"]["token"]);
+    assert_eq!(e[8]["args"], json!([{"From":6},{"From":7}]));
+    assert_eq!(gap(p, 8).as_array().unwrap().len(), 3);
+    let g = gap(p, 11);
+    assert_eq!(
+        g[0],
+        json!({"state":{"Full":0},"read":true,"exclusive":false,"take":null,"assign":false})
+    );
+    // s is demanded. t is replaced before its next use.
+    assert_eq!(
+        g[1],
+        json!({"state":{"Full":1},"read":true,"exclusive":false,"take":false,"assign":false})
+    );
+    assert_eq!(
+        g[2],
+        json!({"state":{"Full":2},"read":true,"exclusive":true,"take":true,"assign":true})
+    );
+    // fixed has its single assignment ahead of it, spare never
+    // receives one. The third empty binding is mutable.
+    for (slot, assign, take) in [
+        (3, false, None),
+        (4, true, Some(false)),
+        (5, true, Some(false)),
+    ] {
+        assert_eq!(
+            g[slot],
+            json!({"state":"Empty","read":false,"exclusive":false,"take":take,"assign":assign})
+        );
+    }
+    assert_eq!(
+        gap(p, 14)[1],
+        json!({"state":{"Moved":11},"read":false,"exclusive":false,"take":false,"assign":false})
+    );
+    assert_eq!(gap(p, 15)[2]["take"], false);
+    assert_eq!(
+        gap(p, 16)[2],
+        json!({"state":{"Moved":16},"read":false,"exclusive":false,"take":false,"assign":true})
+    );
+    assert_eq!(gap(p, 16)[5]["take"], true);
+}
+
+#[test]
+fn assignment_results_keep_their_dates_and_literals_return_at_the_token() {
+    let h = histories("2/dates");
+    let p = &h[0];
+    assert_eq!(ops(p), [("Enter", 3), ("Write", 6), ("Write", 6)]);
+    assert_eq!(p["events"][1]["target"]["token"]["first"], 6);
+    assert_eq!(p["events"][2]["target"]["token"]["first"], 4);
+    assert_eq!(p["exit"], json!([{"Full":2}]));
+    assert_eq!(ops(&h[1]), [("Return", 10)]);
+    assert_eq!(ops(&h[2]), [("Return", 15)]);
+    assert_eq!(
+        ops(&h[3]),
+        [
+            ("Enter", 19),
+            ("Read", 21),
+            ("Write", 21),
+            ("Write", 21),
+            ("Write", 22),
+            ("Write", 22),
+        ]
+    );
+    let g = &h[3]["gaps"];
+    assert_eq!(g.as_array().unwrap().len(), 3);
+    assert_eq!(
+        (g[2]["first"].as_u64(), g[2]["last"].as_u64()),
+        (Some(23), Some(24))
+    );
+    assert_eq!(g[2]["cut"], 6);
+    assert_eq!(g[2]["slots"][0]["state"], json!({"Full":5}));
+}
+
+#[test]
+fn interpretation_keeps_the_ledger_and_only_extends_members() {
+    let mut actual = trace("values", "1/room");
+    let original = trace("membership", "1/room");
+    for r in &mut actual {
+        let history = r.as_object_mut().unwrap().remove("values");
+        if r["decision"] == "Inside" {
+            assert!(history.unwrap()["Ok"].is_object());
+        } else {
+            assert!(history.is_none());
+        }
+    }
+    assert_eq!(actual, original);
 }

@@ -1,0 +1,34 @@
+# 2 of 5 • Who has the value now?
+
+Run `cargo test --locked -p rustviz-plugin --test steps`. For the trace of [pending](2/pending.rs), use
+
+```sh
+SHOW_LESSON=1 cargo test --locked -p rustviz-plugin --test steps pending_arguments -- --nocapture
+```
+
+With the plugin installed, `cargo rv-plugin --lesson values` adds a history to each [Inside](1-membership.md) record. Slots index bindings. Event numbers index `values.Ok.events`. Both start at zero. The effects are conditional on ordinary execution reaching each operation. Calls may diverge. The ordinary page still uses the existing renderer.
+
+## Read a history
+
+**After each expression or statement, each slot in scope has one state and each live String in this frame has one owner.** A slot is empty, full with the number of its receipt, or moved with the number of the read that took it. The owner can be a slot or a pending operand. The [interpreter](../src/steps/values.rs) starts parameters full. A declaration enters after its initializer, or empty if there is none.
+
+Induct on the expression. A literal leaves slots alone. A read requires a full slot by borrow checking. Copy leaves it full. A move records the loss and preserves the fact that the slot was initialized. Evaluate arguments left to right. Each result belongs to its own operand until the call consumes them and supplies a fresh receipt on success. In `pick(x, x = y, x)`, events 3 and 6 take receipts 0 and 5. The middle operand is unit. Looking up x at call time would lose the first transfer.
+
+**Every ordinary destruction consumes exactly the value still due.** Assignment evaluates the right side first, drops the previous String if still full, installs the result and yields unit. In `replace`, only the second assignment drops. An expression statement destroys its unused String at statement end. The tail passes its result to the caller. Close the remaining full Strings in reverse declaration order, with parameters last. In the pinned rustc, `rustc_mir_build` schedules the arguments in order in `builder/mod.rs` and visits the drops in reverse in `builder/scope.rs`. In [results](2/results.rs), event 9 destroys the discarded result and the four exit drops consume receipts 6, 4, 1 and 0. The exit snapshot precedes these last drops.
+
+**Each visible effect has one written row.** A name contributes its own token, a literal contributes no operation. A store waits for its target and its right side. A call takes its last contributing argument's row or the row of its path's first token. This follows by induction since arguments occur in order. A returned scalar literal uses its own token. A discarded String drops at statement end. A surviving one drops at the closing brace. In [dates](2/dates.rs) the outer assignment waits for the inner one on line 6 even though its result is unit. A long string literal in [results](2/results.rs) cannot postpone a receipt.
+
+## Read a gap
+
+**The answers describe inserting one well-typed statement while preserving the rest of the body.** A gap runs from the row after the preceding statement or opening brace through the next statement's first row. Include the tail as a statement. Only a unit result permits insertion before the closing brace after the last statement, adding a semicolon to a unit tail. Empty intervals give no question. No admitted expression has an internal statement boundary.
+
+At each cut, save all slots in scope. A backward pass retains just the first later read or write per slot. No alias or branch can change that answer. For [gaps](2/gaps.rs) on line 11, try these four questions.
+
+| Insertion | Exact condition | Why |
+|---|---|---|
+| Read | Full | The value exists and nothing borrows it. |
+| Borrow mutably for this statement | Full and mutable | The borrow ends before the suffix. |
+| Take a String | Full and no read before replacement | A later read would need this value. A drop alone can disappear. Compare s and t. |
+| Assign | Mutable, or empty with no later write | A fixed slot permits one initialization. Compare fixed and spare. Moving never renews it. |
+
+The drawing will need the receipt numbers for arrows, dates for marks and both positive and negative answers for lines. This PR interprets accepted source. The next compares these claims with rustc's instructions independently.
