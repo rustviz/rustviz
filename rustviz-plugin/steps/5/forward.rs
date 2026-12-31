@@ -11,3 +11,12 @@ fn later(mut s: String) -> String {
 fn earlier(mut s: String) -> String {
     s = keep(String::from("a"), s = s); s
 }
+
+fn take(s: String) {}
+fn with(s: String, n: i32) -> String { s }
+fn num(n: i32) -> i32 { n }
+
+// Even a call without a mark separates this read from the result.
+fn delayed(s: String) {
+    take(with(s, num(1)))
+}

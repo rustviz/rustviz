@@ -13,9 +13,12 @@ describes the fields.
 
 The preview includes one decision per body, including omissions. Only
 `drawn` means the function appears on the timeline. The [viewer](lesson.js)
-uses text nodes for claims. A linked name is isolated from its neighbors
-for bidirectional display. On a [mixed-direction token](5/names.rs), the
-underline includes individual glyph extents because the logical end can
+uses text nodes for claims.
+
+Each code line reads from left to right in file order. Within a token,
+text can read right to left. This also applies to names with no link.
+Direction marks between tokens belong to the whitespace. On a
+[mixed-direction token](5/names.rs), the underline includes individual glyph extents because the logical end can
 fall inside the word.
 
 ## Three claims to check
@@ -24,7 +27,7 @@ fall inside the word.
 
 **2. Every delivered sentence has the required subject, reason, position and source link, and every owed occurrence has a place.** The [reader](../src/steps/audit/contract.rs) starts at consumers. An argument, write, discard or return identifies its supplying event. A read's source and its destination both owe that transfer. A self-assignment owes one occurrence at the shared endpoint. For a replacement, the old drop and the receipt must appear together in that order. In receipts the refill from keep has no old value to drop, the self-assignment takes x before writing, and the write from y drops exactly the current String.
 
-A non-Copy result passed directly on owes one forwarding claim, on its own sign unless an input read immediately precedes it on the same row. In [forward](5/forward.rs) the first example needs that sign after a new assignment and the second needs it before a self-move. A discarded String owes a temporary column and a drop at the semicolon. A forwarded scalar result and an unused scalar call result are silent. An unkept scalar read still owes a copy on its source. A scalar literal can supply a write without an arrow. A non-unit literal returned by itself has an arrow to the caller. A leading minus dates a negative value and its [underline](5/names.rs) extends through the operand. Implicit unit, a unit literal, the unit left by an assignment and the result of a final call returning unit need no return arrow. A returned unit binding keeps its caller arrow. Scope closure accounts for every binding and every surviving drop.
+A non-Copy result passed directly on owes one forwarding claim, on its own sign unless an input read immediately precedes it on the same row. In [forward](5/forward.rs) the first example needs that sign after a new assignment and the second needs it before a self-move. In `take(with(s, num(1)))` the call to `num` separates the input from the result of `with`, even though `num(1)` has no mark. A discarded String owes a temporary column and a drop at the semicolon. A forwarded scalar result and an unused scalar call result are silent. An unkept scalar read still owes a copy on its source. A scalar literal can supply a write without an arrow. A non-unit literal returned by itself has an arrow to the caller. A leading minus dates a negative value and its [underline](5/names.rs) extends through the operand. Implicit unit, a unit literal, the unit left by an assignment and the result of a final call returning unit need no return arrow. A returned unit binding keeps its caller arrow. Scope closure accounts for every binding and every surviving drop.
 
 The [marks check](../src/steps/audit/marks.rs) matches these ordered obligations, consuming whole changes on each dot. A second change there can only be a read of the same binding or its closure. [Order](4/order.rs) shows why a write needs its own height, even without an arrow. The two ends of a transfer must occupy the same track as its arrow. The [caption check](../src/steps/audit/captions.rs) compares each fact and text, both projections of the hover and the numbered evidence ranges. The [source check](../src/steps/audit/code.rs) reads back the gutter and visible code before matching the decorated spans to token offsets. For example, changing only the second of two equal claims in [tokens](4/tokens.rs) still changes a required occurrence.
 
@@ -40,4 +43,4 @@ be serialized. An inconsistency here fails the command. The
 and selects one after Cargo succeeds. The ordinary plugin still follows
 its existing path.
 
-These are arguments relative to the [pinned compiler and the agreed history](3-instructions.md). The checker shares the file mapping, the presentation vocabulary, the palette and fixed style rules. It verifies the serialized page. It cannot establish the correctness of those shared definitions, of a host's CSS, of fonts or of a browser's hit testing. It assumes ordinary compilation, representable coordinates and sufficient resources. Browser tests exercise the last part of the path separately.
+These are arguments relative to the [pinned compiler and the agreed history](3-instructions.md). The checker shares the file mapping, the presentation vocabulary, the palette and fixed style rules. Separate tests pin [the actual sentences](../src/steps/words.rs) and [the colours of the arrows and drop triangles](page.rs) in all five themes. It verifies the serialized page. It cannot establish the correctness of those shared definitions, of a host's CSS, of fonts or of a browser's hit testing. It assumes ordinary compilation, representable coordinates and sufficient resources. Browser tests exercise the last part of the path separately.

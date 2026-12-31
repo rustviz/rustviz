@@ -578,3 +578,97 @@ fn a_literal_dot_stays_clear_and_two_drops_stay_distinct() {
         "x goes out of scope. The String it owns is dropped here."
     );
 }
+
+#[test]
+fn a_silent_call_still_separates_an_input_from_the_forwarded_result() {
+    let page = draw("5/forward");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    // take(with(s, num(1))) reads s (1), calls num (2), then with (3).
+    let signs: Vec<_> = marks(&tl, "fn").filter(|&n| at(n, "21", "with")).collect();
+    assert_eq!(signs.len(), 2);
+    assert_ne!(
+        signs[0].attribute("data-rv-id"),
+        signs[1].attribute("data-rv-id")
+    );
+    let arrow = marks(&tl, "arrow").find(|&n| at(n, "21", "s")).unwrap();
+    for (mark, text, fact) in [
+        (arrow, "s moves into with.", json!({"Event":1})),
+        (signs[0], "with", json!({"Function":3})),
+        (
+            signs[1],
+            "with moves a String into take.",
+            json!({"Event":3}),
+        ),
+    ] {
+        assert_eq!(mark.attribute("data-tooltip-text"), Some(text));
+        assert_eq!(details(mark)["items"][0]["fact"], fact);
+    }
+}
+
+#[test]
+fn heads_shafts_and_drop_notches_have_visible_paint_in_every_theme() {
+    let page = draw("5/receipts");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let css = tl
+        .descendants()
+        .find(|n| n.has_tag_name("style"))
+        .unwrap()
+        .text()
+        .unwrap();
+
+    // Follow the classes in the delivered drawing to their paint rules.
+    for (tag, class, rule) in [
+        (
+            "polyline",
+            "shaft arrow-shaft",
+            ".shaft { stroke:var(--rv-arrow); fill:none; stroke-linejoin:round; }",
+        ),
+        (
+            "polygon",
+            "arrow-head",
+            ".arrow-head { fill:var(--rv-arrow); }",
+        ),
+        ("polygon", "notch", ".notch { fill:var(--rv-drop-notch); }"),
+    ] {
+        assert!(tl
+            .descendants()
+            .any(|n| n.has_tag_name(tag) && n.attribute("class") == Some(class)));
+        assert!(css.contains(&format!("[data-rv-panel] {rule}")), "{rule}");
+    }
+    for dot in marks(&tl, "dot").filter(|n| n.has_attribute("data-rv-drop")) {
+        let circle = dot.first_element_child().unwrap();
+        assert_eq!(circle.attribute("fill"), Some("var(--ink)"));
+        assert_eq!(
+            circle.next_sibling_element().unwrap().attribute("class"),
+            Some("notch")
+        );
+    }
+
+    for (theme, background, arrow, notch) in [
+        ("light", "#f1f1f1", "#808080", "#ffffff"),
+        ("rust", "#f6f7f6", "#767676", "#ffffff"),
+        ("coal", "#1d1f21", "#8e9399", "#1d1f21"),
+        ("navy", "#191f26", "#8e9399", "#191f26"),
+        ("ayu", "#191f26", "#8e959e", "#191f26"),
+    ] {
+        let selector = format!("[data-rv-theme=\"{theme}\"] {{");
+        let block = css
+            .split_once(&selector)
+            .unwrap()
+            .1
+            .split_once('}')
+            .unwrap()
+            .0;
+        let paint = |name: &str| {
+            let key = format!("--rv-{name}: ");
+            block.split_once(&key).unwrap().1.split_once(';').unwrap().0
+        };
+        assert_eq!(paint("bg"), background, "{theme}");
+        assert_eq!(paint("arrow"), arrow, "{theme}");
+        assert_eq!(paint("drop-notch"), notch, "{theme}");
+        assert_ne!(arrow, background);
+        for i in 1..=12 {
+            assert_ne!(paint(&format!("c{i}")), notch, "{theme} column {i}");
+        }
+    }
+}
