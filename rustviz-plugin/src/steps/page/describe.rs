@@ -549,7 +549,7 @@ impl Book<'_> {
         }
     }
 
-    fn release(&mut self, id: Id, end: &history::LoanEnd) {
+    fn release(&mut self, lines: &Lines, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
         let label = self.body.columns[owner].label.clone();
@@ -558,6 +558,7 @@ impl Book<'_> {
                 Port::Column(s),
                 Claim::Release {
                     last: self.body.columns[s].label.clone(),
+                    line: lines.number(self.h.events[end.after].row),
                     owner: label,
                 },
             ),
@@ -684,7 +685,7 @@ impl Book<'_> {
         let mut ends = h.shared.ends.iter().enumerate().peekable();
         for id in 0..=h.events.len() {
             while let Some((release, end)) = ends.next_if(|(_, end)| end.after < id) {
-                self.release(release, end);
+                self.release(lines, release, end);
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {
                 let mut dots = vec![];

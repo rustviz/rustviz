@@ -637,7 +637,7 @@ impl Contract {
 
     // Separate trace identity for each release, even when the final
     // obligation and several other events share a line.
-    fn releases(&mut self, f: &Function, h: &History) -> Result<()> {
+    fn releases(&mut self, f: &Function, h: &History, grid: &Grid) -> Result<()> {
         for (id, l) in h.shared.ends.iter().enumerate() {
             let k = l.issue;
             let owner = h.shared.loans[&k].owner;
@@ -658,6 +658,7 @@ impl Contract {
                     );
                     let claim = Claim::Release {
                         last: f.bindings[s].label.clone(),
+                        line: grid.visible(row),
                         owner: label,
                     };
                     let word = Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
@@ -961,7 +962,7 @@ impl Contract {
                 _ => {}
             }
         }
-        c.releases(f, h)?;
+        c.releases(f, h, grid)?;
         c.gaps(file, f, h, grid)?;
         ensure!(discards.next().is_none(), "missing discard");
         for end in &h.closes {

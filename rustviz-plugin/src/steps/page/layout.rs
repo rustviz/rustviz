@@ -18,6 +18,12 @@ pub(super) struct Row {
     tracks: usize,
 }
 
+impl Row {
+    pub fn tracks(&self) -> usize {
+        self.tracks.max(1)
+    }
+}
+
 pub(super) struct At<T> {
     pub x: usize,
     pub y: usize,
@@ -445,23 +451,29 @@ pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
         width = width.max(right + MARGIN);
         plans.push(plan);
     }
-    let mut y = 28;
+    let mut previous: Option<(usize, usize)> = None;
     for (line, row) in rows.iter_mut().enumerate().skip(1) {
         if lines.number(line) == 0 {
             continue;
         }
-        if row.header {
-            y += PITCH;
-        }
-        row.first = y;
-        row.last = y + row.tracks.saturating_sub(1) * PITCH;
-        y = row.last + PITCH;
+        // Centre the text among its marks. The gap between the nearest
+        // tracks must exceed the difference in half-heights or a mark
+        // can lie closer to the neighbouring line. Reserve half a pitch
+        // of slack, using any heading space towards it.
+        let half = (row.tracks() - 1) * (PITCH / 2);
+        let header = if row.header { PITCH } else { 0 };
+        row.first = match previous {
+            None => 28 + header,
+            Some((last, above)) => last + (PITCH + header).max(half.abs_diff(above) + PITCH / 2),
+        };
+        row.last = row.first + 2 * half;
+        previous = Some((row.last, half));
     }
     let figures = plans.into_iter().map(|p| p.finish(&rows)).collect();
     Scene {
         rows,
         figures,
         width,
-        height: y.max(56) - 6,
+        height: previous.map_or(50, |(last, _)| last + 30),
     }
 }

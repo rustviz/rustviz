@@ -73,7 +73,8 @@ date. A later invalidation belongs to the reference receipt.
 The [page](../src/steps/page/describe.rs) links a waiting call to
 each contributing argument. At a break it names the current holders
 and dates the last end among the distinct loans they carry. A copy
-can keep a loan past the original holder’s last use. A different
+can keep a loan past the original holder’s last use. The end names
+the last reader and dates that last use by its visible line number. A different
 borrow can start later on the same line as an end, as in `renew`. The date promises
 no new permission. An address passed directly earns one
 dashed arrow out and an end dot. A copy passed to the last reader

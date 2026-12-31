@@ -80,9 +80,10 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             text == format!("{name} is an immutable reference to {owner}."),
             "wrong referent"
         ),
-        Claim::Release { last, owner } => ensure!(
-            text.starts_with(&format!("{last} isn’t used "))
-                && text.ends_with(&format!(" of {owner} ends here.")),
+        Claim::Release { last, owner, line } => ensure!(
+            text == format!(
+                "{last} isn’t used after L{line}, so the immutable borrow of {owner} ends here."
+            ),
             "release endpoints"
         ),
         Claim::Invalid {

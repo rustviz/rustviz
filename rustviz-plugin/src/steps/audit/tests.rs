@@ -28,6 +28,13 @@ fn only_a_checked_pair_can_be_published() {
             assert!(publish(&file, &records, p).is_err(), "published {label}");
         };
         reject("height", &mut |p| p.height += 36);
+        reject("extra track", &mut |p| {
+            first(
+                &mut p.code_panel,
+                r#"data-rv-tracks="1""#,
+                r#"data-rv-tracks="2""#,
+            );
+        });
         reject("notice", &mut |p| p.notes.clear());
         reject("clipping despite consistent dimensions", &mut |p| {
             let width = {
@@ -404,7 +411,8 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
             ("data-rv-event=\"end_borrow\"", "data-rv-event=\"copy\""),
             ("stroke-dasharray=\"5 3\"", "stroke-dasharray=\"4 3\""),
             ("&quot;Release&quot;:0", "&quot;Release&quot;:1"),
-            ("last isn’t used after this", "s isn’t used after this"),
+            ("last isn’t used after L9", "s isn’t used after L9"),
+            ("last isn’t used after L9", "last isn’t used after L8"),
             ("ends on L9.", "ends on L8."),
             ("The last of these borrows ends", "This borrow ends"),
         ] {

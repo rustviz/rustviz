@@ -175,6 +175,7 @@ pub enum Claim {
     },
     Release {
         last: String,
+        line: usize,
         owner: String,
     },
     Invalid {
@@ -274,8 +275,8 @@ impl Claim {
                     format!("{loan} {end} ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.")
                 }
             }
-            Release { last, owner } => format!(
-                "{last} isn’t used after this, so the immutable borrow of {owner} ends here."
+            Release { last, owner, line } => format!(
+                "{last} isn’t used after L{line}, so the immutable borrow of {owner} ends here."
             ),
             Invalid {
                 name,
@@ -489,10 +490,11 @@ mod tests {
         assert_eq!(
             Release {
                 last: r(),
-                owner: x()
+                owner: x(),
+                line: 7
             }
             .say(),
-            "r isn’t used after this, so the immutable borrow of x ends here."
+            "r isn’t used after L7, so the immutable borrow of x ends here."
         );
         let expired = |cause| {
             Invalid {

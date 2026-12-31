@@ -100,7 +100,7 @@ fn read_line<'a>(
     digits: usize,
     spans: &mut Spans<'a>,
     raw: &str,
-) -> Result<Px> {
+) -> Result<(Px, Px)> {
     let mut tag = Tag::open(node, "text")?;
     tag.expect("class", "code")?;
     tag.expect("x", "12")?;
@@ -108,6 +108,7 @@ fn read_line<'a>(
     tag.expect("data-rv-kind", "code_line")?;
     tag.expect("data-rv-line", n.to_string())?;
     let y = tag.coord("y")?;
+    let tracks = tag.coord("data-rv-tracks")?;
     tag.finish()?;
 
     let mut parts = node.children();
@@ -131,7 +132,7 @@ fn read_line<'a>(
         column += body.encode_utf16().count();
     }
     ensure!(s == visible_text(raw), "source changed on line {n}");
-    Ok(y - 5)
+    Ok((y - 5, tracks))
 }
 
 // Resolve each individual identifier, including every component of
@@ -301,12 +302,34 @@ pub(super) fn inspect(
             visible += 1;
             row.visible = visible;
             let line = elements.next().context("missing code line")?;
-            row.first = read_line(line, visible, digits, &mut spans, raw)?;
-            let before = row.first - if headers.contains(&(i + 1)) { 36 } else { 0 };
+            let (center, tracks) = read_line(line, visible, digits, &mut spans, raw)?;
+            // Every advertised track must be occupied (see complete).
+            ensure!(
+                (1..=height / 36 + 1).contains(&tracks),
+                "invalid track count"
+            );
+            let half = (tracks - 1) * 18;
+            row.first = center - half;
+            row.last = center + half;
+            let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
             if let Some(p) = previous {
-                rows[p].last = before - 36;
+                let above = &rows[p];
+                let mid = (above.first + above.last) / 2;
+                // Both extremes must be nearer to their own text.
+                ensure!(
+                    mid + center >= 2 * above.last + 18 && mid + center <= 2 * row.first - 18,
+                    "ambiguous source row"
+                );
+                let room = row.first - above.last;
+                ensure!(room >= 36 + header, "overlapping rows");
+                ensure!(
+                    room == 36 + header
+                        || mid + center == 2 * above.last + 18
+                        || mid + center == 2 * row.first - 18,
+                    "unused space between rows"
+                );
             } else {
-                ensure!(before == 28, "first baseline");
+                ensure!(row.first == 28 + header, "first baseline");
             }
             previous = Some(i);
             expected_width = expected_width.max(
@@ -326,7 +349,7 @@ pub(super) fn inspect(
         rows.push(row);
     }
     if let Some(p) = previous {
-        rows[p].last = height - 30;
+        ensure!(rows[p].last == height - 30, "last baseline");
     } else {
         ensure!(height == 50, "empty page height");
     }

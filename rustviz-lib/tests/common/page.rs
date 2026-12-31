@@ -99,6 +99,7 @@ struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
+    baselines: Vec<usize>,
 }
 
 impl<'a> Source<'a> {
@@ -108,15 +109,15 @@ impl<'a> Source<'a> {
         let mut visible = vec![];
         let mut original = text.split('\n').map(displayed);
         let may_hide = text.contains("rustviz") && text.contains("hide");
-        let mut prev = 0;
+        let mut baselines = vec![];
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
             let i = visible.len() + 1;
             assert_eq!(number(row, "data-rv-line"), i);
             assert_eq!(row.attribute("data-rv-id").unwrap(), format!("code:L{i}"));
             assert_eq!(row.attribute("data-rv-kind"), Some("code_line"));
             let y = number(row, "y");
-            assert!(y > prev);
-            prev = y;
+            assert!(baselines.last().is_none_or(|&prev| y > prev));
+            baselines.push(y);
             let gutter = row.first_element_child().unwrap();
             assert_eq!(gutter.attribute("class"), Some("line-number"));
             assert_eq!(gutter.text().unwrap().trim(), i.to_string());
@@ -142,6 +143,7 @@ impl<'a> Source<'a> {
             text,
             physical,
             visible,
+            baselines,
         }
     }
 
@@ -428,6 +430,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert!(mark.children().any(|n| n.has_tag_name("polygon")));
             }
             "dot" => {
+                // Independently read the nearest printed line. Use the
+                // actual baseline, without trusting the track metadata.
+                let y = number(mark.first_element_child().unwrap(), "cy");
+                let d = y.abs_diff(source.baselines[a - 1]);
+                if a > 1 {
+                    assert!(d < y.abs_diff(source.baselines[a - 2]));
+                }
+                if let Some(&next) = source.baselines.get(a) {
+                    assert!(d < y.abs_diff(next));
+                }
                 let triangle = mark
                     .children()
                     .any(|n| n.attribute("class") == Some("notch"));

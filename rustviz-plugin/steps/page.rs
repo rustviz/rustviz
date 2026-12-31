@@ -914,6 +914,10 @@ fn release_follows_the_copy_or_inner_destruction_and_never_transfers_a_value() {
     );
     let end = marks(&doc, "arrow").find(|&n| at(n, "7", "r")).unwrap();
     assert_eq!(end.attribute("data-rv-event"), Some("end_borrow"));
+    assert_eq!(
+        end.attribute("data-tooltip-text"),
+        Some("r isn’t used after L7, so the immutable borrow of x ends here.")
+    );
     assert_eq!(end.attribute("data-rv-to"), issue.attribute("data-rv-var"));
     assert_eq!(end.attribute("data-rv-var"), issue.attribute("data-rv-to"));
     assert_eq!(details(end)["items"][0]["fact"], json!({"Release":0}));
