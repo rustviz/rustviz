@@ -284,6 +284,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         let end = segment.args().span_ext().unwrap_or(segment.ident.span);
         let path = self.file.written(self.start(f.span)?.to(end))?;
+        // Even a constructor with a simple result type can contain
+        // a const block in the path, with other definitions and names
+        // of its own. That is not one callable name for this lesson.
+        if tokenize(self.file.snippet(path), FrontmatterAllowed::No).any(|t| t.kind == K::OpenBrace)
+        {
+            return Err((Block, f.span));
+        }
         self.charge(path);
         let definition = self.cx.def_path_str(id);
         let (args, text) = match role {
@@ -338,7 +345,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Tup([]) => Form::Literal(site),
             E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_)) => {
                 self.plain(arg)?;
-                Form::Literal(self.file.written(self.start(e.span)?)?)
+                // The leading minus dates the value. Include its
+                // operand in the link, even when it starts later.
+                Form::Literal(self.file.written(self.start(e.span)?.to(arg.span))?)
             }
             E::Assign(left, right, _) => Form::Assign {
                 value: Box::new(self.expr(right)?),

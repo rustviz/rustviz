@@ -1,0 +1,484 @@
+//! Consume the exact set of visible marks. Check the actual ink
+//! for each one, including connectors without hovers.
+use super::*;
+use super::{
+    captions::{Caption, Fact},
+    tracks::{Bounds, Geometry},
+};
+use unicode_width::UnicodeWidthStr;
+
+struct Mark<'a> {
+    el: Element<'a>,
+    tag: Tag<'a>,
+    kind: &'a str,
+    caption: Option<Caption>,
+}
+
+impl<'a> Mark<'a> {
+    fn read(el: Element<'a>, owner: u32, serial: &mut usize) -> Result<Self> {
+        let mut tag = Tag::open(el, "g")?;
+        let kind = tag.read("data-rv-kind")?;
+        let caption = if matches!(kind, "connector" | "temporary") {
+            None
+        } else {
+            tag.expect(
+                "class",
+                if kind == "fn" {
+                    "tooltip-trigger fn-trigger"
+                } else {
+                    "tooltip-trigger"
+                },
+            )?;
+            tag.expect("data-rv-body", owner.to_string())?;
+            tag.expect("data-rv-id", format!("b{owner}m{serial}"))?;
+            *serial += 1;
+            Some(Caption::read(&mut tag)?)
+        };
+        Ok(Self {
+            el,
+            tag,
+            kind,
+            caption,
+        })
+    }
+
+    fn caption(&self) -> Result<&Caption> {
+        self.caption.as_ref().context("missing hover")
+    }
+
+    fn dates(&mut self, grid: &Grid, first: usize, last: usize) -> Result<()> {
+        self.tag
+            .expect("data-rv-line", grid.visible(first).to_string())?;
+        self.tag
+            .expect("data-rv-line-end", grid.visible(last).to_string())
+    }
+
+    fn subject(&mut self, g: &Grid, owner: u32, c: &Contract, p: Subject) -> Result<()> {
+        let key = p.key(owner);
+        self.tag.expect("data-rv-var", &key)?;
+        self.tag.expect("data-hash", key)?;
+        self.tag.expect("data-rv-label", c.name(p))?;
+        let color = match p {
+            Subject::Call(i) => g.call_colors[&c.calls[&i].1.start],
+            _ => p.color(),
+        };
+        self.tag.expect("style", ink(color))?;
+        Ok(())
+    }
+
+    fn index(&self, prefix: char, owner: u32) -> Result<usize> {
+        Ok(self
+            .el
+            .attribute("data-rv-var")
+            .and_then(|s| s.strip_prefix(&format!("{prefix}{owner}-")))
+            .context("wrong owner or subject")?
+            .parse()?)
+    }
+}
+
+#[derive(Default)]
+struct Axis<'a> {
+    dots: Vec<Mark<'a>>,
+    strokes: Vec<Mark<'a>>,
+}
+
+fn heading(el: Element<'_>, y: Px, name: &str, instance: bool) -> Result<Px> {
+    let mut t = Tag::open(el, "text")?;
+    ensure!(text(el)? == name, "wrong label");
+    if instance {
+        t.expect("class", "instance")?;
+    } else {
+        t.expect("class", "label")?;
+        t.expect("text-anchor", "middle")?;
+    }
+    t.expect("y", y.to_string())?;
+    let x = t.coord("x")?;
+    t.finish()?;
+    Ok(x)
+}
+
+fn dot(el: Element<'_>, x: Px, drop: bool) -> Result<Px> {
+    let mut marks = el.children();
+    let circle = marks.next().context("missing dot")?;
+    let y = number(circle.attribute("cy").context("dot center")?)?;
+    leaf(
+        circle,
+        "circle",
+        &[
+            ("cx", &x.to_string()),
+            ("cy", &y.to_string()),
+            ("r", "6"),
+            ("fill", "var(--ink)"),
+        ],
+    )?;
+    if drop {
+        let corners = format!("{},{} {},{} {},{}", x - 4, y - 2, x + 4, y - 2, x, y + 4);
+        leaf(
+            marks.next().context("missing destruction mark")?,
+            "polygon",
+            &[("class", "notch"), ("points", &corners)],
+        )?;
+    }
+    ensure!(marks.next().is_none(), "extra shape on dot");
+    Ok(y)
+}
+
+// Match whole changes, allowing adjacent changes to share a dot
+// on their common row. A replacement must accompany its receipt.
+fn column(
+    history: &History,
+    grid: &mut Grid,
+    geo: &mut Geometry,
+    slot: Slot,
+    col: &Column,
+    axis: Axis<'_>,
+) -> Result<()> {
+    let mut changes = col.changes.as_slice();
+    let x = geo.columns[slot];
+    let mut states = BTreeMap::new();
+    let mut previous = 0;
+    for mut mark in axis.dots {
+        let row = changes.first().context("extra dot")?.row;
+        let count = mark.caption()?.items.len();
+        let (mut n, mut words) = (0, 0);
+        let mut drop = None;
+        while words < count {
+            let change = changes.get(n).context("extra dot text")?;
+            ensure!(change.row == row, "different rows on one dot");
+            // At a common height all reads take the same value.
+            // A self-transfer arrives here at its Write, never as a
+            // second Read. A closure can only be the last change.
+            if n > 0 && change.after.is_some() {
+                ensure!(
+                    matches!(history.events[change.order].action,
+                        history::Action::Read { source, .. } if source.slot == slot),
+                    "write on an occupied dot"
+                );
+            }
+            if let Some(d) = change.destruction {
+                ensure!(drop.replace(d).is_none(), "two drops on one dot");
+            }
+            n += 1;
+            words += change.words.len();
+        }
+        let (group, rest) = changes.split_at(n);
+        changes = rest;
+        mark.caption()?
+            .verify(grid, group.iter().flat_map(|c| &c.words))?;
+        mark.dates(grid, row, row)?;
+        if let Some(d) = drop {
+            mark.tag.expect("data-rv-drop", "true")?;
+            mark.tag.expect("data-rv-destruction", d.to_string())?;
+        }
+        mark.tag.finish()?;
+        let y = dot(mark.el, x, drop.is_some())?;
+        grid.use_track(row, y)?;
+        geo.dot(slot, y, group)?;
+        ensure!(y > previous, "dots out of order");
+        previous = y;
+        states.insert(y, group.last().context("empty dot")?.after);
+    }
+    ensure!(changes.is_empty() && !states.is_empty(), "missing dot");
+    // Partition vertically at the union of the observed dot centers
+    // and the required gap boundaries. The last dot before a segment
+    // determines its shape independently of any insertion answer.
+    let mut boundaries: BTreeSet<Px> = states.keys().copied().collect();
+    let mut starts = BTreeMap::new();
+    for g in &col.intervals {
+        let a = grid.last(g.first - 1);
+        let b = grid.first(g.last);
+        ensure!(
+            a < b && starts.insert(a, (b, g)).is_none(),
+            "overlapping gaps"
+        );
+        boundaries.extend([a, b]);
+    }
+    let mut lines = axis.strokes.into_iter();
+    for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
+        let state = states
+            .range(..=a)
+            .next_back()
+            .and_then(|(_, v)| *v)
+            .context("stroke outside lifetime")?;
+        let mut mark = lines.next().context("missing stroke")?;
+        if let Some((end, g)) = starts.remove(&a) {
+            ensure!(end == b && state == g.state, "gap crosses a change");
+            mark.dates(grid, g.first - 1, g.last)?;
+            mark.caption()?.verify(grid, [&g.word])?;
+        } else {
+            ensure!(mark.kind == "connector", "hover outside a gap");
+            mark.tag.expect("pointer-events", "none")?;
+        }
+        stroke(mark, x, a, b, state)?;
+    }
+    ensure!(
+        lines.next().is_none() && starts.is_empty(),
+        "extra stroke or missing gap"
+    );
+    Ok(())
+}
+fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
+    let class = match state {
+        Access::ReadWrite => "full_privilege",
+        Access::Read => "partial_privilege",
+        Access::None => "full_privilege_uninit",
+    };
+    m.tag.expect("data-rv-state", class)?;
+    m.tag.expect("stroke", "var(--ink)")?;
+    m.tag.expect("fill", "none")?;
+    m.tag.finish()?;
+    let mut paths = m.el.children();
+    let mut take = || paths.next().context("missing vertical stroke");
+    let points = |x| format!("{x},{a} {x},{b}");
+    if m.kind == "line" {
+        leaf(
+            take()?,
+            "polyline",
+            &[
+                ("class", "hit"),
+                ("stroke-width", "13"),
+                ("points", &points(x)),
+            ],
+        )?;
+    }
+    if state == Access::ReadWrite {
+        leaf(
+            take()?,
+            "polyline",
+            &[("stroke-width", "5"), ("points", &points(x))],
+        )?;
+    } else {
+        for at in [x - 2, x + 2] {
+            let raw = points(at);
+            let mut attrs = vec![("stroke-width", "1.6"), ("points", raw.as_str())];
+            if state == Access::None {
+                attrs.push(("stroke-dasharray", "4 3"));
+            }
+            leaf(take()?, "polyline", &attrs)?;
+        }
+    }
+    ensure!(paths.next().is_none(), "extra stroke");
+    Ok(())
+}
+
+fn arrows(
+    grid: &mut Grid,
+    geo: &mut Geometry,
+    owner: u32,
+    c: &Contract,
+    arrows: Vec<Mark<'_>>,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for mut mark in arrows {
+        let Fact::Event(id) = mark.caption()?.items[0].fact else {
+            bail!("arrow without event")
+        };
+        ensure!(seen.insert(id), "repeated arrow");
+        let t = c.transfers.get(&id).context("unexpected arrow")?;
+        mark.subject(grid, owner, c, t.from)?;
+        mark.dates(grid, t.row, t.row)?;
+        mark.caption()?.verify(grid, [&t.word])?;
+        mark.tag.expect("data-rv-to", t.to.key(owner))?;
+        mark.tag.expect("data-rv-to-label", c.name(t.to))?;
+        mark.tag.expect(
+            "data-rv-event",
+            if t.from == Subject::Caller {
+                "init_ref_param"
+            } else if t.moves {
+                "move"
+            } else {
+                "copy"
+            },
+        )?;
+        mark.tag.finish()?;
+        let y = geo
+            .route(mark.el, id, t)
+            .with_context(|| format!("route of event {id}"))?;
+        grid.use_track(t.row, y)?;
+    }
+    ensure!(seen.len() == c.transfers.len(), "missing arrow");
+    Ok(())
+}
+
+fn signs(
+    grid: &mut Grid,
+    geo: &mut Geometry,
+    owner: u32,
+    c: &Contract,
+    signs: Vec<Mark<'_>>,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for mut mark in signs {
+        let id = mark.index('f', owner)?;
+        ensure!(c.calls.contains_key(&id), "unknown call");
+        mark.subject(grid, owner, c, Subject::Call(id))?;
+        let [hit, glyph] = children(mark.el)?;
+        let mut t = Tag::open(glyph, "text")?;
+        t.expect("class", "fn-sign")?;
+        t.expect("text-anchor", "middle")?;
+        ensure!(text(glyph)? == "ƒ", "wrong function sign");
+        let x = t.coord("x")?;
+        let y = t.coord("y")? - 6;
+        t.finish()?;
+        leaf(
+            hit,
+            "rect",
+            &[
+                ("width", "20"),
+                ("height", "26"),
+                ("fill", "transparent"),
+                ("x", &(x - 10).to_string()),
+                ("y", &(y - 13).to_string()),
+            ],
+        )?;
+        let row = if let Some((call, event)) = geo.sign(x, y)? {
+            ensure!(id == call, "sign of another call");
+            let tr = &c.transfers[&event];
+            mark.caption()?.verify(grid, &tr.sign)?;
+            // A bare ƒ dates the operand. An explicit result sentence
+            // also dates the later call, even without an outgoing arrow.
+            for sentence in &tr.sign {
+                if let Fact::Event(k) = sentence.fact {
+                    geo.date(k, y)?;
+                }
+            }
+            tr.row
+        } else {
+            let (row, dest, sentence) = c.free.get(&id).context("extra sign")?;
+            ensure!(seen.insert(id), "repeated free sign");
+            mark.caption()?.verify(grid, [sentence])?;
+            geo.date(id, y)?;
+            geo.forward(id, *dest, *row, x, y);
+            *row
+        };
+        grid.use_track(row, y)?;
+        mark.dates(grid, row, row)?;
+        mark.tag.finish()?;
+    }
+    ensure!(seen.len() == c.free.len(), "missing free sign");
+    Ok(())
+}
+
+fn body(
+    grid: &mut Grid,
+    member: &Member<'_>,
+    group: Element<'_>,
+    contract: Contract,
+    width: Px,
+) -> Result<Bounds> {
+    let owner = member.owner;
+    let mut tag = Tag::open(group, "g")?;
+    tag.expect("data-rv-owner", owner.to_string())?;
+    tag.finish()?;
+    let mut contents = group.children();
+    let mut geo = Geometry::new(width);
+    let mut serial = 0;
+    let y = grid.first(member.top) - 36 + 5;
+    if let Some(label) = member.instance {
+        let x = heading(
+            contents.next().context("missing module name")?,
+            y,
+            label,
+            true,
+        )?;
+        geo.bounds.include(x, x + 16 * label.width() as Px + 16);
+    }
+    let mut columns = vec![];
+    for (s, col) in contract.columns.iter().enumerate() {
+        let mut m = Mark::read(
+            contents.next().context("missing column")?,
+            owner,
+            &mut serial,
+        )?;
+        m.subject(grid, owner, &contract, Subject::Slot(s))?;
+        if col.title.is_empty() {
+            ensure!(m.kind == "temporary", "wrong temporary header");
+        } else {
+            ensure!(m.kind == "header", "wrong binding header");
+            m.caption()?.verify(grid, &col.title)?;
+            m.dates(grid, member.top, member.top)?;
+        }
+        m.tag.finish()?;
+        let [label] = children(m.el)?;
+        let x = heading(label, y, &col.label, false)?;
+        let room = (8 * col.label.width() as Px + 4).max(52);
+        ensure!(x - room >= geo.bounds.right, "overlapping labels");
+        geo.bounds.include(x - room, x + room);
+        geo.columns.push(x);
+        columns.push(Axis::default());
+    }
+    let mut routes = vec![];
+    let mut glyphs = vec![];
+    let mut layer = 0;
+    for el in contents {
+        let mut m = Mark::read(el, owner, &mut serial)?;
+        let z = match m.kind {
+            "line" | "connector" => 1,
+            "arrow" => 2,
+            "dot" => 3,
+            "fn" => 4,
+            kind => bail!("unknown mark {kind}"),
+        };
+        ensure!(z >= layer, "changed paint order");
+        layer = z;
+        match z {
+            2 => routes.push(m),
+            4 => glyphs.push(m),
+            _ => {
+                let slot = m.index('v', owner)?;
+                let axis = columns.get_mut(slot).context("unknown column")?;
+                m.subject(grid, owner, &contract, Subject::Slot(slot))?;
+                if z == 1 {
+                    axis.strokes.push(m);
+                } else {
+                    axis.dots.push(m);
+                }
+            }
+        }
+    }
+    for (slot, axis) in columns.into_iter().enumerate() {
+        column(
+            member.h,
+            grid,
+            &mut geo,
+            slot,
+            &contract.columns[slot],
+            axis,
+        )
+        .with_context(|| format!("column {slot}"))?;
+    }
+    arrows(grid, &mut geo, owner, &contract, routes)?;
+    signs(grid, &mut geo, owner, &contract, glyphs)?;
+    geo.finish(width)
+}
+
+pub(super) fn inspect(
+    file: &File,
+    doc: &Document<'_>,
+    members: &[Member<'_>],
+    grid: &mut Grid,
+    height: Px,
+) -> Result<()> {
+    let (width, mut groups) = xml::panel(doc, "timeline", height)?;
+    ensure!(width >= 128, "narrow panel");
+    // Compare the actual horizontal extents of all bodies whose
+    // physical row ranges overlap. The greatest right edge still
+    // active is the strongest bound, even with nested definitions.
+    let mut extents = std::collections::BinaryHeap::<(Px, usize)>::new();
+    for m in members {
+        let contract =
+            Contract::derive(file, m, grid).with_context(|| format!("history {}", m.owner))?;
+        let group = groups.next().context("missing body")?;
+        let area =
+            body(grid, m, group, contract, width).with_context(|| format!("body {}", m.owner))?;
+        while extents.peek().is_some_and(|&(_, end)| end < m.top) {
+            extents.pop();
+        }
+        if let Some(&(right, _)) = extents.peek() {
+            ensure!(right <= area.left, "overlapping functions");
+        }
+        extents.push((area.right, m.f.block.last));
+    }
+    ensure!(groups.next().is_none(), "extra body");
+    grid.complete()
+}

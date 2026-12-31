@@ -7,12 +7,16 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 use serde::{Deserialize, Serialize};
 
+mod audit;
+#[cfg(test)]
+mod compiler_test;
 mod file;
 mod history;
 mod lowered;
 mod page;
 mod replay;
 pub(crate) mod selection;
+mod style;
 mod values;
 mod written;
 use file::{File, Site};
@@ -63,7 +67,7 @@ struct Exclusion {
     site: Option<Site>,
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 #[serde(tag = "decision")]
 enum Decision {
     Inside,
@@ -203,6 +207,20 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
         .collect()
 }
 
+fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) {
+    if let Trace::Values | Trace::Checked | Trace::Page = trace {
+        for record in records {
+            if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
+                let result = values::evaluate(f);
+                if let (Trace::Checked | Trace::Page, Ok(proposed)) = (trace, &result) {
+                    record.proof = Some(replay::check(tcx, file, record.def, f, proposed));
+                }
+                record.values = Some(result);
+            }
+        }
+    }
+}
+
 pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
     if tcx.dcx().has_errors().is_some() {
         return;
@@ -216,20 +234,10 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
         return;
     };
     let mut records = read(tcx, &mut file);
-    if let Trace::Values | Trace::Checked | Trace::Page = trace {
-        for record in &mut records {
-            if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
-                let result = values::evaluate(f);
-                if let (Trace::Checked | Trace::Page, Ok(proposed)) = (trace, &result) {
-                    record.proof = Some(replay::check(tcx, &file, record.def, f, proposed));
-                }
-                record.values = Some(result);
-            }
-        }
-    }
+    evidence(tcx, &file, &mut records, trace);
     let json = match trace {
-        Trace::Page => serde_json::to_string(&page::render(&file, &records)),
-        _ => serde_json::to_string(&records),
+        Trace::Page => audit::publish(&file, &records, page::render(&file, &records)),
+        _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
     match json {
         Ok(text) => match &args.stage {
@@ -243,7 +251,7 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
         },
         Err(error) => {
             tcx.dcx()
-                .err(format!("rustviz: cannot serialize lesson trace: {error}"));
+                .err(format!("rustviz: cannot publish lesson: {error:#}"));
         }
     }
 }

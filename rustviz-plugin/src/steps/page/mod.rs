@@ -15,25 +15,23 @@ mod layout;
 mod model;
 mod svg;
 
-#[derive(Serialize)]
 pub(super) struct Page<'a> {
-    code_panel: String,
-    timeline_panel: String,
-    height: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    notes: Vec<String>,
-    inventory: Vec<Entry<'a>>,
+    pub code_panel: String,
+    pub timeline_panel: String,
+    pub height: usize,
+    pub notes: Vec<String>,
+    pub inventory: Vec<Entry<'a>>,
 }
 
 #[derive(Serialize)]
-struct Entry<'a> {
-    owner: u32,
-    name: &'a str,
-    heading: Site,
+pub(super) struct Entry<'a> {
+    pub owner: u32,
+    pub name: &'a str,
+    pub heading: Site,
     #[serde(flatten)]
-    decision: &'a Decision,
-    drawn: bool,
-    notice: Option<Notice>,
+    pub decision: &'a Decision,
+    pub drawn: bool,
+    pub notice: Option<Notice>,
 }
 
 // All geometry uses physical rows. Convert dates to the consecutive
@@ -65,6 +63,10 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
+    let mut counts = BTreeMap::<_, usize>::new();
+    for r in records {
+        *counts.entry(r.heading.start).or_default() += 1;
+    }
     for r in records {
         let notice = match &r.decision {
             Decision::Author { .. } => None,
@@ -74,7 +76,11 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (&r.written, &r.values, &r.proof) {
                 (Ok(f), Some(Ok(h)), Some(Ok(_))) => {
-                    bodies.push(describe::body(file, &lines, r.owner, r.heading, f, h));
+                    let mut body = describe::body(file, &lines, r.owner, r.heading, f, h);
+                    if counts[&r.heading.start] > 1 {
+                        body.instance = Some(r.name.clone());
+                    }
+                    bodies.push(body);
                     None
                 }
                 _ => Some(Notice::Unchecked),

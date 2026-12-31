@@ -2,6 +2,7 @@
 
 import html
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -23,7 +24,8 @@ svg { display: block; }
 <p>Hover over a name, line, dot, arrow or <i>ƒ</i> on the right to read its explanation.
 Numbers link each statement to its source.</p>""")
 for note in page.get("notes", []):
-    print(f"<p>{html.escape(note)}</p>")
+    names = re.sub(r"`([^`]+)`", r'<code dir="auto">\1</code>', html.escape(note))
+    print(f"<p>{names}</p>")
 print("<main>")
 for key, kind in [("code_panel", "code_panel"), ("timeline_panel", "tl_panel")]:
     print(f'<div class="lesson {kind}">{page[key]}</div>')

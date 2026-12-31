@@ -1,0 +1,35 @@
+# Page and history formats
+
+Use `cargo rv-plugin --lesson page` for the preview JSON and
+`cargo rv-plugin --lesson checked` for the compiler comparison. These
+fields belong to the opt-in lesson. The default plugin output is unchanged.
+
+## Checked input
+
+An array in file order, one record per function body. `name` is a qualified Rust name. `owner` is rustc's numeric local definition index and is the unique key within one crate. `heading` is a Site. All Sites have first and last physical row (one-based, both included), start and end UTF-8 byte offsets (zero-based, end excluded) in rustc's normalized file. The leading BOM and CR in CRLF are gone. A last newline gives one additional blank row.
+
+The decision tag is one of Inside, Outside, Author, Unchecked, Crowded and TooLarge. Extra fields provide Author's line and hidden flag or the failed size comparison. `written` and `lowered` are tagged Result values. For Inside records, `written.Ok` gives block Site, result Kind, count of parameters, bindings in slot order, typed statements and optional tail. A binding has compiler name, token Site, ty and mutable. The printed identifier is rustc's display spelling, e.g. r#type retains its required prefix but r#ordinary is ordinary. `lowered` records admission evidence. An Inside record also has `values`, and if evaluation succeeded, `proof`. A positive proof has event, gap and answer counts plus the MIR blocks of retained drops in order. An Err records a failed check.
+
+`values.Ok` is History. See [history.rs](../src/steps/history.rs) for every field. Id and Slot are zero-based usize indices. Place is {slot,token}. Kind is I32, Bool, String or Unit. The row is physical. Each event has an op tag plus the fields of its variant at top level. Other enums follow default Serde JSON, a string for a unit variant (e.g. "Constant"), a single-key object otherwise (e.g. {"From":3}). An input From references the Read or Call supplying the operand. A state Full references the Enter or Write receipt, Moved the consuming read. A gap cut is the number of events performed. Slot answers are in scope order, starting at slot 0. A cut covers insertion immediately before any physical row from first through last. Exit is the state before ordinary scope destruction. Slot labels for discarded temporaries occur only on the page, following the bindings.
+
+## Delivered output
+
+One object with inventory, optional notes, integer height, code_panel and timeline_panel. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record repeats owner, name, heading and the flattened decision. It also has drawn and a nullable notice enum (Outside, TooLong, Crowded, Unchecked). The notes array contains the visible notices in groups.
+
+The roots carry width and height in px, viewBox, xml:space and data-rv-panel. The embedded stylesheet includes the palette. The source layer has id code. Each visible row has one text element, a leading space and a tspan with class line-number followed by the code itself. Hidden rows have no text element. Row numbers on **both panels** count only visible lines. Classes var and fn mark linked identifiers. For var, data-hash is the list of stable subject keys, space-separated. For fn, hash is that list and data-hash starts at 0 before hover. A repeated module uses the same source spelling for several subjects. Classes kw, comment and string style static tokens. Browser offsets exclude the entire gutter. Forbidden XML controls are rendered as control pictures, U+FFFE and U+FFFF as U+FFFD.
+
+The timeline has one group per drawn owner, including an empty body. `data-rv-owner` gives its number. The instance text, when present, qualifies a repeated definition. The children with data-rv-kind are groups. Read the actual shapes inside them. The subject key in data-rv-var and data-hash is v{owner}-{slot}, f{owner}-{call event}, caller or literal. The name is data-rv-label. Marks carry a style setting the ink. data-rv-kind is header, temporary, line, connector, dot, arrow or fn. The noninteractive temporary and connector have no tooltip.
+
+An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. A fact is an externally tagged variant Heading(slot), Fixed(slot), End(slot), Gap([gap index,slot]), Event(event index) or Function(call index). The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
+
+The text baseline is 5 below the first track of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. The stroke groups carry data-rv-state and polyline geometry for full_privilege, partial_privilege or full_privilege_uninit. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move or copy. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
+
+## Reading an id
+
+Treat ids as opaque outside the current page. A code row has id
+`code:L5` for visible row 5. A timeline mark such as `b3m8` belongs
+to owner 3 and has ordinal 8 within that owner. Ordinals count
+interactive groups in document order from zero. Find the containing
+group with `closest('[data-rv-id]')` when the pointer hits a path
+or a glyph. Use the subject keys and the caption's evidence to
+identify transfers. Different marks may refer to the same event.

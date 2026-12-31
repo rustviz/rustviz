@@ -1,24 +1,38 @@
 //! One constructor for text, source references and their SVG marks.
 //! The caller supplies every word before this module assigns any ink.
 use super::{layout::*, model::*, *};
-use crate::svg_generator::svg_frontend::themes::theme_css;
 use std::fmt::Write;
 
 mod code;
 
 pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String) {
-    let css = theme_css() + include_str!("style.css");
-    let source = code::panel(file, lines, scene, &css);
+    let css = crate::steps::style::stylesheet();
+    // A shared token has one colour in the source. Keep every
+    // occurrence's identity, including distinct event numbers when
+    // the same file is compiled in different modules.
+    let mut links: Links = BTreeMap::new();
+    for fig in &scene.figures {
+        for &(s, p) in &fig.body.tokens {
+            links
+                .entry((s.start, s.end))
+                .or_default()
+                .push((fig.body.owner, p));
+        }
+    }
+    let source = code::panel(file, lines, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
     let index = Index::new(file, lines);
     for fig in &scene.figures {
+        write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
         let mut a = Artist {
+            links: &links,
             out: &mut panel,
             index: &index,
             fig,
             serial: 0,
         };
         a.paint();
+        panel.push_str("</g>");
     }
     panel.push_str("</svg>");
     (source, panel)
@@ -159,7 +173,10 @@ impl Details {
     }
 }
 
+type Links = BTreeMap<(usize, usize), Vec<(u32, Port)>>;
+
 struct Artist<'a> {
+    links: &'a Links,
     out: &'a mut String,
     index: &'a Index<'a>,
     fig: &'a Figure,
@@ -199,7 +216,13 @@ impl Artist<'_> {
     fn subject(&self, p: Port) -> String {
         let id = hash(self.fig.body.owner, p);
         let label = xml(&self.label(p));
-        let color = ink(p);
+        let color = match p {
+            Port::Function(i) => {
+                let site = self.fig.body.calls[&i].1;
+                ink(self.links[&(site.start, site.end)][0].1)
+            }
+            _ => ink(p),
+        };
         format!(
             r#"data-rv-var="{id}" data-rv-label="{label}" data-hash="{id}" style="--ink:var(--rv-c{color})""#
         )
@@ -207,6 +230,16 @@ impl Artist<'_> {
 
     fn paint(&mut self) {
         let fig = self.fig;
+        if let Some(name) = &fig.body.instance {
+            write!(
+                self.out,
+                r#"<text class="instance" x="{}" y="{}">{}</text>"#,
+                fig.left,
+                fig.header + 5,
+                xml(name)
+            )
+            .unwrap();
+        }
         for (slot, column) in fig.body.columns.iter().enumerate() {
             let x = fig.x[slot];
             let y = fig.header + 5;

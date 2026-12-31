@@ -6,7 +6,7 @@ Run `cargo test --locked -p rustviz-plugin --test steps`. For the trace of [pend
 SHOW_LESSON=1 cargo test --locked -p rustviz-plugin --test steps pending_arguments -- --nocapture
 ```
 
-With the plugin installed, `cargo rv-plugin --lesson values` adds a history to each [Inside](1-membership.md) record. Slots index bindings. Event numbers index `values.Ok.events`. Both start at zero. The effects are conditional on ordinary execution reaching each operation. Calls may diverge. The ordinary page still uses the existing renderer.
+With the plugin installed, `cargo rv-plugin --lesson values` adds a history to each [Inside](1-membership.md) record. Slots index bindings. Event numbers index `values.Ok.events`. Both start at zero. The effects are conditional on ordinary execution reaching each operation. Calls may diverge. Only a history that passes [the comparison](3-instructions.md) can contribute a drawing.
 
 ## Read a history
 

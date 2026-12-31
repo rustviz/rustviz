@@ -146,7 +146,10 @@ fn two_unit_writes_have_distinct_evidence_and_utf16_ranges_ignore_the_gutter() {
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["text"], items[1]["text"]);
     assert_ne!(items[0]["fact"], items[1]["fact"]);
-    assert!(marks(&timeline, "arrow").any(|n| at(n, "11", "literal")));
+    let neg = marks(&timeline, "arrow")
+        .find(|&n| at(n, "11", "literal"))
+        .unwrap();
+    assert_eq!(details(neg)["pieces"], json!([[[11, 8, 11]]]));
     let transfer = marks(&timeline, "arrow")
         .find(|&n| at(n, "18", "r#type"))
         .unwrap();
@@ -210,6 +213,129 @@ fn a_qualified_path_is_visible_in_both_hovers() {
         assert_eq!(mark.attribute("data-tooltip-text"), Some(caption));
         assert_eq!(details(mark)["pieces"], json!([[[12, 4, 16]]]));
     }
+}
+
+#[test]
+fn two_readings_of_one_module_have_separate_columns_and_shared_source_tokens() {
+    use std::{fs, process::Command};
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='twice'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/lib.rs"), include_str!("5/modules.rs")).unwrap();
+    fs::write(root.join("src/shared.rs"), include_str!("5/shared.rs")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
+        .current_dir(root)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .args(["rv-plugin", "--lesson", "page", "--file", "src/shared.rs"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let page: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(page.get("notes").is_none());
+    assert_eq!(
+        page["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["decision"] == "Author")
+            .count(),
+        4
+    );
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let source = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        timeline
+            .descendants()
+            .filter(|e| e.attribute("class") == Some("instance"))
+            .map(|e| e.text().unwrap())
+            .collect::<Vec<_>>(),
+        ["a::m::relay", "b::m::relay"]
+    );
+    let xs = marks(&timeline, "header")
+        .map(|h| {
+            h.first_element_child()
+                .unwrap()
+                .attribute("x")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(xs.len(), 6);
+    assert!(xs.windows(2).all(|p| p[0] < p[1]));
+    let mut calls = BTreeSet::new();
+    for el in marks(&timeline, "fn") {
+        calls.insert(el.attribute("data-hash").unwrap());
+    }
+    assert_eq!(calls.len(), 2);
+    let mut seen = 0;
+    for el in source.descendants() {
+        match el.attribute("class") {
+            Some("fn") => {
+                assert_eq!(
+                    el.attribute("hash")
+                        .unwrap()
+                        .split_whitespace()
+                        .collect::<BTreeSet<_>>(),
+                    calls
+                );
+                seen += 1;
+            }
+            Some("var") => assert_eq!(
+                el.attribute("data-hash")
+                    .unwrap()
+                    .split_whitespace()
+                    .count(),
+                2
+            ),
+            _ => {}
+        }
+    }
+    assert_eq!(seen, 2);
+    assert_eq!(
+        marks(&timeline, "dot")
+            .filter(|n| n.has_attribute("data-rv-destruction"))
+            .count(),
+        1
+    );
+    assert!(!page["code_panel"].as_str().unwrap().contains("hidden"));
+}
+
+#[test]
+fn a_function_in_a_type_does_not_share_a_column_with_its_enclosing_function() {
+    let page = draw("5/nested");
+    let entries = page["inventory"].as_array().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|r| r["decision"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Inside", "Inside", "Outside", "Inside"]
+    );
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let xs = marks(&timeline, "header")
+        .map(|n| {
+            n.first_element_child()
+                .unwrap()
+                .attribute("x")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(xs.len(), 4);
+    assert!(xs[0] < xs[1] && xs[1] < xs[2]);
+    assert_eq!(xs[0], xs[3]);
 }
 
 #[test]
@@ -316,6 +442,139 @@ fn a_tail_call_returning_unit_shows_only_the_argument_transfer() {
     let unused = marks(&tl, "dot").find(|&n| at(n, "20", "n")).unwrap();
     assert_eq!(
         unused.attribute("data-tooltip-text"),
-        Some("n is copied, but the copy isn't used.")
+        Some("n is copied, but the copy isn’t used.")
+    );
+}
+
+#[test]
+fn forwarding_does_not_step_over_an_assignment() {
+    let page = draw("5/forward");
+    assert!(page.get("notes").is_none());
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let result = |row, text| {
+        let n = marks(&tl, "fn")
+            .find(|n| {
+                n.attribute("data-rv-line") == Some(row)
+                    && n.attribute("data-tooltip-text") == Some(text)
+            })
+            .unwrap();
+        n.last_element_child()
+            .unwrap()
+            .attribute("y")
+            .unwrap()
+            .parse::<i32>()
+            .unwrap()
+            - 6
+    };
+    let dot = |row, text| {
+        marks(&tl, "dot")
+            .find(|&n| at(n, row, "s") && n.attribute("data-tooltip-text").unwrap().contains(text))
+            .unwrap()
+            .first_element_child()
+            .unwrap()
+            .attribute("cy")
+            .unwrap()
+            .parse::<i32>()
+            .unwrap()
+    };
+    let after = result("7", "keep moves a String into keep.");
+    let receipt = dot("7", "String::from moves a String into s.");
+    assert!(dot("7", "s moves into keep.") < receipt && receipt <= after);
+    let before = result("12", "String::from moves a String into keep.");
+    let read = dot("12", "s moves into s.");
+    assert!(before <= read && read < dot("12", "keep moves a String into s."));
+}
+
+#[test]
+fn names_are_isolated_and_negative_returns_include_the_number() {
+    let page = draw("5/names");
+    assert!(page.get("notes").is_none());
+    let code = page["code_panel"].as_str().unwrap();
+    assert!(code.contains("text.code > tspan { unicode-bidi:isolate; }"));
+    let src = Document::parse(code).unwrap();
+    let vars: Vec<_> = src
+        .descendants()
+        .filter(|n| n.attribute("class") == Some("var"))
+        .filter_map(|n| n.text())
+        .take(6)
+        .collect();
+    assert_eq!(vars, ["א", "ב", "א", "גד", "הו", "גד"]);
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let x: Vec<_> = marks(&tl, "header")
+        .filter(|n| n.attribute("data-rv-line") == Some("5"))
+        .map(|n| {
+            n.first_element_child()
+                .unwrap()
+                .attribute("x")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(x.len(), 2);
+    assert!(x[1] - x[0] >= 8 * 16 + 8);
+    let literal = |row| {
+        details(
+            marks(&tl, "arrow")
+                .find(|&n| at(n, row, "literal"))
+                .unwrap(),
+        )
+    };
+    assert_eq!(literal("7")["pieces"], json!([[[7, 22, 24]]]));
+    let parts = literal("9");
+    let span = parts["pieces"][0].as_array().unwrap();
+    assert_eq!(span[0][1], 4);
+    assert_eq!(span.last().unwrap()[0], 10);
+    assert!(span.last().unwrap()[2].as_u64().unwrap() >= 7);
+    let raw = marks(&tl, "arrow").find(|&n| at(n, "13", "אב")).unwrap();
+    assert_eq!(
+        details(raw)["pieces"],
+        json!([[[13, 31, 35]], [[13, 24, 28]]])
+    );
+}
+
+#[test]
+fn a_literal_dot_stays_clear_and_two_drops_stay_distinct() {
+    let page = draw("5/space");
+    assert!(page.get("notes").is_none());
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let dots = |row, name| {
+        marks(&tl, "dot")
+            .filter(|&n| at(n, row, name))
+            .map(|n| {
+                let y = n
+                    .first_element_child()
+                    .unwrap()
+                    .attribute("cy")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap();
+                (
+                    y,
+                    n.attribute("data-rv-destruction"),
+                    n.attribute("data-tooltip-text").unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let a = dots("4", "a");
+    let b = dots("4", "b");
+    let c = dots("4", "c");
+    assert_eq!((a.len(), b.len(), c.len()), (1, 1, 1));
+    assert_eq!(a[0].0, c[0].0);
+    assert_eq!(b[0].2, "b is assigned an i32.");
+    assert!(b[0].0 < a[0].0, "b would be on the shaft from a to c");
+
+    let x = dots("8", "x");
+    assert_eq!(x.len(), 2);
+    assert!(x[0].0 < x[1].0);
+    assert!(x.iter().all(|(_, d, _)| d.is_some()) && x[0].1 != x[1].1);
+    assert_eq!(
+        x[0].2,
+        "The String that x owned is dropped here. String::from moves a String into x."
+    );
+    assert_eq!(
+        x[1].2,
+        "x goes out of scope. The String it owns is dropped here."
     );
 }

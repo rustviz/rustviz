@@ -105,6 +105,7 @@ pub(super) struct Interval {
 
 pub(super) struct Body {
     pub owner: u32,
+    pub instance: Option<String>,
     pub top: usize,
     pub bottom: usize,
     pub columns: Vec<Column>,

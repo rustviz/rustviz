@@ -1,0 +1,109 @@
+//! Read the hover's two projections. Even equal sentences may
+//! require different events and different numbered text ranges.
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub(super) enum Fact {
+    Heading(Slot),
+    Fixed(Slot),
+    Event(Id),
+    Function(Id),
+    End(Slot),
+    Gap(usize, Slot),
+}
+
+#[derive(Clone)]
+pub(super) struct Sentence {
+    pub fact: Fact,
+    claim: Claim,
+    sites: Vec<Site>,
+}
+
+impl Sentence {
+    pub fn at(fact: Fact, claim: Claim, site: Site) -> Self {
+        Self {
+            fact,
+            claim,
+            sites: vec![site],
+        }
+    }
+
+    pub fn event(id: Id, claim: Claim, site: Site) -> Self {
+        Self::at(Fact::Event(id), claim, site)
+    }
+
+    pub fn to(mut self, site: Option<Site>) -> Self {
+        if let Some(s) = site {
+            if s != self.sites[0] {
+                self.sites.push(s);
+            }
+        }
+        self
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Item {
+    text: String,
+    pub fact: Fact,
+    pieces: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Caption {
+    pub items: Vec<Item>,
+    pieces: Vec<Vec<[usize; 3]>>,
+}
+
+impl Caption {
+    pub fn read(tag: &mut Tag<'_>) -> Result<Self> {
+        let cap: Caption = serde_json::from_str(tag.read("data-rv-details")?)?;
+        ensure!(!cap.items.is_empty(), "empty hover");
+        let title = cap
+            .items
+            .iter()
+            .map(|i| i.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        tag.expect("data-tooltip-text", title)?;
+        Ok(cap)
+    }
+
+    // First occurrence gives a range its number. Every later
+    // occurrence must refer to that very entry, in either order.
+    pub fn verify<'a>(
+        &self,
+        grid: &Grid,
+        expected: impl IntoIterator<Item = &'a Sentence>,
+    ) -> Result<()> {
+        let mut numbers = BTreeMap::new();
+        let mut actual = self.items.iter();
+        for sentence in expected {
+            let item = actual.next().context("missing sentence")?;
+            ensure!(
+                item.fact == sentence.fact && item.text == sentence.claim.say(),
+                "wrong sentence or fact for {:?}",
+                sentence.fact
+            );
+            ensure!(item.pieces.len() == sentence.sites.len(), "link count");
+            for (&n, &site) in item.pieces.iter().zip(&sentence.sites) {
+                let next = numbers.len() + 1;
+                let known = numbers.entry((site.start, site.end)).or_insert(next);
+                ensure!(*known == n, "wrong range number");
+                if n == next {
+                    ensure!(
+                        self.pieces.get(n - 1) == Some(&grid.ranges(site)?),
+                        "wrong source range"
+                    );
+                }
+            }
+        }
+        ensure!(
+            actual.next().is_none() && numbers.len() == self.pieces.len(),
+            "extra text or range"
+        );
+        Ok(())
+    }
+}

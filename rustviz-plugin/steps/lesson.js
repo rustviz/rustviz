@@ -11,8 +11,20 @@ function helpers(classname) {
     const source = panelRoot(left);
     const timeline = panelRoot(right);
     const code = source?.querySelector('#code');
-    if (!code || !timeline || timeline.classList.contains('rv-ready')) return;
-    timeline.classList.add('rv-ready');
+    if (!code || timeline?.dataset.rvPanel !== 'timeline') return;
+    // One listener set per pair, even on mdBook's combined print page.
+    // React may replace just one panel or unmount while a tip is open.
+    if (timeline.rvPair?.code === code) return timeline.rvPair.release;
+    timeline.rvPair?.release();
+    const controller = new AbortController();
+    const events = {signal: controller.signal};
+    let active;
+    const release = () => {
+        controller.abort();
+        active?.();
+        delete timeline.rvPair;
+    };
+    timeline.rvPair = {code, release};
     let tip = document.getElementById('svg_tooltip');
     if (!tip) {
         tip = document.createElement('div');
@@ -28,7 +40,7 @@ function helpers(classname) {
         const highlight = hash => {
             if (!mark.classList.contains('fn-trigger')) return;
             for (const fn of code.querySelectorAll('.fn')) {
-                if (fn.getAttribute('hash') === mark.dataset.hash) fn.dataset.hash = hash;
+                if (fn.getAttribute('hash').split(' ').includes(mark.dataset.hash)) fn.dataset.hash = hash;
             }
         };
         function place(e) {
@@ -36,6 +48,8 @@ function helpers(classname) {
             tip.style.transform = 'translate(' + pos.x + 'px,' + pos.y + 'px)';
         }
         mark.addEventListener('mouseenter', e => {
+            active?.();
+            active = clear;
             const data = JSON.parse(mark.dataset.rvDetails);
             start = Date.now();
             showClaims(tip,data);
@@ -44,17 +58,25 @@ function helpers(classname) {
             highlight(mark.dataset.hash);
             rows = underlinePieces(code,data);
             place(e);
-        });
-        mark.addEventListener('mousemove', place);
+        }, events);
+        mark.addEventListener('mousemove', place, events);
         mark.addEventListener('mouseleave', () => {
+            if (active !== clear) return;
+            clear();
+            if (window.rvTelemetry && typeof window.rvTelemetry.tooltipHover === 'function') {
+                window.rvTelemetry.tooltipHover(classname,mark,start,Date.now());
+            }
+        }, events);
+        function clear() {
+            active = null;
             highlight(0);
             tip.style.display = 'none';
             tip.replaceChildren();
             code.querySelectorAll('.rv-pieces').forEach(g => g.remove());
             rows = [];
-            window.rvTelemetry?.tooltipHover?.(classname,mark,start,Date.now());
-        });
+        }
     }
+    return release;
 }
 
 function numberedPieces({pieces, items}) {
@@ -214,11 +236,21 @@ function underlinePieces(code, details) {
             if (from >= to || skip + to > text.getNumberOfChars()) continue;
             const a = text.getStartPositionOfChar(skip + from);
             const b = text.getEndPositionOfChar(skip + to - 1);
+            let left = Math.min(a.x,b.x), right = Math.max(a.x,b.x);
+            // In a mixed-direction token such as r#אב the last character
+            // can end in the middle of the word. Cover the whole selection.
+            if (/[^\x00-\x7f]/.test(text.textContent.slice(skip + from, skip + to))) {
+                for (let k = skip + from; k < skip + to; k++) {
+                    const box = text.getExtentOfChar(k);
+                    left = Math.min(left,box.x);
+                    right = Math.max(right,box.x + box.width);
+                }
+            }
             const line = svg('line');
             line.setAttribute('class', 'code emph');
             line.setAttribute('data-rv-piece', i + 1);
-            line.setAttribute('x1', a.x);
-            line.setAttribute('x2', b.x);
+            line.setAttribute('x1', left);
+            line.setAttribute('x2', right);
             annotations.append(line);
             let badge;
             // A second selection may start inside this one. Its
@@ -229,7 +261,7 @@ function underlinePieces(code, details) {
                 badge.textContent = i + 1;
                 annotations.append(badge);
             }
-            parts.push({line, badge, left: Math.min(a.x,b.x), right: Math.max(a.x,b.x), y: a.y});
+            parts.push({line, badge, left, right, y: a.y});
         }
     }
     annotations.style.visibility = 'hidden';

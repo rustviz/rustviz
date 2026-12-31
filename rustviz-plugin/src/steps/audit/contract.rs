@@ -1,0 +1,538 @@
+//! Obligations, computed from consumers. A write, argument, return
+//! or discard names the exact value it consumes. Look up its producer
+//! there. In particular a delayed argument never reads the slot again.
+//! This pass uses no x or y coordinates and no proposed sign or dot.
+use super::super::{
+    history::{Action, Cause, Input, Mode, State},
+    words::{temporary, Exit, To},
+    written,
+};
+use super::captions::{Fact, Sentence};
+use super::*;
+use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Subject {
+    Slot(Slot),
+    Call(Id),
+    Caller,
+    Literal,
+}
+
+impl Subject {
+    pub fn key(self, owner: u32) -> String {
+        match self {
+            Self::Slot(slot) => format!("v{owner}-{slot}"),
+            Self::Call(id) => format!("f{owner}-{id}"),
+            Self::Caller => "caller".into(),
+            Self::Literal => "literal".into(),
+        }
+    }
+
+    pub fn color(self) -> usize {
+        match self {
+            Self::Slot(s) => s % 12 + 1,
+            Self::Call(id) => (id + 3) % 12 + 1,
+            _ => 1,
+        }
+    }
+}
+
+pub(super) fn ink(color: usize) -> String {
+    format!("--ink:var(--rv-c{color})")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    ReadWrite,
+    Read,
+    None,
+}
+
+pub(super) struct Change {
+    pub order: usize,
+    pub row: usize,
+    pub destruction: Option<Id>,
+    pub words: Vec<Sentence>,
+    pub after: Option<Access>,
+}
+
+pub(super) struct Interval {
+    pub first: usize,
+    pub last: usize,
+    pub word: Sentence,
+    pub state: Access,
+}
+
+pub(super) struct Column {
+    pub label: String,
+    pub title: Vec<Sentence>,
+    pub changes: Vec<Change>,
+    pub intervals: Vec<Interval>,
+    full: Access,
+}
+
+impl Column {
+    fn add(&mut self, order: Id, row: usize, word: Sentence, after: Access) {
+        self.changes.push(Change {
+            order,
+            row,
+            words: vec![word],
+            destruction: None,
+            after: Some(after),
+        });
+    }
+
+    fn install(&mut self, order: Id, row: usize, word: Sentence, drop: Option<(Id, Site)>) {
+        let mut words = vec![];
+        if let Some((id, token)) = drop {
+            words.push(Sentence::event(
+                id,
+                Claim::Replaced(self.label.clone()),
+                token,
+            ));
+        }
+        words.push(word);
+        self.changes.push(Change {
+            order,
+            row,
+            words,
+            destruction: drop.map(|(d, _)| d),
+            after: Some(self.full),
+        });
+    }
+
+    fn close(&mut self, order: Id, row: usize, word: Sentence, destruction: Option<Id>) {
+        self.changes.push(Change {
+            order,
+            row,
+            words: vec![word],
+            destruction,
+            after: None,
+        });
+    }
+}
+
+pub(super) struct Transfer {
+    pub row: usize,
+    pub from: Subject,
+    pub to: Subject,
+    pub moves: bool,
+    pub word: Sentence,
+    pub sign: Vec<Sentence>,
+}
+
+#[derive(Default)]
+pub(super) struct Contract {
+    pub columns: Vec<Column>,
+    pub transfers: BTreeMap<Id, Transfer>,
+    pub free: BTreeMap<Id, (usize, Id, Sentence)>,
+    pub calls: BTreeMap<Id, (String, Site)>,
+}
+
+fn spelling(raw: &str) -> String {
+    // Retain whole non-trivia tokens. Adjacent identifiers around
+    // the qualification keyword "as" need separators.
+    let mut name = String::new();
+    let mut rest = raw;
+    for t in tokenize(raw, FrontmatterAllowed::No) {
+        let (word, next) = rest.split_at(t.len as usize);
+        rest = next;
+        if matches!(
+            t.kind,
+            K::LineComment { .. } | K::BlockComment { .. } | K::Whitespace
+        ) {
+            continue;
+        }
+        if word == "as" {
+            name.push_str(" as ");
+        } else {
+            name.push_str(word);
+        }
+    }
+    name
+}
+
+fn end_token(file: &File, s: Site, expected: &str) -> Result<Site> {
+    let end = s.end;
+    ensure!(file.snippet(s).ends_with(expected), "missing {expected}");
+    Ok(Site {
+        first: s.last,
+        last: s.last,
+        start: end - expected.len(),
+        end,
+    })
+}
+
+// Exactly one target is possible. Even two copies of one variable
+// in one call have different source event numbers.
+enum Destination {
+    Argument(Id),
+    Discard(Slot),
+    Binding(Id, written::Place, Option<Id>),
+    Return,
+}
+
+impl Contract {
+    pub fn name(&self, p: Subject) -> &str {
+        match p {
+            Subject::Slot(s) => &self.columns[s].label,
+            Subject::Call(i) => &self.calls[&i].0,
+            Subject::Caller => "caller",
+            Subject::Literal => "literal",
+        }
+    }
+
+    fn use_input(
+        &mut self,
+        h: &History,
+        id: Id,
+        to: Destination,
+        seen: &mut BTreeSet<Id>,
+    ) -> Result<()> {
+        use Subject::*;
+        ensure!(seen.insert(id), "reused operand {id}");
+        let e = &h.events[id];
+        let row = e.row;
+        let (from, origin, moves) = match e.action {
+            Action::Read {
+                source, ref mode, ..
+            } => (Slot(source.slot), source.token, matches!(mode, Mode::Move)),
+            Action::Call { path, result, .. } => (Call(id), path, result == Kind::String),
+            _ => bail!("invalid operand"),
+        };
+        let (dest, token) = match to {
+            Destination::Argument(i) => (Call(i), Some(self.calls[&i].1)),
+            Destination::Discard(s) => (Slot(s), None),
+            Destination::Binding(_, p, _) => (Slot(p.slot), Some(p.token)),
+            Destination::Return => (Caller, None),
+        };
+        let target = if dest == Caller {
+            To::Caller
+        } else {
+            To::Named(self.name(dest).into())
+        };
+        let who = self.name(from).to_owned();
+        let claim = match (from, moves) {
+            (Slot(_), true) => Claim::Move(who, target),
+            (Slot(_), false) => Claim::Copy(who, target),
+            (Call(_), true) => Claim::Result(who, target),
+            (Call(_), false) => {
+                let Action::Call { result, .. } = e.action else {
+                    bail!("missing result")
+                };
+                match dest {
+                    Call(_) => return Ok(()), // directly forwarded Copy
+                    Caller if result == Kind::Unit => return Ok(()),
+                    Caller => Claim::Return(result),
+                    _ => Claim::Assigned(self.name(dest).into(), result),
+                }
+            }
+            _ => bail!("unexpected producer"),
+        };
+        let word = Sentence::event(id, claim, origin).to(token);
+
+        if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
+            // Only a direct argument read immediately before the
+            // return can date both the input and the forwarded String.
+            let last = args.iter().find_map(|v| match *v {
+                Input::From(k)
+                    if k + 1 == id
+                        && h.events[k].row == row
+                        && matches!(h.events[k].action, Action::Read { .. }) =>
+                {
+                    Some(k)
+                }
+                _ => None,
+            });
+            if let Some(k) = last {
+                let arrow = self
+                    .transfers
+                    .get_mut(&k)
+                    .context("missing incoming transfer")?;
+                arrow.sign = vec![arrow.word.clone(), word];
+            } else {
+                self.free.insert(id, (row, consumer, word));
+            }
+            return Ok(());
+        }
+        let mut sign = vec![];
+        if let (Call(i), _) | (_, Call(i)) = (from, dest) {
+            let (name, path) = &self.calls[&i];
+            sign.push(Sentence::at(
+                Fact::Function(i),
+                Claim::Function(name.clone()),
+                *path,
+            ));
+        }
+        if let Slot(s) = from {
+            if from != dest {
+                let col = &mut self.columns[s];
+                col.add(
+                    id,
+                    row,
+                    word.clone(),
+                    if moves { Access::None } else { col.full },
+                );
+            }
+        }
+        match to {
+            Destination::Binding(write, p, drop) => {
+                ensure!(row == h.events[write].row, "transfer dates differ");
+                self.columns[p.slot].install(write, row, word.clone(), drop.map(|d| (d, p.token)));
+            }
+            Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
+            _ => {}
+        }
+        self.transfers.insert(
+            id,
+            Transfer {
+                row,
+                from,
+                to: dest,
+                moves,
+                word,
+                sign,
+            },
+        );
+        Ok(())
+    }
+
+    fn declarations(&mut self, f: &Function) {
+        for (slot, b) in f.bindings.iter().enumerate() {
+            let label = b.label.clone();
+            let mut title = vec![Sentence::at(
+                Fact::Heading(slot),
+                Claim::Heading(label.clone(), b.ty),
+                b.token,
+            )];
+            if !b.mutable {
+                title.push(Sentence::at(
+                    Fact::Fixed(slot),
+                    Claim::Fixed(label.clone()),
+                    b.token,
+                ));
+            }
+            self.columns.push(Column {
+                label,
+                title,
+                changes: vec![],
+                intervals: vec![],
+                full: if b.mutable {
+                    Access::ReadWrite
+                } else {
+                    Access::Read
+                },
+            });
+        }
+    }
+
+    fn gaps(&mut self, f: &Function, h: &History, grid: &Grid) {
+        for (i, gap) in h.gaps.iter().enumerate() {
+            for (slot, answer) in gap.slots.iter().enumerate() {
+                let b = &f.bindings[slot];
+                let name = b.label.clone();
+                let claim = match answer.state {
+                    State::Empty => Claim::Empty(name),
+                    State::Moved(id) => Claim::Lost {
+                        name,
+                        line: grid.visible(h.events[id].row),
+                        // A unique move ID stays until the next write.
+                        refilled: h.exit[slot] != answer.state,
+                    },
+                    State::Full(_) => {
+                        if b.ty == Kind::String {
+                            Claim::Owns(name)
+                        } else {
+                            Claim::Holds(name, b.ty)
+                        }
+                    }
+                };
+                let state = match (answer.read, answer.exclusive) {
+                    (true, true) => Access::ReadWrite,
+                    (true, false) => Access::Read,
+                    _ => Access::None,
+                };
+                self.columns[slot].intervals.push(Interval {
+                    first: gap.first,
+                    last: gap.last,
+                    state,
+                    word: Sentence::at(Fact::Gap(i, slot), claim, b.token),
+                });
+            }
+        }
+    }
+
+    pub fn derive(file: &File, m: &Member<'_>, grid: &Grid) -> Result<Self> {
+        use Action::*;
+        let (f, h) = (m.f, m.h);
+        let mut c = Self::default();
+        c.declarations(f);
+        let mut discards = f
+            .statements
+            .iter()
+            .filter(|s| matches!(&s.action,written::Action::Evaluate(e) if e.ty==Kind::String));
+        let mut seen = BTreeSet::new();
+        let mut replacement = None;
+        let mut exit = vec![None; f.bindings.len()];
+        for (i, e) in h.events.iter().enumerate() {
+            let row = e.row;
+            match &e.action {
+                Enter { slot } => {
+                    let b = &f.bindings[*slot];
+                    let word = Sentence::event(i, Claim::Parameter(b.label.clone(), b.ty), b.token);
+                    let col = &mut c.columns[*slot];
+                    col.add(i, row, word.clone(), col.full);
+                    c.transfers.insert(
+                        i,
+                        Transfer {
+                            row,
+                            from: Subject::Caller,
+                            to: Subject::Slot(*slot),
+                            moves: b.ty == Kind::String,
+                            word,
+                            sign: vec![],
+                        },
+                    );
+                }
+                Empty { slot } => {
+                    let b = &f.bindings[*slot];
+                    c.columns[*slot].add(
+                        i,
+                        row,
+                        Sentence::event(i, Claim::Empty(b.label.clone()), b.token),
+                        Access::None,
+                    );
+                }
+                Call { args, path, .. } => {
+                    c.calls.insert(i, (spelling(file.snippet(*path)), *path));
+                    for arg in args {
+                        if let Input::From(k) = arg {
+                            c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
+                        }
+                    }
+                }
+                Write { target, input } => {
+                    let slot = target.slot;
+                    let dropped = if let Some((s, j)) = replacement.take() {
+                        ensure!(s == slot && j + 1 == i, "replacement without store");
+                        Some(j)
+                    } else {
+                        None
+                    };
+                    match *input {
+                        Input::From(k) => {
+                            c.use_input(h, k, Destination::Binding(i, *target, dropped), &mut seen)?
+                        }
+                        Input::Constant => {
+                            let b = &f.bindings[slot];
+                            let word = Sentence::event(
+                                i,
+                                Claim::Assigned(b.label.clone(), b.ty),
+                                target.token,
+                            );
+                            ensure!(dropped.is_none(), "scalar replacement drop");
+                            c.columns[slot].install(i, row, word, None);
+                        }
+                    }
+                }
+                Drop { value, cause } => match *cause {
+                    Cause::Replace(s) => ensure!(
+                        replacement.replace((s, i)).is_none(),
+                        "unpaired replacement"
+                    ),
+                    Cause::Exit(s) => {
+                        ensure!(exit[s].replace((i, *value)).is_none(), "repeated exit")
+                    }
+                    Cause::Discard => {
+                        let s = c.columns.len();
+                        let n = s + 1 - f.bindings.len();
+                        c.columns.push(Column {
+                            label: temporary(Kind::String, n),
+                            title: vec![],
+                            changes: vec![],
+                            intervals: vec![],
+                            full: Access::Read,
+                        });
+                        c.use_input(h, *value, Destination::Discard(s), &mut seen)?;
+                        let stmt = discards.next().context("missing statement")?;
+                        let token = end_token(file, stmt.site, ";")?;
+                        let word = Sentence::event(i, Claim::TemporaryEnd(n), token);
+                        c.columns[s].close(i, row, word, Some(i));
+                    }
+                },
+                Return {
+                    input: Input::From(k),
+                } => c.use_input(h, *k, Destination::Return, &mut seen)?,
+                Return {
+                    input: Input::Constant,
+                } => {
+                    let Some(written::Form::Literal(token)) = f.tail.as_ref().map(|e| &e.form)
+                    else {
+                        bail!("literal return")
+                    };
+                    c.transfers.insert(
+                        i,
+                        Transfer {
+                            row,
+                            from: Subject::Literal,
+                            to: Subject::Caller,
+                            moves: false,
+                            word: Sentence::event(i, Claim::Return(f.result), *token),
+                            sign: vec![],
+                        },
+                    );
+                }
+                Read { .. } => {} // charged to the consumer, if any
+            }
+        }
+        ensure!(
+            replacement.is_none() && discards.next().is_none(),
+            "unused destructor"
+        );
+        for (id, e) in h
+            .events
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !seen.contains(i))
+        {
+            match &e.action {
+                Read {
+                    source,
+                    mode: Mode::Copy,
+                    ..
+                } => {
+                    let b = &f.bindings[source.slot];
+                    let copy = Claim::UnusedCopy(b.label.clone());
+                    let col = &mut c.columns[source.slot];
+                    col.add(id, e.row, Sentence::event(id, copy, source.token), col.full);
+                }
+                Read { .. }
+                | Call {
+                    result: Kind::String,
+                    ..
+                } => bail!("String without a consumer"),
+                _ => {}
+            }
+        }
+        c.gaps(f, h, grid);
+        let brace = end_token(file, f.block, "}")?;
+        for (s, b) in f.bindings.iter().enumerate() {
+            let (why, destruction) = match (h.exit[s], exit[s]) {
+                (State::Moved(id), None) => (Exit::Moved(grid.visible(h.events[id].row)), None),
+                (State::Full(k), Some((id, value))) if b.ty == Kind::String && k == value => {
+                    (Exit::Dropped, Some(id))
+                }
+                (State::Empty, None) => (Exit::Plain, None),
+                (State::Full(_), None) if b.ty != Kind::String => (Exit::Plain, None),
+                _ => bail!("wrong exit destruction"),
+            };
+            let word = Sentence::at(Fact::End(s), Claim::Leaves(b.label.clone(), why), brace);
+            c.columns[s].close(h.events.len(), f.block.last, word, destruction);
+        }
+        for col in &mut c.columns {
+            col.changes.sort_by_key(|change| change.order);
+        }
+        Ok(c)
+    }
+}

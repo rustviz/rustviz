@@ -16,7 +16,6 @@ pub(super) struct Row {
     pub last: usize,
     header: bool,
     tracks: usize,
-    right: usize,
 }
 
 pub(super) struct At<T> {
@@ -42,6 +41,7 @@ pub(super) struct Route {
 
 pub(super) struct Figure {
     pub body: Body,
+    pub left: usize,
     pub x: Vec<usize>,
     pub header: usize,
     pub dots: Vec<At<Dot>>,
@@ -59,6 +59,7 @@ pub(super) struct Scene {
 
 struct Plan {
     body: Body,
+    left: usize,
     x: Vec<usize>,
     rows: BTreeMap<usize, Vec<Track>>,
 }
@@ -216,10 +217,11 @@ impl Track {
 }
 
 impl Plan {
-    fn build(mut body: Body, rows: &mut [Row]) -> (Self, usize) {
-        // Admitted functions cannot nest. Only a shared boundary row
-        // can already be occupied. Reserve its entire horizontal extent.
-        let mut right = rows[body.top].right.max(MARGIN);
+    fn build(mut body: Body, rows: &mut [Row], left: usize) -> (Self, usize) {
+        let mut right = left;
+        if let Some(name) = &body.instance {
+            right += 16 * name.width() + 16;
+        }
         let mut x = vec![];
         // A same-row argument stands to the right of the consuming
         // call's result sign. Reserve the largest group in each column.
@@ -235,12 +237,13 @@ impl Plan {
             }
         }
         for (col, pad) in body.columns.iter().zip(extra) {
-            let half = (5 * col.label.width() + 14).max(52);
+            // Allow a 16px cell for bold fallback fonts at 14px.
+            let half = (8 * col.label.width() + 4).max(52);
             x.push(right + half);
             right += 2 * half + pad;
         }
         let end = right;
-        rows[body.top].header |= !x.is_empty();
+        rows[body.top].header |= !x.is_empty() || body.instance.is_some();
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {
@@ -263,10 +266,10 @@ impl Plan {
             rows[m.row].tracks = rows[m.row].tracks.max(tracks.len());
             right = right.max(*edge);
         }
-        rows[body.bottom].right = right;
         (
             Self {
                 body,
+                left,
                 x,
                 rows: bands,
             },
@@ -278,6 +281,7 @@ impl Plan {
         let mut fig = Figure {
             header: rows[self.body.top].first.saturating_sub(PITCH),
             body: self.body,
+            left: self.left,
             x: self.x,
             dots: vec![],
             arrows: vec![],
@@ -356,8 +360,20 @@ pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
     let mut width = 128;
     let mut rows: Vec<_> = (0..lines.0.len()).map(|_| Row::default()).collect();
     let mut plans = Vec::new();
+    // Start rows are ordered. Put each body beyond all earlier
+    // ranges that still cover that row. Right edges on this stack
+    // never decrease. An expired range below the top cannot matter
+    // until it is uncovered, then it too can be popped. This handles
+    // both repeated modules and definitions inside written types.
+    let mut occupied: Vec<(usize, usize)> = vec![];
     for body in bodies {
-        let (plan, right) = Plan::build(body, &mut rows);
+        while occupied.last().is_some_and(|&(end, _)| end < body.top) {
+            occupied.pop();
+        }
+        let left = occupied.last().map_or(MARGIN, |&(_, right)| right);
+        let last = body.bottom;
+        let (plan, right) = Plan::build(body, &mut rows, left);
+        occupied.push((last, right));
         width = width.max(right + MARGIN);
         plans.push(plan);
     }

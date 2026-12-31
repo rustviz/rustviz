@@ -1,6 +1,6 @@
 # 1 of 5 • Which functions can the moves lesson explain?
 
-This PR adds a review command. Ordinary page generation still uses the existing plugin. The next PR will evaluate the accepted source. Later PRs will compare that evaluation to the instructions, build a picture and check both delivered panels.
+This first part defines the input to [evaluation](2-values.md). It runs before any page is drawn.
 
 ## Try it
 

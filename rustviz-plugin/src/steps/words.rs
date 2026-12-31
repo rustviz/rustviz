@@ -116,7 +116,7 @@ impl Claim {
             }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
-            UnusedCopy(x) => format!("{x} is copied, but the copy isn't used."),
+            UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
             Result(f, to) => format!("{f} moves a String {}.", to.phrase()),
             Return(ty) => {
@@ -172,10 +172,10 @@ impl Notice {
         let reason = match self {
             Self::Outside => "this version only shows simple moves and copies",
             Self::Crowded => "too much happens on one line",
-            Self::TooLong if one => "it's too long",
-            Self::TooLong => "they're too long",
-            Self::Unchecked if one => "RustViz couldn't check it",
-            Self::Unchecked => "RustViz couldn't check them",
+            Self::TooLong if one => "it’s too long",
+            Self::TooLong => "they’re too long",
+            Self::Unchecked if one => "RustViz couldn’t check it",
+            Self::Unchecked => "RustViz couldn’t check them",
         };
         let list = names
             .iter()
@@ -211,11 +211,11 @@ mod tests {
         let names = ["a".into(), "m::b".into()];
         assert_eq!(
             Notice::TooLong.say(&names[..1]),
-            "Not drawn, because it's too long: `a`."
+            "Not drawn, because it’s too long: `a`."
         );
         assert_eq!(
             Notice::TooLong.say(&names),
-            "Not drawn, because they're too long: `a`, `m::b`."
+            "Not drawn, because they’re too long: `a`, `m::b`."
         );
     }
 }

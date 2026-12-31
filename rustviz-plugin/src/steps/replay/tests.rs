@@ -109,64 +109,31 @@ fn the_whole_history_is_compared_including_negative_answers() {
 #[test]
 fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
     use crate::steps::{values, written};
-    struct Probe(bool);
-    impl rustc_driver::Callbacks for Probe {
-        fn config(&mut self, cfg: &mut rustc_interface::Config) {
-            cfg.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
-        }
-        fn after_analysis<'tcx>(
-            &mut self,
-            _: &rustc_interface::interface::Compiler,
-            tcx: TyCtxt<'tcx>,
-        ) -> rustc_driver::Compilation {
-            let file = File::select(tcx, None).unwrap();
-            let def = tcx
-                .hir_body_owners()
-                .find(|&d| tcx.def_path_str(d) == "fresh")
-                .unwrap();
-            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-            let mut h = values::evaluate(&f).unwrap();
-            let proof = check(tcx, &file, def, &f, &h).unwrap();
-            assert_eq!(proof.drops.len(), 3);
-            h.events[0].row += 1;
-            assert!(matches!(
-                check(tcx, &file, def, &f, &h),
-                Err(Error::Different {
-                    section: "events",
-                    index: 0,
-                    ..
-                })
-            ));
-            h.events[0].row -= 1;
-            let mut missing = Machine::load(tcx, &file, def, &f).unwrap();
-            missing.retained.pop_front().unwrap();
-            assert!(matches!(missing.verify(&h), Err(Error::RuntimeDrop)));
-            let mut swapped = Machine::load(tcx, &file, def, &f).unwrap();
-            swapped.retained.swap(0, 1);
-            assert!(matches!(swapped.verify(&h), Err(Error::RuntimeDrop)));
-            self.0 = true;
-            rustc_driver::Compilation::Stop
-        }
-    }
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let root = std::process::Command::new(rustc)
-        .args(["--print", "sysroot"])
-        .output()
-        .unwrap();
-    assert!(root.status.success());
-    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/steps/3/replace.rs");
-    let args = [
-        "rustc",
-        src,
-        "--crate-type=lib",
-        "--edition=2021",
-        "-Zmir-opt-level=0",
-        "-Zmaximal-hir-to-mir-coverage",
-        "-Zidentify-regions",
-        "--sysroot",
-        std::str::from_utf8(&root.stdout).unwrap().trim(),
-    ];
-    let mut probe = Probe(false);
-    rustc_driver::run_compiler(&args.map(str::to_owned), &mut probe);
-    assert!(probe.0);
+    crate::steps::compiler_test::with_compiler("3/replace", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "fresh")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut h = values::evaluate(&f).unwrap();
+        let proof = check(tcx, &file, def, &f, &h).unwrap();
+        assert_eq!(proof.drops.len(), 3);
+        h.events[0].row += 1;
+        assert!(matches!(
+            check(tcx, &file, def, &f, &h),
+            Err(Error::Different {
+                section: "events",
+                index: 0,
+                ..
+            })
+        ));
+        h.events[0].row -= 1;
+        let mut missing = Machine::load(tcx, &file, def, &f).unwrap();
+        missing.retained.pop_front().unwrap();
+        assert!(matches!(missing.verify(&h), Err(Error::RuntimeDrop)));
+        let mut swapped = Machine::load(tcx, &file, def, &f).unwrap();
+        swapped.retained.swap(0, 1);
+        assert!(matches!(swapped.verify(&h), Err(Error::RuntimeDrop)));
+    });
 }

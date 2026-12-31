@@ -22,6 +22,7 @@ fn trace(mode: &str, example: &str) -> Vec<Value> {
     trace_path(mode, example, &source)
 }
 
+mod delivery;
 mod page;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {

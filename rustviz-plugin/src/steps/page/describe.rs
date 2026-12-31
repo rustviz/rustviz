@@ -55,9 +55,6 @@ struct Book<'a> {
     h: &'a History,
     body: Body,
     to: Vec<Destination>,
-    // Only the last incoming sign to a call, and only on its
-    // result row, can carry the extra sentence about forwarding.
-    incoming: BTreeMap<(Id, usize), usize>,
 }
 
 pub(super) fn body(
@@ -70,6 +67,7 @@ pub(super) fn body(
 ) -> Body {
     let mut b = Body {
         owner,
+        instance: None,
         top: heading.first,
         bottom: f.block.last,
         columns: vec![],
@@ -176,13 +174,7 @@ pub(super) fn body(
             });
         }
     }
-    let mut book = Book {
-        f,
-        h,
-        body: b,
-        to,
-        incoming: BTreeMap::new(),
-    };
+    let mut book = Book { f, h, body: b, to };
     book.events();
     book.group_results();
     let mut ends = vec![];
@@ -270,9 +262,6 @@ impl Book<'_> {
         let sign = match (from, to) {
             (Port::Function(id), _) | (_, Port::Function(id)) => {
                 let (name, site) = &self.body.calls[&id];
-                if to == Port::Function(id) {
-                    self.incoming.insert((id, row), self.body.moments.len());
-                }
                 let bare = Word::new(Fact::Function(id), Claim::Function(name.clone()), *site);
                 Some(Sign {
                     call: id,
@@ -295,12 +284,16 @@ impl Book<'_> {
         });
     }
 
-    // A non-Copy result passed directly to another call has no column.
-    // If the last incoming arrow already gives it a sign, that sign
-    // can tell the two steps in order. Otherwise give it a sign alone.
+    // Only consecutive events can share a sign. A later argument
+    // can install another value before this call returns.
     fn forward(&mut self, id: Id, row: usize, word: Word) {
-        if let Some(&i) = self.incoming.get(&(id, row)) {
-            let m = &mut self.body.moments[i];
+        if let Some(m) = self.body.moments.last_mut().filter(|m| {
+            m.row == row
+                && m.arrow.as_ref().is_some_and(|a| {
+                    a.to == Port::Function(id)
+                        && matches!(a.word.fact, Fact::Event(k) if k + 1 == id)
+                })
+        }) {
             let incoming = m.arrow.as_ref().unwrap().word.clone();
             m.signs[0].words = vec![incoming, word];
         } else {
@@ -313,9 +306,9 @@ impl Book<'_> {
         }
     }
 
-    // A free result can stand by its recipient's own result sign.
-    // Consumers come later. Walking backwards finds the same-row
-    // destination even for a whole chain, moving each sign once.
+    // Group only a chain of consecutive results on one row.
+    // Moving a free sign over an intervening event could delay
+    // the first argument until after a write in a later argument.
     fn group_results(&mut self) {
         let mut anchor = BTreeMap::new();
         let moments = &mut self.body.moments;
@@ -334,7 +327,10 @@ impl Book<'_> {
             let Destination::Argument(consumer) = self.to[call] else {
                 unreachable!()
             };
-            if let Some(&at) = anchor.get(&(consumer, m.row)) {
+            if let Some(&at) = anchor
+                .get(&(consumer, m.row))
+                .filter(|_| consumer == call + 1)
+            {
                 let sign = m.signs.pop().unwrap();
                 moments[at].signs.push(sign);
                 anchor.insert(key, at);

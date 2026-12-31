@@ -157,8 +157,8 @@ impl File {
         owners: &[(LocalDefId, Site)],
     ) -> BTreeMap<u32, Omission> {
         let mut markers = BTreeMap::new();
-        let mut offset = 0;
-        for token in tokenize(&self.text, FrontmatterAllowed::No) {
+        let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
+        for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
             let end = offset + token.len as usize;
             if matches!(token.kind, K::LineComment { doc_style: None }) {
                 if let Some(kind) = marker(&self.text[offset..end]) {
@@ -266,6 +266,20 @@ impl File {
                 if site.start <= span.start && span.end <= site.end {
                     out.insert(id.local_def_index.as_u32(), Omission { line, hidden });
                 }
+            }
+        }
+        // #[path] can load the same item several times. A directive
+        // refers to the written declaration, hence to all its instances.
+        let selected: BTreeMap<_, _> = out
+            .iter()
+            .filter_map(|(id, why)| {
+                let s = items.get(id)?;
+                Some(((s.start, s.end), *why))
+            })
+            .collect();
+        for (owner, s) in items {
+            if let Some(&why) = selected.get(&(s.start, s.end)) {
+                out.insert(owner, why);
             }
         }
         self.hidden = omitted;

@@ -21,10 +21,8 @@ exclude = [
 name = "steps"
 path = "steps/check.rs"
 
-[dev-dependencies]
-roxmltree = "0.20"
-
 [dependencies]
+roxmltree = "0.20"
 unicode-width = "0.2"
 clap = {version = "4.4", features = ["derive"]}
 serde = {version = "1", features = ["derive"]}

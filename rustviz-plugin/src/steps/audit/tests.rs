@@ -1,0 +1,242 @@
+//! Use the real compiler, ordinary evidence and public serialization
+//! function. Each changed panel must still be well-formed XML.
+use super::super::{compiler_test::with_compiler, evidence, page, read, Trace};
+use super::*;
+
+fn first(s: &mut String, old: &str, new: &str) {
+    assert!(s.contains(old), "absent mutation target {old}");
+    *s = s.replacen(old, new, 1);
+}
+
+#[test]
+fn only_a_checked_pair_can_be_published() {
+    with_compiler("5/receipts", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert_eq!(good.inventory.iter().filter(|v| v.drawn).count(), 3);
+        assert_eq!(good.notes.len(), 1);
+        publish(&file, &records, good).unwrap();
+
+        let reject = |label: &str, m: &mut dyn FnMut(&mut Page<'_>)| {
+            let mut p = draft();
+            m(&mut p);
+            Document::parse(&p.timeline_panel).unwrap();
+            Document::parse(&p.code_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "published {label}");
+        };
+        reject("height", &mut |p| p.height += 36);
+        reject("notice", &mut |p| p.notes.clear());
+        reject("clipping despite consistent dimensions", &mut |p| {
+            let width = {
+                let doc = Document::parse(&p.timeline_panel).unwrap();
+                doc.root_element()
+                    .attribute("width")
+                    .unwrap()
+                    .trim_end_matches("px")
+                    .to_owned()
+            };
+            first(
+                &mut p.timeline_panel,
+                &format!(r#"width="{width}px""#),
+                r#"width="128px""#,
+            );
+            first(
+                &mut p.timeline_panel,
+                &format!("viewBox=\"0 0 {width} "),
+                "viewBox=\"0 0 128 ",
+            );
+        });
+        reject("replacement without the old value's drop", &mut |p| {
+            let msg = "The String that x owned is dropped here.";
+            let (range, replacement) = {
+                let doc = Document::parse(&p.timeline_panel).unwrap();
+                let dot = doc
+                    .descendants()
+                    .find(|n| {
+                        n.attribute("data-tooltip-text")
+                            .is_some_and(|s| s.starts_with(msg))
+                    })
+                    .unwrap();
+                let attr = dot.attribute_node("data-rv-details").unwrap();
+                let mut data: serde_json::Value = serde_json::from_str(attr.value()).unwrap();
+                assert_eq!(data["items"][0]["text"], msg);
+                data["items"].as_array_mut().unwrap().remove(0);
+                (attr.range_value(), data.to_string().replace('"', "&quot;"))
+            };
+            p.timeline_panel.replace_range(range, &replacement);
+            first(
+                &mut p.timeline_panel,
+                &format!("data-tooltip-text=\"{msg} "),
+                "data-tooltip-text=\"",
+            );
+        });
+        reject("inventory", &mut |p| p.inventory.swap(0, 1));
+        reject("disposition", &mut |p| p.inventory[0].drawn = false);
+        reject("missing empty body", &mut |p| {
+            let entry = p.inventory.iter().find(|r| r.name == "empty").unwrap();
+            first(
+                &mut p.timeline_panel,
+                &format!(r#"<g data-rv-owner="{}"></g>"#, entry.owner),
+                "",
+            );
+        });
+        reject("same false statement in every representation", &mut |p| {
+            let before = "old moves into keep.";
+            assert!(p.timeline_panel.contains(before));
+            p.timeline_panel = p.timeline_panel.replace(before, "old is copied into keep.");
+        });
+        for (target, wrong) in [
+            ("amber", "umber"),
+            (r#"class="var""#, r#"class="comment""#),
+            (r#"data-hash="v"#, r#"data-hash="v7"#),
+            (r#"hash="f"#, r#"hash="f7"#),
+            (r#"class="code" x="12""#, r#"class="code" x="13""#),
+            ("white-space:pre", "white-space:normal"),
+        ] {
+            reject(target, &mut |p| first(&mut p.code_panel, target, wrong));
+        }
+        for (target, wrong) in [
+            (r#"data-rv-label=""#, r#"data-rv-label="?"#),
+            ("&quot;Event&quot;:", "&quot;Event&quot;:19"),
+            ("&quot;pieces&quot;:[[[", "&quot;pieces&quot;:[[[7"),
+            (r#"data-rv-line=""#, r#"data-rv-line="7"#),
+            (r#"data-rv-destruction=""#, r#"data-rv-destruction="7"#),
+            (r#"class="notch""#, r#"class="label""#),
+            (r#"stroke-dasharray="4 3""#, r#"stroke-dasharray="3 4""#),
+            (r#"stroke-width="4""#, r#"stroke-width="2""#),
+            (r#"stroke-width="5""#, r#"stroke-width="1""#),
+            (
+                r#"data-rv-state="partial_privilege""#,
+                r#"data-rv-state="full_privilege""#,
+            ),
+            (
+                r#"data-rv-state="full_privilege_uninit""#,
+                r#"data-rv-state="partial_privilege""#,
+            ),
+            (r#"stroke-width="1.6""#, r#"stroke-width="5""#),
+            (r#"data-rv-kind="connector""#, r#"data-rv-kind="line""#),
+            (r#"data-rv-event="move""#, r#"data-rv-event="copy""#),
+            (r#"data-rv-to=""#, r#"data-rv-to="v7"#),
+            (
+                r#"class="shaft arrow-shaft" points=""#,
+                r#"class="shaft arrow-shaft" points="8,8 "#,
+            ),
+            ("rotate(-30.964)", "rotate(180.000)"),
+            ("rotate(180.000)", "rotate(0.000)"),
+            (r#"data-rv-to-label=""#, r#"data-rv-to-label="wrong"#),
+            ("--ink:var(--rv-c", "--ink:var(--rv-c0"),
+            ("<circle ", "<circle opacity=\"0\" "),
+            (r#"r="6" fill="#, r#"r="4" fill="#),
+            ("ƒ</text>", "f</text>"),
+            (r#"width="20" height="26""#, r#"width="0" height="26""#),
+            (r#"</svg>"#, r#"<text>extra</text></svg>"#),
+        ] {
+            reject(target, &mut |p| first(&mut p.timeline_panel, target, wrong));
+        }
+
+        // A missing check is visible even on a valid history.
+        let victim = records.iter_mut().find(|r| r.name == "receipts").unwrap();
+        victim.proof = None;
+        let fallback = page::render(&file, &records);
+        let v = fallback
+            .inventory
+            .iter()
+            .find(|r| r.name == "receipts")
+            .unwrap();
+        assert!(!v.drawn && v.notice == Some(Notice::Unchecked));
+        assert_eq!(fallback.notes.len(), 2);
+        publish(&file, &records, fallback).unwrap();
+    });
+}
+
+#[test]
+fn a_second_receipt_cannot_hide_on_the_first_dot() {
+    with_compiler("4/tokens", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        // Recreate the old hover grouping. Both claims have exactly the
+        // same text. Accepting a prefix of two changes would consume
+        // both writes before the reader reaches the second dot.
+        let msg = "u is assigned a unit value.";
+        let old = serde_json::json!({
+            "pieces": [[[6,8,9]]],
+            "items": [{"text":msg,"pieces":[1],"fact":{"Event":1}}]
+        });
+        let merged = serde_json::json!({
+            "pieces": [[[6,8,9]], [[4,4,5]]],
+            "items": [{"text":msg,"pieces":[1],"fact":{"Event":1}},
+                      {"text":msg,"pieces":[2],"fact":{"Event":2}}]
+        });
+        let span = {
+            let tree = Document::parse(&p.timeline_panel).unwrap();
+            let dot = tree
+                .descendants()
+                .find(|el| {
+                    el.attribute("data-tooltip-text") == Some(msg)
+                        && el.attribute("data-rv-kind") == Some("dot")
+                })
+                .unwrap();
+            let details = dot.attribute_node("data-rv-details").unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(details.value()).unwrap(),
+                old
+            );
+            details.range_value()
+        };
+        p.timeline_panel
+            .replace_range(span, &merged.to_string().replace('"', "&quot;"));
+        first(
+            &mut p.timeline_panel,
+            &format!("data-tooltip-text=\"{msg}\""),
+            &format!("data-tooltip-text=\"{msg} {msg}\""),
+        );
+        Document::parse(&p.timeline_panel).unwrap();
+        let error = publish(&file, &records, p).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("write on an occupied dot"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
+fn a_forwarding_sentence_dates_the_result() {
+    with_compiler("5/forward", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        // Move only the result to the earlier input's height. It is
+        // still on the right line, in free space with a matching hit box.
+        let range = {
+            let doc = Document::parse(&page.timeline_panel).unwrap();
+            doc.descendants()
+                .find(|node| {
+                    node.attribute("data-rv-kind") == Some("fn")
+                        && node.attribute("data-tooltip-text")
+                            == Some("keep moves a String into keep.")
+                })
+                .unwrap()
+                .range()
+        };
+        let mut sign = page.timeline_panel[range.clone()].to_owned();
+        let offsets: Vec<_> = sign.match_indices(" y=\"").map(|(i, _)| i + 4).collect();
+        assert_eq!(offsets.len(), 2);
+        for start in offsets.into_iter().rev() {
+            let end = start + sign[start..].find('"').unwrap();
+            let y = sign[start..end].parse::<usize>().unwrap();
+            sign.replace_range(start..end, &(y - 36).to_string());
+        }
+        page.timeline_panel.replace_range(range, &sign);
+        let error = publish(&file, &records, page).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("effects out of order"),
+            "{error:#}"
+        );
+    });
+}

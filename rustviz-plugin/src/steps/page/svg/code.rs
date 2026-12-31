@@ -4,56 +4,20 @@ use super::*;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use unicode_width::UnicodeWidthStr;
 
-fn keyword(s: &str) -> bool {
-    matches!(
-        s,
-        "as" | "async"
-            | "await"
-            | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "dyn"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "self"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "true"
-            | "type"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-    )
-}
+use crate::steps::style::keyword;
 
-fn token(row: &mut String, text: &str, kind: K, link: Option<(u32, Port)>) {
+fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
     let raw = xml(text);
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
         K::Literal { .. } => "string",
-        K::Ident | K::RawIdent if link.is_some() => {
-            let (owner, p) = link.unwrap();
-            let code = hash(owner, p);
+        K::Ident | K::RawIdent if !links.is_empty() => {
+            let p = links[0].1;
+            let code = links
+                .iter()
+                .map(|&(owner, port)| hash(owner, port))
+                .collect::<Vec<_>>()
+                .join(" ");
             let color = ink(p);
             let attrs = if let Port::Function(_) = p {
                 format!(r#"class="fn" data-hash="0" hash="{code}""#)
@@ -76,27 +40,23 @@ fn token(row: &mut String, text: &str, kind: K, link: Option<(u32, Port)>) {
     write!(row, r#"<tspan class="{class}">{raw}</tspan>"#).unwrap();
 }
 
-pub(super) fn panel(file: &File, lines: &Lines, scene: &Scene, css: &str) -> String {
-    let mut links = vec![];
-    for fig in &scene.figures {
-        for &(site, port) in &fig.body.tokens {
-            links.push((site, fig.body.owner, port));
-        }
-    }
-    links.sort_by_key(|(s, _, _)| s.start);
-    let mut links = links.into_iter().peekable();
+pub(super) fn panel(file: &File, lines: &Lines, scene: &Scene, css: &str, links: &Links) -> String {
+    let mut links = links.iter().peekable();
     let mut contents = vec![String::new(); file.lines.len()];
-    let mut at = 0;
+    // The shebang is displayed, but it is not Rust. A stray
+    // quote on that line cannot swallow later bindings.
+    let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or(0);
+    contents[0] = xml(&file.text[..at]);
     let mut line = 0;
-    for t in tokenize(&file.text, FrontmatterAllowed::No) {
+    for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
         let end = at + t.len as usize;
-        while links.peek().is_some_and(|(s, _, _)| s.end <= at) {
+        while links.peek().is_some_and(|((_, b), _)| *b <= at) {
             links.next();
         }
         let link = links
             .peek()
-            .filter(|(s, _, _)| s.start <= at && end <= s.end)
-            .map(|&(_, o, p)| (o, p));
+            .filter(|((a, b), _)| *a <= at && end <= *b)
+            .map_or(&[][..], |(_, subjects)| subjects.as_slice());
         for (i, part) in file.text[at..end].split('\n').enumerate() {
             if i > 0 {
                 line += 1;
