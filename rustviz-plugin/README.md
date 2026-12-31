@@ -23,10 +23,18 @@ Each of those routes calls into the binaries this crate produces
 
 This lesson shows calls, moves, copies, reassignments and drops for
 `String`, [integers, `f32`, `f64`, `char`](steps/7-scalars.md), `bool`
-and `()`. It also shows [immutable references and their copies](steps/10-shared.md),
-including [calls, String::len and String::clone](steps/11-calls.md). It assumes ordinary execution reaches each operation.
-RustViz compiles the example without running it. A body using mutable borrows, branches or other features beyond the lesson gets a
-notice. Its neighbors can still have timelines. Use `// rustviz: skip`
+and `()`. It tracks [whole values](steps/13-wholes.md) including tuples,
+local structs and enums, `Option`, `Box` and `Vec`. Follow the inputs of
+[a constructor](steps/14-construction.md) or start with an
+[empty vector](steps/15-vectors.md).
+
+The lesson also covers [immutable references and their copies](steps/10-shared.md),
+[borrowed arguments](steps/11-calls.md) and [formatting](steps/12-formatting.md),
+including [printing a whole value](steps/15-printing.md).
+It assumes ordinary execution reaches each operation.
+RustViz compiles the example without running it. A body using mutable
+borrows, branches or other features beyond the lesson gets a notice.
+Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave a function out silently. `// rustviz: hide` on a function's
 heading also removes its source rows when no other code shares them.
 

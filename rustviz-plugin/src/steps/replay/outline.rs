@@ -65,7 +65,7 @@ pub(super) struct Calculation {
 
 pub(super) struct Outline {
     pub block: Site,
-    pub blocks: Vec<Site>,
+    pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
     pub tail: Option<usize>,
     pub vars: Vec<Var>,
@@ -164,10 +164,20 @@ fn receipt(
     ))
 }
 
-// Recover the complete statement from the compiled tail. Read both
-// margins all the way to known boundaries. Otherwise an overlong
-// tail could eat a comment, or start inside one at a stray '('.
-fn enclosure(file: &File, after: usize, brace: usize, anchor: Site) -> Check<Site> {
+#[derive(PartialEq)]
+enum End {
+    // The compiled local already includes its terminator. A free
+    // block or a braced invocation can end without one.
+    Complete,
+    Semicolon,
+    Tail,
+}
+
+// Begin at the compiled expression or local, never the statement
+// span. Read from the previous end, not from a proposed boundary
+// that might start in a comment. Require exactly the missing
+// parentheses, the real semicolon or the entire margin to the brace.
+fn enclosure(file: &File, after: usize, brace: usize, anchor: Site, finish: End) -> Check<Site> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let mut start = anchor.start;
     let mut end = anchor.end;
@@ -188,7 +198,14 @@ fn enclosure(file: &File, after: usize, brace: usize, anchor: Site) -> Check<Sit
     }
     pos = end;
     let right = file.text.get(end..brace).ok_or(Error::Source)?;
-    for token in tokenize(right, FrontmatterAllowed::No) {
+    let mut tokens = tokenize(right, FrontmatterAllowed::No);
+    while depth != 0 || finish != End::Complete {
+        let Some(token) = tokens.next() else {
+            if finish == End::Tail && depth == 0 {
+                break;
+            }
+            return Err(Error::Source);
+        };
         pos += token.len as usize;
         match token.kind {
             K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
@@ -196,11 +213,12 @@ fn enclosure(file: &File, after: usize, brace: usize, anchor: Site) -> Check<Sit
                 end = pos;
                 depth -= 1;
             }
+            K::Semi if depth == 0 && finish == End::Semicolon => {
+                end = pos;
+                break;
+            }
             _ => return Err(Error::Source),
         }
-    }
-    if depth != 0 {
-        return Err(Error::Source);
     }
     file.range(start, end).ok_or(Error::Source)
 }
@@ -255,13 +273,25 @@ impl Outline {
         }
         let mut blocks = Vec::new();
         for frame in syntax.blocks {
-            let mut ranges = file.statements(frame.span).map_err(|_| Error::Source)?;
-            let scope = ranges.block;
-            blocks.push(scope);
+            let scope = site(file, frame.span)?;
+            let mut statements = Vec::new();
             let mut start = scope.start + 1;
             let mut row = scope.first;
             for s in frame.stmts {
-                let next = ranges.next(s).map_err(|_| Error::Source)?;
+                let (anchor, finish) = match s.kind {
+                    S::Let(l) => {
+                        let local = site(file, l.span)?;
+                        if !file.snippet(local).ends_with(';') {
+                            return Err(Error::Source);
+                        }
+                        (local, End::Complete)
+                    }
+                    S::Semi(e) => (site(file, e.span.source_callsite())?, End::Semicolon),
+                    S::Expr(e) => (site(file, e.span.source_callsite())?, End::Complete),
+                    S::Item(_) => return Err(Error::Source),
+                };
+                let next = enclosure(file, start, scope.end - 1, anchor, finish)?;
+                statements.push(next);
                 intervals.push(Between { start, row, next });
                 (start, row) = (next.end, next.last);
                 match s.kind {
@@ -277,20 +307,21 @@ impl Outline {
             }
             if let Some(e) = frame.expr {
                 let anchor = site(file, e.span.source_callsite())?;
-                let next = enclosure(file, start, scope.end - 1, anchor)?;
-                if ranges.tail().map_err(|_| Error::Source)? != next {
-                    return Err(Error::Source);
-                }
+                let next = enclosure(file, start, scope.end - 1, anchor, End::Tail)?;
+                statements.push(next);
                 intervals.push(Between { start, row, next });
-                if !types.expr_ty(e).is_unit() {
-                    continue;
-                }
                 (start, row) = (next.end, next.last);
-                if scope != outer && (e.span.from_expansion() || matches!(e.kind, E::Call(..))) {
+                if types.expr_ty(e).is_unit()
+                    && scope != outer
+                    && (e.span.from_expansion() || matches!(e.kind, E::Call(..)))
+                {
                     unit_calls.insert(e.hir_id, scope.last);
                 }
             }
-            if scope != outer || returned.is_none() {
+            blocks.push((scope, statements));
+            if (scope != outer || returned.is_none())
+                && frame.expr.is_none_or(|e| types.expr_ty(e).is_unit())
+            {
                 let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
                 intervals.push(Between { start, row, next });
             }

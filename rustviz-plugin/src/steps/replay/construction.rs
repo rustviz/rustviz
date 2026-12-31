@@ -195,7 +195,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if d.is_enum() {
                     Constructor::Variant {
                         index: index.index(),
-                        name: variant.name.to_string(),
+                        name: crate::steps::whole::spelling(self.tcx, variant.def_id, variant.name),
                     }
                 } else {
                     Constructor::Struct
@@ -250,7 +250,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 None => (i, None, None),
                 Some((name, at)) => (
                     *labels.get(&name).ok_or(Error::Operand)?,
-                    Some(name.to_string()),
+                    Some(self.file.snippet(at).to_owned()),
                     Some(at),
                 ),
             };

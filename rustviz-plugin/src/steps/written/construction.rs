@@ -118,10 +118,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let (name, label) = if let Some(w) = written {
             source(self.cx, w.hir_id, w.span)?;
-            (
-                Some(w.ident.name.to_string()),
-                Some(self.file.written(w.ident.span)?),
-            )
+            let label = self.file.written(w.ident.span)?;
+            (Some(self.file.snippet(label).to_owned()), Some(label))
         } else {
             (None, None)
         };
@@ -210,7 +208,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let constructor = if d.is_enum() {
             Constructor::Variant {
                 index: variant.index(),
-                name: def.name.to_string(),
+                name: crate::steps::whole::spelling(self.cx, def.def_id, def.name),
             }
         } else {
             Constructor::Struct

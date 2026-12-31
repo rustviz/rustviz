@@ -323,9 +323,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let local = moved(val)?;
             let loc = *self.before.last()?;
             let source = self.address(local)?.as_local()?;
-            let kind = lowered::classify(self.tcx, self.ty(source), self.inv.span).ok()?;
-            if !super::operand(&kind)
-                || !self.same(ty, self.ty(local))
+            lowered::classify(self.tcx, self.ty(source), self.inv.span).ok()?;
+            if !self.same(ty, self.ty(local))
                 || !self.same(pointee(self.ty(local))?, self.ty(source))
                 || !self.body.local_decls[source].is_user_variable()
                     && !(1..=self.body.arg_count).contains(&source.index())

@@ -8,16 +8,6 @@ use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::{BytePos, DesugaringKind, ExpnId, ExpnKind, Span, Symbol, SyntaxContext};
 use serde::Serialize;
 
-// Keep the formatting theorem on its original operand types. A
-// newly eligible aggregate can select a user-defined formatter.
-pub(super) fn operand(kind: &super::Kind) -> bool {
-    use super::words::{Ground, Kind};
-    !matches!(
-        kind,
-        Kind::Value(Ground::Whole(_)) | Kind::Shared(Ground::Whole(_))
-    )
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Format {
     pub template: Option<Site>,

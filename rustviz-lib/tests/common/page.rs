@@ -637,7 +637,21 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 assert!(measured > limit);
                 Some(Notice::TooLong)
             }
-            Decision::Outside => Some(Notice::Outside),
+            Decision::Outside => match f.notice {
+                Some(Notice::If) => {
+                    assert!(normalized[f.heading.end..].contains("if"));
+                    Some(Notice::If)
+                }
+                Some(Notice::Match) => {
+                    assert!(normalized[f.heading.end..].contains("match"));
+                    Some(Notice::Match)
+                }
+                Some(Notice::BlockAssignment) => {
+                    assert!(normalized[f.heading.end..].contains('='));
+                    Some(Notice::BlockAssignment)
+                }
+                _ => Some(Notice::Outside),
+            },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
         };
         assert_eq!(f.drawn, matches!(f.decision, Decision::Inside), "{f:?}");
@@ -655,6 +669,11 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
             Notice::Outside => "this version only shows simple moves, copies and immutable borrows",
+            Notice::If if names.len() == 1 => "it has an `if`",
+            Notice::If => "each has an `if`",
+            Notice::Match if names.len() == 1 => "it has a `match`",
+            Notice::Match => "each has a `match`",
+            Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",

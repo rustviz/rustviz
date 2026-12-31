@@ -7,11 +7,60 @@ use super::{
 };
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, Ty, TypingEnv};
-use rustc_span::sym;
+use rustc_span::{sym, Ident, Symbol};
 use std::{collections::HashMap, rc::Rc};
 
 const GRAPH: usize = 4096;
 const NAME: usize = 512;
+
+// A Symbol has no raw prefix. Recover it at the definition, keeping
+// the resolved name even if a macro supplied the span. For an external
+// variant (Some or None) the definition need not have local source.
+pub(super) fn spelling(tcx: TyCtxt<'_>, id: DefId, name: Symbol) -> String {
+    if !id.is_local() {
+        return name.to_string();
+    }
+    let span = tcx.def_ident_span(id).unwrap_or_else(|| tcx.def_span(id));
+    let ident = Ident::new(name, span);
+    if ident.is_raw_guess()
+        || (!span.from_expansion()
+            && tcx
+                .sess
+                .source_map()
+                .span_to_snippet(span)
+                .is_ok_and(|s| s.strip_prefix("r#") == Some(name.as_str())))
+    {
+        format!("r#{name}")
+    } else {
+        name.to_string()
+    }
+}
+
+// Retain the same anonymous components and disambiguators as
+// DefPath::to_string_no_crate_verbose, including on a raw module.
+fn local_path(tcx: TyCtxt<'_>, mut id: DefId) -> String {
+    let mut parts = Vec::new();
+    loop {
+        let key = tcx.def_key(id);
+        let Some(index) = key.parent else { break };
+        let data = key.disambiguated_data;
+        let part = match key.get_opt_name() {
+            Some(name) => {
+                let s = spelling(tcx, id, name);
+                if data.disambiguator == 0 {
+                    s
+                } else {
+                    format!("{s}#{}", data.disambiguator)
+                }
+            }
+            None => data.as_sym(true).to_string(),
+        };
+        parts.push(part);
+        id.index = index;
+    }
+    parts.reverse();
+    parts.join("::")
+}
 
 enum Head {
     Primitive,
@@ -184,14 +233,13 @@ impl<'tcx> Graph<'tcx> {
                         Head::String => out.push_str("String"),
                         Head::Local(id) => {
                             definitions.push(id.index.as_u32());
-                            let path = tcx.def_path(id).to_string_no_crate_verbose();
-                            let name = path.trim_start_matches("::");
-                            if matches!(name, "Box" | "Vec" | "String" | "Option")
+                            let name = local_path(tcx, id);
+                            if matches!(name.as_str(), "Box" | "Vec" | "String" | "Option")
                                 || rustc_hir::PrimTy::from_name(tcx.item_name(id)).is_some()
                             {
                                 out.push_str("crate::");
                             }
-                            out.push_str(name);
+                            out.push_str(&name);
                         }
                         Head::Tuple => {
                             out.push('(');

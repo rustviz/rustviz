@@ -245,7 +245,7 @@ fn different(l: left::Item, r: right::Item) { l; r; }
 }
 
 #[test]
-fn formatting_keeps_its_own_operand_language() {
+fn a_shared_formatting_address_can_refer_to_a_whole() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let path = dir.path().join("show.rs");
     std::fs::write(
@@ -254,7 +254,13 @@ fn formatting_keeps_its_own_operand_language() {
 #![allow(unused)]
 #[derive(Debug)]
 struct Label;
-fn custom(x:Label) { println!("{x:?}"); }
+impl std::fmt::Display for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("label")
+    }
+}
+fn custom(x:Label) { println!("{x:?} {x}"); }
+fn computed(x:Label) { println!("{:?}", Some(x)); }
 fn via_ref(x:&Label) { println!("{x:?}"); }
 fn nested(x:Vec<Option<String>>) { println!("{x:?}"); }
 fn tuple(x:(i32,bool)) { println!("{x:?}"); }
@@ -269,14 +275,11 @@ fn mix(p:Vec<String>, text:String) { see(&p, format!("{text}")); }
     let mut count = 0;
     for r in &rows {
         match r["name"].as_str().unwrap() {
-            "custom" | "via_ref" | "nested" | "tuple" => {
+            "computed" => {
                 assert_eq!(r["decision"], "Outside", "{r}");
-                assert!(
-                    r["written"]["Err"].is_object() && r["lowered"]["Err"].is_object(),
-                    "{r}"
-                );
+                assert!(r["written"]["Err"].is_object(), "{r}");
             }
-            "box_text" | "unit" | "mix" | "see" => {
+            "custom" | "via_ref" | "nested" | "tuple" | "box_text" | "unit" | "mix" | "see" => {
                 assert_eq!(r["decision"], "Inside", "{r}");
                 assert!(r["proof"]["Ok"].is_object(), "{r}");
             }
@@ -284,7 +287,17 @@ fn mix(p:Vec<String>, text:String) { see(&p, format!("{text}")); }
         }
         count += 1;
     }
-    assert_eq!(count, 8);
+    assert_eq!(count, 9);
+    let custom = rows.iter().find(|r| r["name"] == "custom").unwrap();
+    let h = &custom["values"]["Ok"];
+    assert_eq!(h["shared"]["loans"].as_object().unwrap().len(), 1);
+    let args = &h["events"][3]["format"]["records"];
+    assert_eq!(args[0]["constructor"], "new_debug");
+    assert_eq!(args[1]["constructor"], "new_display");
+    assert_eq!(
+        (args[0]["argument"].as_u64(), args[1]["argument"].as_u64()),
+        (Some(0), Some(0))
+    );
     let page = output("page", "show", &path);
     assert!(
         page["inventory"]
@@ -293,6 +306,65 @@ fn mix(p:Vec<String>, text:String) { see(&p, format!("{text}")); }
             .iter()
             .filter(|e| e["drawn"] == true)
             .count()
-            == 4
+            == 8
     );
+}
+
+#[test]
+fn the_formatter_holds_the_address_only_through_its_call() {
+    let rows = inside("15/print_whole");
+    assert_eq!(rows.len(), 5);
+    for (r, count) in rows.iter().zip([1, 1, 1, 2, 1]) {
+        let formats = &r["proof"]["Ok"]["loans"]["formatting"];
+        assert_eq!(formats.as_array().unwrap().len(), count);
+    }
+    let tuple = &rows[0]["values"]["Ok"];
+    assert_eq!(
+        ops(tuple)[1..4],
+        [("Borrow", 4), ("Complete", 4), ("Call", 4)]
+    );
+    assert!(rows[0]["proof"]["Ok"]["drops"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let queue = &rows[1]["values"]["Ok"];
+    let src = include_str!("15/print_whole.rs");
+    check_edit(
+        src,
+        queue,
+        9,
+        0,
+        "exclusive",
+        "&mut bag;",
+        &[("E0502", 9, 8)],
+    );
+    check_edit(src, queue, 10, 0, "exclusive", "&mut bag;", &[]);
+    let reuse = &rows[3]["values"]["Ok"];
+    check_edit(src, reuse, 21, 0, "exclusive", "&mut bag;", &[]);
+    assert_eq!(
+        ops(reuse)
+            .into_iter()
+            .filter(|&(op, _)| op == "Drop")
+            .collect::<Vec<_>>(),
+        [("Drop", 21), ("Drop", 24)]
+    );
+}
+
+#[test]
+fn a_separate_terminator_is_inside_the_statement() {
+    let rows = inside("15/boundaries");
+    assert_eq!(rows.len(), 5);
+    let src = include_str!("15/boundaries.rs");
+    let a = &rows[0]["values"]["Ok"];
+    for n in [6, 7] {
+        check_edit(src, a, n, 0, "read", "&v;", &[]);
+    }
+    for (row, inside) in [(0, vec![5]), (1, vec![12, 13, 14, 16]), (4, vec![29, 30])] {
+        let gaps = rows[row]["values"]["Ok"]["gaps"].as_array().unwrap();
+        for n in inside {
+            assert!(gaps
+                .iter()
+                .all(|g| n < g["first"].as_u64().unwrap() || n > g["last"].as_u64().unwrap()));
+        }
+    }
 }

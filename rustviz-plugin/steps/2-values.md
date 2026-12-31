@@ -33,14 +33,23 @@ token for each brace. A brace in a string or comment is never a
 boundary. No expression kind chooses a place for an insertion.
 
 The [instruction reader](../src/steps/replay/outline.rs) starts from
-the compiled tail anchor. On its left it reads from the preceding
-statement or opening brace. On its right it reads up to the closing
-brace. Apart from trivia and initial empty statements, only matching
-parentheses can remain. The first open and last close extend the
-anchor to exactly the two outside tokens. With none, the anchor is
-the whole extent. Require equality even within one line. This matters
-for a [comment after a tail](check.rs). Merely allowing trivia beside
-the anchor would let either boundary swallow a line of comment.
+the compiled expression or local declaration for **every** statement.
+On its left it reads from the preceding end or opening brace. Apart
+from trivia and initial empty statements, only opening parentheses
+can remain. Read exactly as many closing parentheses on the right,
+skipping trivia. A local declaration already includes its semicolon.
+For an expression statement marked `Semi` require the next real token
+to be a semicolon and include it. For an unterminated statement stop
+at the expression. For a tail check all the way to the brace.
+
+These rules recover a unique sequence by induction from the opening
+brace. Each step fixes the starting point of the next. Neither a
+semicolon in a comment nor the extent of an inner producer can supply
+a terminator. Compare the complete lists at each block close, even
+within one line. This matters for a [comment after a tail](check.rs)
+and for the [separate terminators](15/boundaries.rs). Merely allowing
+trivia beside the anchor would let either boundary swallow a line of
+comment. A truncated statement can put a gap before its semicolon.
 The instruction reader counts all whitespace newlines in the residual
 intervals and rejects any token there except trivia and empty statements.
 Consequently no part of an expression becomes a gap, and every eligible

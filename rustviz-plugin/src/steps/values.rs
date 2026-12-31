@@ -526,6 +526,12 @@ impl Frame<'_> {
         }
         self.closes.push(Close {
             block: body.block,
+            statements: body
+                .statements
+                .iter()
+                .map(|s| s.site)
+                .chain(body.tail_extent())
+                .collect(),
             slots,
             cut: self.events.len(),
             outer,

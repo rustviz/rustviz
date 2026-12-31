@@ -170,7 +170,8 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
     assert_eq!(
         page["notes"],
         json!([
-            "Not drawn, because this version only shows simple moves, copies and immutable borrows: `borrow`, `flow`.",
+            "Not drawn, because this version only shows simple moves, copies and immutable borrows: `borrow`.",
+            "Not drawn, because it has an `if`: `flow`.",
             "Not drawn, because too much happens on one line: `busy`."
         ])
     );
@@ -1542,4 +1543,61 @@ fn an_empty_list_can_use_its_fresh_binding_directly() {
             .contains("◇1 is an empty Vec<String>.")));
     draw("15/which_vec");
     draw("15/empty_arguments");
+}
+
+#[test]
+fn whole_values_keep_their_borrows_and_raw_names() {
+    let page = draw("15/print_whole");
+    let timeline = page["timeline_panel"].as_str().unwrap();
+    let doc = Document::parse(timeline).unwrap();
+    let direct = marks(&doc, "arrow")
+        .find(|n| n.attribute("data-rv-line") == Some("4"))
+        .unwrap();
+    assert_eq!(details(direct)["items"][0]["fact"], json!({"Direct":[1,0]}));
+    for word in [
+        "println! borrows p immutably until it returns.",
+        "println! has returned, so this immutable borrow of bag ends here.",
+        "format! borrows bag immutably until it returns.",
+        "format! borrows pair immutably until it returns.",
+        "format! borrows name immutably until it returns.",
+    ] {
+        assert!(timeline.contains(word), "{word}");
+    }
+    let page = draw("15/raw_names");
+    let timeline = page["timeline_panel"].as_str().unwrap();
+    for word in [
+        "r#mod::r#type",
+        "r#mod::r#enum",
+        "(r#match)",
+        "(field r#in of r#match)",
+        "(field r#where of r#match)",
+        "r#Shade",
+        "(r#Blue)",
+        "(field r#value)",
+    ] {
+        assert!(timeline.contains(word), "{word}");
+    }
+}
+
+#[test]
+fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
+    let page = draw("15/notices");
+    let inventory = page["inventory"].as_array().unwrap();
+    assert_eq!(
+        inventory
+            .iter()
+            .filter(|e| e["drawn"] == true)
+            .map(|e| e["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["before", "after"]
+    );
+    assert_eq!(
+        page["notes"],
+        json!([
+            "Not drawn, because this version only shows simple moves, copies and immutable borrows: `pattern`, `repeat`.",
+            "Not drawn, because each has an `if`: `choose`, `another`.",
+            "Not drawn, because it has a `match`: `inspect`.",
+            "Not drawn, because an assignment has a block on the right: `replace`, `update`."
+        ])
+    );
 }

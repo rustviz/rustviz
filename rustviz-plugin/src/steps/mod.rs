@@ -60,6 +60,9 @@ pub(super) enum Reason {
     Projection,
     UnsupportedOperand,
     UnsupportedValue,
+    If,
+    Match,
+    BlockAssignment,
     Branch,
     Cycle,
     Detached,
@@ -113,6 +116,20 @@ struct Record {
     values: Option<Result<history::History, values::Error>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     proof: Option<Result<replay::Proof, replay::Error>>,
+}
+
+impl Record {
+    // Report the construct that actually stopped the source reader.
+    // Another such construct in the same function may be supported.
+    fn outside_notice(&self) -> words::Notice {
+        use words::Notice;
+        match self.written.as_ref().err().map(|e| e.reason) {
+            Some(Reason::If) => Notice::If,
+            Some(Reason::Match) => Notice::Match,
+            Some(Reason::BlockAssignment) => Notice::BlockAssignment,
+            _ => Notice::Outside,
+        }
+    }
 }
 
 // A spelling may refer to several locals. Both sequences must list

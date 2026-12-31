@@ -447,11 +447,13 @@ fn embedded_variants() {
     let cases = variants();
     assert_eq!(cases.len(), 16);
     common::run("embedded", &cases, "RV_JOBS", |name, _, rv, report| {
+        let reason = match name {
+            "if_let_guard" => Notice::If,
+            _ => Notice::Outside,
+        };
         assert!(
-            rv.inventory()
-                .iter()
-                .any(|f| f.notice == Some(Notice::Outside)),
-            "{name}"
+            rv.inventory().iter().any(|f| f.notice.as_ref() == Some(&reason)),
+            "{name}: {:?}", rv.inventory()
         );
         if name == "literal_delimiters" {
             let code = rv.code_panel_string();

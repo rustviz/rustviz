@@ -47,7 +47,7 @@ pub enum Ground {
 }
 
 fn whole_noun(name: &str) -> String {
-    let article = if name.starts_with(['A', 'E', 'I', 'O']) {
+    let article = if name.starts_with(['A', 'E', 'I', 'O']) || name.starts_with("r#") {
         "an"
     } else {
         "a"
@@ -602,6 +602,9 @@ pub fn number(n: usize) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Notice {
     Outside,
+    If,
+    Match,
+    BlockAssignment,
     Crowded,
     TooLong,
     Unchecked,
@@ -612,6 +615,11 @@ impl Notice {
         let one = names.len() == 1;
         let reason = match self {
             Self::Outside => "this version only shows simple moves, copies and immutable borrows",
+            Self::If if one => "it has an `if`",
+            Self::If => "each has an `if`",
+            Self::Match if one => "it has a `match`",
+            Self::Match => "each has a `match`",
+            Self::BlockAssignment => "an assignment has a block on the right",
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
@@ -1093,6 +1101,21 @@ mod tests {
                 Notice::Outside,
                 "Not drawn, because this version only shows simple moves, copies and immutable borrows: `a`.",
                 "Not drawn, because this version only shows simple moves, copies and immutable borrows: `a`, `m::b`.",
+            ),
+            (
+                Notice::If,
+                "Not drawn, because it has an `if`: `a`.",
+                "Not drawn, because each has an `if`: `a`, `m::b`.",
+            ),
+            (
+                Notice::Match,
+                "Not drawn, because it has a `match`: `a`.",
+                "Not drawn, because each has a `match`: `a`, `m::b`.",
+            ),
+            (
+                Notice::BlockAssignment,
+                "Not drawn, because an assignment has a block on the right: `a`.",
+                "Not drawn, because an assignment has a block on the right: `a`, `m::b`.",
             ),
             (
                 Notice::Crowded,
