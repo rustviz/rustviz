@@ -306,8 +306,14 @@ when the call returns. String's `len` and `clone` work this way too.
 The reference can remain usable until its source moves, changes or goes
 out of scope. References receive at most one value in this lesson.
 
-Functions using mutable borrows, projections, control flow, closures or macros
-such as `println!` generally get a notice. Other functions in the same
+[Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
+calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
+a literal template and whole variables. For example, `println!("{x}")`
+borrows x until the call returns. A calculation such as
+`println!("{}", x + 1)` is outside this lesson.
+
+Functions using mutable borrows, projections, control flow, closures or
+unsupported macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function
 silently omits that function's whole timeline.
 
