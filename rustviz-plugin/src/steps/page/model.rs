@@ -7,6 +7,7 @@ use crate::steps::words::Claim;
 pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
+    Scope(Slot),
     Event(Id),
     Element(Id, usize),
     ResultType(Id),
@@ -46,6 +47,7 @@ impl Word {
 pub(super) struct Column {
     pub label: String,
     pub heading: Vec<Word>,
+    pub scope: Option<(Site, Word)>,
     pub invalid: Option<Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
 }

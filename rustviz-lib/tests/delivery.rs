@@ -25,6 +25,13 @@ fn accounting(
     );
     assert!(r.marks > 0);
     match name {
+        "lines" => {
+            assert!(!r.gaps.iter().any(|g| g.name == "price" && g.row < 6));
+            assert!(gap(r, "price", 6));
+            assert!(!gap(r, "total", 29));
+            assert!(gap(r, "total", 30));
+            assert!(!r.gaps.iter().any(|g| g.row == 23 || g.row == 36));
+        }
         "gaps" => {
             assert!(!gap(r, "fixed", 11));
             assert!(gap(r, "fixed", 12));
@@ -369,6 +376,16 @@ fn moves_and_omissions_reach_the_library() {
             "constants",
             include_str!("../../rustviz-plugin/steps/14/constants.rs"),
             (5, 0, 0),
+        ),
+        (
+            "lines",
+            include_str!("../../rustviz-plugin/steps/15/lines.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "page_order",
+            include_str!("../../rustviz-plugin/steps/15/page_order.rs"),
+            (2, 0, 0),
         ),
         (
             "field_words",

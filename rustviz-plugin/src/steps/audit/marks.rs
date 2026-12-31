@@ -223,6 +223,17 @@ fn strokes(
             hidden.insert(y, count > 0);
         }
     }
+    // A let can put an event above its semicolon. No part up
+    // to that row can carry an answer for this binding.
+    let scope = col
+        .scope
+        .as_ref()
+        .map(|(site, word)| (grid.first(site.last), site, word));
+    if let Some((y, _, _)) = scope {
+        if first < y && y < last {
+            boundaries.insert(y);
+        }
+    }
     let mut starts = BTreeMap::new();
     for g in &col.intervals {
         let a = grid.last(g.first - 1);
@@ -246,13 +257,28 @@ fn strokes(
             _ => state,
         };
         let mut mark = lines.next().context("missing stroke")?;
+        let pending = scope.filter(|&(end, _, _)| a < end);
         if let Some((end, g)) = starts.remove(&a) {
+            ensure!(
+                mark.kind == "line" && pending.is_none(),
+                "wrong insertion interval"
+            );
             ensure!(end == b && state == g.state, "gap crosses a change");
             mark.dates(g.first - 1, g.last)?;
             mark.caption()?.verify(grid, [&g.word])?;
         } else {
-            ensure!(mark.kind == "connector", "hover outside a gap");
-            mark.tag.expect("pointer-events", "none")?;
+            mark.tag.expect("opacity", "0.32")?;
+            if let Some((end, decl, word)) = pending {
+                ensure!(
+                    mark.kind == "scope" && b <= end,
+                    "missing scope explanation"
+                );
+                mark.dates(decl.first, decl.last)?;
+                mark.caption()?.verify(grid, [word])?;
+            } else {
+                ensure!(mark.kind == "connector", "unexpected hover");
+                mark.tag.expect("pointer-events", "none")?;
+            }
         }
         stroke(mark, x, a, b, state)?;
     }
@@ -269,14 +295,16 @@ fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
         Access::Hidden => "hidden",
         Access::None => "full_privilege_uninit",
     };
-    m.tag.expect("data-rv-state", class)?;
+    if m.kind == "line" {
+        m.tag.expect("data-rv-state", class)?;
+    }
     m.tag.expect("stroke", "var(--ink)")?;
     m.tag.expect("fill", "none")?;
     m.tag.finish()?;
     let mut paths = m.el.children();
     let mut take = || paths.next().context("missing vertical stroke");
     let points = |x| format!("{x},{a} {x},{b}");
-    if m.kind == "line" {
+    if m.kind != "connector" {
         leaf(
             take()?,
             "polyline",
@@ -550,7 +578,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     for el in contents {
         let mut m = Mark::read(el, owner, &mut serial)?;
         let z = match m.kind {
-            "line" | "connector" => 1,
+            "line" | "scope" | "connector" => 1,
             "arrow" => 2,
             "dot" => 3,
             "fn" | "build" => 4,

@@ -19,6 +19,8 @@ mod svg;
 pub(super) struct Page<'a> {
     pub code_panel: String,
     pub timeline_panel: String,
+    // Bytes written for each nonempty body, before JSON quoting.
+    pub group_bytes: Vec<(usize, u32)>,
     pub height: usize,
     pub notes: Vec<String>,
     pub inventory: Vec<Entry<'a>>,
@@ -133,10 +135,11 @@ pub(super) fn offer<'a>(
         .map(|(reason, names)| reason.say(&names))
         .collect();
     let scene = layout::place(file.lines.len(), bodies);
-    let (code_panel, timeline_panel) = svg::draw(file, &scene);
+    let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene);
     Page {
         code_panel,
         timeline_panel,
+        group_bytes,
         height: scene.height,
         notes,
         inventory,

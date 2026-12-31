@@ -76,6 +76,7 @@ pub(super) struct Column {
     kind: Kind,
     pub label: String,
     pub title: Vec<Sentence>,
+    pub scope: Option<(Site, Sentence)>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
     pub shadows: Vec<(usize, Option<usize>)>,
@@ -407,7 +408,7 @@ impl Contract {
         Ok(())
     }
 
-    fn declarations(&mut self, f: &Function) -> Result<()> {
+    fn declarations(&mut self, file: &File, f: &Function) -> Result<()> {
         for (slot, b) in f.bindings.iter().enumerate() {
             // Count earlier declaration tokens of this symbol. Using
             // the proposed label throughout would also accept a page
@@ -451,8 +452,23 @@ impl Contract {
                     )
                 })
                 .collect();
+            // The two compiler walks have agreed on the end of this
+            // declaration. Require the actual terminator on the page.
+            let scope = if slot < f.parameters || b.declared.last == b.declared.first {
+                None
+            } else {
+                let last = end_token(file, b.declared, ";")?;
+                let word = Sentence::at(
+                    Fact::Scope(slot),
+                    Claim::Scope(label.clone(), last.first),
+                    b.token,
+                )
+                .to(Some(last));
+                Some((b.declared, word))
+            };
             self.columns.push(Column {
                 kind: b.ty.clone(),
+                scope,
                 label,
                 shadows,
                 title,
@@ -978,7 +994,7 @@ impl Contract {
     ) -> Result<Self> {
         use Action::*;
         let mut c = Self::default();
-        c.declarations(f)?;
+        c.declarations(file, f)?;
         c.constructions(file, f, h)?;
         c.arguments(h)?;
         let mut discards = f.discards.iter();
@@ -1160,6 +1176,7 @@ impl Contract {
                             kind: kind.clone(),
                             label: speech::temporary(kind, n),
                             title: vec![],
+                            scope: None,
                             shadows: vec![],
                             changes: vec![],
                             intervals: vec![],

@@ -103,7 +103,7 @@ look back over the final run of arguments borrowed or copied into
 that very call. Each direct address in that run can include its
 end. In `pair(&x, &x, ())` on line 29 of [holders](11/holders.rs)
 both arrows and both dots identify their own issue and end. The
-two arrows need separate heights. The stroke between stays double.
+two arrows need separate heights. The stroke between stays double and faded.
 
 **No other operation or insertion may intervene.** In `between` on
 the returns page, moving y keeps the end of the borrow of x separate.
@@ -127,7 +127,7 @@ value in a binding and needs no drop or result sign.
 **All these ends are simultaneous at the return.** Siblings on
 different columns can share a height. If an argument repeats a
 column, the last input can be lower, even for a copy. In
-`choose(&x, y, y)` the double stroke on mutable x reaches the
+`choose(&x, y, y)` the faded double stroke on mutable x reaches the
 second y. The writer dates the change by that last arrow. The
 [reader](../src/steps/audit/tracks.rs) measures the first direct
 borrow of each owner and the event just before completion. It

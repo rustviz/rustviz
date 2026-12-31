@@ -476,8 +476,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut page = page::render(&file, &records);
-        // Replace both the state and the actual ink with a
-        // well-formed writable stroke between the two dots.
+        // Change only the shape, keeping the fade between the dots.
         let (range, replacement) = {
             let xml = &page.timeline_panel;
             let doc = Document::parse(xml).unwrap();
@@ -506,8 +505,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
                 .unwrap();
             let start = &xml[part.range().start..part.first_element_child().unwrap().range().start];
             let replacement =
-                format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#)
-                    .replace("partial_privilege", "full_privilege");
+                format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#);
             (part.range(), replacement)
         };
         page.timeline_panel.replace_range(range, &replacement);
@@ -1066,4 +1064,52 @@ fn the_field_and_the_entire_input_have_independent_source_witnesses() {
             );
         });
     }
+}
+
+#[test]
+fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
+    with_compiler("15/lines", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|e| e.drawn));
+        let xml = &good.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let mut kinds = BTreeSet::new();
+        for el in doc.descendants() {
+            let Some(kind @ ("line" | "scope" | "connector")) = el.attribute("data-rv-kind") else {
+                continue;
+            };
+            kinds.insert(kind);
+            // The failure must be on the stroke itself. The separate
+            // group size check would catch some changes as well.
+            let reject = |replacement: String| {
+                assert_ne!(replacement, xml[el.range()]);
+                let mut page = draft();
+                page.timeline_panel.replace_range(el.range(), &replacement);
+                Document::parse(&page.timeline_panel).unwrap();
+                let err = publish(tcx, &file, &records, page).unwrap_err();
+                assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
+            };
+            let group = &xml[el.range()];
+            let fade = r#" opacity="0.32""#;
+            if kind == "line" {
+                reject(group.replacen("<g", &format!("<g{fade}"), 1));
+            } else {
+                reject(group.replace(fade, ""));
+                reject(group.replace(fade, r#" opacity="0.99""#));
+                reject(group.replacen("<g", r#"<g data-rv-state="partial_privilege""#, 1));
+            }
+            if kind == "scope" {
+                reject(group.replace("after the ;", "before the ;"));
+                reject(group.replace("on L", "on L9"));
+                if el.attribute("data-rv-label") == Some("price₂") {
+                    reject(group.replace("price₂ comes", "price₁ comes"));
+                }
+            }
+        }
+        assert_eq!(kinds, BTreeSet::from(["connector", "scope", "line"]));
+        publish(tcx, &file, &records, good).unwrap();
+    });
 }
