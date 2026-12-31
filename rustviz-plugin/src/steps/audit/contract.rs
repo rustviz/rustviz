@@ -657,20 +657,6 @@ impl Contract {
         if h.shared.ends.is_empty() {
             return Ok(());
         }
-        // Index the effects owed by the compiler trace. An unrelated
-        // transfer, free sign, dot or earlier end blocks a joint mark.
-        let marks: BTreeSet<_> = self
-            .transfers
-            .keys()
-            .chain(self.free.keys())
-            .copied()
-            .chain(
-                self.columns
-                    .iter()
-                    .flat_map(|c| c.changes.iter().map(|d| d.order)),
-            )
-            .chain(h.shared.ends.iter().map(|l| l.after))
-            .collect();
         let mut joined = BTreeSet::new();
         let mut ended = BTreeSet::new();
         let mut due = h.shared.ends.iter().peekable();
@@ -742,8 +728,25 @@ impl Contract {
                     if k == operand {
                         ensure!(k < l.after, "return before argument");
                         let between = k + 1..=l.after;
-                        if h.events[k].row == row
-                            && marks.range(k + 1..l.after).next().is_none()
+                        // The operands themselves must account for every
+                        // event from this issue up to completion. Even a
+                        // calculation without a mark breaks the sequence.
+                        let inputs = args.iter().filter_map(|arg| match *arg {
+                            Input::From(i) if i >= k => Some(i),
+                            _ => None,
+                        });
+                        if inputs.eq(k..l.after)
+                            && h.events[k..l.after].iter().all(|e| {
+                                e.row == row
+                                    && matches!(
+                                        e.action,
+                                        Action::Borrow { .. }
+                                            | Action::Read {
+                                                mode: Mode::Copy,
+                                                ..
+                                            }
+                                    )
+                            })
                             && !h.closes.iter().any(|c| between.contains(&c.cut))
                             && !h.gaps.iter().any(|g| between.contains(&g.cut))
                         {
@@ -793,8 +796,8 @@ impl Contract {
                 );
             }
         }
-        // A joined issue leaves no stroke of its own. Every other
-        // loan of that owner still restricts the outgoing stroke.
+        // Geometry checks joined loans through the height of the
+        // last argument. Other loans restrict the whole stroke.
         for (id, l) in h.shared.ends.iter().enumerate() {
             if joined.contains(&id) {
                 continue;

@@ -94,9 +94,11 @@ ends at a single return are simultaneous.
 ## What does the drawing show?
 
 **All the addresses precede one completion on the invocation's
-last row.** The last direct arrow can include its end under the
-[ordinary rule](11-calls.md). For an older loan ending here,
-the return arrow links all contributing operands. The
+last row.** Each direct arrow and dot can include its own end
+under the [ordinary rule](11-calls.md). In `side` on line 23 of
+[borrowed](12/borrowed.rs), x and r share a height. Only the
+earlier loan of x through r earns an arrow back. That arrow
+links all the operands keeping the earlier loan alive. The
 [writer](../src/steps/page/describe.rs) uses the source prediction.
 The [reader](../src/steps/audit/contract.rs) reconstructs which
 links are due from compiler replay. Captures use the compiler's

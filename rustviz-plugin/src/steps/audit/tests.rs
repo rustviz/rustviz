@@ -448,6 +448,7 @@ fn two_copies_in_one_call_need_both_argument_links() {
         publish(&file, &records, page::render(&file, &records)).unwrap();
         for (old, new) in [
             ("pair has returned", "one has returned"),
+            ("&quot;Direct&quot;:[1,0]", "&quot;Event&quot;:1"),
             ("&quot;Direct&quot;:[2,1]", "&quot;Direct&quot;:[2,0]"),
             ("&quot;Direct&quot;:[2,1]", "&quot;Event&quot;:2"),
             ("[8,12,13]", "[8,9,10]"),
@@ -473,6 +474,54 @@ fn two_copies_in_one_call_need_both_argument_links() {
         let p = page::render(&file, &records);
         let err = publish(&file, &records, p).unwrap_err();
         assert!(format!("{err:#}").contains("link count"), "{err:#}");
+    });
+}
+
+#[test]
+fn a_joint_return_cannot_restore_access_between_two_arguments() {
+    with_compiler("11/holders", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        // Replace both the state and the actual ink with a
+        // well-formed writable stroke between the two dots.
+        let (range, replacement) = {
+            let xml = &page.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let mut dots = doc
+                .descendants()
+                .filter(|n| {
+                    n.attribute("data-rv-kind") == Some("dot")
+                        && n.attribute("data-rv-line") == Some("29")
+                })
+                .map(|n| n.first_element_child().unwrap());
+            let first = dots.next().unwrap();
+            let x = first.attribute("cx").unwrap();
+            let a = first.attribute("cy").unwrap();
+            let b = dots.next().unwrap().attribute("cy").unwrap();
+            let part = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some("connector")
+                        && n.attribute("data-rv-label") == Some("x")
+                        && n.first_element_child()
+                            .unwrap()
+                            .attribute("points")
+                            .unwrap()
+                            .ends_with(&format!(",{b}"))
+                })
+                .unwrap();
+            let start = &xml[part.range().start..part.first_element_child().unwrap().range().start];
+            let replacement =
+                format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#)
+                    .replace("partial_privilege", "full_privilege");
+            (part.range(), replacement)
+        };
+        page.timeline_panel.replace_range(range, &replacement);
+        Document::parse(&page.timeline_panel).unwrap();
+        let err = publish(&file, &records, page).unwrap_err();
+        assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
     });
 }
 
