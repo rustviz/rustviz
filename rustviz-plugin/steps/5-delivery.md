@@ -24,6 +24,11 @@ text can read right to left. This also applies to names with no link.
 Direction marks between tokens belong to the whitespace. On a
 [mixed-direction token](5/names.rs), the underline also covers the
 individual glyph extents because its logical end can fall inside the word.
+A multiline link skips indentation on each continuation row. The writer
+skips a leading whitespace token. The reader takes the first byte of
+any other token on that row. These positions agree by the partition
+into tokens, including when a literal spans several rows. A row of
+indentation alone needs no underline.
 
 The panel audit stops at SVG serialization. Font metrics, host CSS, browser event handling and the visibility of annotations under scrolling remain browser responsibilities.
 

@@ -19,9 +19,9 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
                 .push((fig.body.owner, p));
         }
     }
-    let source = code::panel(file, lines, scene, &css, &links);
+    let (source, first) = code::panel(file, lines, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
-    let index = Index::new(file, lines);
+    let index = Index::new(file, lines, first);
     for fig in &scene.figures {
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
         let mut a = Artist {
@@ -88,11 +88,12 @@ fn ink(p: Port) -> usize {
 struct Index<'a> {
     file: &'a File,
     lines: &'a Lines,
+    first: Vec<usize>,
     extra: Vec<(usize, usize)>,
 }
 
 impl<'a> Index<'a> {
-    fn new(file: &'a File, lines: &'a Lines) -> Self {
+    fn new(file: &'a File, lines: &'a Lines, first: Vec<usize>) -> Self {
         let mut extra = vec![(0, 0)];
         let mut n = 0;
         for (start, c) in file.text.char_indices() {
@@ -101,7 +102,12 @@ impl<'a> Index<'a> {
                 extra.push((start + c.len_utf8(), n));
             }
         }
-        Self { file, lines, extra }
+        Self {
+            file,
+            lines,
+            first,
+            extra,
+        }
     }
 
     fn offset(&self, at: usize) -> usize {
@@ -117,7 +123,7 @@ impl<'a> Index<'a> {
                 .lines
                 .get(line)
                 .map_or(self.file.text.len(), |n| n - 1);
-            let lo = site.start.max(start);
+            let lo = site.start.max(self.first[line - 1]);
             let hi = site.end.min(end);
             if lo < hi {
                 let base = self.offset(start);

@@ -525,6 +525,7 @@ fn names_are_isolated_and_negative_returns_include_the_number() {
     let span = parts["pieces"][0].as_array().unwrap();
     assert_eq!(span[0][1], 4);
     assert_eq!(span.last().unwrap()[0], 10);
+    assert_eq!(span.last().unwrap()[1], 4);
     assert!(span.last().unwrap()[2].as_u64().unwrap() >= 7);
     let raw = marks(&tl, "arrow").find(|&n| at(n, "13", "אב")).unwrap();
     assert_eq!(
@@ -893,8 +894,7 @@ fn a_calculated_return_links_its_expression_and_keeps_its_result_type() {
         Some("An i32 is returned to the caller.")
     );
     let d = details(arrow);
-    assert_eq!(d["pieces"][0][0][0], 20);
-    assert_eq!(d["pieces"][0][1][0], 21);
+    assert_eq!(d["pieces"], json!([[[20, 11, 21], [21, 8, 10]]]));
     let q = draw("9/comparisons");
     let doc = Document::parse(q["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(marks(&doc, "arrow")

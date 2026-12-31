@@ -7,6 +7,7 @@ use unicode_width::UnicodeWidthStr;
 
 struct Row {
     start: usize,
+    content: usize,
     end: usize,
     visible: usize,
     first: Px,
@@ -67,7 +68,7 @@ impl Grid {
     pub fn ranges(&self, s: Site) -> Result<Vec<[usize; 3]>> {
         let mut parts = vec![];
         for row in &self.rows[s.first - 1..s.last] {
-            let start = s.start.max(row.start);
+            let start = s.start.max(row.content);
             let end = s.end.min(row.end);
             if start < end {
                 ensure!(row.visible > 0, "link into a hidden row");
@@ -187,7 +188,7 @@ impl Links {
         Ok(links)
     }
 }
-fn tokens(file: &File, grid: &Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
+fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
     let mut offset = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     let mut row = 0;
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
@@ -216,7 +217,10 @@ fn tokens(file: &File, grid: &Grid, mut links: Links, mut spans: Spans<'_>) -> R
                 row += 1;
                 offset += 1;
             }
-            let at = &grid.rows[row];
+            let at = &mut grid.rows[row];
+            if token.kind != K::Whitespace && !piece.is_empty() {
+                at.content = at.content.min(offset);
+            }
             let needs_span = !class.is_empty() || !piece.is_ascii();
             if !piece.is_empty() && needs_span && at.visible != 0 {
                 let node = spans
@@ -283,6 +287,7 @@ pub(super) fn inspect(
         let start = file.lines[i];
         let mut row = Row {
             start,
+            content: start + raw.len(),
             end: start + raw.len(),
             visible: 0,
             first: 0,
@@ -332,6 +337,6 @@ pub(super) fn inspect(
         call_colors: BTreeMap::new(),
     };
     let links = Links::gather(file, bodies, &mut grid)?;
-    tokens(file, &grid, links, spans)?;
+    tokens(file, &mut grid, links, spans)?;
     Ok(grid)
 }

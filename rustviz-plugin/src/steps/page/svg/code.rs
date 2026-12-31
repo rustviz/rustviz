@@ -46,9 +46,16 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
     write!(row, r#"<tspan class="{class}">{raw}</tspan>"#).unwrap();
 }
 
-pub(super) fn panel(file: &File, lines: &Lines, scene: &Scene, css: &str, links: &Links) -> String {
+pub(super) fn panel(
+    file: &File,
+    lines: &Lines,
+    scene: &Scene,
+    css: &str,
+    links: &Links,
+) -> (String, Vec<usize>) {
     let mut links = links.iter().peekable();
     let mut contents = vec![String::new(); file.lines.len()];
+    let mut first = file.lines.clone();
     // The shebang is displayed, but it is not Rust. A stray
     // quote on that line cannot swallow later bindings.
     let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or(0);
@@ -68,6 +75,11 @@ pub(super) fn panel(file: &File, lines: &Lines, scene: &Scene, css: &str, links:
                 line += 1;
             }
             if !part.is_empty() {
+                // Only a whitespace token can indent a row. A literal
+                // or comment can continue with significant spaces.
+                if t.kind == K::Whitespace && contents[line].is_empty() {
+                    first[line] += part.len();
+                }
                 token(&mut contents[line], part, t.kind, link);
             }
         }
@@ -89,5 +101,5 @@ pub(super) fn panel(file: &File, lines: &Lines, scene: &Scene, css: &str, links:
     let mut result = open("code", width, scene.height, css);
     result.push_str(&code);
     result.push_str("</g></svg>");
-    result
+    (result, first)
 }

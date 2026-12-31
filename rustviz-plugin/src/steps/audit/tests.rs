@@ -326,3 +326,16 @@ fn an_omission_requires_a_distinct_operand() {
         );
     });
 }
+
+#[test]
+fn a_continued_underline_must_skip_indentation() {
+    with_compiler("9/arithmetic", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        first(&mut p.timeline_panel, "[21,8,10]", "[21,0,10]");
+        Document::parse(&p.timeline_panel).unwrap();
+        assert!(publish(&file, &records, p).is_err());
+    });
+}
