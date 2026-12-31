@@ -79,7 +79,12 @@ pub(super) struct Outline {
 }
 
 pub(super) fn site(file: &File, span: Span) -> Check<Site> {
-    file.written(span).map_err(|_| Error::Source)
+    // The raw bounds in HIR and MIR are evidence. No expression
+    // shortening or extension by the written reader applies here.
+    if span.from_expansion() {
+        return Err(Error::Source);
+    }
+    file.site(span).ok_or(Error::Source)
 }
 
 pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
@@ -225,6 +230,25 @@ fn enclosure(file: &File, after: usize, brace: usize, anchor: Site, finish: End)
     file.range(start, end).ok_or(Error::Source)
 }
 
+// A let extends through its *first* top-level semicolon.
+// Parenthesized operands, blocks and array types can contain
+// semicolons of their own. A following empty statement is separate.
+fn declaration(text: &str) -> bool {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let mut depth = 0usize;
+    let mut at = 0;
+    for t in tokenize(text, FrontmatterAllowed::No) {
+        at += t.len as usize;
+        match t.kind {
+            K::OpenBrace | K::OpenParen | K::OpenBracket => depth += 1,
+            K::CloseBrace | K::CloseParen | K::CloseBracket if depth > 0 => depth -= 1,
+            K::Semi if depth == 0 => return at == text.len(),
+            _ => (),
+        }
+    }
+    false
+}
+
 impl Outline {
     pub fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
@@ -283,7 +307,7 @@ impl Outline {
                 let (anchor, finish) = match s.kind {
                     S::Let(l) => {
                         let local = site(file, l.span)?;
-                        if !file.snippet(local).ends_with(';') {
+                        if !declaration(file.snippet(local)) {
                             return Err(Error::Source);
                         }
                         (local, End::Complete)
@@ -349,8 +373,8 @@ impl Outline {
         let mut ids = HashMap::new();
         for (index, (token, name, local)) in roots.into_iter().enumerate() {
             let d = &b.local_decls[local];
-            let kind =
-                lowered::classify(tcx, d.ty, d.source_info.span).map_err(|_| Error::Binding)?;
+            let kind = lowered::classify(tcx, file, d.ty, d.source_info.span)
+                .map_err(|_| Error::Binding)?;
             let (pat, declared, scope, init) =
                 declarations.remove(&token.start).ok_or(Error::Binding)?;
             let hir::PatKind::Binding(_, id, ident, None) = pat.kind else {

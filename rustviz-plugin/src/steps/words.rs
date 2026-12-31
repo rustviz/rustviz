@@ -47,7 +47,11 @@ pub enum Ground {
 }
 
 fn whole_noun(name: &str) -> String {
-    let article = if name.starts_with(['A', 'E', 'I', 'O']) || name.starts_with("r#") {
+    // Read a single initial as a letter, otherwise use the start
+    // of the first path component. The raw prefix is pronounced R.
+    let head = name.split([':', '#', ' ']).next().unwrap_or_default();
+    let letter = head.len() == 1 && "FHLMNRSXfhlmnrsx".contains(head);
+    let article = if name.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) || letter {
         "an"
     } else {
         "a"
@@ -177,7 +181,7 @@ impl Kind {
     fn at_gap(&self) -> String {
         if let Self::Value(Ground::Whole(w)) = self {
             let name = &w.name;
-            if name.chars().count() > 32 {
+            if name.chars().count() > 32 && !name.contains(" (L") {
                 if let Some((head, _)) = name.split_once('<') {
                     if matches!(head, "Vec" | "Box" | "Option") {
                         return whole_noun(&format!("{head}<…>"));
@@ -532,7 +536,7 @@ impl Claim {
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             FixedReference(x) => format!(
-                "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
+                "{x} isn’t mut, so you can’t reassign it. The mut in &mut is for writing through {x}."
             ),
             Parameter(x, ty) if ty.is_mutable_reference() => {
                 format!("The caller passes {} as {x}.", ty.noun())
@@ -665,13 +669,11 @@ impl Claim {
                     );
                 }
                 if through {
-                    if restriction.replace {
-                        loan.push(format!("You can replace {owner}."));
-                    }
-                    loan.push(if active {
-                        format!("You can’t move {owner} or read or write through it here.")
-                    } else {
-                        format!("You can read through {owner}, but you can’t write through it or move it here.")
+                    loan.push(match (active, restriction.replace) {
+                        (true, true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
+                        (true, false) => format!("You can’t move {owner} or read or write through it here."),
+                        (false, true) => format!("You can reassign {owner} and read through it, but you can’t write through it or move it here."),
+                        (false, false) => format!("You can read through {owner}, but you can’t write through it or move it here."),
                     });
                 } else if active {
                     return loan.join(" ");
@@ -847,8 +849,12 @@ pub enum Notice {
     Match,
     BlockAssignment,
     Impl,
+    Repeated,
+    Substitution,
+    DropHint,
     Crowded,
     TooLong,
+    PageLimit,
     Unchecked,
 }
 
@@ -864,9 +870,16 @@ impl Notice {
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::Impl if one => "it’s inside an `impl`",
             Self::Impl => "each is inside an `impl`",
+            Self::Repeated => "this file is used more than once",
+            Self::Substitution if one => "some characters in its source can’t be shown exactly",
+            Self::Substitution => "some characters in their source can’t be shown exactly",
+            Self::DropHint => {
+                "RustViz can’t check the tail-expression drop-order lint on this edition"
+            }
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
+            Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",
         };
@@ -1212,6 +1225,15 @@ mod tests {
             ),
             (Full(x(), whole("Item", Transfer::Copy)), "x holds an Item."),
             (Full(x(), whole("Unit", Transfer::Move)), "x holds a Unit."),
+            (
+                Full(x(), whole("animals::Cat", Transfer::Move)),
+                "x holds an animals::Cat.",
+            ),
+            (
+                Full(x(), whole("own::Option", Transfer::Move)),
+                "x holds an own::Option.",
+            ),
+            (Full(x(), whole("M", Transfer::Move)), "x holds an M."),
             (
                 Parameter(x(), t.clone()),
                 "The caller moves a Ticket into x.",

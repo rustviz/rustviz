@@ -144,11 +144,15 @@ fn render(input: &Path) -> Result<Rustviz> {
     let result = Rustviz::new(&code);
     // rustviz-lib shows the generated crate's file as "your code"; here
     // there is a real file, so point the diagnostics at it.
-    result.map_err(|e| {
+    let rv = result.map_err(|e| {
         anyhow!(e
             .to_string()
             .replace("--> your code:", &format!("--> {}:", input.display())))
-    })
+    })?;
+    for (row, why) in rv.author_warnings() {
+        eprintln!("rustviz: {}:{row}: {why}", input.display());
+    }
+    Ok(rv)
 }
 
 fn render_svg(input: &Path, output_dir: Option<&Path>, notes_json: bool) -> Result<()> {

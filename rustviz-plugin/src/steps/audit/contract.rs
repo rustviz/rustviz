@@ -3,12 +3,15 @@
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod construction;
+mod excerpt;
+mod literals;
 mod loans;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
     words::{
-        temporary, BorrowKind, Change as Why, Exit, Ground, Hidden, Referent, Restriction, To,
+        BorrowKind, Change as Why, Exit, Ground, Hidden, Referent, Restriction, To,
+        Transfer as Behaviour,
     },
     written,
 };
@@ -142,6 +145,8 @@ pub(super) struct Diamond {
 #[derive(Default)]
 pub(super) struct Contract {
     pub columns: Vec<Column>,
+    pub omitted: BTreeSet<Slot>,
+    pub requests: Vec<(usize, bool)>,
     pub transfers: BTreeMap<Id, Transfer>,
     pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
     pub calls: BTreeMap<Id, (String, Site)>,
@@ -149,6 +154,50 @@ pub(super) struct Contract {
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
     fresh: BTreeMap<Id, (Id, written::Place)>,
+    // Exact exceptions derived from the field text and its operand.
+    pub direct_literals: BTreeSet<(Id, usize)>,
+    // (call, issue) -> all the operands by which that call holds it.
+    held: BTreeMap<(Id, Id), Vec<(Id, Site)>>,
+}
+
+// These are projections of the checked MIR classification. Use
+// them for geometry, for the account of drops and for reading prose.
+fn behaviour(ty: &Kind) -> Behaviour {
+    match ty {
+        Kind::Value(Ground::Whole(w)) => w.transfer,
+        Kind::Value(Ground::String) => Behaviour::MoveWithDrop,
+        Kind::Mutable(_) => Behaviour::Move,
+        Kind::Value(_) | Kind::Shared(_) => Behaviour::Copy,
+    }
+}
+
+pub(super) fn takes(ty: &Kind) -> bool {
+    behaviour(ty) != Behaviour::Copy
+}
+
+pub(super) fn drops(ty: &Kind) -> bool {
+    behaviour(ty) == Behaviour::MoveWithDrop
+}
+
+fn reference(ty: &Kind) -> bool {
+    matches!(ty, Kind::Shared(_) | Kind::Mutable(_))
+}
+
+// Even a Copy ADT or a pair with no drop glue has an identifiable
+// result. The consumer decides whether the delivery needs an arrow,
+// a joined sign, or a separate end.
+fn whole(ty: &Kind) -> bool {
+    matches!(ty, Kind::Value(Ground::String | Ground::Whole(_)))
+}
+
+fn supply<'a>(f: &'a Function, h: &'a History, id: Id) -> Result<&'a Kind> {
+    Ok(
+        match &h.events.get(id).context("unknown producer")?.action {
+            Action::Read { source, .. } => &f.bindings[source.slot].ty,
+            Action::Call { result, .. } | Action::Build { result, .. } => result,
+            _ => bail!("discard without a whole producer"),
+        },
+    )
 }
 
 fn spelling(raw: &str) -> String {
@@ -236,11 +285,18 @@ impl Contract {
         let (from, origin, moves) = match e.action {
             Action::Read {
                 source, ref mode, ..
-            } => (Slot(source.slot), source.token, matches!(mode, Mode::Move)),
+            } => {
+                let by_move = *mode == Mode::Move;
+                ensure!(
+                    *mode != Mode::Update && by_move == takes(&self.columns[source.slot].kind),
+                    "wrong read mode"
+                );
+                (Slot(source.slot), source.token, by_move)
+            }
             Action::Borrow { source, .. } => (Slot(source.slot), source.token, false),
             Action::Call {
                 path, ref result, ..
-            } => (Call(id), path, result.moves()),
+            } => (Call(id), path, takes(result)),
             _ => bail!("invalid operand"),
         };
         let (dest, token) = match to {
@@ -264,7 +320,7 @@ impl Contract {
                     };
                     let kind = &self.columns[slot].kind;
                     ensure!(
-                        kind.is_reference() && access.kind != BorrowKind::Reserved,
+                        reference(kind) && access.kind != BorrowKind::Reserved,
                         "borrow destination"
                     );
                     let weakened =
@@ -333,7 +389,9 @@ impl Contract {
             let last = args.iter().find_map(|v| match *v {
                 Input::From(k)
                     if k + 1 == id
-                        && h.departures().all(|end| end.cut != id)
+                        && h.closes
+                            .iter()
+                            .all(|end| end.slots.is_empty() || end.cut != id)
                         && h.events[k].row == row
                         && matches!(h.events[k].action, Action::Read { .. }) =>
                 {
@@ -400,10 +458,12 @@ impl Contract {
             // the proposed label throughout would also accept a page
             // consistently numbered in order of initialization.
             let same = f.bindings.iter().filter(|v| v.name == b.name);
+            // The listing reader has checked this spelling against
+            // the compiler symbol, edition and declaration token.
             let mut label = b.spelling.clone();
             if same.clone().count() > 1 {
                 let rank = same.filter(|v| v.token.start <= b.token.start).count();
-                label.push_str(&super::super::words::number(rank));
+                label.push_str(&speech::number(rank));
             }
             ensure!(label == b.label, "wrong declaration number");
             let mut title = vec![Sentence::at(
@@ -471,12 +531,17 @@ impl Contract {
         Ok((result.clone(), site))
     }
 
-    pub fn derive(file: &File, m: &Member<'_>, grid: &Grid) -> Result<Self> {
+    pub fn derive(
+        file: &File,
+        grid: &Grid,
+        f: &Function,
+        h: &History,
+        mut literal: Option<Site>,
+    ) -> Result<Self> {
         use Action::*;
-        let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f)?;
-        c.constructions(f, h)?;
+        c.constructions(file, f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
         let mut replacement: Option<(Slot, Id)> = None;
@@ -499,7 +564,7 @@ impl Contract {
                             row,
                             from: Subject::Caller,
                             to: Subject::Slot(*slot),
-                            moves: b.ty.moves(),
+                            moves: takes(&b.ty),
                             word,
                             sign: vec![],
                         },
@@ -617,8 +682,11 @@ impl Contract {
                 Unused { value } => {
                     let id = *value;
                     ensure!(id < i && seen.insert(id), "reused discard");
-                    let kind = h.supplied(f, id).context("missing unused value")?;
-                    ensure!(!scalar(kind) && !kind.needs_drop(), "unaccounted drop");
+                    let kind = supply(f, h, id)?;
+                    ensure!(
+                        (whole(kind) || matches!(kind, Kind::Mutable(_))) && !drops(kind),
+                        "unaccounted drop"
+                    );
                     let at = discards.next().context("missing statement")?;
                     ensure!(row == at.last, "wrong end of unused value");
                     let e = &h.events[id];
@@ -626,10 +694,10 @@ impl Contract {
                         Read { source, mode, .. } => {
                             let col = &mut c.columns[source.slot];
                             let (claim, after) = match mode {
-                                Mode::Move if kind.moves() => {
+                                Mode::Move if takes(kind) => {
                                     (Claim::UnusedMove(col.label.clone()), Access::None)
                                 }
-                                Mode::Copy if !kind.moves() => {
+                                Mode::Copy if !takes(kind) => {
                                     (Claim::UnusedCopy(col.label.clone()), col.full)
                                 }
                                 _ => bail!("wrong unused transfer"),
@@ -650,7 +718,7 @@ impl Contract {
                 }
                 Drop { value, cause } => match *cause {
                     Cause::Replace(s) => ensure!(
-                        f.bindings[s].ty.needs_drop() && replacement.replace((s, i)).is_none(),
+                        drops(&f.bindings[s].ty) && replacement.replace((s, i)).is_none(),
                         "unpaired replacement"
                     ),
                     Cause::Exit(s) => {
@@ -659,11 +727,11 @@ impl Contract {
                     Cause::Discard => {
                         let s = c.columns.len();
                         let n = s + 1 - f.bindings.len();
-                        let kind = h.supplied(f, *value).context("missing discard")?;
-                        ensure!(kind.needs_drop(), "drop without glue");
+                        let kind = supply(f, h, *value)?;
+                        ensure!(drops(kind), "drop without glue");
                         c.columns.push(Column {
                             kind: kind.clone(),
-                            label: temporary(kind, n),
+                            label: speech::temporary(kind, n),
                             title: vec![],
                             shadows: vec![],
                             changes: vec![],
@@ -684,19 +752,14 @@ impl Contract {
                     let token = match *input {
                         Input::Computed(k) => {
                             let (ty, site) = Self::calculated(h, k, i, &mut seen)?;
-                            ensure!(
-                                ty == f.result && f.body.result().is_some_and(|e| e.site == site),
-                                "calculated return"
-                            );
+                            ensure!(ty == f.result, "calculated return");
                             site
                         }
                         Input::Constant => {
-                            let Some(written::Form::Literal(token)) =
-                                f.body.result().map(|e| &e.form)
-                            else {
-                                bail!("literal return")
-                            };
-                            *token
+                            let at = literal.take().context("missing return operand")?;
+                            let link = literals::result(file, at)?;
+                            ensure!(link.first == row, "literal return date");
+                            link
                         }
                         Input::From(_) => unreachable!(),
                     };
@@ -724,7 +787,7 @@ impl Contract {
             }
         }
         ensure!(
-            replacement.is_none() && discards.next().is_none(),
+            literal.is_none() && replacement.is_none() && discards.next().is_none(),
             "unused destructor"
         );
         for (id, e) in h
@@ -764,11 +827,11 @@ impl Contract {
                 ensure!(b.scope == end.block, "wrong closing brace");
                 let (why, destruction) = match (h.exit[s], exit[s]) {
                     (State::Moved(id), None) => (Exit::Moved(grid.visible(h.events[id].row)), None),
-                    (State::Full(k), Some((id, value))) if b.ty.needs_drop() && k == value => {
+                    (State::Full(k), Some((id, value))) if drops(&b.ty) && k == value => {
                         (Exit::Dropped, Some(id))
                     }
                     (State::Empty, None) => (Exit::Plain, None),
-                    (State::Full(_), None) if !b.ty.needs_drop() => (Exit::Plain, None),
+                    (State::Full(_), None) if !drops(&b.ty) => (Exit::Plain, None),
                     _ => bail!("wrong exit destruction"),
                 };
                 let word = Sentence::at(
@@ -784,6 +847,7 @@ impl Contract {
         for col in &mut c.columns {
             col.changes.sort_by_key(|change| change.order);
         }
+        c.excerpt(file, f, h);
         Ok(c)
     }
 }

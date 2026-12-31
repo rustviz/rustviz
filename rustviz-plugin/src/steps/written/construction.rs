@@ -94,7 +94,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })
                 .and_then(|n| n.try_to_bits(self.cx, env))
                 .ok_or((Expression, e.span))?;
-            let ty = kind(self.cx, owner, ty, e.span)?;
+            let ty = kind(self.cx, self.file, owner, ty, e.span)?;
             break (
                 site,
                 Literal::Scalar {

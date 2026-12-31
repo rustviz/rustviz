@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 mod describe;
 mod layout;
 mod model;
+mod project;
 mod svg;
 
 pub(super) struct Page<'a> {
@@ -29,7 +30,7 @@ pub(super) struct Entry<'a> {
     pub name: &'a str,
     pub heading: Site,
     #[serde(flatten)]
-    pub decision: &'a Decision,
+    pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
 }
@@ -43,7 +44,7 @@ impl Lines {
         let mut n = 0;
         let mut rows = vec![0];
         for i in 1..=file.lines.len() {
-            if file.hidden.contains(&i) {
+            if file.author.hidden.contains(&i) {
                 rows.push(0);
             } else {
                 n += 1;
@@ -58,20 +59,76 @@ impl Lines {
     }
 }
 
+// Disjoint blocks can declare functions with the same printed
+// path. Include the other visible declarations even when their
+// drawings have no notice. A skip leaves its heading in the text.
+struct Headings<'a> {
+    names: BTreeMap<&'a str, usize>,
+    rows: BTreeMap<(&'a str, usize), usize>,
+}
+
+impl<'a> Headings<'a> {
+    fn new(lines: &Lines, records: &'a [Record]) -> Self {
+        let mut titles = Self {
+            names: BTreeMap::new(),
+            rows: BTreeMap::new(),
+        };
+        for r in records {
+            let row = lines.number(r.heading.first);
+            if row > 0 {
+                *titles.names.entry(&r.name).or_default() += 1;
+                *titles.rows.entry((&r.name, row)).or_default() += 1;
+            }
+        }
+        titles
+    }
+
+    fn name(&self, file: &File, lines: &Lines, r: &Record) -> String {
+        let name = r.name.as_str();
+        if self.names[name] == 1 {
+            return name.to_owned();
+        }
+        let row = lines.number(r.heading.first);
+        if self.rows[&(name, row)] == 1 {
+            return format!("{name} (L{row})");
+        }
+        let start = file.lines[r.heading.first - 1];
+        let col = file.text[start..r.heading.start].encode_utf16().count() + 1;
+        format!("{name} (L{row}, C{col})")
+    }
+}
+
+#[cfg(test)]
 pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
+    offer(file, records, &BTreeMap::new())
+}
+
+pub(super) fn offer<'a>(
+    file: &File,
+    records: &'a [Record],
+    limits: &BTreeMap<u32, Decision>,
+) -> Page<'a> {
     let lines = Lines::new(file);
+    let headings = Headings::new(&lines, records);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
-    let mut counts = BTreeMap::<_, usize>::new();
     for r in records {
-        *counts.entry(r.heading.start).or_default() += 1;
-    }
-    for r in records {
-        let notice = match &r.decision {
+        let decision = file
+            .author
+            .owners
+            .get(&r.owner)
+            .or_else(|| limits.get(&r.owner))
+            .copied()
+            .unwrap_or(r.decision);
+        let notice = match decision {
             Decision::Author { .. } => None,
             Decision::Outside => Some(r.outside_notice()),
             Decision::Crowded { .. } => Some(Notice::Crowded),
+            Decision::TooLarge {
+                dimension: "page" | "marks",
+                ..
+            } => Some(Notice::PageLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (
@@ -84,9 +141,7 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
                     let mut body = describe::body(file, &lines, r.owner, r.heading, f, h);
-                    if counts[&r.heading.start] > 1 {
-                        body.instance = Some(r.name.clone());
-                    }
+                    project::excerpt(file, f, h, &mut body);
                     bodies.push(body);
                     None
                 }
@@ -94,14 +149,17 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             },
         };
         if let Some(reason) = notice {
-            groups.entry(reason).or_default().push(r.name.clone());
+            groups
+                .entry(reason)
+                .or_default()
+                .push(headings.name(file, &lines, r));
         }
         inventory.push(Entry {
             owner: r.owner,
             name: &r.name,
             heading: r.heading,
-            decision: &r.decision,
-            drawn: matches!(r.decision, Decision::Inside) && notice.is_none(),
+            decision,
+            drawn: matches!(decision, Decision::Inside) && notice.is_none(),
             notice,
         });
     }

@@ -223,7 +223,20 @@ fn accounting(
             );
             assert_eq!(rv.notes().len(), 4);
         }
+        "groups" => {
+            assert_eq!(rv.author_warnings().len(), 11);
+            assert!(gap(r, "x", 9));
+            assert!(!gap(r, "s", 23));
+            assert!(gap(r, "x", 28));
+            assert!(gap(r, "q", 39));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| matches!(g.name.as_str(), "old" | "both" | "trash" | "i")));
+        }
         "neighbors" => {
+            assert_eq!(rv.author_warnings().len(), 1);
+            assert_eq!(rv.author_warnings()[0].0, 7);
             assert!(gap(r, "s", 12));
             assert!(!gap(r, "s", 14));
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
@@ -243,9 +256,14 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "groups",
+            include_str!("../../rustviz-plugin/steps/15/groups.rs"),
+            (18, 0, 0),
+        ),
+        (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
-            (3, 8, 0),
+            (4, 7, 0),
         ),
         (
             "gaps",
@@ -263,9 +281,14 @@ fn moves_and_omissions_reach_the_library() {
             (8, 0, 0),
         ),
         (
+            "notice_names",
+            include_str!("../../rustviz-plugin/steps/15/notice_names.rs"),
+            (1, 2, 10),
+        ),
+        (
             "neighbors",
             include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
-            (2, 2, 2),
+            (3, 1, 2),
         ),
         (
             "numbers",
@@ -466,6 +489,16 @@ fn moves_and_omissions_reach_the_library() {
             "change",
             include_str!("../../rustviz-plugin/steps/16/change.rs"),
             (7, 0, 0),
+        ),
+        (
+            "loan_groups",
+            include_str!("../../rustviz-plugin/steps/17/loan_groups.rs"),
+            (4,0,0),
+        ),
+        (
+            "unit_tails",
+            include_str!("../../rustviz-plugin/steps/16/unit_tails.rs"),
+            (5,0,0),
         ),
         (
             "reservations",
