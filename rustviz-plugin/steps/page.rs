@@ -312,7 +312,7 @@ fn two_readings_of_one_module_have_separate_columns_and_shared_source_tokens() {
 }
 
 #[test]
-fn a_function_in_a_type_does_not_share_a_column_with_its_enclosing_function() {
+fn functions_in_const_arguments_are_checked_separately_from_their_owners() {
     let page = draw("5/nested");
     let entries = page["inventory"].as_array().unwrap();
     assert_eq!(
@@ -320,7 +320,7 @@ fn a_function_in_a_type_does_not_share_a_column_with_its_enclosing_function() {
             .iter()
             .map(|r| r["decision"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Inside", "Inside", "Outside", "Inside"]
+        ["Outside", "Inside", "Outside", "Inside"]
     );
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let xs = marks(&timeline, "header")
@@ -333,9 +333,10 @@ fn a_function_in_a_type_does_not_share_a_column_with_its_enclosing_function() {
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    assert_eq!(xs.len(), 4);
-    assert!(xs[0] < xs[1] && xs[1] < xs[2]);
-    assert_eq!(xs[0], xs[3]);
+    assert_eq!(xs.len(), 2);
+    assert_eq!(xs[0], xs[1]);
+    assert!(marks(&timeline, "header").any(|n| at(n, "6", "x")));
+    assert!(marks(&timeline, "header").any(|n| at(n, "16", "y")));
 }
 
 #[test]

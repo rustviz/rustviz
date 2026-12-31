@@ -5,12 +5,14 @@ use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, S
 use rustc_hir::{
     self as hir,
     def::{DefKind, Res},
+    intravisit::Visitor,
     ExprKind as E, PatKind as P, StmtKind as S,
 };
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_middle::ty::{self, Ty};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::ControlFlow;
 
 pub(super) type Slot = usize;
 
@@ -209,6 +211,27 @@ fn syntax(tcx: TyCtxt<'_>, span: Span) -> Check<()> {
     Ok(())
 }
 
+// Normalization can erase part of a type, including an entire
+// anonymous body in an alias argument. Check the written declaration
+// and the annotations and paths of this body before relying on types.
+struct WrittenTypes;
+
+impl<'hir> Visitor<'hir> for WrittenTypes {
+    type Result = ControlFlow<Span>;
+
+    fn visit_lifetime(&mut self, lt: &'hir hir::Lifetime) -> Self::Result {
+        if lt.syntax == hir::LifetimeSyntax::Implicit {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(lt.ident.span)
+        }
+    }
+
+    fn visit_const_arg(&mut self, c: &'hir hir::ConstArg<'hir, hir::AmbigArg>) -> Self::Result {
+        ControlFlow::Break(c.span)
+    }
+}
+
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
 fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
@@ -252,6 +275,9 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
     {
         return Err((Generic, sig.span));
     }
+    if let ControlFlow::Break(at) = WrittenTypes.visit_fn_decl(sig.decl) {
+        return Err((Type, at));
+    }
     let signature = tcx
         .fn_sig(d)
         .instantiate_identity()
@@ -290,8 +316,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
 
 fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
     match t.kind {
-        hir::TyKind::Ref(lifetime, _) if lifetime.syntax == hir::LifetimeSyntax::Implicit => Ok(()),
-        hir::TyKind::Infer(()) => Ok(()),
+        hir::TyKind::Ref(..) | hir::TyKind::Infer(()) => Ok(()),
         _ => Err((Type, t.span)),
     }
 }
@@ -750,6 +775,9 @@ impl<'tcx> Reader<'_, 'tcx> {
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
     let result = signature(tcx, def, true)?;
     let body = tcx.hir_body_owned_by(def);
+    if let ControlFlow::Break(at) = WrittenTypes.visit_body(body) {
+        return Err((Type, at));
+    }
     let mut r = Reader {
         cx: tcx,
         types: tcx.typeck(def),

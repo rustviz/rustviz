@@ -19,8 +19,12 @@ also counts definitions, including definitions of temporary references.
 See [inputs](10/inputs.rs). Only the distinct implicit lifetimes of
 reference parameters are allowed. Check their HIR parameters and
 bound signature regions. A written reference type shows its outer
-`&` directly or uses inference. Aliases of the ground types still
-work. Exclude written lifetimes, bounds, written dereferences,
+`&` directly or uses inference. Plain aliases of ground types still
+work. Check the signature, annotations and paths before normalizing
+their types. A lifetime or a constant argument can disappear from
+the normalized type. In [nested](5/nested.rs) both enclosing functions
+contain a constant argument. Each nested function is still considered
+on its own. Exclude written lifetimes, constant arguments, bounds, written dereferences,
 mutable or nested references, addresses of temporaries, changing
 `&String` to `&str`, passing references to ordinary calls and returning
 references. This step uses the pinned compiler's default borrow checker.
