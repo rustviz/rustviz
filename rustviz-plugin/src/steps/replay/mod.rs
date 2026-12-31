@@ -345,6 +345,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         match &s.kind {
             S::Assign(a) => {
                 let value = match &a.1 {
+                    Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
+                        self.unit_constructor(a.0.local, c)?
+                    }
                     Rvalue::Use(arg) => self.operand(arg, span)?,
                     Rvalue::Ref(_, mir::BorrowKind::Shared, p)
                         if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>

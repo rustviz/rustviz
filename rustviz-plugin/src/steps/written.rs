@@ -315,6 +315,7 @@ fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
     Finish,
+    Field,
     Argument,
     Arithmetic,
 }
@@ -526,7 +527,11 @@ impl<'tcx> Reader<'_, 'tcx> {
         let E::Path(ref q) = f.kind else {
             return Err((Call, f.span));
         };
-        let Res::Def(role, id) = self.types.qpath_res(q, f.hir_id) else {
+        let res = self.types.qpath_res(q, f.hir_id);
+        if matches!(res, Res::SelfCtor(_)) {
+            return self.construction(e);
+        }
+        let Res::Def(role, id) = res else {
             return Err((Call, f.span));
         };
         if matches!(role, DefKind::Ctor(_, hir::def::CtorKind::Fn)) {
@@ -549,7 +554,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let definition = self.cx.def_path_str(id);
         let mut selected = vec![];
         let (args, text) = match role {
-            DefKind::Fn => {
+            DefKind::Fn | DefKind::AssocFn if id.is_local() => {
                 // The formal regions at a direct call are fresh. An explicit
                 // lifetime argument could fix one in the caller instead.
                 if segment.args().span_ext().is_some() && !segment.args().args.is_empty() {
@@ -871,10 +876,18 @@ impl<'tcx> Reader<'_, 'tcx> {
             e.span,
         )?;
         let form = match e.kind {
+            // A bare unit Self can disappear into an operand.
+            // Require a materialized value for this spelling.
+            E::Path(ref q)
+                if usage != Use::Finish
+                    && matches!(self.types.qpath_res(q, e.hir_id), Res::SelfCtor(_)) =>
+            {
+                return Err((Expression, e.span))
+            }
             E::Path(ref q)
                 if matches!(
                     self.types.qpath_res(q, e.hir_id),
-                    Res::Def(DefKind::Ctor(_, hir::def::CtorKind::Const), _)
+                    Res::Def(DefKind::Ctor(_, hir::def::CtorKind::Const), _) | Res::SelfCtor(_)
                 ) =>
             {
                 self.construction(e)?
@@ -937,7 +950,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
-        if usage == Use::Finish
+        if matches!(usage, Use::Finish | Use::Field)
             || ty.marked_result()
             || (ty.is_reference() && matches!(form, Form::Call { .. }))
         {

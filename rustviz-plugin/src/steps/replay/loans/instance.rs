@@ -97,6 +97,9 @@ pub(super) struct Application {
     call: Id,
     at: [usize; 2],
     early: Vec<usize>,
+    /// Corresponding inferred and ascribed variables, in item order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    annotation: Vec<[usize; 2]>,
     outlives: Vec<[usize; 2]>,
     result: Option<usize>,
 }
@@ -104,7 +107,8 @@ pub(super) struct Application {
 pub(super) struct Instance {
     pub(super) private: BTreeSet<usize>,
     late: BTreeMap<usize, usize>,
-    early: Vec<usize>,
+    pub(super) early: Vec<usize>,
+    pub(super) annotation: Vec<[usize; 2]>,
     pub(super) outlives: Vec<[usize; 2]>,
 }
 
@@ -144,6 +148,7 @@ impl Instance {
         Ok(Self {
             private,
             early,
+            annotation: vec![],
             late: BTreeMap::new(),
             outlives,
         })
@@ -183,8 +188,87 @@ impl Instance {
             call,
             at: position(loc),
             early: self.early,
+            annotation: self.annotation,
             outlives: self.outlives,
             result,
         }
     }
+}
+
+#[test]
+fn the_qualified_path_needs_all_three_layers_of_regions() {
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    with_compiler("33/picker", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "choose")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let inspect = |change: &dyn Fn(&mut PoloniusInput)| {
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut input = m.facts.input_facts.as_deref().unwrap().clone();
+            change(&mut input);
+            prove(&m, &input, &mut h)
+        };
+        let proof = inspect(&|_| {}).unwrap();
+        let app = &proof.instances[0];
+        assert_eq!(app.annotation.len(), 2);
+        let mut links = vec![];
+        for (&actual, &[inferred, written]) in app.early.iter().zip(&app.annotation) {
+            links.extend([
+                [actual, inferred],
+                [inferred, actual],
+                [inferred, written],
+                [written, inferred],
+            ]);
+        }
+        let bound = [app.annotation[0][1], app.annotation[1][1]];
+        links.push(bound);
+        for link in links {
+            // For a path-wide requirement, remove only one copy of
+            // the edge. All other points still have the same reachability.
+            let missing = inspect(&|raw| {
+                let index = raw
+                    .subset_base
+                    .iter()
+                    .rposition(|(a, b, _)| [a.as_usize(), b.as_usize()] == link)
+                    .unwrap();
+                raw.subset_base.swap_remove(index);
+            });
+            assert!(
+                matches!(
+                    missing,
+                    Err(Error::Loan {
+                        reason: "missing call constraint",
+                        ..
+                    })
+                ),
+                "{link:?}"
+            );
+        }
+        // A redundant implication between the two call variables
+        // would preserve both owners. It still has to be rejected.
+        let shortcut = inspect(&|raw| {
+            let (a, _, point) = *raw
+                .subset_base
+                .iter()
+                .find(|(r, _, _)| r.as_usize() == app.early[0])
+                .unwrap();
+            let (b, _, _) = *raw
+                .subset_base
+                .iter()
+                .find(|(r, _, _)| r.as_usize() == app.early[1])
+                .unwrap();
+            raw.subset_base.push((a, b, point));
+        });
+        assert!(matches!(
+            shortcut,
+            Err(Error::Loan {
+                reason: "shared call instance",
+                ..
+            })
+        ));
+    });
 }

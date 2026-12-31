@@ -127,7 +127,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // The input will be marked at its own delivery. A silent read
         // need not last through a different field evaluated later.
-        let value = self.expr(arg, Use::Finish)?;
+        let value = self.expr(arg, Use::Field)?;
         self.charge(value.site);
         let field = Field {
             index,
@@ -190,12 +190,41 @@ impl<'tcx> Reader<'_, 'tcx> {
             _ => return Err(bad),
         };
         let res = self.types.qpath_res(path, at.hir_id);
+        let this_struct = |parent: rustc_hir::def_id::DefId| {
+            d.is_struct()
+                && parent
+                    == self
+                        .cx
+                        .local_parent(self.types.hir_owner.def_id)
+                        .to_def_id()
+                && self
+                    .cx
+                    .type_of(parent)
+                    .instantiate_identity()
+                    .skip_norm_wip()
+                    == ty
+        };
         let variant = match res {
             Res::Def(DefKind::Ctor(_, k), id)
                 if record.is_none() && (k == CtorKind::Fn) == args.is_some() =>
             {
                 d.variant_index_with_ctor_id(id)
             }
+            // HIR retains the impl that introduced Self. Require
+            // the exact local struct and constructor shape.
+            Res::SelfCtor(parent)
+                if record.is_none()
+                    && this_struct(parent)
+                    && d.non_enum_variant()
+                        .ctor
+                        .is_some_and(|(k, _)| (k == CtorKind::Fn) == args.is_some()) =>
+            {
+                rustc_abi::FIRST_VARIANT
+            }
+            Res::SelfTyAlias {
+                alias_to,
+                is_trait_impl: false,
+            } if record.is_some() && this_struct(alias_to) => rustc_abi::FIRST_VARIANT,
             Res::Def(DefKind::Variant, id) if record.is_some() && d.is_enum() => {
                 d.variant_index_with_id(id)
             }

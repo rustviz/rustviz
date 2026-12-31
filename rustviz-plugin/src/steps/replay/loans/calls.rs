@@ -60,15 +60,25 @@ pub(super) fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usi
 type Arcs = BTreeMap<usize, BTreeSet<(usize, usize)>>;
 
 #[derive(Default)]
+struct Requirements {
+    here: Vec<[usize; 2]>,
+    everywhere: Vec<[usize; 2]>,
+}
+
+#[derive(Default)]
 pub(super) struct Edges {
+    points: usize,
     outgoing: Arcs,
     incoming: Arcs,
     reserved: BTreeSet<usize>,
 }
 
 impl Edges {
-    pub(super) fn new(raw: &PoloniusInput) -> Self {
-        let mut edges = Self::default();
+    pub(super) fn new(raw: &PoloniusInput, points: usize) -> Self {
+        let mut edges = Self {
+            points,
+            ..Self::default()
+        };
         edges
             .reserved
             .extend(raw.universal_region.iter().map(|r| r.as_usize()));
@@ -98,28 +108,115 @@ impl Edges {
 }
 
 impl Edges {
+    // On a qualified path rustc can keep an independent type for the
+    // path and a separately instantiated set of written placeholders.
+    // Relate the former to the callee at the call, the latter to the
+    // path at *every* point. The predicates then apply to the latter.
+    fn requirements<'tcx>(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        b: &mir::Body<'tcx>,
+        f: &mir::ConstOperand<'tcx>,
+        instance: &mut super::instance::Instance,
+        i: usize,
+    ) -> Check<Requirements> {
+        let mut needed = Requirements::default();
+        let Some(index) = f.user_ty.filter(|_| !instance.early.is_empty()) else {
+            needed.here = instance.outlives.clone();
+            return Ok(needed);
+        };
+        let bad_path = || bad(i, "qualified lifetime arguments");
+        let a = b.user_type_annotations.get(index).ok_or_else(bad_path)?;
+        let (ty::FnDef(def, _), ty::FnDef(item, args), ty::UserTypeKind::TypeOf(written, user)) = (
+            *f.const_.ty().kind(),
+            *a.inferred_ty.kind(),
+            a.user_ty.value.kind,
+        ) else {
+            return Err(bad_path());
+        };
+        let owner = user.user_self_ty.ok_or_else(bad_path)?;
+        if item != def
+            || written != def
+            || tcx.inherent_impl_of_assoc(def) != Some(owner.impl_def_id)
+            || tcx
+                .type_of(owner.impl_def_id)
+                .instantiate_identity()
+                .skip_norm_wip()
+                != owner.self_ty
+            || args.len() != instance.early.len()
+            || args.len() != user.args.len()
+        {
+            return Err(bad_path());
+        }
+        let mut names = BTreeMap::from([(0, 0)]); // static is unchanged
+        for (j, &actual) in instance.early.iter().enumerate() {
+            if !matches!(user.args[j].as_region().map(|r|r.kind()),
+                Some(ty::ReBound(ty::BoundVarIndexKind::Canonical,r)) if r.var.as_usize()==j)
+            {
+                return Err(bad_path());
+            }
+            let ty::ReVar(vid) = args[j].as_region().ok_or_else(bad_path)?.kind() else {
+                return Err(bad_path());
+            };
+            let inferred = vid.as_usize();
+            // Point zero is Start at entry. Only the all-points
+            // equality can leave the inferred region there.
+            let mut all = self
+                .outgoing
+                .get(&inferred)
+                .ok_or_else(bad_path)?
+                .iter()
+                .filter_map(|&(to, p)| (p == 0).then_some(to));
+            let placeholder = all.next().ok_or_else(bad_path)?;
+            if all.next().is_some()
+                || !instance.private.insert(inferred)
+                || !instance.private.insert(placeholder)
+            {
+                return Err(bad_path());
+            }
+            needed.here.extend([[actual, inferred], [inferred, actual]]);
+            needed
+                .everywhere
+                .extend([[inferred, placeholder], [placeholder, inferred]]);
+            names.insert(actual, placeholder);
+            instance.annotation.push([inferred, placeholder]);
+        }
+        for &[a, b] in &instance.outlives {
+            needed.everywhere.push([
+                *names.get(&a).ok_or_else(bad_path)?,
+                *names.get(&b).ok_or_else(bad_path)?,
+            ]);
+        }
+        Ok(needed)
+    }
+
     // Check every edge at the terminator. A private region may have
     // exactly these incident edges, even if it is used only in bounds.
     // 'static is shared, so check the required edges there individually.
     fn verify(
         &mut self,
-        required: &[[usize; 2]],
+        needed: &Requirements,
         private: &BTreeSet<usize>,
         mid: usize,
         i: usize,
     ) -> Check<()> {
         let mut incoming = Arcs::new();
         let mut outgoing = Arcs::new();
-        for &[a, b] in required {
+        let singles = needed.here.iter().map(|&pair| (pair, mid));
+        let uniform = needed
+            .everywhere
+            .iter()
+            .flat_map(|&pair| (0..self.points).map(move |point| (pair, point)));
+        for ([a, b], point) in singles.chain(uniform) {
             if !self
                 .outgoing
                 .get(&a)
-                .is_some_and(|es| es.contains(&(b, mid)))
+                .is_some_and(|es| es.contains(&(b, point)))
             {
                 return Err(bad(i, "missing call constraint"));
             }
-            incoming.entry(b).or_default().insert((a, mid));
-            outgoing.entry(a).or_default().insert((b, mid));
+            incoming.entry(b).or_default().insert((a, point));
+            outgoing.entry(a).or_default().insert((b, point));
         }
         for v in private {
             if !self.reserved.insert(*v)
@@ -208,7 +305,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(i, "argument count"));
         }
         let mut instance = super::instance::Instance::new(tcx, def, params, i)?;
-        let mut required = instance.outlives.clone();
+        let mut required = edges.requirements(tcx, b, func, &mut instance, i)?;
         let mut actuals = vec![];
         for (argument, (arg, input)) in args.iter().zip(inputs).enumerate() {
             let formal = sig.inputs()[argument];
@@ -230,7 +327,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let region = edges.target(c.region, mid, i)?;
             instance.bind(formal, region, i)?;
-            required.push([c.region, region]);
+            required.here.push([c.region, region]);
             actuals.push((argument, region, c.origin));
             self.evidence.formals.push(Formal {
                 call,
@@ -289,7 +386,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(i, "result region"));
             };
             let from = instance.region(sig.output(), i)?;
-            required.push([from, v.as_usize()]);
+            required.here.push([from, v.as_usize()]);
             Some(from)
         } else {
             None

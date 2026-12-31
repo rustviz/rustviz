@@ -39,8 +39,29 @@ pub(in crate::steps) fn signature<'tcx>(
     id: DefId,
     at: Span,
 ) -> Check<Vec<usize>> {
-    if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
+    if !id.is_local() {
         return Err((FunctionItem, at));
+    }
+    match tcx.def_kind(id) {
+        DefKind::Fn => {}
+        DefKind::AssocFn if !tcx.associated_item(id).is_method() => {
+            let parent = tcx.inherent_impl_of_assoc(id).ok_or((FunctionItem, at))?;
+            if tcx.generics_of(parent).count() != 0
+                || !tcx
+                    .predicates_of(parent)
+                    .instantiate_identity(tcx)
+                    .predicates
+                    .is_empty()
+            {
+                return Err((Generic, at));
+            }
+            let ty = tcx.type_of(parent).instantiate_identity().skip_norm_wip();
+            if !matches!(ty.kind(),ty::Adt(def,args) if def.did().is_local() && args.is_empty()) {
+                return Err((Type, at));
+            }
+            classify(tcx, ty, at)?;
+        }
+        _ => return Err((FunctionItem, at)),
     }
     let g = tcx.generics_of(id);
     if (0..g.count()).any(|index| {

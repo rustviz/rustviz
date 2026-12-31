@@ -346,6 +346,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "factory",
+            include_str!("../../rustviz-plugin/steps/33/factory.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "spellings",
+            include_str!("../../rustviz-plugin/steps/33/spellings.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "picker",
+            include_str!("../../rustviz-plugin/steps/33/picker.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "own_box",
+            include_str!("../../rustviz-plugin/steps/33/own_box.rs"),
+            (2, 0, 0),
+        ),
+        (
             "two_inputs",
             include_str!("../../rustviz-plugin/steps/32/two_inputs.rs"),
             (1, 0, 1),

@@ -433,7 +433,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
 
         self.evidence.assumptions = parameters.assumptions;
-        let mut edges = calls::Edges::new(input);
+        let mut edges = calls::Edges::new(input, table.all_points().count());
         let carrier = |dest, i: usize, region, origin| Carrier {
             origin,
             region,

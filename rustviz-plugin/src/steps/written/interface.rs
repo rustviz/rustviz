@@ -102,21 +102,56 @@ pub(super) fn signature(
     root: Option<&mut BTreeSet<BytePos>>,
 ) -> Check<(Kind, Vec<usize>)> {
     let span = tcx.def_span(d);
-    let hir::Node::Item(item) = tcx.hir_node_by_def_id(d) else {
-        return Err((FunctionItem, span));
+    let (sig, generics, site, id) = match tcx.hir_node_by_def_id(d) {
+        hir::Node::Item(item) => {
+            let hir::ItemKind::Fn {
+                sig,
+                generics,
+                has_body: true,
+                ..
+            } = item.kind
+            else {
+                return Err((FunctionItem, span));
+            };
+            (sig, generics, item.span, item.hir_id())
+        }
+        hir::Node::ImplItem(item) => {
+            let hir::ImplItemKind::Fn(sig, body) = item.kind else {
+                return Err((FunctionItem, span));
+            };
+            let parent = tcx.local_parent(d);
+            let hir::Node::Item(owner) = tcx.hir_node_by_def_id(parent) else {
+                return Err((FunctionItem, span));
+            };
+            let hir::ItemKind::Impl(imp) = owner.kind else {
+                return Err((FunctionItem, span));
+            };
+            // An explicitly typed self: &Self is a receiver too.
+            let receiver = tcx.hir_body(body).params.first().is_some_and(|p| {
+                matches!(p.pat.kind, P::Binding(_, _, name, _) if name.name == rustc_span::kw::SelfLower)
+            });
+            if imp.of_trait.is_some() || receiver || sig.decl.implicit_self().has_implicit_self() {
+                return Err((FunctionItem, span));
+            }
+            source(tcx, owner.hir_id(), owner.span)?;
+            if !imp.generics.params.is_empty() || !imp.generics.predicates.is_empty() {
+                return Err((Generic, imp.self_ty.span));
+            }
+            if let ControlFlow::Break(at) = WrittenTypes.visit_ty_unambig(imp.self_ty) {
+                return Err((Type, at));
+            }
+            let ty = tcx.type_of(parent).instantiate_identity().skip_norm_wip();
+            if !matches!(ty.kind(),ty::Adt(def,args) if def.did().is_local() && args.is_empty()) {
+                return Err((Type, imp.self_ty.span));
+            }
+            kind(tcx, d, ty, imp.self_ty.span)?;
+            (sig, item.generics, item.span, item.hir_id())
+        }
+        _ => return Err((FunctionItem, span)),
     };
-    let hir::ItemKind::Fn {
-        sig,
-        generics,
-        has_body: true,
-        ..
-    } = item.kind
-    else {
-        return Err((FunctionItem, span));
-    };
-    source(tcx, item.hir_id(), span)?;
+    source(tcx, id, span)?;
     if let Some(bangs) = root {
-        syntax(tcx, item.span, bangs)?;
+        syntax(tcx, site, bangs)?;
     }
     if sig.decl.opt_delegation_sig_id().is_some()
         || !sig.header.is_safe()

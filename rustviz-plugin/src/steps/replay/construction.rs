@@ -212,6 +212,70 @@ impl<'tcx> Machine<'_, 'tcx> {
         ))
     }
 
+    // A bare Self naming a unit struct is lowered as a zero-sized
+    // constant, not as an ordinary aggregate store. Check both the
+    // impl's exact self type and the original zero-field occurrence.
+    pub(super) fn unit_constructor(
+        &mut self,
+        dst: Local,
+        c: &mir::ConstOperand<'tcx>,
+    ) -> Check<Value> {
+        let syntax = self.outline.builds.pop_front().ok_or(Error::Source)?;
+        let Some((node, false)) = syntax.named else {
+            return Err(Error::Operand);
+        };
+        let hir::Node::Expr(e) = self.tcx.hir_node(node) else {
+            return Err(Error::Source);
+        };
+        let E::Path(ref path) = e.kind else {
+            return Err(Error::Operand);
+        };
+        let ty = self.body.local_decls[dst].ty;
+        let hir::def::Res::SelfCtor(parent) =
+            self.tcx.typeck(node.owner.def_id).qpath_res(path, node)
+        else {
+            return Err(Error::Operand);
+        };
+        if !syntax.inputs.is_empty()
+            || syntax.direct.is_some()
+            || parent != self.tcx.local_parent(node.owner.def_id).to_def_id()
+            || self
+                .tcx
+                .type_of(parent)
+                .instantiate_identity()
+                .skip_norm_wip()
+                != ty
+            || c.const_.ty() != ty
+            || c.user_ty.is_some()
+            || !matches!(c.const_, mir::Const::Val(mir::ConstValue::ZeroSized, _))
+            || !matches!(ty.kind(),ty::Adt(d,args) if args.is_empty() && d.is_struct() && d.non_enum_variant().fields.is_empty())
+            || token(self.file, c.span, false)? != syntax.head
+        {
+            return Err(Error::Operand);
+        }
+        let site = syntax.site;
+        let result = lowered::classify(self.tcx, ty, c.span).map_err(|_| Error::Operand)?;
+        let shape = Shape {
+            head: syntax.head,
+            constructor: Constructor::Struct,
+        };
+        let id = self.record(
+            site.end,
+            site.last,
+            Build {
+                site,
+                shape,
+                fields: vec![],
+                result,
+            },
+        );
+        Ok(Value {
+            input: Input::From(id),
+            row: Some(site.last),
+            constant: None,
+        })
+    }
+
     pub(super) fn assemble(
         &mut self,
         dst: Local,

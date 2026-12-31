@@ -1476,6 +1476,21 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
 }
 
 #[test]
+fn a_qualified_call_links_the_whole_path_and_labels_its_result() {
+    for (example,label,caption,pieces) in [
+        ("factory","P::new","P::new moves a P into first.",json!([[[13,16,22]],[[13,8,13]]])),
+        ("factory","Self::new","Self::new moves a P to the caller.",json!([[[7,30,39]]])),
+        ("picker","Choice::pick","r is assigned the immutable reference that Choice::pick returns. By Choice::pick’s signature, using r keeps a and b borrowed.",json!([[[9,12,24]],[[9,8,9]],[[9,25,27]],[[9,29,31]]])),
+    ]{
+        let p=draw(&format!("33/{example}"));
+        let doc=Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut edges=marks(&doc,"arrow").filter(|a|a.attribute("data-rv-label")==Some(label) && a.attribute("data-tooltip-text")==Some(caption));
+        assert_eq!(details(edges.next().unwrap())["pieces"],pieces);
+        assert!(edges.next().is_none());
+    }
+}
+
+#[test]
 fn only_the_method_arrow_names_the_storage() {
     let p = draw("32/namesake");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();

@@ -498,10 +498,15 @@ impl Outline {
         let mut builds = vec![];
         for e in syntax.potential {
             if let E::Path(ref q) = e.kind {
-                if !matches!(
-                    types.qpath_res(q, e.hir_id),
-                    Res::Def(hir::def::DefKind::Ctor(_, hir::def::CtorKind::Const), _)
-                ) {
+                // The head Self of Self(n) is itself a path, with
+                // a function type. Only the enclosing call builds.
+                if !types.expr_ty(e).is_adt()
+                    || !matches!(
+                        types.qpath_res(q, e.hir_id),
+                        Res::Def(hir::def::DefKind::Ctor(_, hir::def::CtorKind::Const), _)
+                            | Res::SelfCtor(_)
+                    )
+                {
                     continue;
                 }
             }

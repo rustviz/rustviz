@@ -291,6 +291,24 @@ fn statement<'tcx>(
                 // operation and every projected payload on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
+                Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
+                    let ty = c.const_.ty();
+                    let owner = b.source.def_id();
+                    if tcx.def_kind(owner) == DefKind::AssocFn
+                        && tcx.inherent_impl_of_assoc(owner).is_some_and(|d| {
+                            tcx.type_of(d).instantiate_identity().skip_norm_wip() == ty
+                        })
+                        && ty == b.local_decls[pair.0.local].ty
+                        && c.user_ty.is_none()
+                        && matches!(c.const_, mir::Const::Val(mir::ConstValue::ZeroSized, _))
+                        && matches!(ty.kind(),ty::Adt(d,args) if args.is_empty() && d.is_struct()
+                            && matches!(d.non_enum_variant().ctor,Some((rustc_hir::def::CtorKind::Const,_))))
+                    {
+                        Ok(())
+                    } else {
+                        Err((UnsupportedOperand, at))
+                    }
+                }
                 Rvalue::Use(o) => operand(tcx, o, at),
                 Rvalue::Ref(_, mir::BorrowKind::Shared, p) if !cleanup => {
                     // The path pass below checks both declared types.

@@ -234,7 +234,12 @@ fn different(l: left::Item, r: right::Item) { l; r; }
         "Box<crate::String>"
     );
     let fake = rows.iter().find(|r| r["name"] == "fake").unwrap();
-    assert_eq!(fake["decision"], "Outside", "{fake}");
+    assert_eq!(fake["decision"], "Inside", "{fake}");
+    // A local inherent function returning the unit struct Box.
+    // The library operation above returns Box<crate::String>.
+    let local = &fake["written"]["Ok"]["result"]["Whole"];
+    assert_eq!(local["name"], "crate::Box");
+    assert_eq!(local["transfer"], "Move");
     let vars = &rows.last().unwrap()["written"]["Ok"]["bindings"];
     assert_eq!(vars[0]["ty"]["Whole"]["name"], "left::Item");
     assert_eq!(vars[1]["ty"]["Whole"]["name"], "right::Item");
