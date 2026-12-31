@@ -118,6 +118,7 @@ impl Claim {
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
+            Result(f, To::Caller) => format!("The String from {f} moves to the caller."),
             Result(f, to) => format!("{f} moves a String {}.", to.phrase()),
             Return(ty) => {
                 let mut noun = ty.noun().to_owned();
@@ -288,7 +289,7 @@ mod tests {
             ),
             (
                 Result("choose".into(), To::Caller),
-                "choose moves a String to the caller.",
+                "The String from choose moves to the caller.",
             ),
             (Replaced(x()), "The String that x owned is dropped here."),
             (Leaves(x(), Exit::Plain), "x goes out of scope."),
