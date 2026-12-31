@@ -282,6 +282,7 @@ mod tests {
             }],
             statements: vec![],
             tail: None,
+            terminal: None,
             busiest: Some((1, 1)),
         });
         let compare = |local, ty, mutable| {

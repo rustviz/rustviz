@@ -118,14 +118,23 @@ impl Outline {
             .iter()
             .map(|s| site(file, s.span))
             .collect::<Check<Vec<_>>>()?;
+        let terminal = matches!(
+            block.stmts.last().map(|s| s.kind),
+            Some(hir::StmtKind::Semi(hir::Expr {
+                kind: hir::ExprKind::Ret(Some(_)),
+                ..
+            }))
+        );
         let tail = if let Some(e) = block.expr {
             items.push(site(file, e.span)?);
+            Some(items.len())
+        } else if terminal {
             Some(items.len())
         } else {
             None
         };
         let outer = site(file, block.span)?;
-        if b.return_ty().is_unit() {
+        if b.return_ty().is_unit() && !terminal {
             items.push(site(
                 file,
                 block.span.with_lo(block.span.hi() - BytePos(1)),

@@ -817,6 +817,41 @@ fn compiler_spans_recover_raw_names_and_qualified_calls() {
 }
 
 #[test]
+fn only_the_direct_final_return_keeps_a_value_without_a_following_gap() {
+    let p = checked("8/end");
+    assert_eq!(
+        ledger(&p),
+        [
+            ("finish", "Inside"),
+            ("give", "Inside"),
+            ("done", "Inside"),
+            ("early", "Outside"),
+            ("bare", "Outside")
+        ]
+    );
+    let finish = &p[0]["values"]["Ok"];
+    assert_eq!(
+        ops(finish),
+        [
+            ("Enter", 3),
+            ("Enter", 3),
+            ("Read", 5),
+            ("Return", 5),
+            ("Drop", 6)
+        ]
+    );
+    assert_eq!(finish["gaps"].as_array().unwrap().len(), 1);
+    assert_eq!(finish["gaps"][0]["first"], 4);
+    assert_eq!(finish["gaps"][0]["last"], 4);
+    assert_eq!(ops(&p[1]["values"]["Ok"]), [("Return", 10)]);
+    let unit = &p[2]["values"]["Ok"];
+    assert_eq!(ops(unit), [("Enter", 13), ("Read", 14), ("Return", 14)]);
+    assert_eq!(unit["gaps"].as_array().unwrap().len(), 1);
+    assert_eq!(unit["gaps"][0]["first"], 14);
+    assert_eq!(unit["gaps"][0]["last"], 14);
+}
+
+#[test]
 fn an_assignment_contributes_a_date_even_when_the_operand_is_unit() {
     let p = checked("3/unit");
     assert_eq!(ledger(&p), [("last", "Inside"), ("unit", "Inside")]);

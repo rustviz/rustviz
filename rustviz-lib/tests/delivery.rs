@@ -95,6 +95,11 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "end",
+            include_str!("../../rustviz-plugin/steps/8/end.rs"),
+            (3, 0, 2),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),

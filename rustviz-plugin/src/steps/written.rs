@@ -24,6 +24,8 @@ pub(super) struct Function {
     pub bindings: Vec<Binding>,
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<Site>,
     pub busiest: Option<(usize, usize)>,
 }
 
@@ -398,7 +400,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.charge(r.bindings[slot].token);
     }
     let e = body.value;
-    r.plain(e)?;
+    source(tcx, e.hir_id, e.span)?;
     let E::Block(block, None) = e.kind else {
         return Err((Block, e.span));
     };
@@ -406,7 +408,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Block, block.span));
     }
     let mut statements = Vec::new();
-    for stmt in block.stmts {
+    let mut terminal = None;
+    let mut tail = block.expr;
+    for (i, stmt) in block.stmts.iter().enumerate() {
         source(tcx, stmt.hir_id, stmt.span)?;
         let action = match stmt.kind {
             S::Let(l)
@@ -421,6 +425,19 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
                     value,
                 }
             }
+            S::Semi(
+                e @ hir::Expr {
+                    kind: E::Ret(Some(operand)),
+                    ..
+                },
+            ) if i + 1 == block.stmts.len() && tail.is_none() => {
+                // The never-typed control node has no value. Preserve
+                // its own boundary and check the actual operand below.
+                source(tcx, e.hir_id, e.span)?;
+                terminal = Some(file.written(stmt.span)?);
+                tail = Some(*operand);
+                break;
+            }
             S::Semi(e) | S::Expr(e) => Action::Evaluate(r.expr(e)?),
             _ => return Err((UnsupportedStatement, stmt.span)),
         };
@@ -429,7 +446,23 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
             action,
         });
     }
-    let tail = block.expr.map(|e| r.expr(e)).transpose()?;
+    use ty::adjustment::{Adjust, Adjustment as Coercion};
+    // The function body ending in a return diverges. This adjustment
+    // applies only to the block, never to the value being returned.
+    match r.types.expr_adjustments(e) {
+        [] => {}
+        [Coercion {
+            kind: Adjust::NeverToAny,
+            target,
+        }] if terminal.is_some()
+            && r.types.expr_ty(e).is_never()
+            && kind(tcx, *target, e.span)? == result => {}
+        _ => return Err((Adjustment, e.span)),
+    }
+    let tail = tail.map(|e| r.expr(e)).transpose()?;
+    if tail.as_ref().is_some_and(|e| e.ty != result) {
+        return Err((Type, block.span));
+    }
     let busiest = r
         .transfers
         .into_iter()
@@ -456,6 +489,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         bindings: r.bindings,
         statements,
         tail,
+        terminal,
         busiest,
     })
 }

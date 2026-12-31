@@ -101,6 +101,13 @@ fn size(facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>, rows: usiz
             },
         );
     }
+    // A final return leaves a destination of type ! in the table.
+    // No instruction, even a storage marker, may mention it.
+    for (l, d) in b.local_decls.iter_enumerated() {
+        if d.ty.is_never() && count.0[l.index()] != 0 {
+            return Err((Type, d.source_info.span));
+        }
+    }
     Ok(Size {
         locals: b.local_decls.len() - 1,
         locations,
@@ -438,7 +445,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, id: LocalDefId) -> Check<Chain> {
                 }
             }
         }
-        classify(tcx, d.ty, at)?;
+        if named || !d.ty.is_never() {
+            classify(tcx, d.ty, at)?;
+        }
     }
     let (normal, cleanup) = blocks(tcx, b)?;
     Ok(Chain {

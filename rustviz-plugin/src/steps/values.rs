@@ -233,11 +233,11 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
     }
     let mut result = None;
     if let Some(tail) = &f.tail {
-        frame.gap(last, tail.site.first);
+        frame.gap(last, f.terminal.unwrap_or(tail.site).first);
         result = frame.tail(tail)?;
         last = tail.site.last;
     }
-    if f.result == Kind::Unit {
+    if f.result == Kind::Unit && f.terminal.is_none() {
         // With a unit tail, the edit includes a semicolon after it.
         frame.gap(last, f.block.last);
     }
