@@ -38,6 +38,7 @@ impl Bounds {
 pub(super) struct Geometry {
     pub bounds: Bounds,
     pub columns: Vec<Px>,
+    pub rightmost_lane: Option<Px>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<Stamp, Px>,
@@ -48,9 +49,9 @@ pub(super) struct Geometry {
     // Last argument -> first direct borrow height on each column.
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
     closed: BTreeMap<Slot, Px>,
-    closing: BTreeMap<Slot, usize>,
+    closing: BTreeMap<Slot, (usize, usize)>,
     barriers: BTreeSet<Id>,
-    events: BTreeMap<(Slot, Id), Px>,
+    events: BTreeMap<(Slot, Id), Point>,
     dots: BTreeMap<Px, BTreeSet<Px>>,
     // Open horizontal spans. Only a common endpoint can be shared.
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
@@ -93,6 +94,7 @@ impl Geometry {
                 right: 0,
             },
             columns: vec![],
+            rightmost_lane: None,
             order: BTreeMap::new(),
             count: h.events.len(),
             releases: h.shared.ends.iter().map(|e| e.after).collect(),
@@ -102,7 +104,11 @@ impl Geometry {
             closing: h
                 .closes
                 .iter()
-                .flat_map(|c| c.slots.iter().map(|&s| (s, c.block.end)))
+                .flat_map(|c| {
+                    c.slots.iter().rev().enumerate().map(|(rank, &s)| {
+                        (s, (c.block.end, if h.turns.is_empty() { 0 } else { rank }))
+                    })
+                })
                 .collect(),
             events: BTreeMap::new(),
             dots: BTreeMap::new(),
@@ -161,21 +167,23 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn dot(&mut self, s: Slot, y: Px, changes: &[Change]) -> Result<()> {
+    pub fn boundary(&mut self, at: Id, byte: usize, priority: usize, y: Px) -> Result<()> {
         ensure!(
-            self.dots.entry(y).or_default().insert(self.columns[s]),
-            "overlaid dots"
+            self.order.insert((at, byte, priority), y).is_none(),
+            "repeated choice boundary"
         );
+        Ok(())
+    }
+
+    pub fn dot(&mut self, s: Slot, x: Px, y: Px, changes: &[Change]) -> Result<()> {
+        ensure!(self.dots.entry(y).or_default().insert(x), "overlaid dots");
         for effect in changes {
             if let Fact::Release(end) = effect.words[0].fact {
                 self.date(self.release(end)?, y)?;
             } else if matches!(effect.words[0].fact, Fact::End(_)) {
                 self.closed.insert(s, y);
-                let key = (
-                    effect.order,
-                    *self.closing.get(&s).context("missing scope")?,
-                    0,
-                );
+                let &(end, rank) = self.closing.get(&s).context("missing scope")?;
+                let key = (effect.order, end, rank);
                 ensure!(
                     self.order.insert(key, y).is_none_or(|at| at == y),
                     "split closure"
@@ -205,7 +213,7 @@ impl Geometry {
                     _ => continue,
                 };
                 ensure!(
-                    self.events.insert((s, id), y).is_none(),
+                    self.events.insert((s, id), (x, y)).is_none(),
                     "repeated event at dot"
                 );
             }
@@ -259,7 +267,10 @@ impl Geometry {
         } else {
             if matches!(port, Subject::Build(..)) {
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < x - half),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|&c| c + 52 < x - half),
                     "floating construction among columns"
                 );
             }
@@ -281,8 +292,10 @@ impl Geometry {
     }
 
     fn axis(&self, s: Slot, id: Id) -> Result<Point> {
-        let y = *self.events.get(&(s, id)).context("arrow without its dot")?;
-        Ok((self.columns[s], y))
+        self.events
+            .get(&(s, id))
+            .copied()
+            .context("arrow without its dot")
     }
 
     // The polyline, its hit area and its polygon must agree. Check
@@ -339,7 +352,10 @@ impl Geometry {
                 let a = x + cut(t.from);
                 let b = x - 24 - cut(t.to);
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < b - cut(t.to)),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|&c| c + 52 < b - cut(t.to)),
                     "signs among columns"
                 );
                 ((a, y), b)
@@ -353,7 +369,10 @@ impl Geometry {
                 };
                 let b = a - arm(t.from);
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < b),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|&c| c + 52 < b),
                     "return among unrelated columns"
                 );
                 ((a, y), b)
@@ -501,7 +520,10 @@ impl Geometry {
                 );
             } else {
                 ensure!(
-                    self.columns.last().is_none_or(|c| x > *c + 52),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|c| x > *c + 52),
                     "unpaired sign among columns"
                 );
             }

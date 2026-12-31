@@ -7,7 +7,7 @@ use super::{
 };
 use crate::steps::{
     file::File,
-    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State},
+    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State, Turn},
 };
 
 // Read only the text *between* successive compiled items. A newline
@@ -113,6 +113,7 @@ pub(super) fn finish(
     outline: &Outline,
     events: Vec<Event>,
     parts: Vec<usize>,
+    turns: Vec<Turn>,
 ) -> Check<History> {
     if parts.len() != events.len() || !parts.is_sorted() {
         return Err(Error::Order);
@@ -153,7 +154,7 @@ pub(super) fn finish(
             let mut active = Vec::new();
             let mut current = std::collections::HashMap::new();
             for (slot, var) in outline.vars.iter().enumerate() {
-                if var.declared.end <= point && point < var.scope.end {
+                if var.entered && var.declared.end <= point && point < var.scope.end {
                     active.push(slot);
                     current.insert(&var.name, slot);
                 }
@@ -206,6 +207,12 @@ pub(super) fn finish(
         }
     }
     for (slot, var) in outline.vars.iter().enumerate() {
+        if !var.entered {
+            if !revisions[slot].is_empty() || by_end.contains_key(&var.scope.end) {
+                return Err(Error::Scope);
+            }
+            continue;
+        }
         let frame = by_end.get_mut(&var.scope.end).ok_or(Error::Scope)?;
         if frame.block != var.scope {
             return Err(Error::Scope);
@@ -216,9 +223,15 @@ pub(super) fn finish(
     silent_reads(&events, &revisions)?;
     let exit = revisions
         .into_iter()
-        .map(|changes| changes.last().map(|&(_, state)| state).ok_or(Error::Scope))
+        .zip(&outline.vars)
+        .map(|(changes, var)| match changes.last() {
+            Some(&(_, state)) => Ok(state),
+            None if !var.entered => Ok(State::Empty),
+            _ => Err(Error::Scope),
+        })
         .collect::<Check<Vec<_>>>()?;
     Ok(History {
+        turns,
         shared: Default::default(),
         events,
         gaps,

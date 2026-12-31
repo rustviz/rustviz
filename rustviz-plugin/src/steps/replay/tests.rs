@@ -12,6 +12,7 @@ fn discarded() -> History {
     };
     let source = Place { slot: 0, token };
     History {
+        turns: vec![],
         shared: Shared::default(),
         events: vec![
             Event {
@@ -433,5 +434,68 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
                     .is_err());
             }
         }
+    });
+}
+
+#[test]
+fn neither_a_proposed_arm_nor_a_predecessor_privilege_guides_the_replay() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("21/successive", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "again")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let good = values::evaluate(&f).unwrap();
+        let observed = check(tcx, &file, def, &f, &good, &program).unwrap();
+        assert_eq!(observed.len(), 8);
+        let damage: &[fn(&mut History)] = &[
+            |h| h.turns[2].arm = 1,
+            |h| h.turns[1].start -= 1,
+            |h| h.turns[0].input = Input::Constant,
+            |h| h.turns[2].fork.arms.swap(0, 1),
+            |h| h.gaps.last_mut().unwrap().slots[1].read = true,
+            |h| h.gaps.last_mut().unwrap().slots[1].state = State::Full(1),
+            |h| h.gaps.last_mut().unwrap().slots[1].assign = false,
+            |h| h.exit[1] = State::Full(1),
+            |h| {
+                let e = h
+                    .events
+                    .iter_mut()
+                    .find(|e| {
+                        matches!(
+                            e.action,
+                            Drop {
+                                cause: Cause::Replace(1),
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                e.action = Drop {
+                    value: 1,
+                    cause: Cause::Replace(1),
+                };
+            },
+        ];
+        for (i, change) in damage.iter().enumerate() {
+            let mut proposed = values::evaluate(&f).unwrap();
+            change(proposed.values_mut().next().unwrap());
+            assert!(
+                matches!(
+                    check(tcx, &file, def, &f, &proposed, &program),
+                    Err(Error::Different { .. })
+                ),
+                "damage {i}"
+            );
+        }
+        let mut damaged = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        damaged.normal.values_mut().nth(3).unwrap().pop().unwrap();
+        assert!(matches!(
+            check(tcx, &file, def, &f, &good, &damaged),
+            Err(Error::RuntimePath)
+        ));
     });
 }

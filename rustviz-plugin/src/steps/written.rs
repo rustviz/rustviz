@@ -1,5 +1,6 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+mod branches;
 mod construction;
 mod format;
 
@@ -23,6 +24,8 @@ pub(super) type Slot = usize;
 
 #[derive(Serialize)]
 pub(super) struct Function {
+    #[serde(skip)]
+    pub ways: usize,
     #[serde(flatten)]
     pub body: Scope,
     #[serde(skip)]
@@ -125,7 +128,17 @@ pub(super) struct Ingredient {
 }
 
 #[derive(Serialize)]
+pub(super) struct Alternative {
+    pub label: super::history::Label,
+    pub body: Option<Expr>,
+}
+
+#[derive(Serialize)]
 pub(super) enum Form {
+    Choose {
+        test: Box<Expr>,
+        arms: Vec<Alternative>,
+    },
     Build {
         shape: Shape,
         fields: Vec<Ingredient>,
@@ -379,6 +392,7 @@ enum Use {
 
 struct Reader<'a, 'tcx> {
     bangs: BTreeSet<BytePos>,
+    branching: bool,
     cx: TyCtxt<'tcx>,
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
@@ -959,12 +973,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::MethodCall(..) => self.method(e, ty.clone())?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
-            E::If(..)
-            | E::Match(..)
-            | E::Loop(..)
-            | E::Break(..)
-            | E::Continue(..)
-            | E::Ret(..) => return Err((Branch, e.span)),
+            E::If(test, yes, no) => self.conditional(site, test, yes, no)?,
+            E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
+                return Err((Branch, e.span))
+            }
             _ => return Err((Expression, e.span)),
         };
         // A whole result has a transfer even when forwarded to another
@@ -985,6 +997,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     }
     let mut r = Reader {
         bangs,
+        branching: false,
         cx: tcx,
         types: tcx.typeck(def),
         file,
@@ -1029,6 +1042,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
+    let ways = if r.branching {
+        branches::check(&scope, &r.bindings, &r.discards, block.span)?
+    } else {
+        1
+    };
     let busiest = r
         .transfers
         .into_iter()
@@ -1059,6 +1077,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         offset = end;
     }
     Ok(Function {
+        ways,
         body: scope,
         discards: r.discards,
         in_comment,

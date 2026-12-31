@@ -11,14 +11,50 @@ pub(super) type Id = usize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<Turn>,
     pub events: Vec<Event>,
     #[serde(skip_serializing_if = "Shared::empty")]
     pub shared: Shared,
     pub gaps: Vec<Gap>,
     #[serde(skip_serializing_if = "outer_only")]
     pub closes: Vec<Close>,
-    /// Each slot just before destruction in its own frame.
+    /// Each departing slot just before destruction in its own frame.
+    /// Slots without a close on this path are inactive, padded by Empty.
     pub exit: Vec<State>,
+}
+
+/// The subject is the actual tested operand. The extent includes the
+/// whole expression. Each alternative is identified even when empty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Fork {
+    pub extent: Site,
+    pub test: Site,
+    pub arms: Vec<Arm>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Arm {
+    pub label: Label,
+    pub body: Option<Site>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Label {
+    Then,
+    Else,
+    Skip,
+}
+
+/// The selected arm owns events [start, end). Two empty arms can
+/// have identical cuts. It is the choice that identifies the visit.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Turn {
+    pub fork: Fork,
+    pub arm: usize,
+    pub input: Input,
+    pub start: usize,
+    pub end: usize,
 }
 
 impl History {

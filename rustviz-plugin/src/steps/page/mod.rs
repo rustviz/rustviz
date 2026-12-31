@@ -10,6 +10,7 @@ use super::{
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+mod branch;
 mod describe;
 mod layout;
 mod model;
@@ -76,14 +77,14 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (
                 &r.written,
-                r.values
-                    .as_ref()
-                    .and_then(|v| v.as_ref().ok())
-                    .and_then(|p| p.single()),
+                r.values.as_ref().and_then(|v| v.as_ref().ok()),
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut body = describe::body(file, &lines, r.owner, r.heading, f, h);
+                    let mut body = match h.single() {
+                        Some(path) => describe::body(file, &lines, r.owner, r.heading, f, path),
+                        None => branch::describe(file, &lines, r.owner, r.heading, f, h),
+                    };
                     if counts[&r.heading.start] > 1 {
                         body.instance = Some(r.name.clone());
                     }

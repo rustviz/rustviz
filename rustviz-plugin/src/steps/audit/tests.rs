@@ -775,3 +775,100 @@ fn the_three_actions_on_an_installation_dot_are_ordered() {
         }
     });
 }
+
+#[test]
+fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
+    with_compiler("21/successive", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        let reject = |label: &str, change: &dyn Fn(&mut String)| {
+            let mut page = draft();
+            let original = page.timeline_panel.clone();
+            change(&mut page.timeline_panel);
+            assert_ne!(original, page.timeline_panel, "absent target {label}");
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(&file, &records, page).is_err(), "published {label}");
+        };
+        for (a, b) in [
+            (r#"data-rv-drop-ways="f7""#, r#"data-rv-drop-ways="fb""#),
+            (r#"data-rv-drop-ways="30""#, r#"data-rv-drop-ways="33""#),
+            (
+                r#"class="possible" fill="none""#,
+                r#"class="notch" fill="var(--rv-drop-notch)""#,
+            ),
+            (r#"data-rv-ways="ff""#, r#"data-rv-ways="fe""#),
+            (r#"data-rv-ways="f""#, r#"data-rv-ways="f0""#),
+            (r#"r="5""#, r#"r="0""#),
+            (r#"data-rv-choice=""#, r#"data-rv-choice="2"#),
+            ("&quot;Way&quot;:[", "&quot;Way&quot;:[1"),
+            ("&quot;Prior&quot;:", "&quot;At&quot;:"),
+            ("s may have moved on L5", "s moved on L5"),
+            ("c is read here.", "c moves here."),
+            (
+                "If s still owns a String, that String is dropped first.",
+                "The String that s owned is dropped here.",
+            ),
+        ] {
+            reject(a, &|text| *text = text.replace(a, b));
+        }
+        for kind in ["leg", "rail", "fork", "line", "arrow", "dot", "fn"] {
+            reject(kind, &|text| {
+                let range = Document::parse(text)
+                    .unwrap()
+                    .descendants()
+                    .find(|n| {
+                        n.has_attribute("data-rv-ways") && n.attribute("data-rv-kind") == Some(kind)
+                    })
+                    .unwrap()
+                    .range();
+                text.replace_range(range, "");
+            });
+        }
+        reject("slope over ring", &|text| {
+            let d = Document::parse(text).unwrap();
+            let leg = d
+                .descendants()
+                .find(|n| n.attribute("data-rv-kind") == Some("leg"))
+                .unwrap()
+                .range();
+            let ring = d
+                .descendants()
+                .find(|n| n.attribute("data-rv-kind") == Some("fork"))
+                .unwrap()
+                .range();
+            let markup = text[ring.clone()].to_owned();
+            text.replace_range(ring, "");
+            text.insert_str(leg.start, &markup);
+        });
+        // Move the entire slant, not just the hitbox or its data.
+        reject("slant bent off track", &|text| {
+            let doc = Document::parse(text).unwrap();
+            let leg = doc
+                .descendants()
+                .find(|n| n.attribute("data-rv-kind") == Some("leg"))
+                .unwrap();
+            let edits: Vec<_> = leg
+                .descendants()
+                .filter_map(|el| el.attribute_node("points"))
+                .map(|a| {
+                    let moved = a
+                        .value()
+                        .split_whitespace()
+                        .map(|p| {
+                            let (x, y) = p.split_once(',').unwrap();
+                            format!("{},{}", x.parse::<usize>().unwrap() + 1, y)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    (a.range_value(), moved)
+                })
+                .collect();
+            for (range, replacement) in edits.into_iter().rev() {
+                text.replace_range(range, &replacement);
+            }
+        });
+    });
+}

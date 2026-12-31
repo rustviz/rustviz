@@ -1,0 +1,376 @@
+//! The width of a column depends on simultaneous lanes, not complete
+//! paths. At a split save its cursor, draw the child strips in source
+//! order and meet their final brushes before resuming in the middle.
+use super::*;
+use crate::steps::words::Claim;
+use branch::{Stage, Trail};
+
+pub const KNEE: usize = 16;
+const LANE: usize = 66;
+
+#[derive(Clone, Copy)]
+struct Tick {
+    row: usize,
+    track: usize,
+}
+
+impl Tick {
+    fn y(self, rows: &[Row]) -> usize {
+        rows[self.row].first + self.track * PITCH
+    }
+}
+
+pub struct Leg {
+    pub x: usize,
+    pub ways: Ways,
+    pub after: Brush,
+}
+
+pub struct Junction {
+    pub slot: Slot,
+    pub x: usize,
+    pub ways: Ways,
+    pub fork: history::Fork,
+    pub start: usize,
+    pub end: usize,
+    pub before: Brush,
+    pub legs: Vec<Leg>,
+}
+
+#[derive(Clone, Copy)]
+struct Pen {
+    when: Tick,
+    shoulder: bool,
+    ways: Ways,
+    brush: Brush,
+}
+
+struct Edge {
+    x: usize,
+    slot: Slot,
+    pen: Pen,
+    end: Tick,
+    shoulder: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Links {
+    edges: Vec<Edge>,
+    splits: Vec<(Tick, Tick, Junction)>,
+}
+
+impl Links {
+    pub(super) fn draw(self, fig: &mut Figure, rows: &[Row]) {
+        let branches = fig.body.branches.as_ref().unwrap();
+        for (a, b, mut j) in self.splits {
+            j.start = a.y(rows);
+            j.end = b.y(rows);
+            fig.junctions.push(j);
+        }
+        let mut gaps = std::mem::take(&mut fig.body.intervals)
+            .into_iter()
+            .map(|gaps| {
+                gaps.into_iter()
+                    .map(|g| (rows[g.first - 1].last, g))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .collect::<Vec<_>>();
+        for e in self.edges {
+            let Edge {
+                x,
+                slot,
+                pen,
+                end,
+                shoulder,
+            } = e;
+            let brush = pen.brush;
+            let a = pen.when.y(rows) + if pen.shoulder { KNEE } else { 0 };
+            let b = end.y(rows) - if shoulder { KNEE } else { 0 };
+            let mut cursor = a;
+            let mut draw = |to: usize, ways: Ways, gap: Option<Interval>| {
+                if to > cursor {
+                    fig.lines.push(Stroke {
+                        x,
+                        slot,
+                        ways,
+                        brush,
+                        start: cursor,
+                        end: to,
+                        gap,
+                    });
+                    cursor = to;
+                }
+            };
+            // A break in the left arm has no insertion meaning on
+            // the parallel bypass, even at exactly the same height.
+            if let Some(column) = gaps.get_mut(slot) {
+                let starts: Vec<_> = column
+                    .range(a.saturating_sub(KNEE)..b)
+                    .filter(|(_, g)| branches.gaps[&g.first] & pen.ways != 0)
+                    .map(|(&start, _)| start)
+                    .collect();
+                for start in starts {
+                    let g = column.remove(&start).unwrap();
+                    debug_assert_eq!(g.brush, brush);
+                    draw(start, pen.ways, None);
+                    draw(rows[g.last].first.min(b), branches.gaps[&g.first], Some(g));
+                }
+            }
+            draw(b, pen.ways, None);
+        }
+        debug_assert!(gaps.iter().all(BTreeMap::is_empty));
+    }
+}
+
+struct Drawing<'a> {
+    rows: &'a mut [Row],
+    bands: BTreeMap<usize, Vec<Track>>,
+    x: Vec<usize>,
+    pitch: Vec<usize>,
+    pen: Vec<Option<Pen>>,
+    no_variable: usize,
+    edge: usize,
+    right: usize,
+    links: Links,
+}
+
+impl Drawing<'_> {
+    fn allocate(&mut self, row: usize, track: Track) -> Tick {
+        let tracks = self.bands.entry(row).or_default();
+        let index = tracks.len();
+        tracks.push(track);
+        self.rows[row].tracks = self.rows[row].tracks.max(tracks.len());
+        Tick { row, track: index }
+    }
+
+    fn edge(&mut self, slot: Slot, pen: Pen, end: Tick, shoulder: bool) {
+        self.links.edges.push(Edge {
+            x: self.x[slot],
+            slot,
+            pen,
+            end,
+            shoulder,
+        });
+    }
+
+    fn point(&mut self, m: Moment, ways: Ways) {
+        let mut edge = self.edge;
+        let route = m.arrow.map(|a| Route::new(a, &self.x, &mut edge));
+        if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
+            edge += m.signs.len().saturating_sub(1) * NEXT_SIGN;
+        }
+        // Callers deliver all parameters together. Give each other
+        // effect its own track, including across sibling arms.
+        let parameter = route.as_ref().is_some_and(|a| a.arrow.from == Port::Caller);
+        let previous = self.bands.get(&m.row).and_then(|b| b.last());
+        let when = if parameter
+            && previous.is_some_and(|t| {
+                !t.arrows.is_empty() && t.arrows.iter().all(|a| a.arrow.from == Port::Caller)
+            }) {
+            Tick {
+                row: m.row,
+                track: self.bands[&m.row].len() - 1,
+            }
+        } else {
+            self.allocate(
+                m.row,
+                Track {
+                    ways,
+                    ..Track::default()
+                },
+            )
+        };
+        for d in &m.dots {
+            if let Some(pen) = self.pen[d.slot] {
+                self.edge(d.slot, pen, when, false);
+            }
+            self.pen[d.slot] = d.after.map(|brush| Pen {
+                when,
+                brush,
+                ways,
+                shoulder: false,
+            });
+        }
+        self.bands.get_mut(&m.row).unwrap()[when.track]
+            .add(m.dots, route, m.signs, &self.x, &mut edge);
+        self.right = self.right.max(edge);
+    }
+
+    fn trail(&mut self, trail: Trail) {
+        for step in trail.stages {
+            match step {
+                Stage::Point(m) => self.point(m, trail.ways),
+                Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
+            }
+        }
+    }
+
+    fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
+        let row = fork.test.last;
+        self.rows[row].fork = true;
+        self.rows[fork.extent.last].fork = true;
+        // A plain test dot can stand beside the rings, as long as
+        // that very column doesn't itself need a ring there.
+        let prior = self.bands.get(&row).and_then(|tracks| tracks.last());
+        let top = if prior.is_some_and(|t| {
+            t.dots.len() == 1
+                && t.dots.values().all(|d| {
+                    matches!(d.words[0].claim, Claim::Test(_))
+                        && !slots.contains(&d.slot)
+                        && fork.test.start <= d.words[0].pieces[0].start
+                        && d.words[0].pieces[0].end <= fork.test.end
+                })
+        }) {
+            Tick {
+                row,
+                track: self.bands[&row].len() - 1,
+            }
+        } else {
+            self.allocate(row, Track::default())
+        };
+        let mut columns = vec![];
+        for &s in &slots {
+            let original = self.pen[s].take();
+            if let Some(pen) = original {
+                self.edge(s, pen, top, false);
+            }
+            debug_assert!(s == self.no_variable || original.is_some());
+            let before = original.map_or(Brush::Control, |p| p.brush);
+            let width: usize = arms
+                .iter()
+                .map(|a| a.widths.get(&s).copied().unwrap_or(1))
+                .sum();
+            let left = self.x[s] - (width - 1) * self.pitch[s] / 2;
+            let j = Junction {
+                slot: s,
+                x: self.x[s],
+                ways,
+                fork: fork.clone(),
+                before,
+                start: 0,
+                end: 0,
+                legs: vec![],
+            };
+            columns.push((original, j, left, vec![]));
+        }
+        for arm in arms {
+            for (_, j, left, _) in &mut columns {
+                let s = j.slot;
+                let count = arm.widths.get(&s).copied().unwrap_or(1);
+                self.x[s] = *left + (count - 1) * self.pitch[s] / 2;
+                *left += count * self.pitch[s];
+                self.pen[s] = Some(Pen {
+                    when: top,
+                    brush: j.before,
+                    ways: arm.ways,
+                    shoulder: true,
+                });
+            }
+            let selected = arm.ways;
+            self.trail(arm);
+            for (_, j, _, ends) in &mut columns {
+                let s = j.slot;
+                let pen = self.pen[s].take().unwrap();
+                j.legs.push(Leg {
+                    x: self.x[s],
+                    ways: selected,
+                    after: pen.brush,
+                });
+                ends.push(pen);
+            }
+        }
+        let bottom = self.allocate(fork.extent.last, Track::default());
+        for (original, j, _, ends) in columns {
+            let s = j.slot;
+            let mut after = ends[0].brush;
+            for (leg, pen) in j.legs.iter().zip(ends) {
+                self.x[s] = leg.x;
+                self.edge(s, pen, bottom, true);
+                if after != pen.brush {
+                    after = Brush::Missing;
+                }
+            }
+            self.x[s] = j.x;
+            self.pen[s] = original.map(|p| Pen {
+                when: bottom,
+                brush: after,
+                ways: p.ways,
+                shoulder: false,
+            });
+            self.links.splits.push((top, bottom, j));
+        }
+    }
+}
+
+fn space(trail: &Trail, pad: &mut [usize]) {
+    for stage in &trail.stages {
+        match stage {
+            Stage::Point(m) => {
+                if let Some(Arrow {
+                    from: Port::Function(_),
+                    to: Port::Column(s),
+                    ..
+                }) = &m.arrow
+                {
+                    pad[*s] = pad[*s].max((m.signs.len() - 1) * NEXT_SIGN);
+                }
+            }
+            Stage::Split { arms, .. } => {
+                for arm in arms {
+                    space(arm, pad);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, usize) {
+    let no_variable = body.columns.len();
+    let mut right = left + body.instance.as_ref().map_or(0, |s| 16 * s.width() + 16);
+    rows[body.top].header |= no_variable > 0 || body.instance.is_some();
+    let branches = body.branches.as_mut().unwrap();
+    let mut pad = vec![0; no_variable + 1];
+    space(&branches.root, &mut pad);
+    let pitch: Vec<_> = pad.iter().map(|extra| LANE + extra).collect();
+    let mut x = vec![];
+    for (s, &extra) in pad.iter().enumerate() {
+        let Some(&count) = branches.root.widths.get(&s) else {
+            debug_assert_eq!(s, no_variable);
+            break;
+        };
+        let core = if let Some(c) = body.columns.get(s) {
+            (8 * c.label.width() + 4).max(52)
+        } else {
+            52
+        };
+        let half = core + (count - 1) * pitch[s] / 2;
+        x.push(right + half);
+        right += 2 * half + extra;
+    }
+    let mut d = Drawing {
+        rows,
+        bands: BTreeMap::new(),
+        x: x.clone(),
+        pitch,
+        pen: vec![None; x.len()],
+        no_variable,
+        edge: right,
+        right,
+        links: Links::default(),
+    };
+    let ways = branches.root.ways;
+    let root = std::mem::take(&mut branches.root);
+    branches.root.ways = ways;
+    d.trail(root);
+    debug_assert!(d.pen.iter().all(Option::is_none));
+    (
+        Plan {
+            body,
+            left,
+            x,
+            rows: d.bands,
+            links: Some(d.links),
+        },
+        d.right,
+    )
+}

@@ -1,0 +1,439 @@
+//! Read branching ink. No tree or dimensions from the layout pass.
+//! The rings determine coordinates, never which contingencies to expect.
+mod family;
+mod lane;
+
+use super::*;
+use captions::Sentence;
+use family::{Family, Gap, Visit};
+use lane::{Lines, Stop};
+
+type Ways = u64;
+
+struct Ring {
+    x: Px,
+    a: Px,
+    b: Px,
+}
+
+fn endpoints(node: Element<'_>) -> Result<[(Px, Px); 2]> {
+    let (u, v) = node
+        .attribute("points")
+        .context("no vertices")?
+        .split_once(' ')
+        .context("short stroke")?;
+    let point = |text: &str| -> Result<(Px, Px)> {
+        let (x, y) = text.split_once(',').context("point")?;
+        Ok((number(x)?, number(y)?))
+    };
+    Ok([point(u)?, point(v)?])
+}
+
+impl Mark<'_> {
+    fn ways(&mut self) -> Result<Ways> {
+        let text = self.tag.read("data-rv-ways")?;
+        let ways = u64::from_str_radix(text, 16)?;
+        ensure!(
+            ways > 0 && text == format!("{ways:x}"),
+            "noncanonical path set"
+        );
+        Ok(ways)
+    }
+
+    fn lane(&mut self, grid: &Grid, owner: u32, c: &Contract) -> Result<Slot> {
+        let s = if self.el.has_attribute("data-rv-control") {
+            self.tag.expect("data-rv-control", "true")?;
+            self.tag.expect("style", "--ink:var(--rv-arrow)")?;
+            c.columns.len()
+        } else {
+            let s = self.index('v', owner)?;
+            ensure!(s < c.columns.len(), "unknown column");
+            self.subject(grid, owner, c, Subject::Slot(s))?;
+            s
+        };
+        Ok(s)
+    }
+
+    fn arm(&mut self, grid: &Grid, family: &Family<'_>, ways: Ways) -> Result<()> {
+        let (key, word) = family.arms.get(&ways).context("missing arm")?;
+        self.tag.expect("data-rv-choice", key.to_string())?;
+        self.dates(grid, word.sites[0].first, word.sites[0].last)?;
+        self.caption()?.verify(grid, [word])
+    }
+
+    fn ring(mut self, grid: &mut Grid, family: &Family<'_>, ways: Ways) -> Result<(usize, Ring)> {
+        let k = usize::try_from(self.tag.coord("data-rv-choice")?)?;
+        let fork = family.forks.get(&k).context("unexpected test")?;
+        ensure!(ways == fork.ways, "wrong visits at fork");
+        self.tag.expect("pointer-events", "none")?;
+        self.tag.expect("stroke", "var(--ink)")?;
+        self.tag.expect("fill", "var(--rv-bg)")?;
+        self.tag.expect("stroke-width", "2")?;
+        self.tag.finish()?;
+        let [upper, lower] = children(self.el)?;
+        let x = number(upper.attribute("cx").context("no ring center")?)?;
+        let ring = |element: Element<'_>| -> Result<Px> {
+            let y = number(element.attribute("cy").context("no height")?)?;
+            leaf(
+                element,
+                "circle",
+                &[("cx", &x.to_string()), ("cy", &y.to_string()), ("r", "5")],
+            )?;
+            Ok(y)
+        };
+        let a = ring(upper)?;
+        let b = ring(lower)?;
+        grid.use_track(fork.syntax.test.last, a)?;
+        grid.use_track(fork.syntax.extent.last, b)?;
+        ensure!(b >= a + 36, "compressed fork");
+        Ok((k, Ring { x, a, b }))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Entry,
+    End(usize),
+    Step(Fact),
+    Split(usize),
+    Join(usize),
+}
+
+#[derive(Default)]
+struct Ink<'a> {
+    marks: BTreeMap<Px, Use>,
+    drops: BTreeSet<Px>,
+    rings: BTreeMap<(Slot, usize), Ring>,
+    legs: BTreeMap<(Slot, Ways), (Px, Mark<'a>)>,
+    stems: Vec<(Slot, Ways, Mark<'a>)>,
+    arrows: Vec<(Ways, Mark<'a>)>,
+    glyphs: Vec<(Ways, Mark<'a>)>,
+    signs: BTreeMap<Px, Vec<Px>>,
+}
+
+impl<'a> Ink<'a> {
+    fn reserve(&mut self, y: Px, role: Use) -> Result<()> {
+        ensure!(
+            self.marks.insert(y, role).is_none_or(|r| r == role),
+            "different actions sharing a track"
+        );
+        Ok(())
+    }
+
+    fn change(
+        &mut self,
+        mut m: Mark<'_>,
+        grid: &mut Grid,
+        family: &mut Family<'_>,
+        f: &Function,
+        s: Slot,
+        ways: Ways,
+    ) -> Result<()> {
+        let fact = m
+            .caption()?
+            .items
+            .iter()
+            .map(|w| w.fact)
+            .find(|f| !matches!(f, Fact::Prior(_)))
+            .context("unaccompanied replacement")?;
+        let due = family.dots.remove(&(s, fact)).context("extra dot")?;
+        ensure!(ways == due.ways, "wrong paths on dot");
+        let (row, words) = due.words(&family.visits, f, grid, s, fact)?;
+        m.caption()?.verify(grid, &words)?;
+        m.dates(grid, row, row)?;
+        let destruction = if due.destroyed == 0 {
+            None
+        } else {
+            let certain = due.destroyed == ways;
+            m.tag
+                .expect("data-rv-drop", if certain { "true" } else { "may" })?;
+            m.tag
+                .expect("data-rv-drop-ways", format!("{:x}", due.destroyed))?;
+            Some(certain)
+        };
+        m.tag.finish()?;
+        let x = number(
+            m.el.first_child()
+                .and_then(|d| d.attribute("cx"))
+                .context("no dot")?,
+        )?;
+        let y = dot(m.el, x, destruction)?;
+        grid.use_track(row, y)?;
+        let role = match (&words[0].claim, fact) {
+            (Claim::Parameter(..), _) => Use::Entry,
+            (_, Fact::End(_)) => Use::End(f.bindings[s].scope.end),
+            (Claim::Test(_), _) => {
+                let token = words[0].sites[0];
+                family
+                    .forks
+                    .iter()
+                    .find(|(_, b)| {
+                        let test = b.syntax.test;
+                        test.start <= token.start && token.end <= test.end && test.last == row
+                    })
+                    .map_or(Use::Step(fact), |(&k, _)| Use::Split(k))
+            }
+            _ => Use::Step(fact),
+        };
+        self.reserve(y, role)?;
+        if destruction.is_some() {
+            ensure!(self.drops.insert(y), "destructions sharing a track");
+        }
+        for (path, index) in due.changes {
+            let v = &mut family.visits[path];
+            let change = &v.c.columns[s].changes[index];
+            v.geo.dot(s, x, y, std::slice::from_ref(change))?;
+            v.stops[s].push(Stop::Dot(y, x, change.after));
+        }
+        Ok(())
+    }
+
+    fn decode(
+        &mut self,
+        m: &Member<'_>,
+        mut mark: Mark<'a>,
+        grid: &mut Grid,
+        family: &mut Family<'_>,
+    ) -> Result<()> {
+        let ways = mark.ways()?;
+        if matches!(mark.kind, "arrow" | "fn") {
+            let fact = mark.caption()?.items[0].fact;
+            ensure!(
+                family.glyphs.get(&fact) == Some(&ways),
+                "glyph on wrong paths"
+            );
+            if mark.kind == "arrow" {
+                self.arrows.push((ways, mark));
+            } else {
+                let [_, glyph] = children(mark.el)?;
+                let x = number(glyph.attribute("x").context("missing sign x")?)?;
+                let y = number(glyph.attribute("y").context("missing sign y")?)? - 6;
+                self.signs.entry(y).or_default().push(x);
+                self.glyphs.push((ways, mark));
+            }
+            return Ok(());
+        }
+        let s = mark.lane(grid, m.owner, &family.visits[0].c)?;
+        match mark.kind {
+            "dot" => self.change(mark, grid, family, m.f, s, ways)?,
+            "fork" => {
+                let (test, ring) = mark.ring(grid, family, ways)?;
+                self.reserve(ring.a, Use::Split(test))?;
+                self.reserve(ring.b, Use::Join(test))?;
+                ensure!(
+                    self.rings.insert((s, test), ring).is_none(),
+                    "fork repeated"
+                );
+            }
+            "leg" => {
+                let (key, _) = family.arms.get(&ways).context("unknown leg")?;
+                ensure!(!self.rings.contains_key(&(s, *key)), "leg covers its rings");
+                let [top, _] = children(mark.el)?;
+                let [_, (x, _)] = endpoints(top.first_child().context("missing slope")?)?;
+                ensure!(
+                    self.legs.insert((s, ways), (x, mark)).is_none(),
+                    "repeated leg"
+                );
+            }
+            _ => self.stems.push((s, ways, mark)),
+        }
+        Ok(())
+    }
+
+    // The unlabelled legs are readable in source order only if the
+    // whole strips of siblings are disjoint, including nested forks.
+    fn lanes(
+        &self,
+        family: &Family<'_>,
+        centers: &mut Vec<Px>,
+        mut bounds: Bounds,
+    ) -> Result<Bounds> {
+        let neutral = centers.len();
+        if let Some((_, j)) = self.rings.iter().find(|((s, _), _)| *s == neutral) {
+            centers.push(j.x);
+        }
+        let mut ranges: Vec<_> = centers.iter().map(|&x| (x, x)).collect();
+        for (&k, fork) in &family.forks {
+            let mut heights = None;
+            for &s in &fork.columns {
+                let ring = self.rings.get(&(s, k)).context("missing rings")?;
+                ensure!(
+                    heights
+                        .replace((ring.a, ring.b))
+                        .is_none_or(|v| v == (ring.a, ring.b)),
+                    "unaligned rings"
+                );
+                let mut previous = None;
+                let mut left = None;
+                for &ways in &fork.choices {
+                    let &(x, _) = self.legs.get(&(s, ways)).context("missing leg")?;
+                    let (mut lo, mut hi) = (x, x);
+                    for (&(_, inner), &(z, _)) in self.legs.range((s, 0)..=(s, Ways::MAX)) {
+                        if inner & ways == inner {
+                            lo = lo.min(z);
+                            hi = hi.max(z);
+                        }
+                    }
+                    ensure!(
+                        previous.is_none_or(|p| lo >= p + 66),
+                        "overlapping or reversed arms"
+                    );
+                    previous = Some(hi);
+                    left.get_or_insert(lo);
+                    ranges[s].0 = ranges[s].0.min(lo);
+                    ranges[s].1 = ranges[s].1.max(hi);
+                }
+                ensure!(
+                    left.context("empty fork")? + previous.unwrap() == 2 * ring.x,
+                    "uncentered fork"
+                );
+            }
+        }
+        ensure!(
+            self.rings.len()
+                == family
+                    .forks
+                    .values()
+                    .map(|b| b.columns.len())
+                    .sum::<usize>(),
+            "extra fork"
+        );
+        for (s, (lo, hi)) in ranges.into_iter().enumerate() {
+            let room = if s == neutral {
+                52
+            } else {
+                (8 * family.visits[0].c.columns[s].label.width() as Px + 4).max(52)
+            };
+            ensure!(lo - room >= bounds.right, "overlapping column envelopes");
+            bounds.include(lo - room, hi + room);
+        }
+        Ok(bounds)
+    }
+
+    fn route(
+        &self,
+        bit: Ways,
+        v: &mut Visit<'_>,
+        forks: &BTreeMap<usize, family::Fork>,
+    ) -> Result<()> {
+        for (i, t) in v.history.turns.iter().enumerate() {
+            let k = t.fork.test.start;
+            let fork = &forks[&k];
+            let ways = fork.choices[t.arm];
+            let mut dated = false;
+            for &s in &fork.columns {
+                let ring = &self.rings[&(s, k)];
+                if !dated {
+                    v.geo.boundary(t.start, t.fork.test.end, 1, ring.a)?;
+                    v.geo.boundary(
+                        t.end,
+                        t.fork.extent.end,
+                        2 + v.c.columns.len() + v.history.turns.len() - i,
+                        ring.b,
+                    )?;
+                    dated = true;
+                }
+                let (x, _) = self.legs[&(s, ways)];
+                ensure!(bit & ways != 0, "wrong selected arm");
+                v.stops[s].extend([
+                    Stop::Open(ring.a, ring.x, x, ways),
+                    Stop::Close(ring.b, ring.x, x, ways),
+                ]);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn select<'a>(list: &[(Ways, Mark<'a>)], bit: Ways) -> Vec<Mark<'a>> {
+    list.iter()
+        .filter(|(w, _)| w & bit != 0)
+        .map(|(_, m)| m.clone())
+        .collect()
+}
+
+pub(super) fn read(
+    file: &File,
+    grid: &mut Grid,
+    m: &Member<'_>,
+    el: Element<'_>,
+    width: Px,
+) -> Result<Bounds> {
+    let mut family = Family::derive(file, grid, m, width)?;
+    let mut group = Tag::open(el, "g")?;
+    group.expect("data-rv-owner", m.owner.to_string())?;
+    group.finish()?;
+    let mut nodes = el.children();
+    let baseline = grid.first(m.top) - 31;
+    let mut area = Bounds {
+        left: width,
+        right: 0,
+    };
+    if let Some(name) = m.instance {
+        let x = heading(
+            nodes.next().context("missing instance")?,
+            baseline,
+            name,
+            true,
+        )?;
+        area.include(x, x + 16 * name.width() as Px + 16);
+    }
+    let mut serial = 0;
+    let mut centers = vec![];
+    let common = &family.visits[0].c;
+    for (s, c) in common.columns.iter().enumerate() {
+        let mut mark = Mark::read(
+            nodes.next().context("missing header")?,
+            m.owner,
+            &mut serial,
+        )?;
+        ensure!(mark.kind == "header", "wrong column title");
+        mark.subject(grid, m.owner, common, Subject::Slot(s))?;
+        mark.dates(grid, m.top, m.top)?;
+        mark.caption()?.verify(grid, &c.title)?;
+        mark.tag.finish()?;
+        let [label] = children(mark.el)?;
+        centers.push(heading(label, baseline, &c.label, false)?);
+    }
+    let mut ink = Ink::default();
+    let mut layer = 0;
+    for el in nodes {
+        let mark = Mark::read(el, m.owner, &mut serial)?;
+        let z = match mark.kind {
+            "connector" | "rail" | "line" => 0,
+            "leg" | "fork" => 1,
+            "arrow" => 2,
+            "dot" => 3,
+            "fn" => 4,
+            _ => bail!("unexpected branch mark"),
+        };
+        ensure!(z >= layer, "changed paint order");
+        layer = z;
+        ink.decode(m, mark, grid, &mut family)?;
+    }
+    ensure!(family.dots.is_empty(), "missing branch dot");
+    area = ink.lanes(&family, &mut centers, area)?;
+    let mut lines = Lines::default();
+    for (i, v) in family.visits.iter_mut().enumerate() {
+        let bit = 1 << i;
+        ink.route(bit, v, &family.forks)?;
+        lines.follow(bit, v, &centers)?;
+        // Floating glyphs must stand beyond even the final branch.
+        // Check obstructions by real lanes below, including siblings.
+        v.geo.rightmost_lane = Some(area.right - 52);
+        v.geo.bounds.include(area.left, area.right);
+        arrows(grid, &mut v.geo, m.owner, &v.c, select(&ink.arrows, bit))?;
+        signs(grid, &mut v.geo, m.owner, &v.c, select(&ink.glyphs, bit))?;
+    }
+    for ((s, ways), (x, mark)) in ink.legs {
+        let &(k, _) = family.arms.get(&ways).context("extra arm")?;
+        let ring = ink.rings.get(&(s, k)).context("leg without ring")?;
+        lines.leg(grid, &family, s, mark, ways, ring, x)?;
+    }
+    lines.verify(grid, m.f, &family, ink.stems, &ink.signs)?;
+    for visit in family.visits {
+        let bounds = visit.geo.finish(width)?;
+        area.include(bounds.left, bounds.right);
+    }
+    Ok(area)
+}

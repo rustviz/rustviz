@@ -306,7 +306,19 @@ when the call returns. String's `len` and `clone` work this way too.
 The reference can remain usable until its source moves, changes or goes
 out of scope. References receive at most one value in this lesson.
 
-Functions using mutable borrows, projections, control flow, closures or macros
+The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
+unit-valued `if`, `else if` and `else` in functions without references.
+Try [one possible move](rustviz-plugin/steps/21/perhaps.rs) or
+[three choices in a row](rustviz-plugin/steps/21/successive.rs).
+Read left to right between the rings, in source order. Without `else`,
+the right leg skips the block. Follow the same choice in every column.
+The stroke below the join answers for all ways through it. A hollow
+triangle marks a drop on some ways, a filled triangle a drop on every
+way through that dot. Point to a leg to follow it across the columns.
+Tap to keep the choice, tap again to release it or press Escape to clear.
+The permissions below the join stay the same.
+
+Functions using mutable borrows, projections, loops, `match`, closures or macros
 such as `println!` generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function
 silently omits that function's whole timeline.

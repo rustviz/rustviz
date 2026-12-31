@@ -158,6 +158,25 @@ impl File {
         self.written(range.ok_or((Reason::MissingSource, span))?)
     }
 
+    // Parentheses belong to an expression span. Locate the keyword
+    // itself in the small interval left by its two neighbours.
+    pub fn keyword(&self, mut start: usize, end: usize, name: &str) -> Option<Site> {
+        for t in tokenize(self.text.get(start..end)?, FrontmatterAllowed::No) {
+            let next = start + t.len as usize;
+            if t.kind == K::Ident && &self.text[start..next] == name {
+                let line = self.line(start);
+                return Some(Site {
+                    start,
+                    end: next,
+                    first: line,
+                    last: line,
+                });
+            }
+            start = next;
+        }
+        None
+    }
+
     pub fn snippet(&self, s: Site) -> &str {
         &self.text[s.start..s.end]
     }

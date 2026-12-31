@@ -1,7 +1,10 @@
 //! Place each body once. A row starts with one track. Append one if a
 //! transfer cannot share its height with the previous marks. We never
 //! reconsider a placed body or search among earlier tracks.
+mod flow;
 use super::{model::*, *};
+use branch::Ways;
+pub(super) use flow::{Junction, KNEE};
 use std::ops::Bound::Excluded;
 use unicode_width::UnicodeWidthStr;
 
@@ -33,6 +36,7 @@ pub(super) struct Row {
     pub first: usize,
     pub last: usize,
     header: bool,
+    fork: bool,
     tracks: usize,
 }
 
@@ -43,6 +47,7 @@ impl Row {
 }
 
 pub(super) struct At<T> {
+    pub ways: Ways,
     pub x: usize,
     pub y: usize,
     pub row: usize,
@@ -50,6 +55,8 @@ pub(super) struct At<T> {
 }
 
 pub(super) struct Stroke {
+    pub x: usize,
+    pub ways: Ways,
     pub slot: Slot,
     pub start: usize,
     pub end: usize,
@@ -72,6 +79,7 @@ pub(super) struct Figure {
     pub arrows: Vec<At<Route>>,
     pub signs: Vec<At<Sign>>,
     pub lines: Vec<Stroke>,
+    pub junctions: Vec<Junction>,
 }
 
 pub(super) struct Scene {
@@ -86,10 +94,12 @@ struct Plan {
     left: usize,
     x: Vec<usize>,
     rows: BTreeMap<usize, Vec<Track>>,
+    links: Option<flow::Links>,
 }
 
 #[derive(Default)]
 struct Track {
+    ways: Ways,
     closed: bool,
     spans: BTreeMap<usize, usize>,
     dots: BTreeMap<usize, Dot>,
@@ -266,6 +276,9 @@ impl Track {
 
 impl Plan {
     fn build(mut body: Body, rows: &mut [Row], left: usize) -> (Self, usize) {
+        if body.branches.is_some() {
+            return flow::arrange(body, rows, left);
+        }
         let mut right = left;
         if let Some(name) = &body.instance {
             right += 16 * name.width() + 16;
@@ -331,6 +344,7 @@ impl Plan {
                 left,
                 x,
                 rows: bands,
+                links: None,
             },
             right,
         )
@@ -346,18 +360,32 @@ impl Plan {
             arrows: vec![],
             signs: vec![],
             lines: vec![],
+            junctions: vec![],
         };
         for (row, tracks) in self.rows {
             for (index, t) in tracks.into_iter().enumerate() {
                 let y = rows[row].first + index * PITCH;
                 for (x, item) in t.dots {
-                    fig.dots.push(At { x, y, row, item });
+                    fig.dots.push(At {
+                        x,
+                        y,
+                        row,
+                        item,
+                        ways: t.ways,
+                    });
                 }
                 for (x, item) in t.signs {
-                    fig.signs.push(At { x, y, row, item });
+                    fig.signs.push(At {
+                        x,
+                        y,
+                        row,
+                        item,
+                        ways: t.ways,
+                    });
                 }
                 for item in t.arrows {
                     fig.arrows.push(At {
+                        ways: t.ways,
                         x: item.start,
                         y,
                         row,
@@ -366,7 +394,10 @@ impl Plan {
                 }
             }
         }
-        fig.connect(rows);
+        match self.links {
+            Some(links) => links.draw(&mut fig, rows),
+            None => fig.connect(rows),
+        }
         fig
     }
 }
@@ -459,6 +490,8 @@ impl Figure {
                             debug_assert_eq!((g.brush, end), (paint, bottom));
                         }
                         self.lines.push(Stroke {
+                            x: self.x[slot],
+                            ways: 0,
                             slot,
                             start,
                             end: bottom,
@@ -507,7 +540,7 @@ pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
         width = width.max(right + MARGIN);
         plans.push(plan);
     }
-    let mut previous: Option<(usize, usize)> = None;
+    let mut previous: Option<(usize, usize, bool)> = None;
     for (line, row) in rows.iter_mut().enumerate().skip(1) {
         if lines.number(line) == 0 {
             continue;
@@ -520,16 +553,19 @@ pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
         let header = if row.header { PITCH } else { 0 };
         row.first = match previous {
             None => 28 + header,
-            Some((last, above)) => last + (PITCH + header).max(half.abs_diff(above) + PITCH / 2),
+            Some((last, above, fork)) => {
+                let space = if row.fork || fork { PITCH + 18 } else { PITCH };
+                last + (space + header).max(half.abs_diff(above) + PITCH / 2)
+            }
         };
         row.last = row.first + 2 * half;
-        previous = Some((row.last, half));
+        previous = Some((row.last, half, row.fork));
     }
     let figures = plans.into_iter().map(|p| p.finish(&rows)).collect();
     Scene {
         rows,
         figures,
         width,
-        height: previous.map_or(50, |(last, _)| last + 30),
+        height: previous.map_or(50, |(last, _, _)| last + 30),
     }
 }

@@ -2,7 +2,10 @@
 //! lifetimes and the picture cannot contribute an answer here.
 use super::{
     history::{Action::*, *},
-    written::{Action as Statement, Expr, Form, Function, Ingredient, Place, Scope, Slot},
+    paths::{Choice, Path},
+    written::{
+        Action as Statement, Alternative, Expr, Form, Function, Ingredient, Place, Scope, Slot,
+    },
     Kind, Paths,
 };
 use serde::Serialize;
@@ -11,6 +14,7 @@ mod carriers;
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
+    Choices,
     MissingReceipt(Slot),
     MissingResult,
     Carrier,
@@ -43,6 +47,8 @@ struct Cut {
 
 struct Frame<'a> {
     f: &'a Function,
+    prefix: &'a [usize],
+    turns: Vec<Turn>,
     slots: Vec<State>,
     active: Vec<Slot>,
     closes: Vec<Close>,
@@ -273,6 +279,9 @@ impl Frame<'_> {
     // at a closing brace. No operand inherits that date.
     fn expression(&mut self, e: &Expr, unit_end: Option<usize>) -> Check<Pending> {
         match &e.form {
+            Form::Choose { test, arms } => self
+                .branch(e, test, arms, Destination::Operand)?
+                .ok_or(Error::MissingResult),
             Form::Block(b) => self
                 .scope(b, &e.ty, Destination::Operand, false)?
                 .ok_or(Error::MissingResult),
@@ -388,6 +397,62 @@ impl Frame<'_> {
         }
     }
 
+    fn branch(
+        &mut self,
+        e: &Expr,
+        test: &Expr,
+        arms: &[Alternative],
+        dest: Destination,
+    ) -> Check<Option<Pending>> {
+        let input = self.eval(test)?.input;
+        let index = self.turns.len();
+        let arm = self.prefix.get(index).copied().unwrap_or(0);
+        let fork = Fork {
+            extent: e.site,
+            test: test.site,
+            arms: arms
+                .iter()
+                .map(|a| Arm {
+                    label: a.label,
+                    body: a.body.as_ref().map(|b| b.site),
+                })
+                .collect(),
+        };
+        self.turns.push(Turn {
+            fork,
+            arm,
+            input,
+            start: self.events.len(),
+            end: 0,
+        });
+        let mut pending = match &arms.get(arm).ok_or(Error::Choices)?.body {
+            Some(Expr {
+                form: Form::Block(b),
+                ..
+            }) => self.scope(b, &e.ty, dest, false)?,
+            Some(
+                b @ Expr {
+                    form: Form::Choose { test, arms },
+                    ..
+                },
+            ) => self.branch(b, test, arms, dest)?,
+            Some(_) => return Err(Error::Choices),
+            None => match dest {
+                Destination::Operand => Some(Pending {
+                    input: Input::Constant,
+                    row: None,
+                }),
+                Destination::Caller => None,
+                Destination::Local(_) => return Err(Error::MissingResult),
+            },
+        };
+        self.turns[index].end = self.events.len();
+        if let Some(p) = &mut pending {
+            p.row = Some(e.site.last);
+        }
+        Ok(pending)
+    }
+
     fn statement(&mut self, statement: &Statement, last: usize) -> Check<()> {
         match statement {
             Statement::Let { slot, value } => {
@@ -467,7 +532,19 @@ impl Frame<'_> {
         }
         // A block in tail position inherits the very same destination.
         // Its receipt, if any, must precede the inner destructions.
-        let mut pending = if let Some(Expr {
+        let mut pending = if let Some(
+            e @ Expr {
+                form: Form::Choose { test, arms },
+                ..
+            },
+        ) = &body.tail
+        {
+            let pending = self.branch(e, test, arms, dest)?;
+            if after {
+                self.gap(last, end);
+            }
+            pending
+        } else if let Some(Expr {
             form: Form::Block(child),
             ..
         }) = &body.tail
@@ -539,9 +616,11 @@ impl Frame<'_> {
     }
 }
 
-pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
+fn walk(f: &Function, prefix: &[usize]) -> Check<History> {
     let mut frame = Frame {
         f,
+        prefix,
+        turns: vec![],
         slots: vec![State::Empty; f.bindings.len()],
         active: (0..f.parameters).collect(),
         events: vec![],
@@ -554,13 +633,82 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
     }
     frame.scope(&f.body, &f.result, Destination::Caller, true)?;
     let shared = carriers::predict(f, &frame.events, &frame.closes)?;
-    Ok(Paths::straight(History {
+    Ok(History {
+        turns: frame.turns,
         gaps: answer(f, &frame.events, frame.cuts, &shared),
         shared,
         exit: frame.slots,
         closes: frame.closes,
         events: frame.events,
-    }))
+    })
+}
+
+// Advance the last choice with an unvisited alternative. No effects
+// of the departed sibling become inputs of the new interpretation.
+pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
+    if f.ways == 1 {
+        return walk(f, &[]).map(Paths::straight);
+    }
+    let mut prefix = Vec::new();
+    let mut paths = Vec::new();
+    loop {
+        if paths.len() >= f.ways {
+            return Err(Error::Choices);
+        }
+        let value = walk(f, &prefix)?;
+        let via: Vec<_> = value
+            .turns
+            .iter()
+            .map(|t| Choice {
+                test: t.fork.test,
+                arm: t.arm,
+                arity: t.fork.arms.len(),
+            })
+            .collect();
+        let next = via.iter().rposition(|c| c.arm + 1 < c.arity);
+        if let Some(i) = next {
+            prefix = via[..=i].iter().map(|c| c.arm).collect();
+            prefix[i] += 1;
+        }
+        paths.push(Path { via, value });
+        if next.is_none() {
+            break;
+        }
+    }
+    if paths.len() != f.ways {
+        return Err(Error::Choices);
+    }
+    let mut family = Paths::try_from(paths).map_err(|()| Error::Choices)?;
+    meet(&mut family);
+    Ok(family)
+}
+
+// A proposed edit runs on *all* visits to this exact break. Keep the
+// arriving state for its explanation, but give every visit one verdict.
+fn meet(paths: &mut Paths<History>) {
+    let mut all = std::collections::BTreeMap::new();
+    for path in paths.iter() {
+        for gap in &path.value.gaps {
+            for (&s, a) in gap.active.iter().zip(&gap.slots) {
+                let p = all.entry((gap.first, gap.last, s)).or_insert([true; 4]);
+                p[0] &= a.read;
+                p[1] &= a.exclusive;
+                p[2] &= a.take.unwrap_or(false);
+                p[3] &= a.assign;
+            }
+        }
+    }
+    for h in paths.values_mut() {
+        for gap in &mut h.gaps {
+            for (&s, a) in gap.active.iter().zip(&mut gap.slots) {
+                let [read, exclusive, take, assign] = all[&(gap.first, gap.last, s)];
+                a.read = read;
+                a.exclusive = exclusive;
+                a.take = a.take.map(|_| take);
+                a.assign = assign;
+            }
+        }
+    }
 }
 
 // Scan each suffix only as far as the following cut. A write erases

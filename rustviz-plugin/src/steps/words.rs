@@ -210,6 +210,8 @@ impl To {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
+    MaybeDropped,
+    Departed { lines: Vec<usize>, possible: bool },
     Dropped,
     Moved(usize),
 }
@@ -350,6 +352,18 @@ pub enum Claim {
     Parameter(String, Kind),
     Empty(String),
     Full(String, Kind),
+    Test(String),
+    Then,
+    Else,
+    Skip,
+    MaybeEmpty(String),
+    Unavailable {
+        name: String,
+        lines: Vec<usize>,
+        possible: bool,
+        empty: bool,
+        mutable: bool,
+    },
     Lost {
         name: String,
         line: usize,
@@ -364,6 +378,7 @@ pub enum Claim {
     Result(String, Kind, To),
     Return(Kind),
     Replaced(String, Kind),
+    MaybeReplaced(String, Kind),
     Leaves(String, Kind, Exit),
     Function(String),
     TemporaryEnd(Kind, usize),
@@ -376,6 +391,14 @@ fn end_of_borrow(owner: &str, still: bool) -> String {
     }
     end.push('.');
     end
+}
+
+fn moved_on(lines: &[usize]) -> String {
+    match lines {
+        [a] => format!("on L{a}"),
+        [a, b] => format!("on L{a} or L{b}"),
+        _ => format!("on L{} or earlier", lines.last().expect("a move")),
+    }
 }
 
 impl Claim {
@@ -508,7 +531,36 @@ impl Claim {
                 sentence.push('.');
                 sentence
             }
+            Test(x) => format!("{x} is read here."),
+            Then => "The if block.".into(),
+            Else => "The else branch.".into(),
+            Skip => "Skip the block.".into(),
             Empty(x) => format!("{x} has no value yet."),
+            MaybeEmpty(x) => format!("{x} may be uninitialized, so you can’t use {x}."),
+            Unavailable {
+                name,
+                lines,
+                possible,
+                empty,
+                mutable,
+            } => {
+                let start = if *empty {
+                    "may be uninitialized or may have moved"
+                } else if *possible {
+                    "may have moved"
+                } else {
+                    "moved"
+                };
+                let end = if *mutable {
+                    " until you assign it a new value"
+                } else {
+                    ""
+                };
+                format!(
+                    "{name} {start} {}, so you can’t use {name}{end}.",
+                    moved_on(lines)
+                )
+            }
             Full(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
             Lost {
                 name,
@@ -557,12 +609,33 @@ impl Claim {
                 noun[..1].make_ascii_uppercase();
                 format!("{noun} is returned to the caller.")
             }
+            MaybeReplaced(x, Kind::STRING) => {
+                format!("If {x} still owns a String, that String is dropped first.")
+            }
+            MaybeReplaced(x, _) => {
+                format!("If {x} still has a value, that value is dropped first.")
+            }
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
             Leaves(x, ty, why) => {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
+                    Exit::MaybeDropped if *ty == Kind::STRING => {
+                        format!("{end} If it still owns a String, that String is dropped here.")
+                    }
+                    Exit::MaybeDropped => {
+                        format!("{end} If it still has a value, that value is dropped here.")
+                    }
+                    Exit::Departed { lines, possible } => {
+                        let what = if *ty == Kind::STRING {
+                            "String"
+                        } else {
+                            "value"
+                        };
+                        let how = if *possible { "may have moved" } else { "moved" };
+                        format!("{end} Its {what} {how} {}.", moved_on(lines))
+                    }
                     Exit::Dropped if *ty == Kind::STRING => {
                         format!("{end} The String it owns is dropped here.")
                     }

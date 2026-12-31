@@ -147,6 +147,44 @@ fn accounting(
             assert!(gap(r, "θ", 18));
             assert!(gap(r, "文字", 18));
         }
+        "causes" => {
+            assert!(!gap(r, "s", 11) && !gap(r, "s", 20) && !gap(r, "s", 29));
+            assert!(gap(r, "s", 18));
+        }
+        "frontiers" => {
+            assert!(gap(r, "x", 7));
+            assert!(!gap(r, "x", 9) && !gap(r, "x", 10));
+            assert!(!gap(r, "x", 16) && gap(r, "y", 16));
+            assert!(gap(r, "x", 18) && !gap(r, "y", 18));
+            assert!(!gap(r, "x", 19) && !gap(r, "y", 19));
+            assert!(gap(r, "t", 26) && !gap(r, "y", 26));
+            assert!(gap(r, "x", 28) && gap(r, "y", 28));
+        }
+        "perhaps" => {
+            assert!(gap(r, "s", 5));
+            assert!(!gap(r, "s", 6));
+            assert!(!gap(r, "s", 7));
+            assert!(!gap(r, "s", 12));
+        }
+        "successive" => {
+            assert!(gap(r, "s", 4));
+            for row in 5..=8 {
+                assert!(!gap(r, "s", row));
+            }
+            assert!(gap(r, "t", 5) && !gap(r, "t", 6));
+            assert!(gap(r, "u", 6) && !gap(r, "u", 7));
+        }
+        "inside" => {
+            assert!(gap(r, "x", 8));
+            assert!(!gap(r, "y", 9));
+            assert!(!gap(r, "x", 11) && !gap(r, "y", 11));
+            assert!(gap(r, "s", 18) && !gap(r, "s", 20));
+        }
+        "refill" => {
+            assert!(!gap(r, "s", 8) && gap(r, "s", 7));
+            assert!(gap(r, "s", 18));
+            assert!(!gap(r, "s", 25) && gap(r, "s", 26));
+        }
         "neighbors" => {
             assert!(gap(r, "s", 12));
             assert!(!gap(r, "s", 14));
@@ -165,6 +203,46 @@ fn accounting(
 #[test]
 fn moves_and_omissions_reach_the_library() {
     let examples = [
+        (
+            "causes",
+            include_str!("../../rustviz-plugin/steps/21/causes.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "frontiers",
+            include_str!("../../rustviz-plugin/steps/21/frontiers.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "perhaps",
+            include_str!("../../rustviz-plugin/steps/21/perhaps.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "successive",
+            include_str!("../../rustviz-plugin/steps/21/successive.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "inside",
+            include_str!("../../rustviz-plugin/steps/21/inside.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "refill",
+            include_str!("../../rustviz-plugin/steps/21/refill.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "tests",
+            include_str!("../../rustviz-plugin/steps/21/tests.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "limits",
+            include_str!("../../rustviz-plugin/steps/21/limits.rs"),
+            (2, 0, 2),
+        ),
         (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
@@ -188,7 +266,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "neighbors",
             include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
-            (1, 2, 3),
+            (2, 2, 2),
         ),
         (
             "numbers",

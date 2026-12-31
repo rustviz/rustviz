@@ -4,6 +4,10 @@
 use super::Site;
 use serde::{Serialize, Serializer};
 
+/// The source counts ordinary words before expanding them. The compiler
+/// independently bounds its unfolding, even for an excluded function.
+pub(super) const MAX_WAYS: usize = 64;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(super) struct Choice {
     pub test: Site,
@@ -69,6 +73,19 @@ impl<T> Paths<T> {
             }
         }
         true
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Path<T>> {
+        self.0.iter()
+    }
+
+    /// Updating an answer must never change the choice tree.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut().map(|p| &mut p.value)
     }
 
     /// Produce a separate result for each path, preserving its key.

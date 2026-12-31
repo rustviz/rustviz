@@ -261,6 +261,7 @@ pub(super) fn body(
         calls: BTreeMap::new(),
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
+        branches: None,
     };
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
@@ -769,7 +770,10 @@ impl Book<'_> {
             match from {
                 Port::Column(slot) => {
                     let name = self.body.columns[slot].label.clone();
-                    let (claim, after) = if moved {
+                    let (claim, after) = if self.h.turns.iter().any(|t| t.input == Input::From(id))
+                    {
+                        (Claim::Test(name), self.access(slot, (id, None)))
+                    } else if moved {
                         (Claim::UnusedMove(name), Brush::Missing)
                     } else {
                         (Claim::UnusedCopy(name), self.access(slot, (id, None)))

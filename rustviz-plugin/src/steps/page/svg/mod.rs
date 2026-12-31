@@ -183,6 +183,14 @@ impl Details {
 
 type Links = BTreeMap<(usize, usize), Vec<(u32, Port)>>;
 
+fn masks(ways: branch::Ways) -> String {
+    if ways == 0 {
+        String::new()
+    } else {
+        format!(r#" data-rv-ways="{ways:x}""#)
+    }
+}
+
 struct Artist<'a> {
     links: &'a Links,
     out: &'a mut String,
@@ -264,6 +272,9 @@ impl Artist<'_> {
         for s in &fig.lines {
             self.stroke(s);
         }
+        for j in &fig.junctions {
+            self.junction(j);
+        }
         for a in &fig.arrows {
             self.arrow(a);
         }
@@ -275,48 +286,126 @@ impl Artist<'_> {
         }
     }
 
-    fn stroke(&mut self, s: &Stroke) {
-        let x = self.fig.x[s.slot];
-        let (a, b) = (s.start, s.end);
-        let who = self.subject(Port::Column(s.slot));
-        let attrs = match &s.gap {
-            Some(g) => self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word)),
-            None => "data-rv-kind=\"connector\" pointer-events=\"none\"".into(),
+    fn lane(&self, slot: Slot) -> String {
+        if slot == self.fig.body.columns.len() {
+            r#"data-rv-control="true" style="--ink:var(--rv-arrow)""#.into()
+        } else {
+            self.subject(Port::Column(slot))
+        }
+    }
+
+    fn leg(&mut self, kind: &str, ways: branch::Ways) -> String {
+        let b = self.fig.body.branches.as_ref().unwrap();
+        let word = &b.legs[&ways];
+        let token = word.pieces[0];
+        let Fact::Way(at, _) = word.fact else {
+            unreachable!()
         };
-        let (state, dash) = match s.brush {
+        let attrs = self.attributes(kind, token.first, token.last, std::slice::from_ref(word));
+        format!(r#"{attrs} data-rv-choice="{at}"{}"#, masks(ways))
+    }
+
+    fn junction(&mut self, j: &Junction) {
+        let (x, a, b) = (j.x, j.start, j.end);
+        let who = self.lane(j.slot);
+        for l in &j.legs {
+            let attrs = self.leg("leg", l.ways);
+            write!(self.out, r#"<g {attrs} {who}>"#).unwrap();
+            self.segment("", j.before, (x, a), (l.x, a + KNEE), true);
+            self.segment("", l.after, (l.x, b - KNEE), (x, b), true);
+            self.out.push_str("</g>");
+        }
+        let start = j.fork.test.start;
+        let ways = masks(j.ways);
+        write!(self.out,r#"<g data-rv-kind="fork" {who} data-rv-choice="{start}"{ways} pointer-events="none" stroke="var(--ink)" fill="var(--rv-bg)" stroke-width="2"><circle cx="{x}" cy="{a}" r="5"/><circle cx="{x}" cy="{b}" r="5"/></g>"#).unwrap();
+    }
+
+    fn stroke(&mut self, s: &Stroke) {
+        let who = self.lane(s.slot);
+        let (attrs, hit) = if let Some(g) = &s.gap {
+            let attrs = self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word));
+            (attrs + &masks(s.ways), true)
+        } else if self
+            .fig
+            .body
+            .branches
+            .as_ref()
+            .is_some_and(|b| b.legs.contains_key(&s.ways))
+        {
+            (self.leg("rail", s.ways), true)
+        } else {
+            (
+                format!(
+                    r#"data-rv-kind="connector" pointer-events="none"{}"#,
+                    masks(s.ways)
+                ),
+                false,
+            )
+        };
+        self.segment(
+            &format!("{attrs} {who} "),
+            s.brush,
+            (s.x, s.start),
+            (s.x, s.end),
+            hit,
+        );
+    }
+
+    fn segment(
+        &mut self,
+        attrs: &str,
+        brush: Brush,
+        (x, a): (usize, usize),
+        (y, b): (usize, usize),
+        hit: bool,
+    ) {
+        let (state, dash) = match brush {
             Brush::Full => ("full_privilege", ""),
             Brush::Double => ("partial_privilege", ""),
             Brush::Hidden => ("hidden", ""),
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
+            Brush::Control => ("control", ""),
         };
         write!(
             self.out,
-            r#"<g {attrs} {who} data-rv-state="{state}" stroke="var(--ink)" fill="none">"#
+            r#"<g {attrs}data-rv-state="{state}" stroke="var(--ink)" fill="none">"#
         )
         .unwrap();
-        if s.gap.is_some() {
+        if hit {
             write!(
                 self.out,
-                r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#
+                r#"<polyline class="hit" stroke-width="13" points="{x},{a} {y},{b}"/>"#
             )
             .unwrap();
         }
-        if s.brush == Brush::Hidden {
+        if brush == Brush::Hidden {
+            write!(self.out,r#"<polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="{x},{a} {y},{b}"/>"#).unwrap();
+        } else if matches!(brush, Brush::Full | Brush::Control) {
+            let width = if brush == Brush::Control { 2 } else { 5 };
+            let cap = if x == y {
+                ""
+            } else {
+                r#" stroke-linecap="round""#
+            };
             write!(
                 self.out,
-                r#"<polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="{x},{a} {x},{b}"/>"#
-            ).unwrap();
-        } else if s.brush == Brush::Full {
-            write!(
-                self.out,
-                r#"<polyline stroke-width="5" points="{x},{a} {x},{b}"/>"#
+                r#"<polyline stroke-width="{width}"{cap} points="{x},{a} {y},{b}"/>"#
             )
             .unwrap();
         } else {
-            for xx in [x - 2, x + 2] {
+            for (xx, yy) in [(x - 2, y - 2), (x + 2, y + 2)] {
+                // A mere x offset would collapse the two tracks of
+                // a shallow slant into a single thick line.
+                let path = if x == y {
+                    format!("{xx},{a} {yy},{b}")
+                } else if (y > x) == (xx < x) {
+                    format!("{xx},{a} {xx},{} {yy},{}", a + 2, b + 2)
+                } else {
+                    format!("{xx},{} {yy},{} {yy},{b}", a - 2, b - 2)
+                };
                 write!(
                     self.out,
-                    r#"<polyline stroke-width="1.6"{dash} points="{xx},{a} {xx},{b}"/>"#
+                    r#"<polyline stroke-width="1.6"{dash} points="{path}"/>"#
                 )
                 .unwrap();
             }
@@ -327,18 +416,36 @@ impl Artist<'_> {
     fn dot(&mut self, d: &At<Dot>) {
         let (x, y) = (d.x, d.y);
         let who = self.subject(Port::Column(d.item.slot));
-        let attrs = self.attributes("dot", d.row, d.row, &d.item.words);
-        let drop = d
-            .item
-            .drop
-            .map(|id| format!(r#" data-rv-drop="true" data-rv-destruction="{id}""#))
-            .unwrap_or_default();
+        let attrs = self.attributes("dot", d.row, d.row, &d.item.words) + &masks(d.ways);
+        let mut possible = false;
+        let drop = if let Some(b) = &self.fig.body.branches {
+            let key = d
+                .item
+                .words
+                .iter()
+                .find(|w| !matches!(w.fact, Fact::Prior(_)))
+                .unwrap()
+                .fact;
+            b.drops.get(&(d.item.slot, key)).map(|&mask| {
+                possible = mask != d.ways;
+                let certainty = if possible { "may" } else { "true" };
+                format!(r#" data-rv-drop="{certainty}" data-rv-drop-ways="{mask:x}""#)
+            })
+        } else {
+            d.item
+                .drop
+                .map(|id| format!(r#" data-rv-drop="true" data-rv-destruction="{id}""#))
+        };
+        let radius = if possible { 8 } else { 6 };
         write!(
             self.out,
-            r#"<g {attrs} {who}{drop}><circle cx="{x}" cy="{y}" r="6" fill="var(--ink)"/>"#
+            r#"<g {attrs} {who}{}><circle cx="{x}" cy="{y}" r="{radius}" fill="var(--ink)"/>"#,
+            drop.as_deref().unwrap_or("")
         )
         .unwrap();
-        if d.item.drop.is_some() {
+        if possible {
+            write!(self.out,r#"<polygon class="possible" fill="none" stroke="var(--rv-drop-notch)" stroke-linejoin="round" stroke-width="2" points="{},{} {},{} {},{}"/>"#,x-4,y-2,x+4,y-2,x,y+4).unwrap();
+        } else if drop.is_some() {
             write!(
                 self.out,
                 r#"<polygon class="notch" points="{},{} {},{} {},{}"/>"#,
@@ -362,7 +469,7 @@ impl Artist<'_> {
             write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="{}" height="28" fill="transparent"/><polygon points="{x},{} {},{y} {x},{} {},{y}" fill="var(--rv-bg)" stroke="var(--ink)" stroke-width="2"/><text class="label" style="font-size:12px" text-anchor="middle" x="{x}" y="{}">{n}</text></g>"#,x-r,y-14,2*r,y-13,x+r-2,y+13,x-r+2,y+4).unwrap();
             return;
         }
-        let attrs = self.attributes("fn", s.row, s.row, &s.item.words);
+        let attrs = self.attributes("fn", s.row, s.row, &s.item.words) + &masks(s.ways);
         write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="{}" y="{}">ƒ</text></g>"#,s.x-10,s.y-13,s.x,s.y+6).unwrap();
     }
 
@@ -371,7 +478,8 @@ impl Artist<'_> {
         let who = self.subject(arrow.from);
         let to = hash(self.fig.body.owner, arrow.to);
         let label = xml(&self.label(arrow.to));
-        let attrs = self.attributes("arrow", a.row, a.row, std::slice::from_ref(&arrow.word));
+        let attrs = self.attributes("arrow", a.row, a.row, std::slice::from_ref(&arrow.word))
+            + &masks(a.ways);
         use crate::steps::words::Claim;
         let event = match arrow.from {
             _ if matches!(

@@ -1,5 +1,6 @@
 //! Consume the exact set of visible marks. Check the actual ink
 //! for each one, including connectors without hovers.
+mod branch;
 use super::*;
 use super::{
     captions::{Caption, Fact},
@@ -7,6 +8,7 @@ use super::{
 };
 use unicode_width::UnicodeWidthStr;
 
+#[derive(Clone)]
 struct Mark<'a> {
     el: Element<'a>,
     tag: Tag<'a>,
@@ -18,7 +20,7 @@ impl<'a> Mark<'a> {
     fn read(el: Element<'a>, owner: u32, serial: &mut usize) -> Result<Self> {
         let mut tag = Tag::open(el, "g")?;
         let kind = tag.read("data-rv-kind")?;
-        let caption = if matches!(kind, "connector" | "temporary") {
+        let caption = if matches!(kind, "connector" | "temporary" | "fork") {
             None
         } else {
             tag.expect(
@@ -54,7 +56,7 @@ impl<'a> Mark<'a> {
     }
 
     fn subject(&mut self, g: &Grid, owner: u32, c: &Contract, p: Subject) -> Result<()> {
-        let key = p.key(owner);
+        let key = c.key(owner, p);
         self.tag.expect("data-rv-var", &key)?;
         self.tag.expect("data-hash", key)?;
         self.tag.expect("data-rv-label", c.name(p))?;
@@ -97,7 +99,7 @@ fn heading(el: Element<'_>, y: Px, name: &str, instance: bool) -> Result<Px> {
     Ok(x)
 }
 
-fn dot(el: Element<'_>, x: Px, drop: bool) -> Result<Px> {
+fn dot(el: Element<'_>, x: Px, drop: Option<bool>) -> Result<Px> {
     let mut marks = el.children();
     let circle = marks.next().context("missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
@@ -107,17 +109,29 @@ fn dot(el: Element<'_>, x: Px, drop: bool) -> Result<Px> {
         &[
             ("cx", &x.to_string()),
             ("cy", &y.to_string()),
-            ("r", "6"),
+            ("r", if drop == Some(false) { "8" } else { "6" }),
             ("fill", "var(--ink)"),
         ],
     )?;
-    if drop {
+    if let Some(certain) = drop {
         let corners = format!("{},{} {},{} {},{}", x - 4, y - 2, x + 4, y - 2, x, y + 4);
-        leaf(
-            marks.next().context("missing destruction mark")?,
-            "polygon",
-            &[("class", "notch"), ("points", &corners)],
-        )?;
+        let tri = marks.next().context("missing destruction mark")?;
+        if certain {
+            leaf(tri, "polygon", &[("class", "notch"), ("points", &corners)])?;
+        } else {
+            leaf(
+                tri,
+                "polygon",
+                &[
+                    ("class", "possible"),
+                    ("fill", "none"),
+                    ("stroke", "var(--rv-drop-notch)"),
+                    ("stroke-linejoin", "round"),
+                    ("stroke-width", "2"),
+                    ("points", &corners),
+                ],
+            )?;
+        }
     }
     ensure!(marks.next().is_none(), "extra shape on dot");
     Ok(y)
@@ -172,9 +186,9 @@ fn dots(
             mark.tag.expect("data-rv-destruction", d.to_string())?;
         }
         mark.tag.finish()?;
-        let y = dot(mark.el, x, drop.is_some())?;
+        let y = dot(mark.el, x, drop.map(|_| true))?;
         grid.use_track(row, y)?;
-        geo.dot(slot, y, group)?;
+        geo.dot(slot, x, y, group)?;
         ensure!(y > previous, "dots out of order");
         previous = y;
         states.insert(y, group.last().context("empty dot")?.after);
@@ -268,21 +282,34 @@ fn strokes(
     );
     Ok(())
 }
-fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
+fn stroke(m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
+    let hit = m.kind == "line";
+    segment(m.el, m.tag, hit, (x, a), (x, b), state)
+}
+
+fn segment(
+    el: Element<'_>,
+    mut tag: Tag<'_>,
+    hit: bool,
+    (x, a): (Px, Px),
+    (y, b): (Px, Px),
+    state: Access,
+) -> Result<()> {
     let class = match state {
+        Access::Control => "control",
         Access::ReadWrite => "full_privilege",
         Access::Read => "partial_privilege",
         Access::Hidden => "hidden",
         Access::None => "full_privilege_uninit",
     };
-    m.tag.expect("data-rv-state", class)?;
-    m.tag.expect("stroke", "var(--ink)")?;
-    m.tag.expect("fill", "none")?;
-    m.tag.finish()?;
-    let mut paths = m.el.children();
+    tag.expect("data-rv-state", class)?;
+    tag.expect("stroke", "var(--ink)")?;
+    tag.expect("fill", "none")?;
+    tag.finish()?;
+    let mut paths = el.children();
     let mut take = || paths.next().context("missing vertical stroke");
-    let points = |x| format!("{x},{a} {x},{b}");
-    if m.kind == "line" {
+    let points = |u: Px| format!("{u},{a} {},{b}", y + (u - x));
+    if hit {
         leaf(
             take()?,
             "polyline",
@@ -304,15 +331,22 @@ fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
                 ("stroke-dasharray", "0 7"),
             ],
         )?;
-    } else if state == Access::ReadWrite {
-        leaf(
-            take()?,
-            "polyline",
-            &[("stroke-width", "5"), ("points", &points(x))],
-        )?;
+    } else if matches!(state, Access::ReadWrite | Access::Control) {
+        let thickness = if state == Access::Control { "2" } else { "5" };
+        let shape = points(x);
+        let mut attrs = vec![("stroke-width", thickness), ("points", shape.as_str())];
+        if x != y {
+            attrs.push(("stroke-linecap", "round"));
+        }
+        leaf(take()?, "polyline", &attrs)?;
     } else {
         for at in [x - 2, x + 2] {
-            let raw = points(at);
+            let u = y + at - x;
+            let raw = match (at - x) * (x - y).signum() {
+                2 => format!("{at},{a} {at},{} {u},{}", a + 2, b + 2),
+                -2 => format!("{at},{} {u},{} {u},{b}", a - 2, b - 2),
+                _ => points(at),
+            };
             let mut attrs = vec![("stroke-width", "1.6"), ("points", raw.as_str())];
             if state == Access::None {
                 attrs.push(("stroke-dasharray", "4 3"));
@@ -335,6 +369,7 @@ fn arrows(
     for mut mark in arrows {
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
+            fact @ Fact::At(_) => *c.printed.get(&fact).context("unknown occurrence")?,
             Fact::Release(k) => geo.release(k)?,
             _ => bail!("arrow without event"),
         };
@@ -343,7 +378,7 @@ fn arrows(
         mark.subject(grid, owner, c, t.from)?;
         mark.dates(grid, t.row, t.row)?;
         mark.caption()?.verify(grid, [&t.word])?;
-        mark.tag.expect("data-rv-to", t.to.key(owner))?;
+        mark.tag.expect("data-rv-to", c.key(owner, t.to))?;
         mark.tag.expect("data-rv-to-label", c.name(t.to))?;
         mark.tag.expect(
             "data-rv-event",
@@ -456,7 +491,14 @@ fn signs(
             mark.tag.finish()?;
             continue;
         }
-        let id = mark.index('f', owner)?;
+        let key = mark.index('f', owner)?;
+        let id = if c.printed.is_empty() {
+            key
+        } else {
+            *c.printed
+                .get(&Fact::Function(key))
+                .context("call not on this path")?
+        };
         ensure!(c.calls.contains_key(&id), "unknown call");
         mark.subject(grid, owner, c, Subject::Call(id))?;
         let [hit, glyph] = children(mark.el)?;
@@ -484,8 +526,10 @@ fn signs(
             // A bare ƒ dates the operand. An explicit result sentence
             // also dates the later call, even without an outgoing arrow.
             for sentence in &tr.sign {
-                if let Fact::Event(k) = sentence.fact {
-                    geo.date(k, y)?;
+                match sentence.fact {
+                    Fact::Event(k) => geo.date(k, y)?,
+                    fact @ Fact::At(_) => geo.date(c.printed[&fact], y)?,
+                    _ => {}
                 }
             }
             tr.row
@@ -511,6 +555,7 @@ fn signs(
 fn body(
     grid: &mut Grid,
     member: &Member<'_>,
+    h: &History,
     group: Element<'_>,
     contract: Contract,
     width: Px,
@@ -520,7 +565,7 @@ fn body(
     tag.expect("data-rv-owner", owner.to_string())?;
     tag.finish()?;
     let mut contents = group.children();
-    let mut geo = Geometry::new(width, member.h, &contract)?;
+    let mut geo = Geometry::new(width, h, &contract)?;
     let mut serial = 0;
     let y = grid.first(member.top) - 36 + 5;
     if let Some(label) = member.instance {
@@ -587,15 +632,8 @@ fn body(
     }
     let mut lines = vec![];
     for (slot, axis) in columns.into_iter().enumerate() {
-        let states = dots(
-            member.h,
-            grid,
-            &mut geo,
-            slot,
-            &contract.columns[slot],
-            axis.dots,
-        )
-        .with_context(|| format!("dots of column {slot}"))?;
+        let states = dots(h, grid, &mut geo, slot, &contract.columns[slot], axis.dots)
+            .with_context(|| format!("dots of column {slot}"))?;
         lines.push((states, axis.strokes));
     }
     // A self-transfer dates the move at the arrow and the write
@@ -603,8 +641,7 @@ fn body(
     arrows(grid, &mut geo, owner, &contract, routes)?;
     for (slot, (mut states, paths)) in lines.into_iter().enumerate() {
         geo.joined_loans(slot, &mut states)?;
-        let invalid = member
-            .h
+        let invalid = h
             .shared
             .references
             .values()
@@ -640,11 +677,16 @@ pub(super) fn inspect(
     // active is the strongest bound, even with nested definitions.
     let mut extents = std::collections::BinaryHeap::<(Px, usize)>::new();
     for m in members {
-        let contract =
-            Contract::derive(file, m, grid).with_context(|| format!("history {}", m.owner))?;
         let group = groups.next().context("missing body")?;
-        let area =
-            body(grid, m, group, contract, width).with_context(|| format!("body {}", m.owner))?;
+        let area = match m.visits.as_slice() {
+            [h] => {
+                let contract = Contract::derive(file, m.f, h, grid)
+                    .with_context(|| format!("history {}", m.owner))?;
+                body(grid, m, h, group, contract, width)
+            }
+            _ => branch::read(file, grid, m, group, width),
+        }
+        .with_context(|| format!("body {}", m.owner))?;
         while extents.peek().is_some_and(|&(_, end)| end < m.top) {
             extents.pop();
         }

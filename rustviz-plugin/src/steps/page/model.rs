@@ -8,6 +8,11 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// A branching page identifies the marked occurrence in each
+    /// participating visit, never a receipt taken from another visit.
+    At(usize),
+    Prior(usize),
+    Way(usize, usize),
     Element(Id, usize),
     /// Direct argument and its end at the same mark.
     Direct(Id, Id),
@@ -55,6 +60,8 @@ pub(super) enum Brush {
     Double,
     Hidden,
     Missing,
+    /// Only the ways, with no associated binding or permission.
+    Control,
 }
 
 pub(super) struct Dot {
@@ -139,4 +146,5 @@ pub(super) struct Body {
     pub tokens: Vec<(Site, Port)>,
     pub moments: Vec<Moment>,
     pub intervals: Vec<Vec<Interval>>,
+    pub branches: Option<branch::Branches>,
 }
