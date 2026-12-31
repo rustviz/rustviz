@@ -44,6 +44,23 @@ fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Valu
 }
 
 fn output_as(mode: &str, example: &str, source: &Path, flags: &[&str], edition: &str) -> Value {
+    let output = driver(mode, source, flags, edition, None);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{example} {err}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    if std::env::var_os("SHOW_LESSON").is_some() {
+        println!("{text}");
+    }
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{example} {e}: {text} {err}"))
+}
+
+fn driver(
+    mode: &str,
+    source: &Path,
+    flags: &[&str],
+    edition: &str,
+    page_bytes: Option<usize>,
+) -> std::process::Output {
     let name = format!(
         "lesson_{}_{}",
         mode,
@@ -54,7 +71,7 @@ fn output_as(mode: &str, example: &str, source: &Path, flags: &[&str], edition: 
     use std::sync::atomic::{AtomicUsize, Ordering};
     static INVOCATION: AtomicUsize = AtomicUsize::new(0);
     let unique = INVOCATION.fetch_add(1, Ordering::Relaxed);
-    let output = Command::new(env!("CARGO_BIN_EXE_rv-plugin-driver"))
+    Command::new(env!("CARGO_BIN_EXE_rv-plugin-driver"))
         .arg(format!("-Cextra-filename=-{}-{unique}", std::process::id()))
         .args([
             edition,
@@ -76,17 +93,11 @@ fn output_as(mode: &str, example: &str, source: &Path, flags: &[&str], edition: 
         .env("CARGO_PKG_NAME", &name)
         .env(
             "PLUGIN_ARGS",
-            json!({"write_to_cwd":false,"file":null,"lesson":mode}).to_string(),
+            json!({"write_to_cwd":false,"file":null,"lesson":mode,"page_bytes":page_bytes})
+                .to_string(),
         )
         .output()
-        .unwrap();
-    let err = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{example} {err}");
-    let text = String::from_utf8(output.stdout).unwrap();
-    if std::env::var_os("SHOW_LESSON").is_some() {
-        println!("{text}");
-    }
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{example} {e}: {text} {err}"))
+        .unwrap()
 }
 
 fn ledger(records: &[Value]) -> Vec<(&str, &str)> {

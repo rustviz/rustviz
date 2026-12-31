@@ -54,7 +54,11 @@ cat > src/lib.rs
 set +e
 # Plain diagnostics (no ANSI colour codes) for the user-facing error card.
 export CARGO_TERM_COLOR=never
-timeout -s KILL "${RV_INNER_TIMEOUT_SECS:-18}" cargo rv-plugin --snippet
+# The host owns the reply limit. Give the page reader the same
+# byte budget, including the final newline.
+budget=()
+if (( $# )); then budget=(--page-bytes "$1"); fi
+timeout -s KILL "${RV_INNER_TIMEOUT_SECS:-18}" cargo rv-plugin --snippet "${budget[@]}"
 rc=$?
 set -e
 if [ "$rc" -eq 137 ]; then

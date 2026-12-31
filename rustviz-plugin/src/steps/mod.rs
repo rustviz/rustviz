@@ -84,7 +84,7 @@ struct Exclusion {
     site: Option<Site>,
 }
 
-#[derive(PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "decision")]
 enum Decision {
     Inside,
@@ -307,7 +307,7 @@ pub(super) fn emit(
     let mut records = read(tcx, &mut file);
     evidence(tcx, &file, &mut records, trace);
     let json = match trace {
-        Trace::Page => audit::publish(tcx, &file, &records, page::render(&file, &records)),
+        Trace::Page => audit::deliver(tcx, &file, &records, args.page_bytes),
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
     match json {
@@ -315,6 +315,10 @@ pub(super) fn emit(
             if let Err(e) = selection::write(tcx, args, &file, text) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
+        }
+        Err(error) if error.is::<audit::DoesNotFit>() => {
+            tcx.dcx()
+                .err(format!("{}{error}", crate::UNSUPPORTED_PREFIX));
         }
         Err(error) => {
             tcx.dcx().err(format!(

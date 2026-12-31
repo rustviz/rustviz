@@ -15,6 +15,8 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod capacity;
+pub(super) use capacity::{deliver, DoesNotFit};
 mod captions;
 mod code;
 mod contract;
@@ -63,7 +65,11 @@ impl Member<'_> {
     }
 }
 
-fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>> {
+fn members<'a>(
+    records: &'a [Record],
+    page: &Page<'_>,
+    limits: &BTreeMap<u32, Decision>,
+) -> Result<Vec<Member<'a>>> {
     let mut bodies = vec![];
     ensure!(
         records.len() == page.inventory.len(),
@@ -71,15 +77,28 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
     );
     let mut groups = BTreeMap::<Notice, Vec<String>>::new();
     for (r, entry) in records.iter().zip(&page.inventory) {
+        // Only this reader may grant a page limit. Source membership
+        // and successful reconstruction remain necessary.
+        let decision = if let Some(&d) = limits.get(&r.owner) {
+            ensure!(
+                r.decision == Decision::Inside
+                    && matches!(r.proof, Some(Ok(_)))
+                    && matches!(d, Decision::TooLarge { dimension: "page" | "marks", measured, limit } if measured > limit),
+                "unjustified page limit"
+            );
+            d
+        } else {
+            r.decision
+        };
         ensure!(
             r.owner == entry.owner
                 && r.heading == entry.heading
                 && r.name == entry.name
-                && r.decision == *entry.decision,
+                && decision == entry.decision,
             "wrong inventory entry for {}",
             r.name
         );
-        let (drawn, why) = match r.decision {
+        let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
                 let f = r.written.as_ref().ok().context("missing function")?;
                 // The artist reads the source proposal. Derive this
@@ -100,6 +119,10 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
             }
             Decision::Author { .. } => (false, None),
             Decision::Outside => (false, Some(listing::notice(r)?)),
+            Decision::TooLarge {
+                dimension: "marks" | "page",
+                ..
+            } => (false, Some(Notice::PageLimit)),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
@@ -123,8 +146,7 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
     Ok(bodies)
 }
 
-// The only path from the two SVG strings to output. Validate the
-// very bytes about to be serialized, with no later string patches.
+#[cfg(test)]
 pub(super) fn publish(
     tcx: rustc_middle::ty::TyCtxt<'_>,
     file: &File,
@@ -132,7 +154,23 @@ pub(super) fn publish(
     page: Page<'_>,
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
-    let bodies = members(records, &page)?;
+    Ok(inspect(file, records, page, &BTreeMap::new())?.text)
+}
+
+struct Checked {
+    text: String,
+    sizes: Vec<(usize, u32)>,
+}
+
+// The only path from the two SVG strings to output. Validate the
+// very bytes about to be serialized, with no later string patches.
+fn inspect(
+    file: &File,
+    records: &[Record],
+    page: Page<'_>,
+    limits: &BTreeMap<u32, Decision>,
+) -> Result<Checked> {
+    let bodies = members(records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -143,7 +181,7 @@ pub(super) fn publish(
     }
     let mut grid = code::inspect(file, &Document::parse(&page.code_panel)?, &bodies, height)
         .context("source panel")?;
-    marks::inspect(
+    let sizes = marks::inspect(
         file,
         &Document::parse(&page.timeline_panel)?,
         &bodies,
@@ -158,11 +196,12 @@ pub(super) fn publish(
         notes,
         inventory,
     } = page;
-    Ok(serde_json::to_string(&Verified {
+    let text = serde_json::to_string(&Verified {
         code_panel,
         timeline_panel,
         height,
         notes,
         inventory,
-    })?)
+    })?;
+    Ok(Checked { text, sizes })
 }

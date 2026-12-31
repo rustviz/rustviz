@@ -239,7 +239,10 @@ fn every_use_of_the_selected_file_counts_against_a_single_edit() {
         // At a shared byte the tie-breaker is definition index.
         // Here expansion creates a's functions after b's.
         (r#"pub mod m { include!("./shared.rs"); }"#, &[b, a]),
-        (r#"const BYTES:&[u8] = include_bytes!("./shared.rs");"#, &[b]),
+        (
+            r#"const BYTES:&[u8] = include_bytes!("./shared.rs");"#,
+            &[b],
+        ),
     ] {
         let src = include_str!("5/modules.rs").replacen(first, spelling, 1);
         fs::write(root.join("src/lib.rs"), src).unwrap();
@@ -258,7 +261,12 @@ fn every_use_of_the_selected_file_counts_against_a_single_edit() {
         let page: Value = serde_json::from_slice(&out.stdout).unwrap();
         let inventory = page["inventory"].as_array().unwrap();
         assert_eq!(inventory.len(), expected.len() * 3);
-        let order = |r: &Value| (r["heading"]["start"].as_u64().unwrap(),r["owner"].as_u64().unwrap());
+        let order = |r: &Value| {
+            (
+                r["heading"]["start"].as_u64().unwrap(),
+                r["owner"].as_u64().unwrap(),
+            )
+        };
         assert!(inventory.windows(2).all(|w| order(&w[0]) < order(&w[1])));
         assert!(
             inventory.iter().all(|r| r["drawn"] == false),
@@ -1574,4 +1582,57 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
     );
+}
+
+#[test]
+fn the_wire_limit_applies_to_whole_checked_pages() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("wire.rs");
+    let body = |n| {
+        (0..n)
+            .map(|i| format!("let π_{i} = {i};\n"))
+            .collect::<String>()
+    };
+    let write = |a, b| {
+        std::fs::write(&path,
+        format!("fn left(x: String) {{}}\nfn bigger() {{\n{}}}\nfn big() {{\n{}}}\nfn right(y: i32) {{}}", body(a), body(b))).unwrap()
+    };
+    let send = |limit| super::driver("page", &path, &[], super::EDITION, Some(limit));
+    let receive = |limit, decisions: [&str; 4]| {
+        let reply = send(limit);
+        assert!(
+            reply.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reply.stderr)
+        );
+        assert_eq!(reply.stdout.last(), Some(&b'\n'));
+        assert!(reply.stdout.len() <= limit);
+        let page: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        let items = page["inventory"].as_array().unwrap();
+        assert_eq!(items.len(), decisions.len());
+        for (r, dimension) in items.iter().zip(decisions) {
+            if dimension.is_empty() {
+                assert_eq!(r["drawn"], true);
+            } else {
+                assert_eq!(r["dimension"], dimension);
+                assert_eq!(r["drawn"], false);
+                assert_eq!(r["notice"], "PageLimit");
+                assert!(r["measured"].as_u64().unwrap() > r["limit"].as_u64().unwrap());
+                if dimension == "page" {
+                    assert_eq!(r["limit"], limit);
+                }
+            }
+        }
+        reply.stdout
+    };
+    write(32, 24);
+    let all = receive(4 * 1024 * 1024, [""; 4]);
+    assert_eq!(receive(all.len(), [""; 4]), all);
+    let one = receive(all.len() - 1, ["", "page", "", ""]);
+    receive(one.len() - 1, ["", "page", "page", ""]);
+    let none = send(1);
+    assert!(!none.status.success() && none.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&none.stderr).contains("fit this example on one page"));
+    write(190, 3);
+    receive(4 * 1024 * 1024, ["", "marks", "", ""]);
 }

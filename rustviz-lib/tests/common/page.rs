@@ -632,10 +632,15 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 Some(Notice::Crowded)
             }
             Decision::TooLarge {
-                measured, limit, ..
+                ref dimension,
+                measured,
+                limit,
             } => {
                 assert!(measured > limit);
-                Some(Notice::TooLong)
+                Some(match dimension.as_str() {
+                    "page" | "marks" => Notice::PageLimit,
+                    _ => Notice::TooLong,
+                })
             }
             Decision::Outside => match f.notice {
                 Some(Notice::If) => {
@@ -686,6 +691,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
+            Notice::PageLimit => "the page would be too large",
             Notice::Unchecked => unreachable!(),
         };
         assert_eq!(

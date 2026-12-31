@@ -610,6 +610,7 @@ pub enum Notice {
     DropHint,
     Crowded,
     TooLong,
+    PageLimit,
     Unchecked,
 }
 
@@ -632,6 +633,7 @@ impl Notice {
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
+            Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",
         };

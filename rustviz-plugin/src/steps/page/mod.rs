@@ -29,7 +29,7 @@ pub(super) struct Entry<'a> {
     pub name: &'a str,
     pub heading: Site,
     #[serde(flatten)]
-    pub decision: &'a Decision,
+    pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
 }
@@ -58,16 +58,30 @@ impl Lines {
     }
 }
 
+#[cfg(test)]
 pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
+    offer(file, records, &BTreeMap::new())
+}
+
+pub(super) fn offer<'a>(
+    file: &File,
+    records: &'a [Record],
+    limits: &BTreeMap<u32, Decision>,
+) -> Page<'a> {
     let lines = Lines::new(file);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
     for r in records {
-        let notice = match &r.decision {
+        let decision = limits.get(&r.owner).copied().unwrap_or(r.decision);
+        let notice = match decision {
             Decision::Author { .. } => None,
             Decision::Outside => Some(r.outside_notice()),
             Decision::Crowded { .. } => Some(Notice::Crowded),
+            Decision::TooLarge {
+                dimension: "page" | "marks",
+                ..
+            } => Some(Notice::PageLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (&r.written, &r.values, &r.proof) {
@@ -85,8 +99,8 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             owner: r.owner,
             name: &r.name,
             heading: r.heading,
-            decision: &r.decision,
-            drawn: matches!(r.decision, Decision::Inside) && notice.is_none(),
+            decision,
+            drawn: matches!(decision, Decision::Inside) && notice.is_none(),
             notice,
         });
     }

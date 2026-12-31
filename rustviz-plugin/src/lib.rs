@@ -46,6 +46,10 @@ pub struct RVPluginArgs {
     #[arg(long, hide = true, conflicts_with = "file")]
     #[serde(default)]
     snippet: bool,
+    /// Maximum length of one complete reply, including the final LF.
+    #[arg(long, hide = true, conflicts_with = "write_to_cwd")]
+    #[serde(default)]
+    page_bytes: Option<usize>,
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stage: Option<std::path::PathBuf>,

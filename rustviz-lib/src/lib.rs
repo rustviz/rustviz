@@ -477,8 +477,8 @@ pub struct Heading {
     pub end: usize,
 }
 
-/// Classification before the value and instruction checks. For actual
-/// inclusion in the timeline consult [`Function::drawn`].
+/// Source and resource classification, including limits on the
+/// checked page. For inclusion in the timeline consult [`Function::drawn`].
 #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(tag = "decision")]
 pub enum Decision {
@@ -505,6 +505,7 @@ pub enum Notice {
     DropHint,
     Crowded,
     TooLong,
+    PageLimit,
     Unchecked,
 }
 
@@ -674,19 +675,20 @@ fn run_sandbox(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dy
 /// timeout kills the plugin.
 const RUNNER_TIMEOUT_SENTINEL: &str = "rustviz-runner: compile timed out";
 
-/// Cap on how much of each sandboxed child stream we keep.
-/// Excess output is drained (so the child never blocks on a full pipe)
-/// and discarded.
+/// Cap on a complete reply. Also bound the diagnostic stream. The
+/// launcher passes this same cap to the page check via rv-runner.
 const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
 
 fn run_sandboxed(
-    cmd: Command,
+    mut cmd: Command,
     code_str: &str,
     what: &str,
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
+    cmd.arg(MAX_STREAM_BYTES.to_string());
     let output = run_with_deadline(cmd, code_str, RUNNER_TIMEOUT, MAX_STREAM_BYTES, Some(what), cancelled)?;
-    if !output.status.success() {
+    // Some launchers report success even on failure of the program.
+    if !output.status.success() || output.stdout.iter().all(u8::is_ascii_whitespace) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         // rv-runner can hit its own deadline before the outer launcher does.
         if output.status.code() == Some(124) || stderr.contains(RUNNER_TIMEOUT_SENTINEL) {
@@ -697,21 +699,33 @@ fn run_sandboxed(
     Ok(output.stdout)
 }
 
-/// Read `r` to EOF on a background thread, keeping at most `limit` bytes.
-fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::JoinHandle<Vec<u8>> {
+/// Drain even after overflow so the child can finish. Never hand out
+/// a prefix, even one that happens to parse as a complete answer.
+fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::JoinHandle<Result<Vec<u8>, RvError>> {
     thread::spawn(move || {
         let mut kept = Vec::new();
+        let mut overflow = false;
         let mut buf = [0u8; 16 * 1024];
         loop {
             match r.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(RvError::PluginError(format!("RustViz couldn’t read the complete reply ({e})."))),
                 Ok(n) => {
                     let room = limit.saturating_sub(kept.len());
-                    kept.extend_from_slice(&buf[..n.min(room)]);
+                    overflow |= n > room;
+                    if !overflow {
+                        kept.extend_from_slice(&buf[..n]);
+                    }
                 }
             }
         }
-        kept
+        if overflow {
+            return Err(RvError::Unsupported {
+                message: "The reply is too large for the playground. Please try a smaller example.".into(),
+            });
+        }
+        Ok(kept)
     })
 }
 
@@ -759,15 +773,9 @@ fn run_with_deadline(
     #[cfg(not(windows))]
     let mut child = cmd.spawn().map_err(spawn_error)?;
 
-    let stdin = child.stdin.take();
+    let mut stdin = child.stdin.take().expect("piped stdin");
     let input = code_str.as_bytes().to_vec();
-    let writer = thread::spawn(move || {
-        if let Some(mut s) = stdin {
-            // A child that exits without reading stdin gives EPIPE here;
-            // its exit status is the interesting error, not this one.
-            let _ = s.write_all(&input);
-        }
-    });
+    let writer = thread::spawn(move || stdin.write_all(&input));
     let out = drain_stream(child.stdout.take().expect("piped stdout"), stream_limit);
     let err = drain_stream(child.stderr.take().expect("piped stderr"), stream_limit);
 
@@ -799,9 +807,15 @@ fn run_with_deadline(
             return Err(e);
         }
     };
-    let _ = writer.join();
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
+    let pipe_error = |_| RvError::PluginError("RustViz couldn’t finish transferring this example.".into());
+    let written = writer.join().map_err(pipe_error)?;
+    let stdout = out.join().map_err(pipe_error)??;
+    let stderr = err.join().map_err(pipe_error)??;
+    // A failed launcher may close its input early. Keep that
+    // diagnostic. On success require the entire source transfer.
+    if status.success() {
+        written.map_err(|e| RvError::PluginError(format!("RustViz couldn’t send the whole example ({e}).")))?;
+    }
     Ok(Output { status, stdout, stderr })
 }
 
@@ -913,6 +927,9 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         )));
     }
     let out: PluginOutput = serde_json::from_slice(stdout).map_err(|e| {
+        if e.is_eof() {
+            return RvError::PluginError("RustViz received an incomplete page. Please try again.".into());
+        }
         RvError::PluginError(format!(
             "couldn't read the plugin's output ({e}); the installed rustviz plugin \
              probably doesn't match this rustviz-lib. Reinstall it (`rustviz init`, \
@@ -975,6 +992,29 @@ mod tests {
         assert_eq!(f.decision, Decision::Inside);
         assert!(!f.drawn);
         assert_eq!(f.notice, Some(Notice::Unchecked));
+    }
+
+    #[test]
+    fn a_receiver_needs_eof_at_or_before_the_limit() {
+        let reply = br#"{"code_panel":"<svg/>","timeline_panel":"<svg/>","height":64,"inventory":[]}"#;
+        let read = |n| drain_stream(reply.as_slice().chain(b"\n".as_slice()), n).join().unwrap();
+        let full = read(reply.len() + 1).unwrap();
+        assert!(parse_output(&full).is_ok());
+        // The final LF still counts even if the prefix is valid JSON.
+        let failure = read(reply.len()).unwrap_err();
+        assert!(failure.to_string().contains("too large"));
+        let e = parse_output(&reply[..reply.len() - 1]).unwrap_err();
+        assert!(e.to_string().contains("incomplete"));
+        assert!(!e.to_string().contains("Reinstall"));
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("read failed"))
+            }
+        }
+        let read = drain_stream(reply.as_slice().chain(Broken), usize::MAX);
+        assert!(read.join().unwrap().unwrap_err().to_string().contains("read failed"));
     }
 
     #[test]

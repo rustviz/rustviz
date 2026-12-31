@@ -624,7 +624,8 @@ pub(super) fn inspect(
     members: &[Member<'_>],
     grid: &mut Grid,
     height: Px,
-) -> Result<()> {
+) -> Result<Vec<(usize, u32)>> {
+    let mut sizes = Vec::new();
     let (width, mut groups) = xml::panel(doc, "timeline", height)?;
     ensure!(width >= 128, "narrow panel");
     // Compare the actual horizontal extents of all bodies whose
@@ -635,6 +636,9 @@ pub(super) fn inspect(
         let contract =
             Contract::derive(file, m, grid).with_context(|| format!("history {}", m.owner))?;
         let group = groups.next().context("missing body")?;
+        if m.has_columns() {
+            sizes.push((group.range().len(), m.owner));
+        }
         let area =
             body(grid, m, group, contract, width).with_context(|| format!("body {}", m.owner))?;
         while extents.peek().is_some_and(|&(_, end)| end < m.top) {
@@ -646,5 +650,6 @@ pub(super) fn inspect(
         extents.push((area.right, m.f.body.block.last));
     }
     ensure!(groups.next().is_none(), "extra body");
-    grid.complete()
+    grid.complete()?;
+    Ok(sizes)
 }
