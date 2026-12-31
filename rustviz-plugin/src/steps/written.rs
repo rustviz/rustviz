@@ -129,6 +129,12 @@ pub(super) struct Ingredient {
     pub constant: Option<(Constant, usize)>,
 }
 
+#[derive(Serialize, Copy, Clone)]
+pub(super) struct Forwarding {
+    pub kind: BorrowKind,
+    pub storage: Option<Site>,
+}
+
 #[derive(Serialize)]
 pub(super) enum Form {
     Build {
@@ -153,7 +159,7 @@ pub(super) enum Form {
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
         #[serde(skip_serializing_if = "Option::is_none")]
-        forward: Option<BorrowKind>,
+        forward: Option<Forwarding>,
     },
     Assign {
         target: Place,
@@ -419,6 +425,9 @@ struct Reader<'a, 'tcx> {
     transfers: BTreeMap<usize, usize>,
     changes: Vec<usize>,
     references: BTreeSet<Slot>,
+    // A later numerical read can be the first conflict on a
+    // pointer. Reserve room for its mark even inside a calculation.
+    exposed: BTreeSet<Slot>,
     pending: Vec<(Slot, usize, Span)>,
 }
 
@@ -631,7 +640,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })?;
                 let values = args
                     .iter()
-                    .map(|arg| self.argument(arg))
+                    .map(|arg| self.expr(arg, Use::Argument))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -643,7 +652,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.container(e, f, args, id)?;
                 let values = args
                     .iter()
-                    .map(|arg| self.argument(arg))
+                    .map(|arg| self.expr(arg, Use::Argument))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -727,9 +736,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // Reserve the lexical number now. Only a completed let
                     // can be found by a subsequent use of this spelling.
                     let slot = self.bind(l.pat, stmt.span, site)?;
-                    if self.bindings[slot].ty.is_mutable_reference() {
-                        return Err((Type, l.pat.span));
-                    }
                     if self.bindings[slot].ty.is_reference() {
                         if let Some(ty) = l.ty {
                             reference_type(ty)?;
@@ -941,16 +947,16 @@ impl<'tcx> Reader<'_, 'tcx> {
             };
         }
         let base = self.pending.len();
-        let site = self.plain(e)?;
         let ty = kind(
             self.cx,
             self.types.hir_owner.def_id,
             self.types.expr_ty(e),
             e.span,
         )?;
-        if ty.is_mutable_reference() {
-            return Err((Expression, e.span));
+        if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+            return self.reference(e, ty);
         }
+        let site = self.plain(e)?;
         let form = match e.kind {
             E::Path(ref q)
                 if matches!(
@@ -963,24 +969,15 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Path(_) => {
                 let place = self.place(e)?;
                 if usage == Use::Arithmetic {
+                    if self.exposed.contains(&place.slot) {
+                        self.charge(place.token);
+                    }
                     self.pending
                         .push((place.slot, self.changes[place.slot], e.span));
                 } else {
                     self.charge(place.token);
                 }
                 Form::Read(place)
-            }
-            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) => {
-                let source = self.place(place)?;
-                if !ty.is_reference() || self.bindings[source.slot].ty.is_reference() {
-                    return Err((Type, e.span));
-                }
-                self.charge(source.token);
-                Form::Borrow {
-                    source,
-                    access: Access::SHARED,
-                    forward: None,
-                }
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(site),
@@ -1058,6 +1055,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         transfers: BTreeMap::new(),
         changes: vec![],
         references: BTreeSet::new(),
+        exposed: BTreeSet::new(),
         pending: vec![],
     };
     let e = body.value;

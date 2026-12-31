@@ -13,6 +13,8 @@ pub(super) enum Fact {
     Direct(Id, Id),
     /// Index in the observed sequence of loan ends.
     Release(Id),
+    /// Consecutive ends at the storage death on this same dot.
+    Storage(Id, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -85,6 +87,40 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
         Product::Variant(t, name) => format!("{} ({name})", t.spelling()),
         Product::EmptyVector(t) => format!("empty {}", t.spelling()),
     };
+    fn borrow<'a>(rest: &'a str, owner: &str, access: history::Access) -> Result<&'a str> {
+        let how = if access.kind == BorrowKind::Shared {
+            "immutably"
+        } else {
+            "mutably"
+        };
+        if access.through {
+            rest.strip_prefix(&format!(" {how} reborrows what "))
+                .and_then(|s| s.strip_prefix(owner))
+                .and_then(|s| s.strip_prefix(" points to"))
+                .context("wrong reborrow")
+        } else {
+            rest.strip_prefix(" borrows ")
+                .and_then(|s| s.strip_prefix(owner))
+                .and_then(|s| s.strip_prefix(&format!(" {how}")))
+                .context("wrong borrow")
+        }
+    }
+    fn subjects<'a>(mut rest: &'a str, names: &[String]) -> Result<&'a str> {
+        ensure!(!names.is_empty(), "empty loan");
+        for (i, name) in names.iter().enumerate() {
+            let punctuation = match (i, names.len()) {
+                (0, _) => "",
+                (1, 2) => " and ",
+                (pos, n) if pos + 1 == n => ", and ",
+                _ => ", ",
+            };
+            rest = rest
+                .strip_prefix(punctuation)
+                .and_then(|s| s.strip_prefix(name))
+                .context("wrong set or order of holders")?;
+        }
+        Ok(rest)
+    }
     let ending = |owner: &str, still: bool| {
         if still {
             format!("this immutable borrow of {owner} ends here, but {owner} is still borrowed.")
@@ -182,11 +218,30 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "wrong possession"
             );
         }
-        Claim::Borrow { name, owner } => ensure!(
-            text == format!("{name} borrows {owner} immutably."),
-            "borrow endpoints"
-        ),
+        Claim::Borrow {
+            name,
+            owner,
+            access,
+            weakened,
+        } => {
+            ensure!(
+                access.kind != BorrowKind::Reserved,
+                "reservation to a local"
+            );
+            if *weakened {
+                let target = if access.through {
+                    format!("The value behind {owner}")
+                } else {
+                    owner.clone()
+                };
+                ensure!(access.kind==BorrowKind::Mutable && text==format!("{target} is borrowed mutably, and {name} is an immutable reference to it."),"wrong weakening");
+            } else {
+                let rest = text.strip_prefix(name).context("wrong new reference")?;
+                ensure!(borrow(rest, owner, *access)? == ".", "extra loan");
+            }
+        }
         Claim::CallBorrow {
+            weakened,
             call,
             owner,
             access,
@@ -199,24 +254,18 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             } else {
                 owner.clone()
             };
-            if access.kind == BorrowKind::Reserved && !joined {
+            if *weakened {
+                let base = if access.through {
+                    format!("The value behind {owner}")
+                } else {
+                    owner.clone()
+                };
+                ensure!(access.kind==BorrowKind::Mutable && !still && rest==format!(" receives an immutable reference. {base} is borrowed mutably until {call} returns."),"wrong permissions on a forwarded loan");
+            } else if access.kind == BorrowKind::Reserved && !joined {
                 ensure!(!still && rest==format!(" reserves a mutable borrow of {target}. The reservation still allows reads."),"wrong reservation");
             } else {
-                let verb = if access.through {
-                    " reborrows "
-                } else {
-                    " borrows "
-                };
-                let how = match access.kind {
-                    BorrowKind::Shared => "immutably",
-                    _ => "mutably",
-                };
-                let rest = rest
-                    .strip_prefix(verb)
-                    .and_then(|s| s.strip_prefix(&target))
-                    .context("wrong borrow target")?;
-                let rest = rest
-                    .strip_prefix(&format!(" {how} until it returns."))
+                let rest = borrow(rest, owner, *access)?
+                    .strip_prefix(" until it returns.")
                     .context("wrong duration")?;
                 if *still {
                     ensure!(
@@ -281,18 +330,53 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             "wrong referent"
         ),
         Claim::Release {
+            access,
             last,
             owner,
             line,
             still,
-        } => ensure!(
-            text == format!(
-                "{last} isn’t used after L{line}, so {}",
-                ending(owner, *still)
-            ),
-            "release endpoints"
-        ),
+        } => {
+            let target = if access.through {
+                format!("what {owner} points to")
+            } else {
+                owner.clone()
+            };
+            let end = text
+                .strip_prefix(&format!("{last} isn’t used after L{line}, so "))
+                .context("last named use")?;
+            match access.kind {
+                BorrowKind::Shared => ensure!(end == ending(&target, *still), "release endpoints"),
+                BorrowKind::Mutable => ensure!(
+                    !still && end == format!("this mutable borrow of {target} ends here."),
+                    "wrong mutable end"
+                ),
+                BorrowKind::Reserved => bail!("reservation in local"),
+            }
+        }
+        Claim::Survives { owner, held } => {
+            let target = owner.as_deref().unwrap_or("The value it pointed to");
+            let rest = text
+                .strip_prefix(target)
+                .and_then(|s| s.strip_prefix(" stays borrowed"))
+                .context("wrong surviving place")?;
+            if held.is_empty() {
+                ensure!(rest == ".", "spurious holder")
+            } else {
+                let names = rest.strip_prefix(", because ").context("missing reason")?;
+                let end = subjects(names, held)?;
+                ensure!(
+                    end == if held.len() == 1 {
+                        " is still used."
+                    } else {
+                        " are still used."
+                    },
+                    "wrong surviving holders"
+                );
+            }
+        }
+        Claim::Read(x) => ensure!(text == format!("{x} is read here."), "wrong read"),
         Claim::Invalid {
+            through,
             name,
             owner,
             cause,
@@ -305,9 +389,17 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 Change::End => "went out of scope",
                 Change::Borrow => "was borrowed mutably",
                 Change::Activation => "was borrowed exclusively",
+                Change::SharedBorrow => "was borrowed immutably",
+                Change::Read => "was read",
+                Change::Update => "was updated",
+                Change::Reservation => "was reserved for a mutable borrow",
+            };
+            let subject = match (through, cause) {
+                (false, _) | (_, Change::Move | Change::End | Change::Assignment) => owner.clone(),
+                (true, _) => format!("The value behind {owner}"),
             };
             ensure!(
-                text.starts_with(&format!("{owner} {prefix} on L{line}, ")),
+                text.starts_with(&format!("{subject} {prefix} on L{line}, ")),
                 "wrong invalidation"
             );
             let tail = if let Some((spelling, by)) = hidden {
@@ -342,22 +434,30 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 rest = rest
                     .strip_prefix(&format!("{subject} is borrowed immutably by "))
                     .context("immutable loan")?;
-                for (i, holder) in holders.iter().enumerate() {
-                    let punctuation = match (i, holders.len()) {
-                        (0, _) => "",
-                        (1, 2) => " and ",
-                        (pos, n) if pos == n - 1 => ", and ",
-                        _ => ", ",
-                    };
-                    rest = rest
-                        .strip_prefix(punctuation)
-                        .and_then(|t| t.strip_prefix(holder))
-                        .context("wrong set or order of holders")?;
-                }
+                rest = subjects(rest, holders)?;
                 rest = rest.strip_prefix('.').context("last holder")?;
             }
-            if let Some((holder, kind)) = &restriction.mutable {
+            if let Some((kept, kind)) = &restriction.mutable {
+                let holder = kept.first().context("missing keeper")?;
                 let prefix = match kind {
+                    BorrowKind::Mutable if restriction.indirect || kept.len() > 1 => {
+                        ensure!(holders.is_empty() && !several, "incompatible borrow");
+                        let target = if restriction.through {
+                            format!("The value behind {owner}")
+                        } else {
+                            owner.clone()
+                        };
+                        let by = rest
+                            .strip_prefix(&format!("{target} is still borrowed mutably through "))
+                            .context("wrong antecedent")?;
+                        rest = subjects(by, kept)?;
+                        let mut predicate = String::new();
+                        if hidden.is_none() && !restriction.through {
+                            predicate.push_str(&format!(", so you can’t use {owner} here"));
+                        }
+                        predicate.push('.');
+                        predicate
+                    }
                     BorrowKind::Mutable => {
                         ensure!(holders.is_empty() && !several, "overlapping mutable loan");
                         if restriction.through {
@@ -367,6 +467,9 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                         } else {
                             format!("{owner} is borrowed mutably by {holder}, so you can’t use {owner} here.")
                         }
+                    }
+                    BorrowKind::Reserved if kept.len() != 1 || restriction.indirect => {
+                        bail!("ambiguous reservation")
                     }
                     BorrowKind::Reserved if restriction.through => {
                         format!("{holder} has reserved a mutable borrow of what {owner} points to.")

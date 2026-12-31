@@ -181,7 +181,7 @@ impl Track {
     fn releases(dots: &[Dot]) -> bool {
         dots.iter()
             .flat_map(|d| &d.words)
-            .any(|w| matches!(w.fact, Fact::Release(_)))
+            .any(|w| matches!(w.fact, Fact::Release(_) | Fact::Storage(..)))
     }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.

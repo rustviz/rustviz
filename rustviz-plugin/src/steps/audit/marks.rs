@@ -614,7 +614,7 @@ fn body(
             .references
             .values()
             .find(|r| r.slot == slot)
-            .and_then(|r| r.lost.map(|lost| geo.invalid(member.h, r.origin, lost)))
+            .and_then(|r| r.lost.map(|lost| geo.invalid(member.h, r, lost)))
             .transpose()?;
         strokes(
             grid,

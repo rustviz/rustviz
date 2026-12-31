@@ -180,6 +180,11 @@ pub(super) enum Action {
         slot: Slot,
         receipt: Id,
     },
+    /// The ordinary end of storage of a mutable pointer local. A
+    /// surviving descendant can still require the earlier owner.
+    Retire {
+        slot: Slot,
+    },
     Compute {
         site: Site,
         operator: Operator,
@@ -326,6 +331,25 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    pub fn weakens(&self, issue: Id) -> bool {
+        self.forwarded
+            .get(&issue)
+            .and_then(|chain| chain.last())
+            .is_some_and(|step| step.kind == BorrowKind::Shared)
+    }
+
+    // Public reborrows can branch but every issue has just one supplier.
+    // Allocation order gives a decreasing index even after pointer moves.
+    pub fn lineage(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
+        std::iter::successors(Some(head), |&k| self.loans[&k].parent)
+    }
+
+    pub fn kept(&self, operand: Waiting) -> impl Iterator<Item = Id> + '_ {
+        std::iter::once(operand.issue)
+            .chain(operand.through)
+            .flat_map(|i| self.lineage(i))
+    }
+
     fn empty(&self) -> bool {
         self.references.is_empty()
             && self.loans.is_empty()
@@ -352,6 +376,12 @@ pub(super) enum Loss {
     Borrow(Id),
     /// Activation of a reservation at this call.
     Activation(Id),
+    /// A mutable loan can no longer extend across even a shared
+    /// access, unlike a shared loan which survives a reservation.
+    Read(Id),
+    SharedBorrow(Id),
+    Reservation(Id),
+    Update(Id),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -359,18 +389,52 @@ pub(super) struct Reference {
     pub slot: Slot,
     pub origin: Origin,
     pub lost: Option<Loss>,
+    /// The obstructed issue if the conflict is on an ancestor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ancestor: Option<Id>,
+}
+
+impl Reference {
+    pub fn new(slot: Slot, origin: Origin) -> Self {
+        Self {
+            slot,
+            origin,
+            lost: None,
+            ancestor: None,
+        }
+    }
+
+    pub fn obstruct(&mut self, issue: Id, cause: Loss) {
+        self.lost = Some(cause);
+        if self.origin != Origin::Issue(issue) {
+            self.ancestor = Some(issue)
+        }
+    }
+
+    pub fn obstacle(&self) -> Option<Id> {
+        let Origin::Issue(k) = self.origin else {
+            return None;
+        };
+        self.lost.map(|_| self.ancestor.unwrap_or(k))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) struct Forward {
     pub kind: BorrowKind,
     pub cut: usize,
+    /// A reserved argument always outlives the call. For a local
+    /// reborrow, compare the end of the private base's storage too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Site>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Loan {
     pub owner: Slot,
     pub receipt: Id,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Id>,
 }
 
 /// The cause is the final demand at `after` (a read, installation,
@@ -384,8 +448,19 @@ pub(super) struct LoanEnd {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Holder {
-    Named { slot: Slot, receipt: Id },
-    Argument { operand: Id, call: Id },
+    Named {
+        slot: Slot,
+        receipt: Id,
+    },
+    Argument {
+        operand: Id,
+        call: Id,
+    },
+    /// Death of the base can end the *restriction* on it before
+    /// a derived reference's last use. No receipt is read here.
+    Storage {
+        slot: Slot,
+    },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
@@ -396,12 +471,6 @@ pub(super) struct Waiting {
     /// the existing loan behind the reference in r.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<Id>,
-}
-
-impl Waiting {
-    pub fn keeps(self, id: Id) -> bool {
-        self.issue == id || self.through == Some(id)
-    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]

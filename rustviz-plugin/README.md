@@ -30,11 +30,17 @@ local structs and enums, `Option`, `Box` and `Vec`. Follow the inputs of
 
 The lesson also covers [immutable references and their copies](steps/10-shared.md),
 [borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),
-[printing whole values](steps/15-printing.md)
-and [mutable borrows in calls](steps/16-exclusive.md). Try
+[printing whole values](steps/15-printing.md),
+[mutable borrows in calls](steps/16-exclusive.md)
+and [local reborrows](steps/17-reborrows.md). Try
 `change(&mut text)`, `text.push_str("!")` or `values.push(values.len())`.
 A thick dashed arrow shows a mutable borrow. Hover over the line during
 a later argument to see what you can still do with the receiver.
+
+With `r: &mut String`, compare `let q = r;` with `let q: &mut String = r;`.
+The first moves the reference. The second borrows through it. You
+can use r again after q's last use in the second example. See
+[the two timelines](steps/17/handoff.rs).
 
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal

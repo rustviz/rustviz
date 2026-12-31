@@ -14,6 +14,8 @@ pub(super) enum Fact {
     Direct(Id, Id),
     /// Index in Shared::ends.
     Release(Id),
+    /// Run of ends on an intermediate pointer’s closing dot.
+    Storage(Id, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -88,8 +90,10 @@ pub(super) struct Arrow {
 impl Arrow {
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
-            Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
-            Claim::Borrow { .. } | Claim::Release { .. } => Some(Borrowing::SHARED),
+            Claim::CallBorrow { access, .. }
+            | Claim::Returned { access, .. }
+            | Claim::Borrow { access, .. }
+            | Claim::Release { access, .. } => Some(access),
             _ => None,
         }
     }

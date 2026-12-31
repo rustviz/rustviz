@@ -371,12 +371,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                         }
                         from.push(c.region);
                         if let Origin::Issue(inner) = c.origin {
-                            let index = self.evidence.issues[&inner].index;
-                            self.packed.push(Held {
+                            self.packed.extend(c.trail.iter().map(|&index| Held {
                                 start,
                                 until,
                                 index,
-                            });
+                            }));
                             through = Some(inner);
                         }
                     }

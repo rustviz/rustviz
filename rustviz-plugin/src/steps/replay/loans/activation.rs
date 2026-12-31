@@ -43,6 +43,7 @@ impl Walk<'_, '_> {
                 };
                 if data.assigned_place().as_local() != Some(local)
                     || self.carriers[&local].trail.last() != Some(&index)
+                    || !self.alive(index, step)
                     || self.carriers[&local].first > step
                     || expected.insert(index, activate).is_some()
                 {

@@ -74,6 +74,8 @@ pub(super) struct Size {
     path_cells: usize,
     #[serde(skip)]
     loan_cells: usize,
+    #[serde(skip)]
+    ancestry_cells: usize,
 }
 
 impl Size {
@@ -92,6 +94,7 @@ impl Size {
             ("uses", uses, 1_200_000),
             ("paths", self.path_cells, 400_000_000),
             ("loans", self.loan_cells, 1_200_000),
+            ("ancestry", self.ancestry_cells, 1_200_000),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -151,9 +154,20 @@ fn size(
         .saturating_mul(paths)
         .saturating_add(input.subset_base.len());
     let (locations, counts) = counts(b);
+    // A local mutable pointer has one installation. At each row
+    // or instruction a carrier can visit each such base at most
+    // once. Charge even private pointers for the carrier count.
+    let mut bases = 0usize;
+    let mut carriers = 0usize;
     // A final return leaves a destination of type ! in the table.
     // No instruction, even a storage marker, may mention it.
     for (l, d) in b.local_decls.iter_enumerated() {
+        if let ty::Ref(_, _, m) = d.ty.kind() {
+            carriers += 1;
+            if m.is_mut() && l.index() > b.arg_count && d.is_user_variable() {
+                bases += 1;
+            }
+        }
         if d.ty.is_never() && counts[l.index()] != 0 {
             return Err((Type, d.source_info.span));
         }
@@ -165,6 +179,9 @@ fn size(
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
+            ancestry_cells: bases
+                .saturating_mul(carriers)
+                .saturating_mul(locations.max(rows)),
             loan_cells: facts
                 .borrow_set
                 .location_map()
@@ -763,6 +780,7 @@ mod tests {
             occurrences: 400,
             path_cells: 400_000_000,
             loan_cells: 1_200_000,
+            ancestry_cells: 1_200_000,
         };
         assert_eq!(exact.excess(), None);
         for (s, excess) in [
@@ -800,6 +818,13 @@ mod tests {
                     ..exact
                 },
                 ("loans", 1_200_001, 1_200_000),
+            ),
+            (
+                Size {
+                    ancestry_cells: 1_200_001,
+                    ..exact
+                },
+                ("ancestry", 1_200_001, 1_200_000),
             ),
             (
                 Size {

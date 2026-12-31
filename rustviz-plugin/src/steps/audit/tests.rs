@@ -971,3 +971,84 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         assert!(publish(&file, &records, p).is_err());
     });
 }
+
+#[test]
+fn a_shared_child_can_keep_an_exclusive_ancestor() {
+    with_compiler("17/keepers", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, good).unwrap();
+        for (a, b) in [
+            (
+                "s is still borrowed mutably through pen and view",
+                "s is still borrowed mutably through pen and copy",
+            ),
+            (
+                "view is an immutable reference to it",
+                "view is a mutable reference to it",
+            ),
+            (
+                "show receives an immutable reference",
+                "show receives a mutable reference",
+            ),
+            (
+                "pen is a mutable reference to s.",
+                "pen is a mutable reference to copy.",
+            ),
+            (
+                "read through pen, but you can’t write",
+                "read through pen, and you can write",
+            ),
+            (
+                "this mutable borrow of s ends",
+                "this immutable borrow of s ends",
+            ),
+        ] {
+            let mut p = draft();
+            first(&mut p.timeline_panel, a, b);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{a}");
+        }
+    });
+}
+
+#[test]
+fn a_pointer_close_can_end_a_different_loan_from_its_childs_last_use() {
+    with_compiler("17/surviving", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, good).unwrap();
+        for (a, b) in [
+            (
+                "s stays borrowed, because pen is still used",
+                "s stays borrowed, because r is still used",
+            ),
+            (
+                "text stays borrowed, because last is still used",
+                "first stays borrowed, because last is still used",
+            ),
+            (
+                "x stays borrowed, because a and b are still used",
+                "x stays borrowed, because a is still used",
+            ),
+            ("The value it pointed to stays borrowed", "p stays borrowed"),
+            (
+                "last mutably reborrows what middle points to",
+                "last borrows middle",
+            ),
+        ] {
+            let mut p = draft();
+            first(&mut p.timeline_panel, a, b);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{a}");
+        }
+    });
+}

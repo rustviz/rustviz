@@ -3,6 +3,7 @@
 //! path and a real use tell us why rustc still requires that issue.
 mod activation;
 mod calls;
+mod conflicts;
 mod format;
 mod relations;
 
@@ -171,6 +172,10 @@ struct Walk<'a, 'tcx> {
     points: &'a [usize],
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
+    file: &'a super::File,
+    /// For a loan of *r only the lifetime of that base matters to a
+    /// primary kill. Continue tracking its other ancestors separately.
+    killed: BTreeMap<usize, usize>,
     /// First place outside each local's storage on the ordinary path.
     dead: BTreeMap<Local, usize>,
     issued: BTreeMap<usize, Id>,
@@ -201,6 +206,8 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
 fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<Evidence> {
     let mut walk = Walk {
         facts: m.facts,
+        file: m.file,
+        killed: BTreeMap::new(),
         outline: &m.outline,
         formats: &m.program.formats,
         packed: vec![],
@@ -289,6 +296,15 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(i, "issue facts"));
         }
+        if access.through {
+            if let Some(&after) = self.dead.get(&place.local) {
+                if after <= i + 1 || self.killed.insert(index, after).is_some() {
+                    return Err(bad(i, "reborrow base storage"));
+                }
+            } else if !(1..=b.arg_count).contains(&place.local.index()) {
+                return Err(bad(i, "missing base storage"));
+            }
+        }
         let mut public = self
             .events(i)
             .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
@@ -312,6 +328,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .push(Forward {
                         kind: access.kind,
                         cut: self.events(i).start,
+                        storage: if access.kind == BorrowKind::Reserved {
+                            None
+                        } else {
+                            let stop = self.path[self.killed[&index] - 1];
+                            Some(super::site(self.file, b.source_info(stop).span)?)
+                        },
                     });
                 self.evidence
                     .forwarded
@@ -340,6 +362,23 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(i, "wrong owner"));
         }
+        // The last public issue reaching the base is the parent.
+        // A formatting address borrows the slot, not its referent.
+        let parent = if access.through {
+            let c = self
+                .carriers
+                .get(&place.local)
+                .ok_or(bad(i, "missing base"))?;
+            if c.receipt != Some(receipt) {
+                return Err(bad(i, "base receipt"));
+            }
+            c.trail
+                .iter()
+                .rev()
+                .find_map(|idx| self.issued.get(idx).copied())
+        } else {
+            None
+        };
         if h.shared
             .loans
             .insert(
@@ -347,6 +386,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Loan {
                     owner: source.slot,
                     receipt,
+                    parent,
                 },
             )
             .is_some()
@@ -474,14 +514,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                     last: None,
                 },
             );
-            h.shared.references.insert(
-                receipt,
-                Reference {
-                    slot,
-                    origin,
-                    lost: None,
-                },
-            );
+            h.shared
+                .references
+                .insert(receipt, Reference::new(slot, origin));
         }
 
         for (i, &loc) in self.path.iter().enumerate() {
@@ -493,6 +528,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     return Err(bad(i, "two storage ends"));
                 }
             }
+        }
+        for (i, &loc) in self.path.iter().enumerate() {
+            let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
+                continue;
+            };
             let S::Assign(a) = &s.kind else { continue };
             let dest = a.0.local;
             if !b.local_decls[dest].ty.is_ref() || self.formats.private.contains_key(&dest) {
@@ -571,10 +611,24 @@ impl<'tcx> Walk<'_, 'tcx> {
                     (Origin::Literal, v.as_usize())
                 }
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
-                    if !p.projection.is_empty()
-                        || (self.outline.named(p.local).is_some() && !matches!(o, Operand::Copy(_)))
-                    {
-                        return Err(bad(i, "named references copy"));
+                    if !p.projection.is_empty() {
+                        return Err(bad(i, "pointer operand"));
+                    }
+                    if let Some(slot) = self.outline.named(p.local) {
+                        let moved = matches!(o, Operand::Move(_));
+                        let pointer = matches!(
+                            b.local_decls[p.local].ty.kind(),
+                            ty::Ref(_, _, mir::Mutability::Mut)
+                        );
+                        let ok = self.events(i).any(|n| {
+                            matches!(h.events[n].action,
+                            Read{source,receipt,ref mode} if source.slot==slot &&
+                            self.carriers.get(&p.local).is_some_and(|c|c.receipt==Some(receipt)) &&
+                            matches!(mode,Mode::Move)==moved)
+                        });
+                        if moved != pointer || !ok {
+                            return Err(bad(i, "pointer transfer"));
+                        }
                     }
                     let source = self
                         .carriers
@@ -596,14 +650,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .events(i)
                     .find(|&k| matches!(h.events[k].action,Write{target,..} if target.slot==slot))
                     .ok_or(bad(i, "named definition"))?;
-                h.shared.references.insert(
-                    id,
-                    Reference {
-                        slot,
-                        origin,
-                        lost: None,
-                    },
-                );
+                h.shared.references.insert(id, Reference::new(slot, origin));
                 Some(id)
             } else {
                 None
@@ -637,6 +684,18 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(0, "issue inventory"));
         }
         relations::origins(self, input, &regions)?;
+        for c in self.carriers.values() {
+            if let Origin::Issue(k) = c.origin {
+                let public = c
+                    .trail
+                    .iter()
+                    .rev()
+                    .filter_map(|i| self.issued.get(i).copied());
+                if !public.eq(h.shared.lineage(k)) {
+                    return Err(bad(c.first, "issue ancestry"));
+                }
+            }
+        }
         for (&l, a) in &mut self.carriers {
             if let Some(&(first, last)) = uses.get(&l) {
                 // No intervening definition is allowed, even a storage
@@ -652,6 +711,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
         Ok(())
+    }
+
+    fn alive(&self, index: usize, step: usize) -> bool {
+        self.killed.get(&index).is_none_or(|&stop| step < stop)
     }
 
     fn intervals(&mut self, tcx: TyCtxt<'tcx>, h: &mut History) -> Check<()> {
@@ -673,12 +736,17 @@ impl<'tcx> Walk<'_, 'tcx> {
             // after early kills, even where no mark will be drawn.
             let mut demand = BTreeSet::new();
             for c in self.carriers.values().filter(|c| c.live(i)) {
-                demand.extend(c.trail.iter().copied());
+                demand.extend(
+                    c.trail
+                        .iter()
+                        .copied()
+                        .filter(|index| self.alive(*index, i)),
+                );
             }
             demand.extend(
                 self.packed
                     .iter()
-                    .filter(|p| p.start < i && i <= p.until)
+                    .filter(|p| p.start < i && i <= p.until && self.alive(p.index, i))
                     .map(|p| p.index),
             );
             cursor.seek_before_primary_effect(loc);
@@ -690,6 +758,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if let Some((index, _, _)) = self.facts.borrow_set.location_map().get_full(&loc) {
                 demand.insert(index);
             }
+            demand.retain(|index| self.alive(*index, i + 1));
             cursor.seek_after_primary_effect(loc);
             let after: BTreeSet<_> = cursor.get().iter().map(read).collect();
             if after != demand {
@@ -704,9 +773,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             };
             let before = visible(before);
             let after = visible(after);
-            // In this fragment only the reserve generates a loan and
-            // no primary write may kill a live one. Record departures
-            // across each transition before looking at an owner.
+            // First account for early region exits, then for kills
+            // by the primary effect at this particular instruction.
             if let Some((at, live)) = &previous {
                 if !before.is_subset(live) {
                     return Err(bad(i, "unexplained entry"));
@@ -725,6 +793,28 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
             } else if !before.is_empty() {
                 return Err(bad(i, "issue before entry"));
+            }
+            for &issue in before.difference(&after) {
+                let slot = h.shared.loans[&issue].owner;
+                let at = self
+                    .events(i)
+                    .find(|&k| matches!(h.events[k].action,Retire{slot:s} if s==slot))
+                    .ok_or(bad(i, "unmatched primary kill"))?;
+                if !ended.insert(issue)
+                    || self.killed.get(&self.evidence.issues[&issue].index) != Some(&(i + 1))
+                {
+                    return Err(bad(i, "repeated or premature storage end"));
+                }
+                h.shared.ends.push(LoanEnd {
+                    issue,
+                    after: at,
+                    by: Holder::Storage { slot },
+                });
+                self.evidence.ends.push(Transition {
+                    issue,
+                    after: position(loc),
+                    before: position(loc),
+                });
             }
             previous = Some((i, after));
         }
@@ -749,7 +839,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .arguments
                             .iter()
                             .rev()
-                            .find(|(_, w)| w.call == call && w.keeps(issue))
+                            .find(|(_, w)| w.call == call && h.shared.kept(**w).any(|k| k == issue))
                             .map(|(&operand, _)| LoanEnd {
                                 issue,
                                 after,
@@ -764,145 +854,22 @@ impl<'tcx> Walk<'_, 'tcx> {
                     _ => return None,
                 };
                 let r = h.shared.references.get(&receipt)?;
-                (r.slot == slot && r.origin == Origin::Issue(issue)).then_some(LoanEnd {
-                    issue,
-                    after,
-                    by: Holder::Named { slot, receipt },
-                })
+                let local = self.outline.vars[slot].local;
+                let chain = &self.carriers.get(&local)?.trail;
+                (r.slot == slot && chain.contains(&self.evidence.issues[&issue].index)).then_some(
+                    LoanEnd {
+                        issue,
+                        after,
+                        by: Holder::Named { slot, receipt },
+                    },
+                )
             })
             .ok_or(bad(i, "no carrier at last point"))
     }
 
-    fn losses(&self, h: &mut History) -> Check<()> {
-        let vars = &self.outline.vars;
-        let mut closed = vec![h.events.len(); vars.len()];
-        for close in &h.closes {
-            for &slot in &close.slots {
-                closed[slot] = close.cut;
-            }
-        }
-        // A later copy could lengthen an otherwise finished loan.
-        // Look forward from the issue to the first conflict, even
-        // when rustc has no remaining loan on the original program.
-        for value in h.shared.references.values_mut() {
-            let slot = value.slot;
-            let Origin::Issue(k) = value.origin else {
-                continue;
-            };
-            let owner = h.shared.loans[&k].owner;
-            let a = &vars[owner];
-            let mut loss = None;
-            for j in k + 1..closed[slot].min(closed[owner]) {
-                match h.events[j].action {
-                    Borrow { source, .. } if source.slot == owner => {
-                        let reserve = self.path[self.points[j] - 1];
-                        let data = self
-                            .facts
-                            .borrow_set
-                            .location_map()
-                            .get(&reserve)
-                            .ok_or(bad(j, "missing later issue"))?;
-                        if matches!(
-                            data.kind(),
-                            mir::BorrowKind::Mut {
-                                kind: mir::MutBorrowKind::Default
-                            }
-                        ) {
-                            loss = Some(Loss::Borrow(j));
-                            break;
-                        }
-                    }
-                    Call { .. } => {
-                        let loc = self.path[self.points[j] - 1];
-                        let set = &self.facts.borrow_set;
-                        if set.activation_map().get(&loc).is_some_and(|activated| {
-                            activated
-                                .iter()
-                                .any(|&l| set[l].borrowed_place().local == a.local)
-                        }) {
-                            loss = Some(Loss::Activation(j));
-                            break;
-                        }
-                    }
-                    Read {
-                        source,
-                        mode: Mode::Move,
-                        ..
-                    } if source.slot == owner => {
-                        loss = Some(Loss::Move(j));
-                        break;
-                    }
-                    Drop {
-                        value: old,
-                        cause: Cause::Replace(s),
-                    } if s == owner => {
-                        let at = self.points[j] - 1;
-                        let loc = self.path[at];
-                        let block = &self.facts.body[loc.block];
-                        if old != h.shared.loans[&k].receipt
-                            || loc.statement_index != block.statements.len()
-                            || !matches!(block.terminator().kind,
-                                mir::TerminatorKind::Drop {place,replace: true, ..}
-                                if place.as_local() == Some(a.local))
-                        {
-                            return Err(bad(at, "missing first conflict at replacing drop"));
-                        }
-                        loss = Some(Loss::Replace(j));
-                        break;
-                    }
-                    Write { target, .. } if target.slot == owner => {
-                        if a.kind.needs_drop() {
-                            return Err(bad(j, "write without replacing live value"));
-                        }
-                        loss = Some(Loss::Replace(j));
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            if loss.is_none() && a.scope.end < vars[slot].scope.end {
-                let stop = *self
-                    .dead
-                    .get(&a.local)
-                    .ok_or(bad(k, "missing storage end"))?;
-                if stop <= self.points[k]
-                    || stop
-                        >= self
-                            .dead
-                            .get(&vars[slot].local)
-                            .copied()
-                            .unwrap_or(self.path.len() + 1)
-                {
-                    return Err(bad(k, "storage order"));
-                }
-                loss = Some(Loss::Close(owner));
-            }
-            value.lost = loss;
-        }
-        Ok(())
-    }
-
     fn bounds(&self, g: &Gap, events: &[Event]) -> Check<(usize, usize)> {
         let mut lo = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
-        let mut hi = self
-            .points
-            .get(g.cut)
-            .copied()
-            .unwrap_or(self.path.len())
-            .saturating_sub(1);
-        if hi < lo {
-            // Inserting a semicolon after a unit tail intercepts
-            // delivery. MIR can write that anonymous unit on the
-            // very same edge. No reference is received there.
-            match events[g.cut].action {
-                Write { target, .. }
-                    if self.outline.vars[target.slot].kind == Kind::UNIT
-                        && !g.active.contains(&target.slot) => {}
-                Return { .. } if self.facts.body.return_ty().is_unit() => {}
-                _ => return Err(bad(lo, "an operation straddles this gap")),
-            }
-            hi = lo;
-        }
+        let mut hi = self.path.len() - 1;
         for v in &self.outline.vars {
             if let Some(&dead) = self.dead.get(&v.local) {
                 if v.scope.last < g.first {
@@ -911,6 +878,48 @@ impl<'tcx> Walk<'_, 'tcx> {
                     hi = hi.min(dead - 1);
                 }
             }
+        }
+        // The private base of a reborrow can have died even if a
+        // descendant is used again. Pin its side of the insertion
+        // independently of the public effects bounding the gap.
+        for (&index, &after) in &self.killed {
+            if self.issued.contains_key(&index) {
+                continue;
+            }
+            let at = self.path[after - 1];
+            let end = super::site(self.file, self.facts.body.source_info(at).span)?;
+            if end.last < g.first {
+                lo = lo.max(after)
+            } else {
+                hi = hi.min(after - 1)
+            }
+        }
+        // A semicolon after a unit tail intercepts delivery to the
+        // return place or to a still invisible binding. MIR can write
+        // that unit on the call edge or just before temporary cleanup.
+        // Account for storage first. Only this unit can already have
+        // been delivered. Bound the interval by the next effect as
+        // usual, including all of the named and private closes above.
+        let mut next = g.cut;
+        if self.points.get(next).is_some_and(|&end| end <= lo) {
+            match events[next].action {
+                Write { target, .. } => {
+                    let v = &self.outline.vars[target.slot];
+                    if v.kind != Kind::UNIT
+                        || v.uninitialized
+                        || v.token.first >= g.first
+                        || g.active.contains(&target.slot)
+                    {
+                        return Err(bad(lo, "a store straddles this gap"));
+                    }
+                }
+                Return { .. } if self.facts.body.return_ty().is_unit() => {}
+                _ => return Err(bad(lo, "an operation straddles this gap")),
+            }
+            next += 1;
+        }
+        if let Some(&point) = self.points.get(next) {
+            hi = hi.min(point.checked_sub(1).ok_or(bad(lo, "empty prefix"))?);
         }
         if lo > hi || hi >= self.path.len() {
             return Err(bad(lo, "empty gap interval"));
@@ -941,9 +950,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let mut holders = BTreeMap::<Slot, Vec<Demand>>::new();
             for (&local, c) in &self.carriers {
-                let Origin::Issue(issue) = c.origin else {
+                if !matches!(c.origin, Origin::Issue(_)) {
                     continue;
-                };
+                }
                 if c.first > hi || c.last.is_none_or(|last| last < lo) {
                     continue;
                 }
@@ -966,8 +975,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .get(&local)
                         .ok_or(bad(lo, "anonymous carrier at gap"))?
                 };
-                let owner = h.shared.loans[&issue].owner;
-                holders.entry(owner).or_default().push(Demand { issue, by });
+                for &index in c.trail.iter().rev() {
+                    if self.alive(index, lo) != self.alive(index, hi) {
+                        return Err(bad(lo, "base dies inside gap"));
+                    }
+                    let Some(&issue) = self.issued.get(&index) else {
+                        continue;
+                    };
+                    if self.alive(index, lo) {
+                        let owner = h.shared.loans[&issue].owner;
+                        holders.entry(owner).or_default().push(Demand { issue, by });
+                    }
+                }
             }
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(mut list) = holders.remove(&slot) {
@@ -1017,7 +1036,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                             Loss::Move(k)
                             | Loss::Replace(k)
                             | Loss::Borrow(k)
-                            | Loss::Activation(k) => self.points[k] <= lo,
+                            | Loss::Activation(k)
+                            | Loss::Read(k)
+                            | Loss::Reservation(k)
+                            | Loss::SharedBorrow(k)
+                            | Loss::Update(k) => self.points[k] <= lo,
                             Loss::Close(s) => self.dead[&self.outline.vars[s].local] <= lo,
                         };
                         if past {

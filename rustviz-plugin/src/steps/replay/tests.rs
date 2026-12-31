@@ -549,3 +549,78 @@ fn a_macro_statement_cannot_end_at_the_invocation() {
         }
     });
 }
+
+#[test]
+fn follow_the_entire_pointer_path_and_date_each_individual_kill() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("17/surviving", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        for name in ["across", "bridge", "earlier", "later"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let run = |paths: &Paths<History>| check(tcx, &file, def, &f, paths, &chain);
+            run(&values::evaluate(&f).unwrap()).unwrap();
+            let reject = |damage: fn(&mut History)| {
+                let mut paths = values::evaluate(&f).unwrap();
+                damage(paths.single_mut());
+                assert!(
+                    matches!(run(&paths), Err(Error::Different { .. })),
+                    "{name}"
+                );
+            };
+            if matches!(name, "across" | "bridge") {
+                reject(|h| {
+                    let child = h
+                        .shared
+                        .loans
+                        .values_mut()
+                        .find(|loan| loan.parent.is_some())
+                        .unwrap();
+                    child.parent = None;
+                });
+                reject(|h| {
+                    let end = h
+                        .shared
+                        .ends
+                        .iter_mut()
+                        .find(|end| matches!(end.by, Holder::Storage { .. }))
+                        .unwrap();
+                    end.after += 1;
+                });
+                reject(|h| {
+                    let child = h
+                        .shared
+                        .ends
+                        .iter()
+                        .find(|end| matches!(end.by, Holder::Storage { .. }))
+                        .unwrap();
+                    let k = h.shared.loans[&child.issue].parent.unwrap();
+                    let d = h
+                        .gaps
+                        .iter_mut()
+                        .filter(|g| g.cut > child.after)
+                        .flat_map(|g| &mut g.slots)
+                        .find(|a| a.demands.iter().any(|d| d.issue == k))
+                        .unwrap();
+                    d.demands.retain(|d| d.issue != k);
+                });
+            } else {
+                reject(|h| {
+                    let end = h
+                        .shared
+                        .forwarded
+                        .values_mut()
+                        .flatten()
+                        .find_map(|f| f.storage.as_mut())
+                        .unwrap();
+                    end.first += 1;
+                    end.last += 1;
+                });
+            }
+        }
+    });
+}

@@ -73,10 +73,14 @@ pub(super) struct Proof {
     pub(super) observed: History,
 }
 
-// Distinguish public aggregates from the unit result of a statement.
-// Private arithmetic pairs never enter scratch in this machine.
-fn whole_value(ty: rustc_middle::ty::Ty<'_>) -> bool {
-    ty.is_adt() || matches!(ty.kind(), rustc_middle::ty::Tuple(fields) if !fields.is_empty())
+// A non-Copy pointer moved to private storage needs a consumer
+// even when the source wrote only `r;`. Reborrowed scratch is
+// consumed by the Ref before its storage ends.
+fn tracked_result(t: rustc_middle::ty::Ty<'_>) -> bool {
+    use rustc_middle::ty;
+    t.is_adt()
+        || matches!(t.kind(),ty::Tuple(fields) if !fields.is_empty())
+        || matches!(t.kind(), ty::Ref(_, _, mir::Mutability::Mut))
 }
 
 struct Value {
@@ -418,9 +422,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                 }
             }
             S::StorageDead(local) => {
+                if let Some(slot) = self.outline.named(*local) {
+                    let v = &self.outline.vars[slot];
+                    if v.kind.is_mutable_reference() {
+                        let end = site(self.file, span)?;
+                        if end.end != v.scope.end || end.last != v.scope.last {
+                            return Err(Error::Scope);
+                        }
+                        self.record(end.start, end.last, Retire { slot });
+                    }
+                }
                 if let Some(value) = self.scratch[local.index()].take() {
                     let ty = self.body.local_decls[*local].ty;
-                    if whole_value(ty) {
+                    if tracked_result(ty) {
                         let env = rustc_middle::ty::TypingEnv::post_analysis(
                             self.tcx,
                             self.body.source.def_id(),
@@ -794,7 +808,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 .scratch
                 .iter()
                 .zip(self.body.local_decls.iter())
-                .any(|(value, local)| value.is_some() && whole_value(local.ty))
+                .any(|(value, local)| value.is_some() && tracked_result(local.ty))
         {
             return Err(Error::Ownership);
         }

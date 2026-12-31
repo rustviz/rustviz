@@ -141,6 +141,31 @@ fn accounting(
             assert!(!gap(r, "x", 9));
             assert!(gap(r, "x", 11));
         }
+        "handoff" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("push_str mutably reborrows what q points to until it returns."));
+            assert!(!gap(r, "r", 5) && !gap(r, "r", 6) && gap(r, "s", 6));
+            assert!(!gap(r, "r", 12) && gap(r, "r", 13));
+            assert!(gap(r, "q", 13) && !gap(r, "q", 14));
+        }
+        "keepers" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("view immutably reborrows what pen points to."));
+            assert!(!gap(r, "s", 6) && gap(r, "pen", 6));
+            assert!(gap(r, "view", 7) && !gap(r, "view", 8));
+            assert!(gap(r, "s", 8) && !gap(r, "pen", 9));
+        }
+        "surviving" => {
+            assert!(!gap(r, "s", 8) && gap(r, "pen", 8) && gap(r, "s", 9));
+            assert!(!gap(r, "first", 19) && gap(r, "first", 20));
+        }
+        "obstacles" => {
+            assert!(gap(r, "r", 5) && gap(r, "q", 5));
+            assert!(!gap(r, "r", 6) && !gap(r, "q", 6));
+            assert!(gap(r, "pen", 18) && !gap(r, "pen", 19));
+        }
         "permissions" => {
             assert!(gap(r, "old", 11) && !gap(r, "old", 12));
             assert!(!gap(r, "x₁", 25) && !gap(r, "x₁", 26));
@@ -456,6 +481,26 @@ fn moves_and_omissions_reach_the_library() {
             "reasons",
             include_str!("../../rustviz-plugin/steps/16/reasons.rs"),
             (2, 0, 5),
+        ),
+        (
+            "handoff",
+            include_str!("../../rustviz-plugin/steps/17/handoff.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "keepers",
+            include_str!("../../rustviz-plugin/steps/17/keepers.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "surviving",
+            include_str!("../../rustviz-plugin/steps/17/surviving.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "obstacles",
+            include_str!("../../rustviz-plugin/steps/17/obstacles.rs"),
+            (5, 0, 0),
         ),
         (
             "tokens",

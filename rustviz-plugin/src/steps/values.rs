@@ -299,11 +299,12 @@ impl Frame<'_> {
                         access: *access,
                     },
                 );
-                if let Some(&kind) = forward.as_ref() {
+                if let Some(&super::written::Forwarding { kind, storage }) = forward.as_ref() {
                     self.forwarded.insert(
                         id,
                         vec![Forward {
                             kind,
+                            storage,
                             cut: self.events.len(),
                         }],
                     );
@@ -545,6 +546,9 @@ impl Frame<'_> {
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
             self.destroy(slot, end, Cause::Exit(slot));
+            if slot >= self.f.parameters && self.f.bindings[slot].ty.is_mutable_reference() {
+                self.emit(end, Retire { slot });
+            }
         }
         self.closes.push(Close {
             block: body.block,
@@ -613,6 +617,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 Inspect { slot, .. } => next[*slot] = Some(Next::Demand),
                 Write { target, .. } => next[target.slot] = Some(Next::Store),
                 Enter { .. }
+                | Retire { .. }
                 | Empty { .. }
                 | Compute { .. }
                 | Build { .. }
@@ -639,31 +644,29 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 ..
             }) = shared.references.get(&receipt)
             {
-                let owner = shared.loans[issue].owner;
-                waiting.entry(owner).or_default().push(Demand {
-                    issue: *issue,
-                    by: Holder::Named { slot, receipt },
-                });
+                for k in shared.lineage(*issue) {
+                    let owner = shared.loans[&k].owner;
+                    if cut.active.binary_search(&owner).is_ok() {
+                        waiting.entry(owner).or_default().push(Demand {
+                            issue: k,
+                            by: Holder::Named { slot, receipt },
+                        });
+                    }
+                }
             }
         }
-        // A copied operand can outlive the spelling it came from.
-        // Count it independently of later reads of the same reference.
-        for (
-            &operand,
-            &Waiting {
-                issue,
-                call,
-                through,
-            },
-        ) in &shared.arguments
-        {
+        // A saved operand can outlive the spelling it came from.
+        for (&operand, &saved) in &shared.arguments {
+            let call = saved.call;
             if operand < cut.at && cut.at < call {
-                for issue in std::iter::once(issue).chain(through) {
+                for issue in shared.kept(saved) {
                     let owner = shared.loans[&issue].owner;
-                    waiting.entry(owner).or_default().push(Demand {
-                        issue,
-                        by: Holder::Argument { operand, call },
-                    });
+                    if cut.active.binary_search(&owner).is_ok() {
+                        waiting.entry(owner).or_default().push(Demand {
+                            issue,
+                            by: Holder::Argument { operand, call },
+                        });
+                    }
                 }
             }
         }
@@ -680,9 +683,14 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     _ => None,
                 }
                 .filter(|loss| match *loss {
-                    Loss::Move(k) | Loss::Replace(k) | Loss::Borrow(k) | Loss::Activation(k) => {
-                        k < cut.at
-                    }
+                    Loss::Move(k)
+                    | Loss::Replace(k)
+                    | Loss::Borrow(k)
+                    | Loss::Activation(k)
+                    | Loss::Read(k)
+                    | Loss::SharedBorrow(k)
+                    | Loss::Reservation(k)
+                    | Loss::Update(k) => k < cut.at,
                     Loss::Close(owner) => f.bindings[owner].scope.last < cut.first,
                 });
                 let demands = waiting.remove(&slot).unwrap_or_default();

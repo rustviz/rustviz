@@ -116,7 +116,9 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
                 self.calculations.push((e, rhs));
             }
             E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
-            E::Unary(_, arg) if !matches!(arg.kind, E::Lit(_)) => self.calculations.push((e, arg)),
+            E::Unary(hir::UnOp::Neg, arg) if !matches!(arg.kind, E::Lit(_)) => {
+                self.calculations.push((e, arg))
+            }
             E::MethodCall(_, receiver, _, _) => {
                 self.addresses.push(receiver);
                 self.calls.push(e);
@@ -299,7 +301,7 @@ impl Outline {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
-                    S::Semi(e) | S::Expr(e) if super::whole_value(types.expr_ty(e)) => {
+                    S::Semi(e) | S::Expr(e) if super::tracked_result(types.expr_ty(e)) => {
                         discards.push(next)
                     }
                     _ => {}
@@ -410,7 +412,11 @@ impl Outline {
         syntax.addresses.sort_by_key(|e| e.span.lo());
         syntax.addresses.dedup_by_key(|e| e.hir_id);
         let mut borrows = VecDeque::new();
-        for expression in syntax.addresses {
+        for address in syntax.addresses {
+            let expression = match address.kind {
+                E::Unary(hir::UnOp::Deref, ptr) => ptr,
+                _ => address,
+            };
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
                 return Err(Error::Binding);
             };

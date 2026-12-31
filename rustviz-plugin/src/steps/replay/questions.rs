@@ -66,6 +66,11 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
     }
     let mut opaque = vec![Vec::new(); revisions.len()];
     for (i, e) in events.iter().enumerate() {
+        if let Action::Borrow { source, access, .. } = e.action {
+            if !access.through && access.kind == crate::steps::history::BorrowKind::Mutable {
+                opaque[source.slot].push(i);
+            }
+        }
         let Action::Complete { call } = e.action else {
             continue;
         };
