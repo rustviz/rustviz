@@ -24,6 +24,9 @@ pub(super) enum Step {
         // With checked addition the operands are in the pair
         // instruction, while the destination consumes field zero.
         source: Location,
+        // A signed division tests its dividend before computing.
+        // The first access matters to an earlier mutable borrow.
+        first_left: Location,
         kind: Kind,
         result: Kind,
     },
@@ -48,7 +51,11 @@ struct Group<'tcx> {
     operator: Op,
     input: Ty<'tcx>,
     result: Ty<'tcx>,
-    checked_pair: bool,
+    // Indices in this group. source contains the operands of
+    // the operation. first_left is the first use of its left
+    // operand, including uses in checks.
+    source: usize,
+    first_left: usize,
 }
 
 fn field<'tcx>(op: &O<'tcx>, pair: Local, index: usize, ty: Ty<'tcx>) -> bool {
@@ -205,7 +212,8 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator,
             input: t,
             result: t,
-            checked_pair: true,
+            source: 0,
+            first_left: 0,
         })
     }
 
@@ -226,7 +234,8 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator: Op::Neg,
             input: t,
             result: t,
-            checked_pair: false,
+            source: 2,
+            first_left: 0,
         })
     }
 
@@ -264,7 +273,8 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator,
             input: t,
             result: t,
-            checked_pair: false,
+            source: last,
+            first_left: if t.is_signed() { 3 } else { last },
         })
     }
 
@@ -319,7 +329,8 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
             operator,
             input,
             result,
-            checked_pair: false,
+            source: 0,
+            first_left: 0,
         })
     }
 }
@@ -373,7 +384,8 @@ pub(super) fn read<'tcx>(
                     plan.steps.insert(
                         last_point,
                         Step::Compute {
-                            source: if g.checked_pair { point } else { last_point },
+                            source: d.path[g.source],
+                            first_left: d.path[g.first_left],
                             operator: g.operator,
                             kind: lowered::scalar(tcx, g.input).ok_or(invalid)?,
                             result: lowered::scalar(tcx, g.result).ok_or(invalid)?,

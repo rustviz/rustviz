@@ -443,6 +443,11 @@ impl Reader<'_> {
                 self.take(format!("{x}: {}, which can be ", spelled(t)))?;
                 self.take(if takes(t) { "moved" } else { "copied" })?;
             }
+            Scope(x, line) => {
+                self.take(x)?;
+                self.take(" comes into scope after the ; on L")?;
+                self.take(line.to_string())?;
+            }
             Fixed(x) => {
                 self.take(x)?;
                 self.take(" isn’t mut, so you can’t reassign it or borrow it mutably")?;

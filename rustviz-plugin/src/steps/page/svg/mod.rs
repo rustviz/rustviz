@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 mod code;
 
-pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String) {
+pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
     let css = crate::steps::style::stylesheet();
     // A shared token has one colour in the source. Keep every
     // occurrence's identity, including distinct event numbers when
@@ -19,11 +19,14 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
                 .push((fig.body.owner, p));
         }
     }
-    let (source, first) = code::panel(file, lines, scene, &css, &links);
+    let (source, first) = code::panel(file, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
-    let index = Index::new(file, lines, first);
+    let index = Index::new(file, first);
+    let mut bytes = Vec::new();
     for fig in &scene.figures {
+        let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
+        let content = panel.len();
         let mut a = Artist {
             links: &links,
             out: &mut panel,
@@ -32,10 +35,14 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
             serial: 0,
         };
         a.paint();
+        let nonempty = panel.len() > content;
         panel.push_str("</g>");
+        if nonempty {
+            bytes.push((panel.len() - start, fig.body.owner));
+        }
     }
     panel.push_str("</svg>");
-    (source, panel)
+    (source, panel, bytes)
 }
 
 fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
@@ -44,11 +51,9 @@ fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
     )
 }
 
-// XML 1.0 cannot contain a literal NUL, for example in a Rust
-// comment. Keep one visible code point at every such position.
 fn xml(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
+    for c in raw.chars().map(crate::steps::file::xml_char) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -58,8 +63,6 @@ fn xml(raw: &str) -> String {
             '\t' => out.push_str("&#9;"),
             '\n' => out.push_str("&#10;"),
             '\r' => out.push_str("&#13;"),
-            '\0'..='\u{1f}' => out.push(char::from_u32(0x2400 + u32::from(c)).unwrap()),
-            '\u{fffe}' | '\u{ffff}' => out.push('\u{fffd}'),
             _ => out.push(c),
         }
     }
@@ -89,13 +92,12 @@ fn ink(p: Port) -> usize {
 // the difference once, including non-BMP characters on long rows.
 struct Index<'a> {
     file: &'a File,
-    lines: &'a Lines,
     first: Vec<usize>,
     extra: Vec<(usize, usize)>,
 }
 
 impl<'a> Index<'a> {
-    fn new(file: &'a File, lines: &'a Lines, first: Vec<usize>) -> Self {
+    fn new(file: &'a File, first: Vec<usize>) -> Self {
         let mut extra = vec![(0, 0)];
         let mut n = 0;
         for (start, c) in file.text.char_indices() {
@@ -104,12 +106,7 @@ impl<'a> Index<'a> {
                 extra.push((start + c.len_utf8(), n));
             }
         }
-        Self {
-            file,
-            lines,
-            first,
-            extra,
-        }
+        Self { file, first, extra }
     }
 
     fn offset(&self, at: usize) -> usize {
@@ -132,11 +129,7 @@ impl<'a> Index<'a> {
                 .min(*self.file.author.ends.get(&line).unwrap_or(&end));
             if lo < hi {
                 let base = self.offset(start);
-                ranges.push([
-                    self.lines.number(line),
-                    self.offset(lo) - base,
-                    self.offset(hi) - base,
-                ]);
+                ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);
             }
         }
         ranges
@@ -205,8 +198,6 @@ impl Artist<'_> {
             .join(" "));
         let json = xml(&serde_json::to_string(&details).unwrap());
         let owner = self.fig.body.owner;
-        let first = self.index.lines.number(first);
-        let last = self.index.lines.number(last);
         let id = self.serial;
         self.serial += 1;
         let extra = if kind == "fn" { " fn-trigger" } else { "" };
@@ -275,22 +266,33 @@ impl Artist<'_> {
         let x = self.fig.x[s.slot];
         let (a, b) = (s.start, s.end);
         let who = self.subject(Port::Column(s.slot));
-        let attrs = match &s.gap {
-            Some(g) => self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word)),
-            None => "data-rv-kind=\"connector\" pointer-events=\"none\"".into(),
-        };
         let (state, dash) = match s.brush {
             Brush::Full => ("full_privilege", ""),
             Brush::Double => ("partial_privilege", ""),
             Brush::Hidden => ("hidden", ""),
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
         };
+        let attrs = match &s.purpose {
+            Purpose::Answer(g) => {
+                self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word))
+            }
+            Purpose::Scope => {
+                let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
+                self.attributes("scope", site.first, site.last, std::slice::from_ref(word))
+            }
+            Purpose::Join => r#"data-rv-kind="connector" pointer-events="none""#.into(),
+        };
+        let ink = if matches!(s.purpose, Purpose::Answer(_)) {
+            format!(r#"data-rv-state="{state}""#)
+        } else {
+            r#"opacity="0.32""#.into()
+        };
         write!(
             self.out,
-            r#"<g {attrs} {who} data-rv-state="{state}" stroke="var(--ink)" fill="none">"#
+            r#"<g {attrs} {who} {ink} stroke="var(--ink)" fill="none">"#
         )
         .unwrap();
-        if s.gap.is_some() {
+        if !matches!(s.purpose, Purpose::Join) {
             write!(
                 self.out,
                 r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#

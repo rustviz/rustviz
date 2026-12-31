@@ -80,6 +80,7 @@ pub(super) struct Column {
     kind: Kind,
     pub label: String,
     pub title: Vec<Sentence>,
+    pub scope: Option<(Site, Sentence)>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
     pub shadows: Vec<(usize, Option<usize>)>,
@@ -225,7 +226,10 @@ fn spelling(raw: &str) -> String {
 
 fn end_token(file: &File, s: Site, expected: &str) -> Result<Site> {
     let end = s.end;
-    ensure!(file.snippet(s).ends_with(expected), "missing {expected}");
+    ensure!(
+        fragment(file, s).is_some_and(|text| text.ends_with(expected)),
+        "missing {expected}"
+    );
     Ok(Site {
         first: s.last,
         last: s.last,
@@ -373,7 +377,7 @@ impl Contract {
                 } else {
                     match dest {
                         Call(_) => return Ok(()), // directly forwarded scalar
-                        Caller if *result == Kind::UNIT => return Ok(()),
+                        Caller if *result == Kind::Value(Ground::Unit) => return Ok(()),
                         Caller => Claim::Return(result.clone()),
                         _ => Claim::Assigned(self.name(dest).into(), result.clone()),
                     }
@@ -452,7 +456,7 @@ impl Contract {
         Ok(())
     }
 
-    fn declarations(&mut self, f: &Function) -> Result<()> {
+    fn declarations(&mut self, file: &File, f: &Function) -> Result<()> {
         for (slot, b) in f.bindings.iter().enumerate() {
             // Count earlier declaration tokens of this symbol. Using
             // the proposed label throughout would also accept a page
@@ -500,8 +504,23 @@ impl Contract {
                     )
                 })
                 .collect();
+            // The two compiler walks have agreed on the end of this
+            // declaration. Require the actual terminator on the page.
+            let scope = if slot < f.parameters || b.declared.last == b.declared.first {
+                None
+            } else {
+                let last = end_token(file, b.declared, ";")?;
+                let word = Sentence::at(
+                    Fact::Scope(slot),
+                    Claim::Scope(label.clone(), last.first),
+                    b.token,
+                )
+                .to(Some(last));
+                Some((b.declared, word))
+            };
             self.columns.push(Column {
                 kind: b.ty.clone(),
+                scope,
                 label,
                 shadows,
                 title,
@@ -533,14 +552,13 @@ impl Contract {
 
     pub fn derive(
         file: &File,
-        grid: &Grid,
         f: &Function,
         h: &History,
         mut literal: Option<Site>,
     ) -> Result<Self> {
         use Action::*;
         let mut c = Self::default();
-        c.declarations(f)?;
+        c.declarations(file, f)?;
         c.constructions(file, f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
@@ -627,13 +645,18 @@ impl Contract {
                             }
                         };
                         ensure!(
-                            supplied == *kind && supplied != Kind::UNIT && scalar(&supplied),
+                            supplied == *kind
+                                && supplied != Kind::Value(Ground::Unit)
+                                && scalar(&supplied),
                             "wrong operand type"
                         );
                     }
                 }
                 Call { args, path, .. } => {
-                    c.calls.insert(i, (spelling(file.snippet(*path)), *path));
+                    c.calls.insert(
+                        i,
+                        (spelling(fragment(file, *path).context("call path")?), *path),
+                    );
                     for arg in args {
                         if let Input::From(k) = arg {
                             c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
@@ -733,6 +756,7 @@ impl Contract {
                             kind: kind.clone(),
                             label: speech::temporary(kind, n),
                             title: vec![],
+                            scope: None,
                             shadows: vec![],
                             changes: vec![],
                             intervals: vec![],
@@ -818,7 +842,7 @@ impl Contract {
                 _ => {}
             }
         }
-        let mut survivors = c.loans(file, f, h, grid)?;
+        let mut survivors = c.loans(file, f, h)?;
         ensure!(discards.next().is_none(), "missing discard");
         for end in &h.closes {
             let brace = end_token(file, end.block, "}")?;
@@ -826,7 +850,7 @@ impl Contract {
                 let b = &f.bindings[s];
                 ensure!(b.scope == end.block, "wrong closing brace");
                 let (why, destruction) = match (h.exit[s], exit[s]) {
-                    (State::Moved(id), None) => (Exit::Moved(grid.visible(h.events[id].row)), None),
+                    (State::Moved(id), None) => (Exit::Moved(h.events[id].row), None),
                     (State::Full(k), Some((id, value))) if drops(&b.ty) && k == value => {
                         (Exit::Dropped, Some(id))
                     }

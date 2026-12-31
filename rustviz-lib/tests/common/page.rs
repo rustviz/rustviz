@@ -97,7 +97,7 @@ fn displayed(s: &str) -> String {
 // a test copy. It becomes an identifier token precisely outside
 // strings, block comments and earlier line comments. Preserve
 // line numbers so the probe below can still edit the full file.
-fn directives(text: &str) -> BTreeMap<usize, (usize, bool)> {
+fn directives(text: &str) -> BTreeMap<usize, usize> {
     use proc_macro2::{TokenStream, TokenTree};
     let mut result = BTreeMap::new();
     if !text.contains("rustviz") {
@@ -116,17 +116,14 @@ fn directives(text: &str) -> BTreeMap<usize, (usize, bool)> {
             continue;
         }
         for (i, _) in line.match_indices("//") {
-            let Some((a, b)) = line[i + 2..].split_once(':') else {
+            let Some((a, _)) = line[i + 2..].split_once(':') else {
                 continue;
             };
             if a.trim() != "rustviz" {
                 continue;
             }
             let name = format!("{prefix}{}", tags.len());
-            tags.insert(
-                name.clone(),
-                (n + 1, i, b.split_whitespace().next() == Some("hide")),
-            );
+            tags.insert(name.clone(), (n + 1, i));
             tagged.push_str(&line[cursor..i]);
             tagged.push_str(&format!(" {name} "));
             cursor = i;
@@ -141,8 +138,8 @@ fn directives(text: &str) -> BTreeMap<usize, (usize, bool)> {
                 match token {
                     TokenTree::Group(g) => pending.push(g.stream()),
                     TokenTree::Ident(id) => {
-                        if let Some(&(n, i, hide)) = tags.get(&id.to_string()) {
-                            assert!(result.insert(n, (i, hide)).is_none());
+                        if let Some(&(n, i)) = tags.get(&id.to_string()) {
+                            assert!(result.insert(n, i).is_none());
                         }
                     }
                     _ => {}
@@ -153,16 +150,12 @@ fn directives(text: &str) -> BTreeMap<usize, (usize, bool)> {
     result
 }
 
-// RustViz can remove whole rows at author request. Track physical
-// offsets independently, so compiler edits never use the gutter as a
-// file coordinate. A gap within a drawn body is anchored at its heading.
+// Check every row, including blank rows and functions without a
+// drawing. A compiler edit keeps the original directive comment.
 struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
-    numbers: Vec<usize>,
-    // One exact excerpt per physical input line, before hiding whole items.
-    expected: Vec<String>,
     baselines: Vec<usize>,
 }
 
@@ -172,20 +165,7 @@ impl<'a> Source<'a> {
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
         let directives = directives(text);
-        let may_hide = directives.values().any(|&(_, hide)| hide);
-        let expected: Vec<_> = text
-            .split('\n')
-            .enumerate()
-            .map(|(i, line)| {
-                displayed(
-                    directives
-                        .get(&(i + 1))
-                        .map_or(line, |&(end, _)| &line[..end]),
-                )
-            })
-            .collect();
-        let mut numbers = vec![0; physical.len()];
-        let mut original = expected.iter().enumerate();
+        let mut original = text.split('\n');
         let mut baselines = vec![];
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
             let i = visible.len() + 1;
@@ -205,24 +185,15 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            let (physical, expected) = if may_hide {
-                original
-                    .by_ref()
-                    .find(|(_, s)| *s == &line)
-                    .unwrap_or_else(|| panic!("invented visible row {i}: {line:?}"))
-            } else {
-                original.next().expect("extra source line")
-            };
-            assert_eq!(&line, expected, "source row {i}");
-            numbers[physical] = i;
+            let raw = original.next().expect("extra source line");
+            let prefix = directives.get(&i).map_or(raw, |&end| &raw[..end]);
+            assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
         }
-        assert!(may_hide || original.next().is_none(), "truncated source");
+        assert!(original.next().is_none(), "truncated source");
         Self {
             text,
             physical,
-            numbers,
-            expected,
             visible,
             baselines,
         }
@@ -257,17 +228,11 @@ impl<'a> Source<'a> {
     }
 
     fn title(&self, f: &Function, all: &[Function]) -> String {
-        let same = || {
-            all.iter().filter(|other| {
-                other.name == f.name
-                    && !matches!(other.decision, Decision::Author { hidden: true, .. })
-            })
-        };
-        let row = self.numbers[f.heading.first - 1];
+        let same = || all.iter().filter(|other| other.name == f.name);
+        let row = f.heading.first;
         if same().nth(1).is_none() {
             return f.name.clone();
         }
-        assert_ne!(row, 0);
         if same()
             .filter(|other| other.heading.first == f.heading.first)
             .nth(1)
@@ -338,10 +303,9 @@ fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
 type Bytes = std::ops::Range<usize>;
 
 impl Source<'_> {
-    // The delivered links use visible rows and UTF-16. The compiler
-    // reports byte offsets in the physical, edited program.
-    fn bytes(&self, shift: usize, [n, a, b]: [usize; 3]) -> Bytes {
-        let start = self.physical[shift + n - 1];
+    // Convert UTF-16 columns on the page to byte spans for rustc.
+    fn bytes(&self, [n, a, b]: [usize; 3]) -> Bytes {
+        let start = self.physical[n - 1];
         let at = |unit| {
             let mut offset = start;
             let mut count = 0;
@@ -565,6 +529,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let kind = mark.attribute("data-rv-kind").unwrap();
         let slot = mark.attribute("data-rv-var").unwrap();
         let name = mark.attribute("data-rv-label").unwrap();
+        // An insertion answer has the only unfaded vertical ink.
+        if matches!(kind, "scope" | "connector") {
+            assert_eq!(mark.attribute("opacity"), Some("0.32"));
+        } else {
+            assert!(!mark.has_attribute("opacity"));
+        }
+        assert_eq!(mark.has_attribute("data-rv-state"), kind == "line");
+        if kind == "connector" {
+            assert_eq!(mark.attribute("pointer-events"), Some("none"));
+            assert!(mark
+                .children()
+                .all(|p| p.has_tag_name("polyline") && !p.has_attribute("class")));
+        }
         if matches!(kind, "connector" | "temporary") {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
@@ -583,6 +560,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(a > 0 && a <= b && b <= source.visible.len());
         match kind {
             "header" => {
+                assert_eq!((a, b), (f.heading.first, f.heading.first));
                 let [token] = details.pieces[0][..] else {
                     panic!("declaration on several rows")
                 };
@@ -635,6 +613,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .enumerate()
                     .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
             }
+            "scope" => {
+                let &(heading, label, token, ..) = headers.get(slot).unwrap();
+                assert!(heading <= a && a < b && a <= token[0] && token[0] <= b);
+                assert_eq!(label, name);
+                assert_eq!(details.pieces.len(), 2);
+                assert_eq!(details.pieces[0], [token]);
+                let [last] = details.pieces[1][..] else {
+                    panic!("expected a semicolon")
+                };
+                assert_eq!(last[0], b);
+                assert_eq!(source.token(last), ";");
+                assert_eq!(details.items.len(), 1);
+                assert_eq!(
+                    details.items[0].text,
+                    format!("{name} comes into scope after the ; on L{b}.")
+                );
+            }
             "line" => {
                 let &(heading, label, token, reference, pointer, fixed) =
                     headers.get(slot).expect("stroke with no binding");
@@ -650,7 +645,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else {
                     None
                 };
-                let shift = f.heading.first - heading;
                 let mut active = vec![];
                 let mut invalid = None;
                 let moved_pointer = pointer
@@ -663,7 +657,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     while let Some(&(from, origin)) = suppliers.get(holder) {
                         assert!(seen.insert(holder));
                         if let Some(at) = origin {
-                            path.push(source.bytes(shift, at));
+                            path.push(source.bytes(at));
                         }
                         holder = from;
                     }
@@ -675,10 +669,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     || active_mut
                 {
                     assert!(details.pieces.len() >= 2);
-                    active = issues[slot]
-                        .iter()
-                        .map(|&p| source.bytes(shift, p))
-                        .collect();
+                    active = issues[slot].iter().map(|&p| source.bytes(p)).collect();
                     assert!(!active.is_empty());
                 } else if moved_pointer {
                     assert!(sentence.contains(&format!(", so you can’t use {label}")));
@@ -719,12 +710,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         "E0597"
                     };
                     assert_eq!(details.pieces.len(), 4 + usize::from(other.is_some()));
-                    let issued = source.bytes(shift, issue[0]);
+                    let issued = source.bytes(issue[0]);
                     assert!(path.contains(&issued), "{name} {sentence}");
                     invalid = Some(Conflict {
                         code,
                         issued,
-                        lost: source.bytes(shift, loss[0]),
+                        lost: source.bytes(loss[0]),
                     });
                 } else if pointer && sentence.contains(" is a mutable reference to ") {
                     // A parameter links to itself, a local has an origin.
@@ -767,14 +758,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     path,
                     moved_pointer,
                 };
-                // The gap from visible rows a through b offers insertion
-                // before every row in (a,b]. Check every break it spans.
-                for visible in a..b {
-                    let row = f.heading.first + (visible - heading);
-                    // Every gap is inside a visible body. Compare
-                    // the exact prefix at this physical line. The
-                    // compiler still receives the complete comment.
-                    assert_eq!(source.expected[row - 1], source.visible[visible - 1]);
+                // Check every break offered by the line.
+                for row in a..b {
                     r.gaps.push(Gap {
                         function: f.name.clone(),
                         name: name.to_owned(),
@@ -852,7 +837,8 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 r.drawn += 1;
                 None
             }
-            Decision::Author { .. } => {
+            Decision::Author { hidden, .. } => {
+                assert!(!hidden);
                 r.author += 1;
                 None
             }

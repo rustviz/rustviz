@@ -342,9 +342,9 @@ const Description: React.FC = () => (
         out that variable. If another explanation needs it, it stays.
       </li>
       <li>
-        <code>// rustviz: hide</code> on a function heading asks to hide
-        the whole function. It stays if removing it could change how you
-        read the remaining code.
+        <code>// rustviz: hide</code> means the same thing as{' '}
+        <code>// rustviz: skip</code>. Both keep the code and its line
+        numbers.
       </li>
     </ul>
     <h3>Known limitations</h3>

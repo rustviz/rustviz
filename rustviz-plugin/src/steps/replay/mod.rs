@@ -14,6 +14,7 @@ use super::{
     formatting::instructions::Role,
     history::{Action::*, *},
     lowered,
+    words::Ground,
     written::{Function, Place, Slot},
     Kind, LocalDefId, Paths, TyCtxt,
 };
@@ -242,7 +243,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             let part = store.point;
             let row = match (store.brace, &value.input) {
-                (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::UNIT => b.last,
+                (Some(b), Input::Constant)
+                    if self.outline.vars[slot].kind == Kind::Value(Ground::Unit) =>
+                {
+                    b.last
+                }
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
                 _ => value.row.unwrap_or(target.token.first),
             };
@@ -282,6 +287,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let Step::Compute {
             operator,
             source,
+            first_left,
             kind,
             result,
         } = step
@@ -337,6 +343,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                     mode: Mode::Update,
                 },
             );
+            // The guard can already observe the old value. No
+            // named store intervenes between it and the result.
+            self.points[id] = self
+                .path
+                .iter()
+                .rposition(|&p| p == first_left)
+                .ok_or(Error::Order)?
+                + 1;
             args.push(Input::From(id));
         }
         args.push(right.input);

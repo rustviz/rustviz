@@ -34,11 +34,59 @@ The reader does not see the receipt flag. It matches a dot to a nonempty consecu
 
 **Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks, 36 units per step. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from each baseline and track count, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
 
-Given the observed dot centers, take the union of those centers, the boundaries of the hidden intervals and all required insertion boundaries. Each successive pair determines one nonempty segment and its state from the prior dot and current visibility. A segment is interactive exactly when it covers a required insertion interval. This is the same partition that the writer obtains by merging dot, visibility and gap lists.
+**The ink recovers the domain of the answers.** Fix a surviving
+column. An answer belongs to that column and a sequence of physical
+breaks, as established in B. Read the last track above the first
+break and the first track below the last break. They bound a
+nonempty vertical interval. No event changes the column in its
+interior. Two such intervals can meet only at an endpoint.
+
+Form a set of cuts from the observed dot centers and all required
+interval endpoints. Include the changes of visibility, invalidations
+and joint loan ends that can change the shape on this column. For
+a declaration spanning rows, also cut at the first track of its final
+row if strictly between the first and last dots. Each two successive
+cuts bound one required segment. The writer merges ordered dates.
+The [reader](../src/steps/audit/marks.rs) takes the union, including
+dates recovered from other columns. It consumes one stroke per pair,
+checking every path against the preceding change and lexical mask.
+It also requires the following exhaustive alternatives.
+
+* At the start of an answer require its exact other end, shape,
+  state, hit path, dates and caption. No attenuation is allowed.
+  Discharge the answer once.
+* Everywhere else require group opacity 0.32 and no access label.
+  A segment before the final row of this column's `let` must
+  carry a scope explanation with a hit path. All other joins lack
+  hit paths, pointer events and captions.
+
+A second stroke on the same interval, a missed interval, or an
+interval crossing another cut leaves an unmatched obligation or
+mark. The closed SVG grammar rules out another style, transform
+or child overriding the ink. This proves both directions without
+assuming that a reader can hover. It assumes the checked stylesheet,
+an unmodified host and a display that preserves opacity. The interval is read from the
+segment endpoints, with the prescribed widths, dashes and round
+caps. Event dots and crossing arrows are separate marks.
+
+**A receipt can precede scope.** The source walk uses the enclosing
+statement. The [compiler walk](../src/steps/replay/outline.rs)
+recovers the local including its terminator, independently of the
+display date. Require equal byte bounds and the actual semicolon.
+For a simple `let` the binding's scope starts immediately after that
+terminator. The final row may already contain uses. The scope
+sentence names the numbered binding and links its declaration token
+and that exact semicolon. Its segment ends by the first track of
+the final row. The permitted gaps for the new name can begin only
+at or below the last track of that row. A previous binding can have
+its own answers in the initializer. The scope links add no edge to
+a different declaration in the [excerpt](15-excerpts.md) graph.
+See [lines](15/lines.rs) for same-row uses and a continuation
+inside a comment.
 
 ## Visible text and links
 
-Each unhidden physical row contributes exactly one numbered row. The reader compares the XML text to the compiler's normalized source, including the documented control-character substitutions. A shebang is visible text outside the Rust token stream. Inside an admitted body the binding and occurrence tokens are ordinary identifiers or raw identifiers. Callee paths have no braced block. Each identifier component of a path shares that occurrence's function link. Repeated input rules out a drawing. The [excerpt rule](15-excerpts.md) removes directive suffixes and excludes hidden rows from this numbering. An XML substitution in the body rules out that function. See [S and R](source-and-arrival.md).
+Each physical row contributes exactly one numbered row. The reader compares the XML text to the compiler's normalized source, including the documented control-character substitutions. A shebang is visible text outside the Rust token stream. Inside an admitted body the binding and occurrence tokens are ordinary identifiers or raw identifiers. Callee paths have no braced block. Each identifier component of a path shares that occurrence's function link. Repeated input rules out a drawing. The [excerpt rule](15-excerpts.md) removes only directive comment suffixes. Line numbers stay fixed. An XML character substitution anywhere in the selected file rules out every drawing in that file. See [S and R](source-and-arrival.md).
 
 **Token order.** The code line sets a left-to-right override. Each styled token or non-ASCII token has its own isolated span on each line it occupies. Within the token stream, the remaining text between spans is ASCII. Direction marks in whitespace and right-to-left names can therefore affect the inside of a span only. The reader checks both the text and the span boundaries. Without this rule, even [two different argument lists](delivery.rs) could both appear as `g(x,0)`.
 

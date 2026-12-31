@@ -372,3 +372,62 @@ fn a_unit_tail_releases_its_loan_before_it_delivers_unit() {
     assert!(call < delivery);
     check_edit(src, h, 47, 0, "exclusive", "; &mut s;", &[]);
 }
+
+#[test]
+fn a_mutable_loan_meets_the_read_and_a_shared_loan_meets_the_store() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("updates.rs");
+    let mut source = String::from("#![allow(unused)]\n");
+    let mut cases = vec![];
+    for ty in ["i32", "u32", "f64"] {
+        for (name, op) in [
+            ("add", "+"),
+            ("subtract", "-"),
+            ("multiply", "*"),
+            ("divide", "/"),
+            ("remainder", "%"),
+        ] {
+            for (loan, borrow) in [("shared", "&"), ("mutable", "&mut ")] {
+                let name = format!("{name}_{ty}_{loan}");
+                let update = source.lines().count() as u64 + 3;
+                source.push_str(&format!(
+                    "fn {name}(mut price: {ty}, by: {ty}) {{\n    let old = {borrow}price;\n    price {op}= by;\n    let new = price;\n}}\n"
+                ));
+                cases.push((name, update, loan));
+            }
+        }
+    }
+    std::fs::write(&path, source).unwrap();
+    let on = output_with("checked", "updates", &path, &["-Coverflow-checks=on"]);
+    let off = output_with("checked", "updates", &path, &["-Coverflow-checks=off"]);
+    for records in [&on, &off] {
+        assert_eq!(records.as_array().unwrap().len(), cases.len());
+    }
+    for (i, (name, update, loan)) in cases.into_iter().enumerate() {
+        for records in [&on, &off] {
+            assert_eq!(records[i]["name"], name);
+            assert_eq!(records[i]["decision"], "Inside", "{name}");
+            assert!(records[i]["proof"]["Ok"].is_object(), "{name}");
+        }
+        assert_eq!(on[i]["values"], off[i]["values"], "{name}");
+        let h = &on[i]["values"]["Ok"];
+        let store = line(h, "Write", update);
+        let loss = if loan == "mutable" {
+            json!({"Update":store})
+        } else {
+            json!({"Replace":store})
+        };
+        assert!(gap(h, update)[2]["invalid"].is_null());
+        assert_eq!(gap(h, update + 1)[2]["invalid"], loss, "{name}");
+    }
+}
+
+#[test]
+fn the_right_operand_can_be_the_earliest_access() {
+    let rows = histories_in("17/updates");
+    let h = &rows[3]["values"]["Ok"];
+    let store = line(h, "Write", 23);
+    assert_eq!(h["events"][store - 3]["mode"], "Copy");
+    assert_eq!(h["events"][store - 2]["mode"], "Update");
+    assert_eq!(gap(h, 24)[1]["invalid"], json!({"Read": store - 3}));
+}

@@ -1,16 +1,16 @@
 //! Addresses always refer to the same normalized file rustc compiled.
 //! Row numbers start at one. Byte ranges are half-open UTF-8 offsets.
-use super::{
-    inputs::{Identity, Reads},
-    *,
-};
+use super::{inputs::Identity, *};
 use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-use rustc_span::{BytePos, FileName};
+use rustc_span::{BytePos, FileName, RelativeBytePos, SourceFile};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(super) struct File {
     starts: Vec<BytePos>,
+    // The instruction reader uses rustc's own byte and row index.
+    original: Arc<SourceFile>,
     pub inputs: Vec<Identity>,
     pub identity: Option<Identity>,
     pub path: Option<std::path::PathBuf>,
@@ -30,8 +30,20 @@ pub(super) struct Site {
     pub end: usize,
 }
 
+// XML 1.0 forbids some code points. The listing puts one
+// visible character in their place. Such a listing cannot be
+// the source of an ownership explanation.
+pub(super) fn xml_char(c: char) -> char {
+    match c {
+        '\t' | '\n' | '\r' => c,
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap(),
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        _ => c,
+    }
+}
+
 impl File {
-    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, reads: &Reads) -> Option<Self> {
+    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, inputs: Vec<Identity>) -> Option<Self> {
         let map = tcx.sess.source_map();
         let file = match wanted {
             None => map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo()),
@@ -65,7 +77,6 @@ impl File {
         // the same bytes. Normalize every matching range. Refuse a
         // selection whose contents changed between those readings.
         let mut starts = vec![file.start_pos];
-        let inputs = reads.inputs();
         let identity = path.as_deref().map(Identity::of).transpose().ok()?;
         if let Some(selected) = &identity {
             if !inputs.contains(selected) {
@@ -93,6 +104,7 @@ impl File {
         starts.sort_unstable();
         let mut selected = Self {
             starts,
+            original: file,
             path,
             inputs,
             identity,
@@ -150,18 +162,6 @@ impl File {
             })
     }
 
-    // XML 1.0 cannot carry every source character. A substitution
-    // inside a function could change its only visible literal.
-    pub fn substitution(&self, span: Span) -> bool {
-        self.site(span).is_some_and(|s| {
-            self.snippet(s).chars().any(|c| {
-                matches!(c,
-                    '\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}'
-                )
-            })
-        })
-    }
-
     pub fn range(&self, start: usize, end: usize) -> Option<Site> {
         self.text.get(start..end)?;
         Some(Site {
@@ -189,11 +189,41 @@ impl File {
         })
     }
 
+    // The replay only runs on a single occurrence. Use the
+    // compiler's original source and line table, independently of
+    // the editable ranges and slices of the source proposal.
+    pub fn original_site(&self, span: Span) -> Option<Site> {
+        let source = &self.original;
+        if span.is_dummy() || !source.contains(span.lo()) || !source.contains(span.hi()) {
+            return None;
+        }
+        let first = source.relative_position(span.lo());
+        let end = source.relative_position(span.hi());
+        let last = RelativeBytePos(end.0.saturating_sub(1).max(first.0));
+        let site = Site {
+            start: first.0 as usize,
+            end: end.0 as usize,
+            first: source.lookup_line(first)? + 1,
+            last: source.lookup_line(last)? + 1,
+        };
+        self.original_text(site)?;
+        Some(site)
+    }
+
+    pub fn original_text(&self, site: Site) -> Option<&str> {
+        self.original.src.as_ref()?.get(site.start..site.end)
+    }
+
     // Read the actual MIR operand. Its enclosing parentheses have been
     // kept in the span. For an identifier or a literal we need just the
     // first meaningful token. For a callee retain the whole path.
     pub fn token(&self, span: Span, path: bool) -> Check<Site> {
-        let text = self.snippet(self.written(span)?);
+        if span.from_expansion() {
+            return Err((Reason::Expansion, span));
+        }
+        let missing = (Reason::MissingSource, span);
+        let exact = |s| self.original_site(s).ok_or(missing);
+        let text = self.original_text(exact(span)?).ok_or(missing)?;
         let mut at = span.lo();
         let mut range: Option<Span> = None;
         for t in tokenize(text, FrontmatterAllowed::No) {
@@ -209,15 +239,15 @@ impl File {
             ) {
                 continue;
             }
-            if t.kind == K::Ident && self.snippet(self.written(here)?) == "mut" {
+            if t.kind == K::Ident && self.original_text(exact(here)?) == Some("mut") {
                 continue;
             }
             if !path {
-                return self.written(here);
+                return exact(here);
             }
             range = Some(range.map_or(here, |s| s.to(here)));
         }
-        self.written(range.ok_or((Reason::MissingSource, span))?)
+        exact(range.ok_or(missing)?)
     }
 
     pub fn snippet(&self, s: Site) -> &str {

@@ -27,6 +27,17 @@ with identical representations. A public type carries its identity
 through every enclosing type constructor. Comparing the printed word
 alone would lose this property.
 
+For a primitive, [the source reader](../src/steps/written.rs)
+matches the typed syntax's type constructor and width.
+[The instruction reader](../src/steps/lowered.rs) compares a
+local's interned type to the compiler's primitive types. For `String`
+it checks the identity and arguments of the actual ADT. For `&str`
+it checks the reference and its referent. It builds the variants
+directly, including unit, without the writer's shorthand constants.
+The declaration and result comparison requires equality of these
+variants. Copy and drop behavior alone cannot distinguish `()` from
+`bool`, or `&str` from `&String`.
+
 For a whole value [the written walk](../src/steps/whole.rs) builds
 a graph. [The MIR walk](../src/steps/lowered/types.rs) instead forms
 clauses over the types encountered starting with actual declarations,
@@ -55,7 +66,7 @@ without needing destruction. No triangle follows just from a move.
 
 **Which X?** Paths can coincide under blocks. The file indexes local
 definitions by printed path across the crate. For a repeated path append
-the declaration's visible line, and on a shared line the one-based
+the declaration's original line, and on a shared line the one-based
 UTF-16 column as well. Thus even [a single occurrence](15/type_names.rs)
 of either X identifies the intended definition. The second
 [census](../src/steps/audit/listing/names.rs) starts from local
@@ -72,7 +83,14 @@ edition rustc can insert a marker for a future change in drop order.
 The pinned facts interface cannot always consume that marker. Inspect
 promoted MIR before the borrow query consumes it, use ordinary rustc
 checking on the affected root and withhold the corresponding drawing.
-This establishes no claim about the new drop order in that function.
+This is also the last point at which the reader can examine that
+instruction. For a proposed exclusion it inspects the actual
+statement, requiring `BackwardIncompatibleDropHint` with reason
+`Edition2024`. Retain its body and span. At publication require
+the same type-check root and both reported sites at the observed
+source position. A storage end at the same brace supplies no such
+witness. This establishes no claim about the new drop order in that
+function.
 
 ## B and C · What can remain live?
 
@@ -102,6 +120,39 @@ another call therefore has a debt even if there is no new column.
 The consumer and type distinguish that case from a silent scalar
 argument. The [construction check](../src/steps/audit/contract/construction.rs)
 does the same for each written field ordinal.
+
+**Which field?** In [pair](15/field_words.rs), `a` and `_a` have
+the same type. Both inputs are copies. A permutation of *names*
+can preserve all transfers and even the positions in MIR. So the
+proof has three separate obligations.
+
+1. The typed walk takes the position from type checking and the
+   spelling from the selected text. Replay takes the variant and
+   positional operands from the aggregate instruction. Resolve
+   each written symbol in that variant to find the operand. Replay
+   uses rustc's own source file, relative positions and line index
+   for the actual ranges and spellings.
+2. The [page reader](../src/steps/audit/listing/fields.rs) recovers
+   the constructor from the span of the HIR expression. For a
+   record take the resolved variant of the typed expression and
+   each field's resolved position. At this position require the
+   definition's symbol, then the exact spelling at the identifier
+   span in the selected file. The two tests differ for a raw name
+   or decomposed accent. For positional arguments require their
+   order and absence of labels. Require the full input range in
+   either case, even for an input which may be silent.
+3. Each calculation must have its whole expression with its own
+   operator. Match distinct producers to distinct full spans.
+   Thus in `(x+2,)` neither the operand `2` nor a second
+   calculation can substitute for `x+2`. The input check and the
+   producer check are separate. Keeping the correct enclosing
+   range while shortening just the underline also fails.
+
+These checks precede projection and use the compiler source map
+to recover occurrences. The reader gets caption words from the
+audited bytes at those occurrences. In particular a helper that
+loses an underscore in the writer cannot change the expected
+spelling of a field or a callee.
 
 A constant MIR operand establishes neither silence nor a source link.
 For a field, [read the tokens](../src/steps/audit/contract/literals.rs)
@@ -143,9 +194,37 @@ in that answer. In ascending cost and definition order reserve up to
 65,536 units locally or 16,384 on a bounded stream. Saturate on
 overflow. An excess carries the actual attempted sum. This catches
 the many small columns whose joint cost grows quadratically.
+
+The reservation counts answers in J. Check it without replaying
+the allocation loop. From H count the active bindings at each cut,
+require exactly that many answers, and add their demands and the
+event count. Remove whole functions omitted by the author before
+either computation. Let K be the kept functions, D the ones
+refused this budget and S the sum for K. Require S to fit, every
+rank in K to precede every rank in D and, for each d in D,
+S plus the charge for d to equal the recorded attempted sum and
+to exceed the limit. These conditions are necessary because after
+the first failure all later charges are at least as large. They
+are sufficient because nonnegative charges make every prefix of K
+fit, and no element of D can follow K. The greatest admitted rank
+and a scan of the refusals suffice.
+
 Independently measure the entire audited JSON record including LF
 against the transport bound, 4 MiB in the playground. On excess try
-removing complete drawings in descending measured group size. Each
+removing complete nonempty drawings in descending measured group
+size with ties broken by decreasing definition index. In the writer
+take the increase in the byte count across each group, both tags
+included. Omit a group exactly when nothing was written between
+those tags. In the reader visit each group of the finished XML in
+source order. For each node with children take its byte range,
+including both tags. Require equal lists of sizes and owners even
+on a page that fits. Sort the writer's list. Check the prefix against
+the reader's list in its original order. In [page_order](15/page_order.rs)
+the larger drawing comes first. Rounding both lengths to KiB gives a
+tie and would reverse the first omission. For each trial check
+that the removed groups form a prefix by comparing their smallest
+rank with the greatest remaining one. Require the count, the
+original byte count and the unchanged work refusals. Each
 trial rebuilds and rereads **both** panels and the notices. A fitting
 trial witnesses its own length. Shrinking an interval with a failing
 and a fitting endpoint terminates without requiring monotone sizes.
@@ -153,20 +232,24 @@ There is no optimality claim. If even the listing and notices cannot
 be sent, report a size failure.
 
 Apply [the inverse placement argument](delivery-proof.md) to the
-surviving obligations with their original dates and the checked
-visible row map. This proves the required multiplicities after the
+surviving obligations with their original dates on the complete
+sequence of source rows. This proves the required multiplicities after the
 [projection](15-excerpts.md). A function with an empty set of marks
 can still have a checked record. Counting records is not a count of
 visible columns.
 
 ## What is still common?
 
-The judgment of source membership (including erased syntax), file
-and token coordinates, the admitted grammar, compiler interface,
-history and evidence types, budget policy, vocabulary and fixed
-painting conventions are part of the specification or trusted input.
-In particular a generic refusal is no proof that Rust itself forbids
-a function. Equality cannot prove the suitability of a chosen
+The general recognition of source membership, including checks
+for erased syntax, is trusted. A generic refusal asserts only
+that the source reader declined a body. There is no second
+implementation of its whole negative judgment. A generic refusal
+is no proof that Rust itself forbids a function. Specific notices,
+charged limits and the three witnesses above have the additional
+checks just described. The admitted grammar, compiler interface,
+compiler source positions and tokens, history and evidence types,
+budget policy, vocabulary and fixed painting conventions remain
+premises. Equality cannot prove the suitability of a chosen
 insertion, the meaning of a sentence to a novice or the behavior of
 a browser. The edit experiments and host checks supply evidence in
 these places. S and R state the conditions under which that evidence

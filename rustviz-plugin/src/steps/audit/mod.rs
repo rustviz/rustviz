@@ -21,6 +21,7 @@ mod captions;
 mod code;
 mod contract;
 mod listing;
+pub(super) use listing::DropHint;
 mod marks;
 mod speech;
 #[cfg(test)]
@@ -33,6 +34,12 @@ use contract::*;
 use xml::{children, leaf, number, text, Element, Tag};
 
 type Px = i64;
+
+// Always read from the exact normalized bytes that must appear
+// on the page, independently of either producer's token helper.
+fn fragment(file: &File, site: Site) -> Option<&str> {
+    file.text.get(site.start..site.end)
+}
 
 #[derive(Serialize)]
 struct Verified<'a> {
@@ -56,7 +63,6 @@ struct Member<'a> {
 
 fn members<'a>(
     file: &File,
-    grid: &Grid,
     records: &'a [Record],
     page: &Page<'_>,
     limits: &BTreeMap<u32, Decision>,
@@ -112,7 +118,7 @@ fn members<'a>(
                     top: r.heading.first,
                     f,
                     h: &proof.observed,
-                    contract: Contract::derive(file, grid, f, &proof.observed, proof.literal)
+                    contract: Contract::derive(file, f, &proof.observed, proof.literal)
                         .with_context(|| format!("history {}", r.owner))?,
                 });
                 (true, None)
@@ -159,7 +165,8 @@ pub(super) fn publish(
 
 struct Checked {
     text: String,
-    sizes: Vec<(usize, u32)>,
+    written: Vec<(usize, u32)>,
+    measured: Vec<(usize, u32)>,
 }
 
 // The only path from the two SVG strings to output. Validate the
@@ -170,8 +177,8 @@ fn inspect(
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
+    let bodies = members(file, records, &page, limits)?;
     let mut grid = Grid::new(file);
-    let bodies = members(file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -188,7 +195,7 @@ fn inspect(
         height,
     )
     .context("source panel")?;
-    let sizes = marks::inspect(
+    let measured = marks::inspect(
         &Document::parse(&page.timeline_panel)?,
         &bodies,
         &mut grid,
@@ -198,10 +205,12 @@ fn inspect(
     let Page {
         code_panel,
         timeline_panel,
+        group_bytes: written,
         height,
         notes,
         inventory,
     } = page;
+    ensure!(written == measured, "timeline group sizes");
     let requests = bodies
         .iter()
         .flat_map(|m| m.contract.requests.iter().copied());
@@ -213,5 +222,9 @@ fn inspect(
         inventory,
         author_warnings: file.author.warnings(requests),
     })?;
-    Ok(Checked { text, sizes })
+    Ok(Checked {
+        text,
+        written,
+        measured,
+    })
 }

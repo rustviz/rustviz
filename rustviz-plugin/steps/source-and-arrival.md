@@ -18,10 +18,9 @@ separate recipient.
 **S (source).** On publication the selected compiler text is
 `N(S₀)`, in the configuration selected below. A drawn insertion
 denotes a single editable occurrence in that compilation. The visible
-listing and every address in it are the verified
-[excerpt](15-excerpts.md) of that text. The judgment concerns checking
-the unabridged program, even when its displayed excerpt cannot be
-compiled in isolation.
+listing preserves every source row and its number under the
+[directive rule](15-excerpts.md). Every judgment concerns the
+unabridged program, including functions with no drawing.
 
 **R (arrival).** For a current successful request the reader gets
 the public view of that same P. Taking away host decorations recovers
@@ -52,10 +51,12 @@ the chapter received by the preprocessor. Quote prefixes and fence
 indentation belong to Markdown. A text event can be just part of a
 block. Consume Start, concatenate *all* text fragments through the
 matching End, or fail the transformation. The empty concatenation
-also denotes a program. Use this one string for compilation and for
-the optional UTF-8 link to the playground. Escaping the link is
-reversible. Book source lines in build diagnostics count from the
-opening fence.
+also denotes a program. Use the complete string for compilation.
+A playground link needs at least one byte. Emit none for an empty
+fence, since `#code=` opens the default example. For every nonempty
+string, even a single space, the UTF-8 encoding in the optional link
+is reversible. Book source lines in build diagnostics count from
+the opening fence.
 
 In the editor LF is the separator. Import and
 [link decoding](../../playground/frontend/src/linkCode.ts) require
@@ -94,11 +95,31 @@ requires the entry signature and regards `main` as used.
 An actual Cargo target retains its declared kind and edition,
 including a library that exports a function named `main`. Preserve
 the project's lint levels, including command-line denials supplied
-by Cargo. The compiler options added by the driver request region
-identities, source coverage, unoptimized MIR and diagnostic tracking.
-The claim is for metadata checking under the stated flags. It makes
-no assertion about code generation, linking or running the program.
-In particular `cargo check` can succeed without a successful build.
+by Cargo. The compiler options added by the driver request source
+coverage and unoptimized MIR. Region identities for the loan check
+come from the compiler objects. Revealing their internal numbers
+or tracking diagnostic construction sites in student messages
+is unnecessary.
+
+**Which bodies receive the late MIR checks?** On this pin a metadata
+check can finish without drop elaboration on ordinary functions.
+RustViz needs a private elaboration for the drop proof. The same
+pass sequence diagnoses known panics. Running it only for a drawing
+would make the verdict on `1/0` depend on whether the lesson covers
+the containing function.
+
+Use the compiler's own set of bodies for this phase of a build
+(`rustc_interface/src/passes.rs` at `MIR_borrow_checking`). The
+[query hook](../src/steps/facts.rs) requests
+`mir_drops_elaborated_and_const_checked` on every nontrivial body
+when a metadata check would not require it on all of them.
+Perform this before the compiler assesses lint expectations so
+that an expected lint also counts in an omitted body. The usual
+lint levels still apply. An error precludes publication. This is
+a stronger check than ordinary `cargo check` for these diagnostics.
+It makes no assertion about code generation, instantiating generic
+code, later constant evaluation, linking or running the program.
+
 The [edit experiment](../../rustviz-lib/tests/common/rustc.rs) uses
 an independent choice on ordinary entry examples. It first asks the
 pin to check an executable and retries as a library on E0601. It
@@ -108,8 +129,24 @@ never retries an ill-typed entry as a library merely because it failed.
 could affect two copies of a function. Equal byte offsets in one
 listing would not show which copy constrained the answer. Identify
 the input at the [loader](../src/steps/inputs.rs) before source map
-interning, logging each successful text or binary read without
-altering its result. On Unix identity is the device and inode, on
+interning. Register each request before passing control to the
+loader. Text and binary reads pass through the same operation.
+A request has a position independent of its path, so neither a
+repeated path nor a change in completion order loses a read.
+Every position must have an answer. A failed open contributes
+nothing, a successful open contributes one identity. Before
+sending an answer, traverse the request paths again, obtaining
+each successful file's identity anew and consuming the list used
+for admission in order. Require both sequences to end together.
+Thus omitting a reply, changing a successful identity or counting
+a repeated read just once cannot justify publication.
+
+There is a trust boundary here. We assume rustc makes the relevant
+reads via the installed loader, both entry points route them to
+this observer, and the observer faithfully registers the requested
+path and success or failure. There is no independent way to recover
+all invocations from the interned source map. On Unix identity is
+the device and inode, on
 Windows the volume and file index. Elsewhere use canonical paths
 with the premise that distinct canonical paths do not name the
 same file. A hard link is therefore detected on Unix. Distinct
@@ -125,17 +162,48 @@ from the source map and item definitions. It checks the normalized
 text, every line boundary, load count, module entries, heading
 multiplicity and the definition and interval of every record.
 A generated derive method has no editable body of its own. It
-contributes neither a column nor a notice. A substitution needed
-for XML inside a written function also rules out its drawing,
-including a substitution in an otherwise silent literal.
+contributes neither a column nor a notice.
+
+**Why the entire file?** A macro can distinguish the literal
+containing U+0000 from one containing its control picture U+2400.
+Replacing the former by the latter in a type alias can change a
+later `Option<i32>` to `Option<String>`. The function itself can
+be letter for letter the same. A copy becomes a move.
+
+For a drawing require the XML character map to fix every character
+of the selected normalized file. Check this before omitting even
+a directive comment. Escaping an ampersand or encoding a tab with
+a character reference recovers the original character. Substituting
+a visible symbol for an XML-forbidden character does not. On the
+writing side check the map used by the serializer. On the reading
+side compare the independently predicted display sequence with the
+file and check every displayed row. Any difference requiring a
+substitute rules out **all** drawings in the file. The listing can
+still display the symbols with the omission notice.
 
 **Selection lemma.** The [launcher](../src/steps/selection.rs)
-creates a private staging directory per invocation. A candidate must
-have loaded the selected file. With an explicit file there must be
-one answer. For the default root prefer a unique library, otherwise
-a unique binary. In the presence of other candidates check that
-none of their input lists contains the selected root. Sharing or
-a tie fails the command. Only after Cargo reports success may the
+creates a private staging directory per invocation. For Cargo source
+selection, quantify only over driver sessions that stage a result
+there. Each has loaded the selected file for that session. The
+[staging rule](../src/steps/selection.rs) treats a non-executable target
+as a library and an executable with `CARGO_BIN_NAME` as a binary.
+An executable without that marker, in particular a build script,
+does not stage a candidate. Neither do other invocations of Cargo.
+A module may also be compiled by `build.rs` with a different
+definition of a type. The edit claim for the selected compilation
+says nothing about the result of making that edit in such a second
+compilation.
+
+With an explicit file there must be one answer. A single crate can
+read both its root and the selected module, so uniqueness alone
+proves too little. Compare the selected identity in the staged
+answer against the original `--file` path
+held by the launcher, independently of the driver's choice. A
+direct driver checks that identity before writing. For the default
+root prefer a unique library, otherwise a unique binary. In the
+presence of other candidates check that none of their input lists
+contains the selected root. Sharing or a tie fails the command.
+Only after Cargo reports success may the
 selected result and its own advice be delivered. Thus a late error
 in the same target or another target cannot leave a new published
 answer. Together these lemmas give S.
