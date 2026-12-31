@@ -187,7 +187,7 @@ fn accounting(
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
             assert_eq!(rv.notes().len(), 3);
             assert!(rv.notes()[1].ends_with("an `if`: `flow`."));
-            assert!(!rv.code_panel_string().contains("hidden"));
+            assert!(rv.code_panel_string().contains("hidden"));
         }
         "order" => {
             assert!(!gap(r, "t", 4));

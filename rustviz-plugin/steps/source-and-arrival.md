@@ -18,10 +18,9 @@ separate recipient.
 **S (source).** On publication the selected compiler text is
 `N(S₀)`, in the configuration selected below. A drawn insertion
 denotes a single editable occurrence in that compilation. The visible
-listing and every address in it are the verified
-[excerpt](15-excerpts.md) of that text. The judgment concerns checking
-the unabridged program, even when its displayed excerpt cannot be
-compiled in isolation.
+listing preserves every source row and its number under the
+[directive rule](15-excerpts.md). Every judgment concerns the
+unabridged program, including functions with no drawing.
 
 **R (arrival).** For a current successful request the reader gets
 the public view of that same P. Taking away host decorations recovers

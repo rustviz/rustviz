@@ -149,7 +149,7 @@ fn take(x: String) {}
 }
 
 #[test]
-fn only_a_function_can_receive_a_skip_and_an_impl_can_hide_its_methods() {
+fn only_the_function_can_receive_a_skip_and_the_impl_stays() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("owners.rs");
     std::fs::write(
@@ -168,11 +168,14 @@ fn shown() {}
     let rows = page["inventory"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["name"], "s");
-    for (i, line, hidden) in [(0, 2, false), (1, 4, true)] {
-        assert_eq!(rows[i]["decision"], "Author");
-        assert_eq!(rows[i]["line"], line);
-        assert_eq!(rows[i]["hidden"], hidden);
-    }
+    assert_eq!(rows[0]["decision"], "Author");
+    assert_eq!(rows[0]["line"], 2);
+    assert_eq!(rows[0]["hidden"], false);
+    assert_eq!(rows[1]["decision"], "Outside");
+    assert!(page["code_panel"].as_str().unwrap().contains("hidden"));
+    let warnings = page["author_warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0][0], 4);
     assert_eq!(rows[2]["decision"], "Inside");
 }
 
@@ -409,11 +412,8 @@ fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions(
         ],
         "{rows:?}"
     );
-    for i in [0, 1, 10] {
+    for i in [0, 1, 3, 4, 5, 6, 10] {
         assert_eq!(rows[i]["hidden"], false);
-    }
-    for i in [3, 4, 5, 6] {
-        assert_eq!(rows[i]["hidden"], true);
     }
     assert_eq!(rows[4]["line"], 9);
     assert_eq!(rows[6]["line"], 11);

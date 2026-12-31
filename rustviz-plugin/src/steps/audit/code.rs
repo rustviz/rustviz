@@ -9,7 +9,6 @@ struct Row {
     start: usize,
     content: usize,
     end: usize,
-    visible: usize,
     first: Px,
     last: Px,
     // Absolute byte position and UTF-16 column after a wide token.
@@ -34,10 +33,7 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    // Dates belong to the verified excerpt. Decide what is due at
-    // those dates before checking either panel's links or geometry.
     pub fn new(file: &File) -> Self {
-        let mut visible = 0;
         let rows = file
             .text
             .split('\n')
@@ -50,17 +46,10 @@ impl Grid {
                     .get(&(i + 1))
                     .copied()
                     .unwrap_or(start + raw.len());
-                let number = if file.author.hidden.contains(&(i + 1)) {
-                    0
-                } else {
-                    visible += 1;
-                    visible
-                };
                 Row {
                     start,
                     end,
                     content: end,
-                    visible: number,
                     first: 0,
                     last: 0,
                     offsets: vec![],
@@ -74,9 +63,6 @@ impl Grid {
         }
     }
 
-    pub fn visible(&self, row: usize) -> usize {
-        self.rows[row - 1].visible
-    }
     pub fn first(&self, row: usize) -> Px {
         self.rows[row - 1].first
     }
@@ -87,7 +73,7 @@ impl Grid {
     pub fn use_track(&mut self, row: usize, y: Px) -> Result<()> {
         let r = &mut self.rows[row - 1];
         ensure!(
-            r.visible > 0 && (r.first..=r.last).contains(&y) && (y - r.first) % 36 == 0,
+            (r.first..=r.last).contains(&y) && (y - r.first) % 36 == 0,
             "off track at {y} on row {row}"
         );
         r.tracks.insert(y);
@@ -95,11 +81,11 @@ impl Grid {
     }
 
     pub fn complete(&self) -> Result<()> {
-        for r in self.rows.iter().filter(|r| r.visible != 0) {
+        for (i, r) in self.rows.iter().enumerate() {
             ensure!(
                 r.last - r.first == 36 * (r.tracks.len().max(1) as Px - 1),
                 "unused track on row {}",
-                r.visible
+                i + 1
             );
         }
         Ok(())
@@ -107,12 +93,11 @@ impl Grid {
 
     pub fn ranges(&self, s: Site) -> Result<Vec<[usize; 3]>> {
         let mut parts = vec![];
-        for row in &self.rows[s.first - 1..s.last] {
+        for (i, row) in self.rows[s.first - 1..s.last].iter().enumerate() {
             let start = s.start.max(row.content);
             let end = s.end.min(row.end);
             if start < end {
-                ensure!(row.visible > 0, "link into a hidden row");
-                parts.push([row.visible, row.units(start), row.units(end)]);
+                parts.push([s.first + i, row.units(start), row.units(end)]);
             }
         }
         ensure!(!parts.is_empty(), "empty link");
@@ -308,9 +293,9 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
                 at.content = at.content.min(offset);
             }
             let needs_span = !class.is_empty() || !piece.is_ascii();
-            if !piece.is_empty() && needs_span && at.visible != 0 {
+            if !piece.is_empty() && needs_span {
                 let node = spans
-                    .remove(&(at.visible, at.units(offset)))
+                    .remove(&(row + 1, at.units(offset)))
                     .context("missing span")?;
                 let mut tag = Tag::open(node, "tspan")?;
                 if !class.is_empty() {
@@ -365,60 +350,54 @@ pub(super) fn inspect(
         .map(|m| m.top)
         .collect();
     let mut spans = Spans::new();
-    let digits = (file.lines.len() - file.author.hidden.len())
-        .to_string()
-        .len();
+    let digits = file.lines.len().to_string().len();
     let mut expected_width = 160;
     let mut previous: Option<&Row> = None;
     for (i, row) in grid.rows.iter_mut().enumerate() {
-        if row.visible != 0 {
-            let start = row.start;
-            let raw = &file.text[start..row.end];
-            let visible = row.visible;
-            let line = elements.next().context("missing code line")?;
-            let (center, tracks) = read_line(line, visible, digits, &mut spans, raw)?;
-            // Every advertised track must be occupied (see complete).
+        let start = row.start;
+        let raw = &file.text[start..row.end];
+        let line = elements.next().context("missing code line")?;
+        let (center, tracks) = read_line(line, i + 1, digits, &mut spans, raw)?;
+        // Every advertised track must be occupied (see complete).
+        ensure!(
+            (1..=height / 36 + 1).contains(&tracks),
+            "invalid track count"
+        );
+        let half = (tracks - 1) * 18;
+        row.first = center - half;
+        row.last = center + half;
+        let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
+        if let Some(above) = previous {
+            let mid = (above.first + above.last) / 2;
+            // Both extremes must be nearer to their own text.
             ensure!(
-                (1..=height / 36 + 1).contains(&tracks),
-                "invalid track count"
+                mid + center >= 2 * above.last + 18 && mid + center <= 2 * row.first - 18,
+                "ambiguous source row"
             );
-            let half = (tracks - 1) * 18;
-            row.first = center - half;
-            row.last = center + half;
-            let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
-            if let Some(above) = previous {
-                let mid = (above.first + above.last) / 2;
-                // Both extremes must be nearer to their own text.
-                ensure!(
-                    mid + center >= 2 * above.last + 18 && mid + center <= 2 * row.first - 18,
-                    "ambiguous source row"
-                );
-                let room = row.first - above.last;
-                ensure!(room >= 36 + header, "overlapping rows");
-                ensure!(
-                    room == 36 + header
-                        || mid + center == 2 * above.last + 18
-                        || mid + center == 2 * row.first - 18,
-                    "unused space between rows"
-                );
-            } else {
-                ensure!(row.first == 28 + header, "first baseline");
-            }
-            expected_width = expected_width.max(
-                32 + 9
-                    * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
+            let room = row.first - above.last;
+            ensure!(room >= 36 + header, "overlapping rows");
+            ensure!(
+                room == 36 + header
+                    || mid + center == 2 * above.last + 18
+                    || mid + center == 2 * row.first - 18,
+                "unused space between rows"
             );
-            if !raw.is_ascii() {
-                let mut units = 0;
-                for (byte, c) in raw.char_indices() {
-                    units += c.len_utf16();
-                    if !c.is_ascii() {
-                        row.offsets.push((start + byte + c.len_utf8(), units));
-                    }
+        } else {
+            ensure!(row.first == 28 + header, "first baseline");
+        }
+        expected_width = expected_width.max(
+            32 + 9 * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
+        );
+        if !raw.is_ascii() {
+            let mut units = 0;
+            for (byte, c) in raw.char_indices() {
+                units += c.len_utf16();
+                if !c.is_ascii() {
+                    row.offsets.push((start + byte + c.len_utf8(), units));
                 }
             }
-            previous = Some(row);
         }
+        previous = Some(row);
     }
     if let Some(p) = previous {
         ensure!(p.last == height - 30, "last baseline");

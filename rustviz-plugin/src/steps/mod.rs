@@ -91,6 +91,7 @@ enum Decision {
     Inside,
     Author {
         line: usize,
+        // Retained for readers of the existing wire format. Always false.
         hidden: bool,
     },
     Outside,

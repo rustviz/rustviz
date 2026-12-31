@@ -66,7 +66,7 @@ without needing destruction. No triangle follows just from a move.
 
 **Which X?** Paths can coincide under blocks. The file indexes local
 definitions by printed path across the crate. For a repeated path append
-the declaration's visible line, and on a shared line the one-based
+the declaration's original line, and on a shared line the one-based
 UTF-16 column as well. Thus even [a single occurrence](15/type_names.rs)
 of either X identifies the intended definition. The second
 [census](../src/steps/audit/listing/names.rs) starts from local
@@ -224,8 +224,8 @@ There is no optimality claim. If even the listing and notices cannot
 be sent, report a size failure.
 
 Apply [the inverse placement argument](delivery-proof.md) to the
-surviving obligations with their original dates and the checked
-visible row map. This proves the required multiplicities after the
+surviving obligations with their original dates on the complete
+sequence of source rows. This proves the required multiplicities after the
 [projection](15-excerpts.md). A function with an empty set of marks
 can still have a checked record. Counting records is not a count of
 visible columns.

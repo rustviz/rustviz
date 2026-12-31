@@ -957,12 +957,15 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let verify = |file: &File| publish(tcx, file, &records, page::render(file, &records));
         verify(&file).unwrap();
-        file.author.hidden.insert(17);
-        assert!(verify(&file)
-            .unwrap_err()
-            .to_string()
-            .contains("hidden rows"));
-        file.author.hidden.remove(&17);
+        let mut shortened = page::render(&file, &records);
+        let row = Document::parse(&shortened.code_panel)
+            .unwrap()
+            .descendants()
+            .find(|node| node.attribute("data-rv-line") == Some("17"))
+            .unwrap()
+            .range();
+        shortened.code_panel.replace_range(row, "");
+        assert!(publish(tcx, &file, &records, shortened).is_err());
         let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
         file.author.owners.insert(
             item,
@@ -990,9 +993,9 @@ fn names_alone_cannot_check_a_refusal_when_two_declarations_share_a_path() {
         let exact = page
             .notes
             .iter_mut()
-            .find(|n| n.contains("f::g (L4)"))
+            .find(|n| n.contains("f::g (L5)"))
             .unwrap();
-        first(exact, "f::g (L4)", "f::g (L5)");
+        first(exact, "f::g (L5)", "f::g (L6)");
         assert!(publish(tcx, &file, &records, page)
             .unwrap_err()
             .to_string()

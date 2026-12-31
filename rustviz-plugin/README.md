@@ -35,10 +35,10 @@ It assumes ordinary execution reaches each operation.
 RustViz compiles the example without running it. A body using mutable
 borrows, branches or other features beyond the lesson gets a notice.
 Its neighbors can still have timelines. Use `// rustviz: skip`
-to leave a function out silently. `// rustviz: hide` on a function's
-heading also requests removal of the source rows. See the
-[rules for excerpts](steps/15-excerpts.md) for shared rows, hidden
-definitions and skipping a local.
+to leave out a function's drawing. On a `let`, the directive asks
+to omit its variables when every other drawing can still be read.
+`// rustviz: hide` means the same thing. The code and its line
+numbers stay. See the [rules for excerpts](steps/15-excerpts.md).
 
 Start with [membership](steps/1-membership.md), then [follow each value](steps/2-values.md),
 [compare the instructions](steps/3-instructions.md),

@@ -227,19 +227,12 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
 pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> {
     let mut groups = BTreeMap::<&str, Vec<&Record>>::new();
     for r in records {
-        if !matches!(
-            file.author.owners.get(&r.owner),
-            Some(Decision::Author { hidden: true, .. })
-        ) {
-            groups.entry(&r.name).or_default().push(r);
-        }
+        groups.entry(&r.name).or_default().push(r);
     }
     let mut names = BTreeMap::new();
-    let omitted: Vec<_> = file.author.hidden.iter().copied().collect();
     for (path, group) in groups.into_iter().filter(|(_, g)| g.len() > 1) {
         for (i, r) in group.iter().enumerate() {
             let physical = file.lines.partition_point(|&b| b <= r.heading.start);
-            let n = physical - omitted.partition_point(|&row| row < physical);
             let previous = i > 0 && group[i - 1].heading.first == physical;
             let next = group
                 .get(i + 1)
@@ -247,9 +240,9 @@ pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> 
             let title = if previous || next {
                 let prefix = &file.text[file.lines[physical - 1]..r.heading.start];
                 let j = 1 + prefix.chars().map(char::len_utf16).sum::<usize>();
-                format!("{path} (L{n}, C{j})")
+                format!("{path} (L{physical}, C{j})")
             } else {
-                format!("{path} (L{n})")
+                format!("{path} (L{physical})")
             };
             names.insert(r.owner, title);
         }

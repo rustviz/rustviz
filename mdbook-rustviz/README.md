@@ -140,10 +140,9 @@ in ` ```rv ` blocks (the marker is stripped from the displayed code):
   On a `let` it requests omission of those variables. Variables needed
   for any remaining explanation stay. To omit a whole group, mark each
   declaration in it.
-- `// rustviz: hide` on an item's start asks to remove its source lines,
-  including attributes and docs, together with any drawings inside.
-  A call can keep its arrow even when the helper is off the page.
-  The item stays when its removal could change how other code reads.
+- `// rustviz: hide` is another spelling of `// rustviz: skip`.
+  Both keep all the code, including any helper a call uses. Only
+  the directive comment disappears from its line.
 
 Ineffective requests give the author a build diagnostic. The full source
 is always checked. See the [excerpt rules](../rustviz-plugin/steps/15-excerpts.md).

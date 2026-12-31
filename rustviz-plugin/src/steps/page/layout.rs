@@ -488,9 +488,9 @@ impl Figure {
     }
 }
 
-pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
+pub(super) fn place(line_count: usize, bodies: Vec<Body>) -> Scene {
     let mut width = 128;
-    let mut rows: Vec<_> = (0..lines.0.len()).map(|_| Row::default()).collect();
+    let mut rows: Vec<_> = (0..=line_count).map(|_| Row::default()).collect();
     let mut plans = Vec::new();
     // Start rows are ordered. Put each body beyond all earlier
     // ranges that still cover that row. Right edges on this stack
@@ -510,10 +510,7 @@ pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
         plans.push(plan);
     }
     let mut previous: Option<(usize, usize)> = None;
-    for (line, row) in rows.iter_mut().enumerate().skip(1) {
-        if lines.number(line) == 0 {
-            continue;
-        }
+    for row in rows.iter_mut().skip(1) {
         // Centre the text among its marks. The gap between the nearest
         // tracks must exceed the difference in half-heights or a mark
         // can lie closer to the neighbouring line. Reserve half a pitch

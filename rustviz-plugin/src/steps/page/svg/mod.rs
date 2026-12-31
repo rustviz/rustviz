@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 mod code;
 
-pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String) {
+pub(super) fn draw(file: &File, scene: &Scene) -> (String, String) {
     let css = crate::steps::style::stylesheet();
     // A shared token has one colour in the source. Keep every
     // occurrence's identity, including distinct event numbers when
@@ -19,9 +19,9 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
                 .push((fig.body.owner, p));
         }
     }
-    let (source, first) = code::panel(file, lines, scene, &css, &links);
+    let (source, first) = code::panel(file, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
-    let index = Index::new(file, lines, first);
+    let index = Index::new(file, first);
     for fig in &scene.figures {
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
         let mut a = Artist {
@@ -89,13 +89,12 @@ fn ink(p: Port) -> usize {
 // the difference once, including non-BMP characters on long rows.
 struct Index<'a> {
     file: &'a File,
-    lines: &'a Lines,
     first: Vec<usize>,
     extra: Vec<(usize, usize)>,
 }
 
 impl<'a> Index<'a> {
-    fn new(file: &'a File, lines: &'a Lines, first: Vec<usize>) -> Self {
+    fn new(file: &'a File, first: Vec<usize>) -> Self {
         let mut extra = vec![(0, 0)];
         let mut n = 0;
         for (start, c) in file.text.char_indices() {
@@ -104,12 +103,7 @@ impl<'a> Index<'a> {
                 extra.push((start + c.len_utf8(), n));
             }
         }
-        Self {
-            file,
-            lines,
-            first,
-            extra,
-        }
+        Self { file, first, extra }
     }
 
     fn offset(&self, at: usize) -> usize {
@@ -132,11 +126,7 @@ impl<'a> Index<'a> {
                 .min(*self.file.author.ends.get(&line).unwrap_or(&end));
             if lo < hi {
                 let base = self.offset(start);
-                ranges.push([
-                    self.lines.number(line),
-                    self.offset(lo) - base,
-                    self.offset(hi) - base,
-                ]);
+                ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);
             }
         }
         ranges
@@ -205,8 +195,6 @@ impl Artist<'_> {
             .join(" "));
         let json = xml(&serde_json::to_string(&details).unwrap());
         let owner = self.fig.body.owner;
-        let first = self.index.lines.number(first);
-        let last = self.index.lines.number(last);
         let id = self.serial;
         self.serial += 1;
         let extra = if kind == "fn" { " fn-trigger" } else { "" };

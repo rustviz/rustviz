@@ -63,7 +63,6 @@ struct Member<'a> {
 
 fn members<'a>(
     file: &File,
-    grid: &Grid,
     records: &'a [Record],
     page: &Page<'_>,
     limits: &BTreeMap<u32, Decision>,
@@ -118,7 +117,7 @@ fn members<'a>(
                     top: r.heading.first,
                     f,
                     h: &proof.observed,
-                    contract: Contract::derive(file, grid, f, &proof.observed, proof.literal)
+                    contract: Contract::derive(file, f, &proof.observed, proof.literal)
                         .with_context(|| format!("history {}", r.owner))?,
                 });
                 (true, None)
@@ -176,8 +175,8 @@ fn inspect(
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
+    let bodies = members(file, records, &page, limits)?;
     let mut grid = Grid::new(file);
-    let bodies = members(file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
