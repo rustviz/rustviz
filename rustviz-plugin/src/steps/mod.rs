@@ -16,6 +16,7 @@ mod formatting;
 mod history;
 mod lowered;
 mod page;
+mod paths;
 mod replay;
 pub(crate) mod selection;
 mod style;
@@ -24,6 +25,7 @@ mod values;
 mod whole;
 mod written;
 use file::{File, Site};
+use paths::Paths;
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -108,9 +110,9 @@ struct Record {
     written: Result<written::Function, Exclusion>,
     lowered: Result<lowered::Chain, Exclusion>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    values: Option<Result<history::History, values::Error>>,
+    values: Option<Result<Paths<history::History>, values::Error>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    proof: Option<Result<replay::Proof, replay::Error>>,
+    proof: Option<Result<Paths<replay::Proof>, replay::Error>>,
 }
 
 // A spelling may refer to several locals. Both sequences must list
@@ -320,7 +322,7 @@ mod tests {
                     ty,
                     mutable,
                 }],
-                normal: vec![0],
+                normal: Paths::straight(vec![0]),
                 cleanup: Default::default(),
                 parameters: 1,
                 result: Kind::UNIT,

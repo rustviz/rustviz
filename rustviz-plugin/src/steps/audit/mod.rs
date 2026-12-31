@@ -89,7 +89,8 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                     .proof
                     .as_ref()
                     .and_then(|v| v.as_ref().ok())
-                    .context("missing replay")?
+                    .and_then(|proofs| proofs.single())
+                    .context("expected single replay")?
                     .observed;
                 let shared = [i.wrapping_sub(1), i + 1].into_iter().any(|j| {
                     records

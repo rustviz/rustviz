@@ -3,7 +3,7 @@
 use super::{
     history::{Action::*, *},
     written::{Action as Statement, Expr, Form, Function, Ingredient, Place, Scope, Slot},
-    Kind,
+    Kind, Paths,
 };
 use serde::Serialize;
 
@@ -539,7 +539,7 @@ impl Frame<'_> {
     }
 }
 
-pub(super) fn evaluate(f: &Function) -> Check<History> {
+pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
     let mut frame = Frame {
         f,
         slots: vec![State::Empty; f.bindings.len()],
@@ -554,13 +554,13 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
     }
     frame.scope(&f.body, &f.result, Destination::Caller, true)?;
     let shared = carriers::predict(f, &frame.events, &frame.closes)?;
-    Ok(History {
+    Ok(Paths::straight(History {
         gaps: answer(f, &frame.events, frame.cuts, &shared),
         shared,
         exit: frame.slots,
         closes: frame.closes,
         events: frame.events,
-    })
+    }))
 }
 
 // Scan each suffix only as far as the following cut. A write erases

@@ -14,7 +14,7 @@ use super::{
     history::{Action::*, *},
     lowered,
     written::{Function, Place, Slot},
-    Kind, LocalDefId, TyCtxt,
+    Kind, LocalDefId, Paths, TyCtxt,
 };
 use outline::{site, token, Outline};
 use rustc_middle::mir::{
@@ -33,6 +33,7 @@ pub(super) enum Error {
         step: usize,
         reason: &'static str,
     },
+    Choices,
     RuntimePath,
     RuntimeDrop,
     Ownership,
@@ -741,12 +742,6 @@ impl<'tcx> Machine<'_, 'tcx> {
             std::mem::take(&mut self.parts),
         )
     }
-
-    fn walk(mut self) -> Check<(History, loans::Evidence)> {
-        let mut h = self.trace()?;
-        let proof = loans::check(&self, &mut h)?;
-        Ok((h, proof))
-    }
 }
 
 fn compare<T: PartialEq + std::fmt::Debug>(
@@ -786,10 +781,17 @@ pub(super) fn check(
     file: &File,
     def: LocalDefId,
     f: &Function,
-    proposed: &History,
+    proposed: &Paths<History>,
     program: &lowered::Chain,
-) -> Check<Proof> {
-    Machine::load(tcx, file, def, f, program)?.verify(proposed)
+) -> Check<Paths<Proof>> {
+    // Neither the source paths nor their payloads guide the walk.
+    let proofs = program
+        .normal
+        .try_map(|path| Machine::load(tcx, file, def, f, program)?.observe(&path.value))?;
+    for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {
+        agree(history, &proof.observed)?;
+    }
+    Ok(proofs)
 }
 
 impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
@@ -848,10 +850,20 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         })
     }
 
-    fn verify(self, proposed: &History) -> Check<Proof> {
+    fn observe(mut self, blocks: &[usize]) -> Check<Proof> {
         let drops = self.retained.iter().map(|bb| bb.index()).collect();
-        let (observed, loans) = self.walk()?;
-        agree(proposed, &observed)?;
+        let mut observed = self.trace()?;
+        // Even an empty block has a terminator at index zero.
+        if !self
+            .path
+            .iter()
+            .filter(|p| p.statement_index == 0)
+            .map(|p| p.block.index())
+            .eq(blocks.iter().copied())
+        {
+            return Err(Error::RuntimePath);
+        }
+        let loans = loans::check(&self, &mut observed)?;
         Ok(Proof {
             events: observed.events.len(),
             gaps: observed.gaps.len(),

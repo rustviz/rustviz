@@ -1,6 +1,6 @@
 //! The common vocabulary of the lesson. No compiler objects or layout
-//! decisions. Slots index the accepted bindings, events index this
-//! function's list. Both indices start at zero.
+//! decisions. Slots index the function's accepted bindings. Event IDs
+//! index only this path's list. Both indices start at zero.
 use super::{
     written::{Place, Slot},
     Kind, Site,

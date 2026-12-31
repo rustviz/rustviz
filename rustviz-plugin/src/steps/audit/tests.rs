@@ -327,7 +327,8 @@ fn an_omission_requires_a_distinct_operand() {
             .as_mut()
             .unwrap()
             .as_mut()
-            .unwrap();
+            .unwrap()
+            .single_mut();
         let history::Action::Compute { args, .. } = &mut h.events[4].action else {
             panic!("expected a + b");
         };
@@ -347,6 +348,7 @@ fn an_omission_requires_a_distinct_operand() {
             .unwrap()
             .as_mut()
             .unwrap()
+            .single_mut()
             .observed;
         let history::Action::Compute { args, .. } = &mut checked.events[4].action else {
             panic!("checked a + b")
@@ -388,7 +390,7 @@ fn the_checked_loan_reaches_the_page_even_if_the_drawing_input_changes() {
         let change = |records: &mut [Record], damage: fn(&mut History)| {
             let target = records.iter_mut().find(|r| r.name == "separate").unwrap();
             let h = target.values.as_mut().unwrap().as_mut().unwrap();
-            damage(h);
+            damage(h.single_mut());
         };
         // Before a = r, both r and s are needed. Omit r without
         // changing the owner's access, final date or winning name.
@@ -430,7 +432,8 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
             .as_mut()
             .unwrap()
             .as_mut()
-            .unwrap();
+            .unwrap()
+            .single_mut();
         h.shared.ends[0].by = history::Holder::Named {
             slot: 1,
             receipt: 2,
@@ -469,7 +472,8 @@ fn two_copies_in_one_call_need_both_argument_links() {
             .as_mut()
             .unwrap()
             .as_mut()
-            .unwrap();
+            .unwrap()
+            .single_mut();
         h.gaps[2].slots[0].demands.pop().unwrap();
         let p = page::render(&file, &records);
         let err = publish(&file, &records, p).unwrap_err();
@@ -539,7 +543,8 @@ fn simultaneous_ends_keep_their_own_issues() {
             .as_mut()
             .unwrap()
             .as_mut()
-            .unwrap();
+            .unwrap()
+            .single_mut();
         let ends = &mut h.shared.ends;
         assert_eq!(ends[0].after, ends[1].after);
         assert_ne!(ends[0].issue, ends[1].issue);
@@ -579,7 +584,8 @@ fn a_simultaneous_end_is_different_from_a_later_one() {
             .as_mut()
             .unwrap()
             .as_mut()
-            .unwrap();
+            .unwrap()
+            .single_mut();
         let i = h
             .closes
             .iter()
@@ -622,7 +628,8 @@ fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
             .as_mut()
             .unwrap()
             .as_mut()
-            .unwrap();
+            .unwrap()
+            .single_mut();
         h.shared.arguments.get_mut(&7).unwrap().through = None;
         assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
