@@ -184,6 +184,7 @@ pub(super) fn body(
         incoming: BTreeMap::new(),
     };
     book.events();
+    book.group_results();
     let mut ends = vec![];
     for (slot, state) in h.exit.iter().enumerate() {
         let reason = match state {
@@ -287,7 +288,7 @@ impl Book<'_> {
             row,
             dots,
             arrow,
-            sign,
+            signs: sign.into_iter().collect(),
         });
     }
 
@@ -298,15 +299,47 @@ impl Book<'_> {
         if let Some(&i) = self.incoming.get(&(id, row)) {
             let m = &mut self.body.moments[i];
             let incoming = m.arrow.as_ref().unwrap().word.clone();
-            m.sign.as_mut().unwrap().words = vec![incoming, word];
+            m.signs[0].words = vec![incoming, word];
         } else {
             let mut m = Moment::dots(row, vec![]);
-            m.sign = Some(Sign {
+            m.signs.push(Sign {
                 call: id,
                 words: vec![word],
             });
             self.body.moments.push(m);
         }
+    }
+
+    // A free result can stand by its recipient's own result sign.
+    // Consumers come later. Walking backwards finds the same-row
+    // destination even for a whole chain, moving each sign once.
+    fn group_results(&mut self) {
+        let mut anchor = BTreeMap::new();
+        let moments = &mut self.body.moments;
+        for i in (0..moments.len()).rev() {
+            let m = &mut moments[i];
+            let Some(call) = m.signs.first().map(|s| s.call) else {
+                continue;
+            };
+            let key = (call, m.row);
+            if let Some(a) = &m.arrow {
+                if a.from == Port::Function(call) {
+                    anchor.insert(key, i);
+                }
+                continue;
+            }
+            let Destination::Argument(consumer) = self.to[call] else {
+                unreachable!()
+            };
+            if let Some(&at) = anchor.get(&(consumer, m.row)) {
+                let sign = m.signs.pop().unwrap();
+                moments[at].signs.push(sign);
+                anchor.insert(key, at);
+            } else {
+                anchor.insert(key, i);
+            }
+        }
+        moments.retain(|m| m.arrow.is_some() || !m.signs.is_empty() || !m.dots.is_empty());
     }
 
     fn supply(&mut self, id: Id, from: Port, token: Site, ty: Kind) {

@@ -175,6 +175,38 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
 }
 
 #[test]
+fn nested_results_stand_by_the_call_they_feed() {
+    let page = draw("2/results");
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for row in ["8", "12", "16"] {
+        let sign = |name| {
+            let mark = marks(&timeline, "fn").find(|&n| at(n, row, name)).unwrap();
+            let text = mark.last_element_child().unwrap();
+            let coord = |key: &str| text.attribute(key).unwrap().parse::<usize>().unwrap();
+            (coord("x"), coord("y"))
+        };
+        let (x, y) = sign("id");
+        assert_eq!(sign("String::from"), (x + 24, y));
+    }
+}
+
+#[test]
+fn a_qualified_path_is_visible_in_both_hovers() {
+    let page = draw("3/paths");
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (kind, caption) in [
+        ("fn", "<Text>::from"),
+        ("arrow", "<Text>::from moves a String to the caller."),
+    ] {
+        let mark = marks(&timeline, kind)
+            .find(|&n| at(n, "12", "<Text>::from"))
+            .unwrap();
+        assert_eq!(mark.attribute("data-tooltip-text"), Some(caption));
+        assert_eq!(details(mark)["pieces"], json!([[[12, 4, 16]]]));
+    }
+}
+
+#[test]
 fn all_review_files_have_both_panels_and_a_complete_inventory() {
     for file in [
         "1/admit",

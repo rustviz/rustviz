@@ -8,6 +8,7 @@ use unicode_width::UnicodeWidthStr;
 const PITCH: usize = 36;
 const SIDE: usize = 34;
 const MARGIN: usize = 12;
+const NEXT_SIGN: usize = 24;
 
 #[derive(Default)]
 pub(super) struct Row {
@@ -176,7 +177,7 @@ impl Track {
         &mut self,
         dots: Vec<Dot>,
         route: Option<Route>,
-        sign: Option<Sign>,
+        signs: Vec<Sign>,
         x: &[usize],
         edge: &mut usize,
     ) {
@@ -190,9 +191,9 @@ impl Track {
                 self.dots.insert(at, d);
             }
         }
-        if let Some(sign) = sign {
+        for (i, sign) in signs.into_iter().enumerate() {
             let at = match &route {
-                Some(r) if r.arrow.from == Port::Function(sign.call) => r.start,
+                Some(r) if matches!(r.arrow.from, Port::Function(_)) => r.start + i * NEXT_SIGN,
                 Some(r) => r.end,
                 None => {
                     *edge += 30;
@@ -215,10 +216,23 @@ impl Plan {
         // can already be occupied. Reserve its entire horizontal extent.
         let mut right = rows[body.top].right.max(MARGIN);
         let mut x = vec![];
-        for col in &body.columns {
+        // A same-row argument stands to the right of the consuming
+        // call's result sign. Reserve the largest group in each column.
+        let mut extra = vec![0; body.columns.len()];
+        for m in &body.moments {
+            if let Some(Arrow {
+                from: Port::Function(_),
+                to: Port::Column(s),
+                ..
+            }) = &m.arrow
+            {
+                extra[*s] = extra[*s].max((m.signs.len() - 1) * NEXT_SIGN);
+            }
+        }
+        for (col, pad) in body.columns.iter().zip(extra) {
             let half = (5 * col.label.width() + 14).max(52);
             x.push(right + half);
-            right += 2 * half;
+            right += 2 * half + pad;
         }
         let end = right;
         rows[body.top].header |= !x.is_empty();
@@ -227,6 +241,9 @@ impl Plan {
         for m in std::mem::take(&mut body.moments) {
             let edge = extras.entry(m.row).or_insert(end);
             let route = m.arrow.map(|a| Route::new(a, &x, edge));
+            if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
+                *edge += m.signs.len().saturating_sub(1) * NEXT_SIGN;
+            }
             let tracks = bands.entry(m.row).or_default();
             if tracks
                 .last()
@@ -237,7 +254,7 @@ impl Plan {
             tracks
                 .last_mut()
                 .unwrap()
-                .add(m.dots, route, m.sign, &x, edge);
+                .add(m.dots, route, m.signs, &x, edge);
             rows[m.row].tracks = rows[m.row].tracks.max(tracks.len());
             right = right.max(*edge);
         }

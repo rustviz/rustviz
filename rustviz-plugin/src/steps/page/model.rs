@@ -80,7 +80,7 @@ pub(super) struct Moment {
     pub row: usize,
     pub dots: Vec<Dot>,
     pub arrow: Option<Arrow>,
-    pub sign: Option<Sign>,
+    pub signs: Vec<Sign>,
 }
 
 impl Moment {
@@ -89,7 +89,7 @@ impl Moment {
             row,
             dots,
             arrow: None,
-            sign: None,
+            signs: vec![],
         }
     }
 }
