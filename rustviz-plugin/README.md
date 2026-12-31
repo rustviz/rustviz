@@ -20,6 +20,11 @@ Each of those routes calls into the binaries this crate produces
 
 ![A RustViz visualization: the code panel on the left, the ownership and borrow timeline on the right](https://raw.githubusercontent.com/rustviz/rustviz/main/rustviz-plugin/src/svg_generator/rv2_example.png)
 
+## Reviewing the moves lesson
+
+Start with [which functions the lesson accepts](steps/1-membership.md).
+The trace is opt-in and runs through the plugin driver.
+
 ## Installing
 
 The standard install path is via the `rustviz` CLI's bootstrap, which

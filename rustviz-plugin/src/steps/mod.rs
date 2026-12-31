@@ -1,0 +1,255 @@
+//! The first lesson accepts a small intersection of two languages.
+//! Keep the two decisions and the evidence for an exclusion. Rendering
+//! and even the presence of named variables are irrelevant here.
+use rustc_hir::def::DefKind;
+use rustc_hir::def_id::LocalDefId;
+use rustc_middle::ty::TyCtxt;
+use rustc_span::Span;
+use serde::{Deserialize, Serialize};
+
+mod file;
+mod lowered;
+mod written;
+use file::{File, Site};
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Trace {
+    Membership,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Kind {
+    I32,
+    Bool,
+    Unit,
+    String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Reason {
+    FunctionItem,
+    Header,
+    Generic,
+    Expansion,
+    Attribute,
+    Type,
+    Name,
+    Pattern,
+    Block,
+    UnsupportedStatement,
+    Expression,
+    Adjustment,
+    Call,
+    Projection,
+    UnsupportedOperand,
+    UnsupportedValue,
+    Branch,
+    Cycle,
+    Detached,
+    Cleanup,
+    MissingSource,
+    MissingFacts,
+}
+
+type Check<T> = Result<T, (Reason, Span)>;
+
+#[derive(Serialize)]
+struct Exclusion {
+    reason: Reason,
+    site: Option<Site>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "decision")]
+enum Decision {
+    Inside,
+    Author {
+        line: usize,
+        hidden: bool,
+    },
+    Outside,
+    Unchecked,
+    Crowded {
+        line: usize,
+        transfers: usize,
+        limit: usize,
+    },
+    TooLarge {
+        dimension: &'static str,
+        measured: usize,
+        limit: usize,
+    },
+}
+
+#[derive(Serialize)]
+struct Record {
+    name: String,
+    owner: u32,
+    heading: Site,
+    #[serde(flatten)]
+    decision: Decision,
+    written: Result<written::Function, Exclusion>,
+    lowered: Result<lowered::Chain, Exclusion>,
+}
+
+// The first point at which the two recognizers meet. The name
+// bijection is sound only because each side rejected duplicates.
+fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
+    chain.result == f.result
+        && chain.parameters == f.parameters
+        && chain.roots.len() == f.bindings.len()
+        && f.bindings.iter().enumerate().all(|(i, b)| {
+            chain.roots.get(&b.name).is_some_and(|r| {
+                b.ty == r.ty
+                    && b.mutable == r.mutable
+                    && if i < f.parameters {
+                        r.local == i + 1
+                    } else {
+                        r.local > chain.parameters
+                    }
+            })
+        })
+}
+
+// Only a successful pair can reach the constructor. A compiler
+// disagreement on a source member is a finding, never an exclusion
+// by syntax. A source exclusion can survive erasure in MIR.
+fn decide(
+    author: Option<file::Omission>,
+    source: &Check<written::Function>,
+    code: &Check<lowered::Chain>,
+) -> Decision {
+    const PER_ROW: usize = 16;
+    if let Some(file::Omission { line, hidden }) = author {
+        return Decision::Author { line, hidden };
+    }
+    let written = match source {
+        Err((Reason::MissingSource, _)) => return Decision::Unchecked,
+        Err(_) => return Decision::Outside,
+        Ok(f) => f,
+    };
+    let Ok(chain) = code else {
+        return Decision::Unchecked;
+    };
+    if !agree(chain, written) {
+        return Decision::Unchecked;
+    }
+    if let Some(&(line, transfers)) = written.busiest.as_ref().filter(|p| p.1 > PER_ROW) {
+        return Decision::Crowded {
+            line,
+            transfers,
+            limit: PER_ROW,
+        };
+    }
+    if let Some((dimension, measured, limit)) = chain.size.excess() {
+        return Decision::TooLarge {
+            dimension,
+            measured,
+            limit,
+        };
+    }
+    Decision::Inside
+}
+
+fn read(tcx: TyCtxt<'_>, file: &File) -> Vec<Record> {
+    let mut owners: Vec<_> = tcx
+        .hir_body_owners()
+        .filter(|&d| matches!(tcx.def_kind(d), DefKind::Fn | DefKind::AssocFn))
+        .filter_map(|d| Some((d, file.site(tcx.def_span(d).source_callsite())?)))
+        .collect();
+    owners.sort_by_key(|&(d, s)| (s.start, d.local_def_index.as_u32()));
+    let omissions = file.omissions(tcx, &owners);
+    let explain = |(reason, span): (Reason, Span)| Exclusion {
+        reason,
+        site: file.site(span.source_callsite()),
+    };
+    owners
+        .into_iter()
+        .map(|(d, heading)| {
+            let owner = d.local_def_index.as_u32();
+            let written = written::read(tcx, file, d);
+            let lowered = lowered::read(tcx, d);
+            let decision = decide(omissions.get(&owner).copied(), &written, &lowered);
+            Record {
+                name: tcx.def_path_str(d),
+                owner,
+                heading,
+                decision,
+                written: written.map_err(explain),
+                lowered: lowered.map_err(explain),
+            }
+        })
+        .collect()
+}
+
+pub(super) fn emit(tcx: TyCtxt<'_>, wanted: Option<&str>, trace: Trace) {
+    if tcx.dcx().has_errors().is_some() {
+        return;
+    }
+    let Some(file) = File::select(tcx, wanted) else {
+        tcx.dcx()
+            .err("rustviz: the requested source file is unavailable in this crate");
+        return;
+    };
+    let records = read(tcx, &file);
+    let output = match trace {
+        Trace::Membership => serde_json::to_string(&records),
+    };
+    match output {
+        Ok(text) => println!("{text}"),
+        Err(error) => {
+            tcx.dcx()
+                .err(format!("rustviz: cannot serialize lesson trace: {error}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disagreement_is_never_a_syntax_or_capacity_refusal() {
+        let site = Site {
+            first: 1,
+            last: 1,
+            start: 0,
+            end: 1,
+        };
+        let f = Ok(written::Function {
+            block: site,
+            result: Kind::Unit,
+            parameters: 1,
+            bindings: vec![written::Binding {
+                name: "n".into(),
+                token: site,
+                ty: Kind::I32,
+                mutable: false,
+            }],
+            statements: vec![],
+            tail: None,
+            busiest: Some((1, 1)),
+        });
+        let compare = |local, ty, mutable| {
+            let chain = lowered::Chain {
+                roots: [("n".into(), lowered::Root { local, ty, mutable })].into(),
+                normal: vec![0],
+                cleanup: Default::default(),
+                parameters: 1,
+                result: Kind::Unit,
+                size: Default::default(),
+            };
+            decide(None, &f, &Ok(chain))
+        };
+        assert!(matches!(compare(1, Kind::I32, false), Decision::Inside));
+        for fail in [
+            compare(2, Kind::I32, false),
+            compare(1, Kind::Bool, false),
+            compare(1, Kind::I32, true),
+            decide(None, &f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),
+        ] {
+            assert!(matches!(fail, Decision::Unchecked));
+        }
+    }
+}

@@ -17,6 +17,10 @@ exclude = [
     "tests/"
 ]
 
+[[test]]
+name = "steps"
+path = "steps/check.rs"
+
 [dependencies]
 clap = {version = "4.4", features = ["derive"]}
 serde = {version = "1", features = ["derive"]}

@@ -1,0 +1,498 @@
+//! A second recognizer on the MIR that borrow checking used. The
+//! normal chain is ordered by successors, never by block number.
+use super::{Check, DefKind, Kind, LocalDefId, Reason::*, Span, TyCtxt};
+use rustc_hir::def_id::DefId;
+use rustc_middle::mir::{
+    self, Body, Operand, Place, Rvalue, StatementKind as S, TerminatorKind as T,
+};
+use rustc_middle::ty::{self, Ty};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Serialize)]
+pub(super) struct Chain {
+    pub normal: Vec<usize>,
+    pub cleanup: BTreeSet<usize>,
+    pub roots: BTreeMap<String, Root>,
+    pub parameters: usize,
+    pub result: Kind,
+    pub size: Size,
+}
+
+#[derive(Serialize)]
+pub(super) struct Root {
+    pub local: usize,
+    pub ty: Kind,
+    pub mutable: bool,
+}
+
+#[derive(Serialize, Default)]
+pub(super) struct Size {
+    locals: usize,
+    locations: usize,
+    rows: usize,
+    occurrences: usize,
+    path_cells: usize,
+}
+
+impl Size {
+    pub fn excess(&self) -> Option<(&'static str, usize, usize)> {
+        // Charge scratch and cleanup even if they have no visible
+        // column. Saturation cannot wrap a large input into the lesson.
+        let grid = self
+            .locals
+            .max(1)
+            .saturating_mul(self.locations.max(self.rows));
+        let uses = self
+            .occurrences
+            .saturating_mul(self.occurrences.max(self.locations));
+        [
+            ("grid", grid, 1_200_000),
+            ("uses", uses, 1_200_000),
+            ("paths", self.path_cells, 400_000_000),
+        ]
+        .into_iter()
+        .find(|&(_, measured, limit)| measured > limit)
+    }
+}
+
+fn size(facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>, rows: usize) -> Check<Size> {
+    use mir::{
+        visit::{PlaceContext, Visitor},
+        Local, Location,
+    };
+    struct Count(Vec<usize>);
+    impl<'tcx> Visitor<'tcx> for Count {
+        fn visit_local(&mut self, l: Local, _: PlaceContext, _: Location) {
+            self.0[l.index()] = self.0[l.index()].saturating_add(1);
+        }
+    }
+    let b = &facts.body;
+    let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
+    let paths = input
+        .path_is_var
+        .len()
+        .saturating_add(input.child_path.len());
+    let path_cells = input
+        .cfg_edge
+        .len()
+        .saturating_mul(paths)
+        .saturating_add(input.subset_base.len());
+    let mut count = Count(vec![0; b.local_decls.len()]);
+    let mut locations = 0usize;
+    for (block, bb) in b.basic_blocks.iter_enumerated() {
+        locations = locations
+            .saturating_add(bb.statements.len())
+            .saturating_add(1);
+        for (statement_index, s) in bb.statements.iter().enumerate() {
+            count.visit_statement(
+                s,
+                Location {
+                    block,
+                    statement_index,
+                },
+            );
+        }
+        count.visit_terminator(
+            bb.terminator(),
+            Location {
+                block,
+                statement_index: bb.statements.len(),
+            },
+        );
+    }
+    Ok(Size {
+        locals: b.local_decls.len() - 1,
+        locations,
+        rows,
+        occurrences: count.0.into_iter().max().unwrap_or(0),
+        path_cells,
+    })
+}
+
+fn scalar(t: Ty<'_>) -> bool {
+    t.is_unit() || t.is_bool() || matches!(t.kind(), ty::Int(ty::IntTy::I32))
+}
+
+fn classify(tcx: TyCtxt<'_>, t: Ty<'_>, at: Span) -> Check<Kind> {
+    if t.is_unit() {
+        return Ok(Kind::Unit);
+    }
+    if t.is_bool() {
+        return Ok(Kind::Bool);
+    }
+    if matches!(t.kind(), ty::Int(ty::IntTy::I32)) {
+        return Ok(Kind::I32);
+    }
+    if matches!(t.kind(),ty::Adt(d,args) if args.is_empty() && Some(d.did())==tcx.lang_items().string())
+    {
+        return Ok(Kind::String);
+    }
+    Err((Type, at))
+}
+
+fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
+    if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
+        return Err((FunctionItem, at));
+    }
+    if tcx.generics_of(id).count() != 0 {
+        return Err((Generic, at));
+    }
+    let sig = tcx
+        .fn_sig(id)
+        .instantiate_identity()
+        .skip_norm_wip()
+        .skip_binder();
+    if !sig.is_fn_trait_compatible() || tcx.is_const_fn(id) {
+        return Err((Header, at));
+    }
+    for &t in sig.inputs() {
+        classify(tcx, t, at)?;
+    }
+    classify(tcx, sig.output(), at)?;
+    Ok(())
+}
+
+fn place(p: Place<'_>, at: Span) -> Check<()> {
+    if p.projection.is_empty() {
+        Ok(())
+    } else {
+        Err((Projection, at))
+    }
+}
+
+fn operand(o: &Operand<'_>, at: Span) -> Check<()> {
+    match o {
+        Operand::Copy(p) | Operand::Move(p) => place(*p, at),
+        Operand::Constant(c) if scalar(c.const_.ty()) => Ok(()),
+        _ => Err((UnsupportedOperand, at)),
+    }
+}
+
+fn statement(s: &mir::Statement<'_>) -> Check<()> {
+    let at = s.source_info.span;
+    if at.from_expansion() {
+        return Err((Expansion, at));
+    }
+    match &s.kind {
+        S::StorageLive(_) | S::StorageDead(_) | S::Nop => Ok(()),
+        S::AscribeUserType(pair, _) => place(pair.0, at),
+        S::FakeRead(pair) if matches!(pair.0, mir::FakeReadCause::ForLet(None)) => {
+            place(pair.1, at)
+        }
+        S::Assign(pair) => {
+            place(pair.0, at)?;
+            match &pair.1 {
+                Rvalue::Use(o) => operand(o, at),
+                Rvalue::Aggregate(k, fields)
+                    if matches!(**k, mir::AggregateKind::Tuple) && fields.is_empty() =>
+                {
+                    Ok(())
+                }
+                _ => Err((UnsupportedValue, at)),
+            }
+        }
+        _ => Err((UnsupportedStatement, at)),
+    }
+}
+
+/// A compiler constant containing the literal is the sole exception
+/// to the plain by-value call signature. Do not accept a scratch
+/// reference, a named constant or a projected place as its input.
+fn construction<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    id: rustc_hir::def_id::DefId,
+    generics: ty::GenericArgsRef<'tcx>,
+    input: &Operand<'tcx>,
+    dest: Ty<'tcx>,
+) -> bool {
+    if generics.len() != 2
+        || tcx.get_diagnostic_item(rustc_span::Symbol::intern("from_fn")) != Some(id)
+        || !matches!(dest.kind(),ty::Adt(a,params) if params.is_empty() && Some(a.did())==tcx.lang_items().string())
+        || generics[0].as_type() != Some(dest)
+    {
+        return false;
+    }
+    let Operand::Constant(c) = input else {
+        return false;
+    };
+    let mir::Const::Val(mir::ConstValue::Slice { .. }, kind) = c.const_ else {
+        return false;
+    };
+    let shared = |t: Ty<'tcx>| matches!(t.kind(),ty::Ref(_,r,m) if !m.is_mut() && matches!(r.kind(),ty::Str));
+    shared(kind) && generics[1].as_type().is_some_and(shared)
+}
+
+/// A normal drop or call can have an unwind edge without introducing
+/// a second ordinary path. Every such edge must lead into cleanup.
+/// There is no forgotten suffix after return and no unwritten loop.
+fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+    let mut normal = Vec::new();
+    let mut unwind_blocks = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![(mir::START_BLOCK, false)];
+    while let Some((mut bb, cleanup)) = pending.pop() {
+        let mut chain = BTreeSet::new();
+        loop {
+            let block = &b.basic_blocks[bb];
+            let term = block.terminator();
+            let at = term.source_info.span;
+            if block.is_cleanup != cleanup {
+                return Err((Cleanup, at));
+            }
+            if !chain.insert(bb) {
+                return Err((Cycle, at));
+            }
+            if !visited.insert(bb) {
+                break;
+            }
+            if cleanup {
+                unwind_blocks.insert(bb.index());
+            } else {
+                normal.push(bb.index());
+            }
+            for s in &block.statements {
+                statement(s)?;
+            }
+            if at.from_expansion() {
+                return Err((Expansion, at));
+            }
+            let (target, unwind) = match &term.kind {
+                T::Goto { target } => {
+                    bb = *target;
+                    continue;
+                }
+                T::Return if !cleanup => break,
+                T::UnwindResume | T::UnwindTerminate(_) if cleanup => break,
+                T::Drop {
+                    place: p,
+                    target,
+                    unwind,
+                    drop: None,
+                    async_fut: None,
+                    ..
+                } => {
+                    place(*p, at)?;
+                    (*target, *unwind)
+                }
+                T::Call {
+                    func,
+                    args,
+                    destination,
+                    target: Some(target),
+                    unwind,
+                    call_source: mir::CallSource::Normal,
+                    ..
+                } if !cleanup => {
+                    let Operand::Constant(f) = func else {
+                        return Err((Call, at));
+                    };
+                    let ty::FnDef(id, params) = *f.const_.ty().kind() else {
+                        return Err((Call, at));
+                    };
+                    place(*destination, at)?;
+                    if params.is_empty() && signature(tcx, id, at).is_ok() {
+                        for arg in args.iter() {
+                            operand(&arg.node, arg.span)?;
+                        }
+                    } else if args.len() != 1
+                        || !construction(
+                            tcx,
+                            id,
+                            params,
+                            &args[0].node,
+                            b.local_decls[destination.local].ty,
+                        )
+                    {
+                        return Err((Call, at));
+                    }
+                    (*target, *unwind)
+                }
+                T::Call { .. } => return Err((Call, at)),
+                _ => return Err((Branch, at)),
+            };
+            if let mir::UnwindAction::Cleanup(edge) = unwind {
+                if cleanup {
+                    return Err((Cleanup, at));
+                }
+                pending.push((edge, true));
+            }
+            bb = target;
+        }
+    }
+    if let Some((_, block)) = b
+        .basic_blocks
+        .iter_enumerated()
+        .find(|(bb, _)| !visited.contains(bb))
+    {
+        return Err((Detached, block.terminator().source_info.span));
+    }
+    Ok((normal, unwind_blocks))
+}
+
+pub(super) fn read(tcx: TyCtxt<'_>, id: LocalDefId) -> Check<Chain> {
+    signature(tcx, id.to_def_id(), tcx.def_span(id))?;
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
+    let b = &facts.body;
+    if b.span.from_expansion() {
+        return Err((Expansion, b.span));
+    }
+    // In particular, cfg can erase an attributed statement before
+    // there is any MIR to inspect. Use the span of this actual body.
+    let snippet = tcx
+        .sess
+        .source_map()
+        .span_to_snippet(b.span)
+        .map_err(|_| (MissingSource, b.span))?;
+    use rustc_lexer::TokenKind as K;
+    let mut at = b.span.lo();
+    let mut function = false;
+    for token in rustc_lexer::tokenize(&snippet, rustc_lexer::FrontmatterAllowed::No) {
+        let end = at + rustc_span::BytePos(token.len);
+        let here = b.span.with_lo(at).with_hi(end);
+        match token.kind {
+            K::Pound
+            | K::LineComment { doc_style: Some(_) }
+            | K::BlockComment {
+                doc_style: Some(_), ..
+            } => return Err((Attribute, here)),
+            K::Bang => return Err((Expansion, here)),
+            K::Ident if token.len == 2 => {
+                let start = (at - b.span.lo()).0 as usize;
+                function |= &snippet[start..start + 2] == "fn";
+            }
+            K::OpenBrace if !function => return Err((FunctionItem, here)),
+            _ => (),
+        }
+        at = end;
+    }
+    // A delegation can lower to the same call as a forwarding
+    // function. Only the latter has a written fn before its body.
+    if !function || !snippet.ends_with('}') {
+        return Err((FunctionItem, b.span));
+    }
+    if b.coroutine.is_some() || b.is_polymorphic {
+        return Err((Header, b.span));
+    }
+
+    let mut roots = BTreeMap::new();
+    let mut slots = BTreeSet::new();
+    for info in &b.var_debug_info {
+        let at = info.source_info.span;
+        if at.from_expansion() {
+            return Err((Expansion, at));
+        }
+        let mir::VarDebugInfoContents::Place(p) = info.value else {
+            return Err((Pattern, at));
+        };
+        if info.composite.is_some() {
+            return Err((Pattern, at));
+        }
+        place(p, at)?;
+        let d = &b.local_decls[p.local];
+        let root = Root {
+            local: p.local.index(),
+            ty: classify(tcx, d.ty, at)?,
+            mutable: d.mutability.is_mut(),
+        };
+        if roots.insert(info.name.to_string(), root).is_some() || !slots.insert(p.local) {
+            return Err((Name, at));
+        }
+    }
+    for (l, d) in b.local_decls.iter_enumerated() {
+        let at = d.source_info.span;
+        if at.from_expansion() {
+            return Err((Expansion, at));
+        }
+        let named = d.is_user_variable() || (1..=b.arg_count).contains(&l.index());
+        if slots.contains(&l) != named {
+            return Err((Pattern, at));
+        }
+        if named {
+            if let mir::LocalInfo::User(form) = d.local_info() {
+                if !matches!(
+                    form,
+                    mir::BindingForm::Var(mir::VarBindingForm {
+                        binding_mode: rustc_hir::BindingMode(rustc_hir::ByRef::No, _),
+                        ..
+                    })
+                ) {
+                    return Err((Pattern, at));
+                }
+            }
+        }
+        classify(tcx, d.ty, at)?;
+    }
+    let (normal, cleanup) = blocks(tcx, b)?;
+    Ok(Chain {
+        normal,
+        cleanup,
+        roots,
+        parameters: b.arg_count,
+        result: classify(tcx, b.local_decls[mir::RETURN_PLACE].ty, b.span)?,
+        size: size(facts, snippet.lines().count())?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inclusive_bounds_and_saturation() {
+        let exact = Size {
+            locals: 400,
+            locations: 3000,
+            rows: 800,
+            occurrences: 400,
+            path_cells: 400_000_000,
+        };
+        assert_eq!(exact.excess(), None);
+        for (s, excess) in [
+            (
+                Size {
+                    locals: 401,
+                    ..exact
+                },
+                ("grid", 1_203_000, 1_200_000),
+            ),
+            (
+                Size {
+                    rows: 3001,
+                    ..exact
+                },
+                ("grid", 1_200_400, 1_200_000),
+            ),
+            (
+                Size {
+                    occurrences: 401,
+                    ..exact
+                },
+                ("uses", 1_203_000, 1_200_000),
+            ),
+            (
+                Size {
+                    path_cells: 400_000_001,
+                    ..exact
+                },
+                ("paths", 400_000_001, 400_000_000),
+            ),
+            (
+                Size {
+                    rows: usize::MAX,
+                    ..exact
+                },
+                ("grid", usize::MAX, 1_200_000),
+            ),
+            (
+                Size {
+                    occurrences: usize::MAX,
+                    ..exact
+                },
+                ("uses", usize::MAX, 1_200_000),
+            ),
+        ] {
+            assert_eq!(s.excess(), Some(excess));
+        }
+    }
+}

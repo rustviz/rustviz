@@ -19,6 +19,7 @@ extern crate rustc_driver;
 extern crate rustc_data_structures;
 extern crate rustc_hir;
 extern crate rustc_interface;
+extern crate rustc_lexer;
 extern crate rustc_middle;
 extern crate rustc_span;
 extern crate rustc_borrowck;
@@ -35,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use rustc_utils::mir::borrowck_facts;
 pub mod visitor;
 pub mod plugin;
+mod steps;
 pub mod facts;
 pub mod borrow_ends;
 mod event_order;
@@ -61,6 +63,10 @@ pub struct RVPluginArgs {
   /// crate root (`src/lib.rs` or `src/main.rs`).
   #[arg(short, long)]
   file: Option<String>,
+  /// Print a lesson trace as JSON for the selected file.
+  #[arg(long, value_enum, conflicts_with = "write_to_cwd")]
+  #[serde(default)]
+  lesson: Option<steps::Trace>,
 }
 
 
@@ -137,7 +143,10 @@ impl rustc_driver::Callbacks for RVCallbacks {
       _compiler: &rustc_interface::interface::Compiler,
       tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
-      match catch_plugin_panic(|| plugin::rv_visitor(tcx, &self.args)) {
+      match catch_plugin_panic(|| match self.args.lesson {
+        Some(trace) => steps::emit(tcx, self.args.file.as_deref(), trace),
+        None => plugin::rv_visitor(tcx, &self.args),
+      }) {
         // allow compilation to continue.
         Ok(()) => rustc_driver::Compilation::Continue,
         Err(msg) => {
