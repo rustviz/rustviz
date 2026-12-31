@@ -851,6 +851,63 @@ fn taking_a_slice_and_copying_a_reference_have_different_claims() {
 }
 
 #[test]
+fn the_saved_reference_and_the_owners_cannot_replace_each_other() {
+    with_compiler("38/slice_origins", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        for (claim, changed) in [
+            (
+                "a is assigned a slice of the String that p refers to.",
+                "a is assigned an immutable reference into x.",
+            ),
+            (
+                "using a keeps x and y borrowed.",
+                "using a keeps x borrowed.",
+            ),
+            (
+                "b is assigned the immutable reference that as_str returns.",
+                "b is assigned a slice of the String that p refers to.",
+            ),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(claim));
+            p.timeline_panel = p.timeline_panel.replace(claim, changed);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{claim}");
+        }
+
+        // Both calls consume p and both owe x and y. Move the claim
+        // together with its rendered text, or name either owner.
+        for (position, changed) in [(0, None), (0, Some(0)), (0, Some(1)), (1, Some(2))] {
+            let replace = |rec: &mut Record, next| {
+                let h = rec.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+                let at = h
+                    .events
+                    .iter_mut()
+                    .filter_map(|e| match &mut e.action {
+                        history::Action::Call {
+                            definition,
+                            slice_of,
+                            ..
+                        } if definition.ends_with("as_str") => Some(slice_of),
+                        _ => None,
+                    })
+                    .nth(position)
+                    .unwrap();
+                std::mem::replace(at, next)
+            };
+            let saved = replace(&mut records[2], changed);
+            assert_ne!(changed, saved);
+            assert!(publish(&file, &records, page::render(&file, &records)).is_err());
+            replace(&mut records[2], saved);
+        }
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+    });
+}
+
+#[test]
 fn the_method_and_its_namesake_cannot_exchange_evidence() {
     with_compiler("32/namesake", |tcx| {
         let mut file = File::select(tcx, None).unwrap();

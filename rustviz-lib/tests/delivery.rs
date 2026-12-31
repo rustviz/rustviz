@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "saved_string",
+            include_str!("../../rustviz-plugin/steps/38/saved_string.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "written_slice",
+            include_str!("../../rustviz-plugin/steps/38/written_slice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "slice_origins",
+            include_str!("../../rustviz-plugin/steps/38/slice_origins.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "slice_forward",
+            include_str!("../../rustviz-plugin/steps/38/slice_forward.rs"),
+            (3, 0, 0),
+        ),
+        (
             "unused_copies",
             include_str!("../../rustviz-plugin/steps/37/unused_copies.rs"),
             (3, 0, 0),

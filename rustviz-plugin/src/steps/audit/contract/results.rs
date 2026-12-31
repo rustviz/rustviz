@@ -169,23 +169,49 @@ impl Contract {
                 let [Input::From(k)] = args[..] else {
                     bail!("not a direct receiver")
                 };
-                let Action::Borrow { source, .. } = h.events[k].action else {
-                    bail!("missing receiver borrow")
-                };
-                let owner = &f.bindings[slot];
+                let binding = f.bindings.get(slot).context("missing String receiver")?;
                 ensure!(
-                    slot == source.slot
-                        && owner.ty == Kind::STRING
-                        && *result == Kind::STR
+                    *result == Kind::STR
                         && requires.len() == 1
                         && requires[0].position == 0
-                        && shared.results[&i] == [k]
-                        && owners.as_slice() == std::slice::from_ref(&owner.label),
-                    "not the borrowed String"
+                        && !shared.slices.contains(&i),
+                    "wrong slice interface"
                 );
-                ensure!(!shared.slices.contains(&i), "two conversions");
+                let view = match h.events[k].action {
+                    Action::Borrow { source, access, .. } => {
+                        ensure!(
+                            source.slot == slot
+                                && access.direct_shared()
+                                && binding.ty == Kind::STRING
+                                && shared.results[&i] == [k]
+                                && owners.as_slice() == std::slice::from_ref(&binding.label),
+                            "not the borrowed String"
+                        );
+                        ResultForm::Into(binding.label.clone())
+                    }
+                    Action::Read {
+                        source,
+                        mode: Mode::Copy,
+                        receipt,
+                    } => {
+                        let origin = shared
+                            .references
+                            .get(&receipt)
+                            .context("missing String reference")?
+                            .origin;
+                        ensure!(
+                            source.slot == slot
+                                && binding.ty == Kind::Shared(Ground::String)
+                                && !shared.slices.contains(&k)
+                                && origin.issues(&shared.results) == shared.results[&i],
+                            "not the copied String reference"
+                        );
+                        ResultForm::Through(binding.label.clone())
+                    }
+                    _ => bail!("missing receiver"),
+                };
                 if matches!(to, Receipt::Binding(_)) {
-                    ResultForm::Into(owner.label.clone())
+                    view
                 } else {
                     ResultForm::Original
                 }

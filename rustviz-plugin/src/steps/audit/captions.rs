@@ -468,7 +468,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 bail!("no receiver of the slice")
             };
             ensure!(
-                matches!(call.as_str(), "as_str" | "r#as_str")
+                matches!(call.rsplit("::").next(), Some("as_str" | "r#as_str"))
                     && owners.as_slice() == std::slice::from_ref(owner)
                     && text == format!("{name} is assigned an immutable reference into {owner}."),
                 "wrong String slice"
@@ -480,7 +480,16 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             owners,
             form,
         } => {
-            let head = if matches!(form, ResultForm::Converted) {
+            let head = if let ResultForm::Through(receiver) = form {
+                let Receipt::Binding(x) = to else {
+                    bail!("missing destination for String view")
+                };
+                ensure!(
+                    matches!(call.rsplit("::").next(), Some("as_str" | "r#as_str")),
+                    "wrong slice method"
+                );
+                format!("{x} is assigned a slice of the String that {receiver} refers to.")
+            } else if matches!(form, ResultForm::Converted) {
                 let before = format!("{call} returns an immutable reference to a String.");
                 match to {
                     Receipt::Binding(x) => {

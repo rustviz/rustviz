@@ -559,9 +559,29 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             assert!(string_inputs.contains(input));
             assert!(slot == "caller" || slot.starts_with('f') || slices.contains(slot));
         }
+        let through = text
+            .strip_prefix(&format!("{to} is assigned a slice of the String that "))
+            .and_then(|s| s.split_once(" refers to."));
+        if let Some((receiver, _)) = through {
+            assert!(matches!(
+                call.rsplit("::").next(),
+                Some("as_str" | "r#as_str")
+            ));
+            assert!(slices.contains(slot));
+            assert_eq!(d.pieces.len(), 3);
+            assert!(group.children().any(|arrow| {
+                arrow.attribute("data-rv-event") == Some("copy")
+                    && string_inputs.contains(arrow.attribute("data-rv-var").unwrap())
+                    && arrow.attribute("data-rv-label") == Some(receiver)
+                    && arrow.attribute("data-rv-to-label") == Some(call)
+                    && arrow.attribute("data-rv-to") == mark.attribute("data-rv-var")
+                    && caption(arrow, source).pieces.get(1) == Some(&d.pieces[0])
+            }));
+        }
         if let Some(tail) = text
             .strip_prefix(&direct)
             .or_else(|| text.strip_prefix(&converted))
+            .or_else(|| through.map(|(_, tail)| tail))
         {
             if text.starts_with(&converted) {
                 assert!(slices.contains(slot));
@@ -585,7 +605,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .strip_prefix(&format!("{to} is assigned an immutable reference into "))
             .and_then(|s| s.strip_suffix('.'))
         {
-            assert!(matches!(call, "as_str" | "r#as_str"));
+            assert!(matches!(
+                call.rsplit("::").next(),
+                Some("as_str" | "r#as_str")
+            ));
             assert_eq!(d.pieces.len(), 3);
             assert!(group.children().any(|arrow| {
                 arrow.attribute("data-rv-event") == Some("borrow")

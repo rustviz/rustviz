@@ -192,7 +192,7 @@ pub(super) enum Form {
         path: Site,
         definition: String,
         args: Vec<Expr>,
-        /// A resolved String::as_str on this owned receiver.
+        /// The binding supplying String::as_str, by borrow or copy.
         #[serde(skip_serializing_if = "Option::is_none")]
         slice_of: Option<Slot>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -657,6 +657,23 @@ impl<'tcx> Reader<'_, 'tcx> {
                     .map(|arg| self.argument(arg))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
+            }
+            DefKind::AssocFn
+                if !id.is_local()
+                    && self
+                        .cx
+                        .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id) =>
+            {
+                let [receiver] = args else {
+                    return Err((Call, f.span));
+                };
+                let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
+                    return Err((Call, f.span));
+                };
+                if def != id || !params.is_empty() || segment.args().span_ext().is_some() {
+                    return Err((Call, f.span));
+                }
+                return self.string_view(path, id, ty, receiver);
             }
             DefKind::AssocFn
                 if !id.is_local()

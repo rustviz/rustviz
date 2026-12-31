@@ -1,5 +1,6 @@
 //! Only direct borrows of named whole values and builtin pointer
-//! dereferences. A method must consume the freshly borrowed receiver.
+//! dereferences. A method consumes a fresh loan or, for a String
+//! view, a saved shared reference checked during operand replay.
 use super::*;
 use crate::steps::history::{Access, BorrowKind};
 
@@ -22,15 +23,21 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
     Ok(Access { kind, through })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Receiver {
+    Loan(BorrowKind),
+    SharedCopy,
+}
+
 // Check the two types at each Ref, including scratch reborrows.
-// Return the receiver mode only for a fresh loan of a named place.
+// Distinguish a fresh loan of a named place from a saved &T.
 pub(super) fn check<'tcx>(
     b: &Body<'tcx>,
     dst: mir::Local,
     kind: mir::BorrowKind,
     p: Place<'tcx>,
     at: Span,
-) -> Check<Option<BorrowKind>> {
+) -> Check<Option<Receiver>> {
     let mode = access(kind, p, at)?;
     let decl = &b.local_decls[p.local];
     let named = decl.is_user_variable() || (1..=b.arg_count).contains(&p.local.index());
@@ -54,7 +61,14 @@ pub(super) fn check<'tcx>(
         }
         true
     };
-    Ok((tracked && named && !b.local_decls[dst].is_user_variable()).then_some(mode.kind))
+    if dst.index() <= b.arg_count || b.local_decls[dst].is_user_variable() {
+        return Ok(None);
+    }
+    Ok(if tracked {
+        named.then_some(Receiver::Loan(mode.kind))
+    } else {
+        Some(Receiver::SharedCopy)
+    })
 }
 
 pub(super) fn method<'tcx>(
@@ -64,7 +78,7 @@ pub(super) fn method<'tcx>(
     params: ty::GenericArgsRef<'tcx>,
     args: &[rustc_span::Spanned<Operand<'tcx>>],
     dest: Ty<'tcx>,
-    receivers: &mut BTreeMap<mir::Local, BorrowKind>,
+    receivers: &mut BTreeMap<mir::Local, Receiver>,
 ) -> bool {
     if id.is_local() || tcx.def_kind(id) != DefKind::AssocFn {
         return false;
@@ -107,8 +121,11 @@ pub(super) fn method<'tcx>(
     }
     let string = Some(adt.did()) == tcx.lang_items().string() && actual.is_empty();
     let vector = tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && actual.len() == 2;
-    let shared = !mutable.is_mut() && mode == BorrowKind::Shared;
-    let reserved = mutable.is_mut() && mode == BorrowKind::Reserved;
+    // A private reborrow of &String is a saved copy. Its origin
+    // and required loans are checked on the way into the call.
+    let shared = !mutable.is_mut()
+        && (mode == Receiver::Loan(BorrowKind::Shared) || (slice && mode == Receiver::SharedCopy));
+    let reserved = mutable.is_mut() && mode == Receiver::Loan(BorrowKind::Reserved);
     let ok = if Some(id) == tcx.lang_items().clone_fn() {
         string
             && shared

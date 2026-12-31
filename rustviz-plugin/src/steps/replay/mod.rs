@@ -811,10 +811,24 @@ impl<'tcx> Machine<'_, 'tcx> {
                         let [Input::From(k)] = inputs[..] else {
                             return Err(Error::Operand);
                         };
-                        let Borrow { source, .. } = self.events[k].action else {
-                            return Err(Error::Operand);
-                        };
-                        Some(source.slot)
+                        Some(match self.events[k].action {
+                            Borrow { source, access, .. }
+                                if access.direct_shared()
+                                    && self.outline.vars[source.slot].kind == Kind::STRING =>
+                            {
+                                source.slot
+                            }
+                            Read {
+                                source,
+                                mode: Mode::Copy,
+                                ..
+                            } if self.outline.vars[source.slot].kind
+                                == Kind::Shared(super::words::Ground::String) =>
+                            {
+                                source.slot
+                            }
+                            _ => return Err(Error::Operand),
+                        })
                     } else {
                         None
                     };

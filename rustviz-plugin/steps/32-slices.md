@@ -6,7 +6,7 @@ reference goes into s. The free function returns a literal.
 
 ## Three separate checks
 
-**The receiver is a named owner.** The [written reader](../src/steps/written.rs)
+**For the direct borrow the receiver is a named owner.** The [written reader](../src/steps/written.rs)
 requires the standard String type, a whole local place, one implicit
 shared borrow and the external diagnostic item `string_as_str` in the
 inherent implementation for that type. The [instruction reader](../src/steps/lowered.rs)
@@ -48,6 +48,7 @@ borrow of string2 works and one of string1 fails. The
 corresponding caller in the Book's first `longest` example.
 
 The branching body still has its own notice. This step covers dot
-syntax on an owned String. A borrowed receiver, a temporary owner,
-implicit conversion from `&String` to `&str` and general methods
-remain outside this rule.
+syntax on an owned String. See [the conversion rule](34-coercions.md)
+for implicit `&str` arguments and [the saved reference rule](38-views.md)
+for borrowed receivers and explicit paths. A temporary String
+owner remains outside this rule.

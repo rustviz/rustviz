@@ -362,6 +362,7 @@ pub enum Receipt {
 pub enum ResultForm {
     Original,
     Into(String),
+    Through(String),
     Converted,
 }
 
@@ -684,7 +685,11 @@ impl Claim {
                 if let (Receipt::Binding(name), ResultForm::Into(owner)) = (to, form) {
                     return format!("{name} is assigned an immutable reference into {owner}.");
                 }
-                let mut text = if matches!(form, ResultForm::Converted) {
+                let mut text = if let (Receipt::Binding(name), ResultForm::Through(receiver)) =
+                    (to, form)
+                {
+                    format!("{name} is assigned a slice of the String that {receiver} refers to.")
+                } else if matches!(form, ResultForm::Converted) {
                     let destination = match to {
                         Receipt::Binding(name) => {
                             format!("{name} is assigned a slice of that String.")

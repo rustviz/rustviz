@@ -47,6 +47,12 @@ An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-r
 
 The text baseline is 5 below the first track of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. The stroke groups carry data-rv-state and polyline geometry for full_privilege, partial_privilege, hidden or full_privilege_uninit. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, slice, borrow or end_borrow. A slice arrow delivers a string slice taken through a shared reference to a String. A new borrow of a named String still has the borrow arrow when the receiving function takes a slice. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. A construction sign is a numbered diamond. The end carries no value. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
+For [an explicit String::as_str](../steps/38-views.md) the input arrow
+has event `copy` on a saved shared reference or `borrow` on a named
+owner. An assignment of the result has event `copy` from this call.
+Its pieces identify the callee, destination and sole argument.
+The `slice` event is for an implicit conversion.
+
 For a discarded reference the ƒ on the last input arrow carries
 the result description. If there is no input arrow, look on the
 first separate end arrow from this call. The fact is Function

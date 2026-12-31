@@ -77,7 +77,12 @@ impl Book<'_> {
             form: if self.h.shared.slices.contains(&call) {
                 ResultForm::Converted
             } else if let (Receipt::Binding(_), Some(slot)) = (&to, *slice_of) {
-                ResultForm::Into(self.f.bindings[slot].label.clone())
+                let binding = &self.f.bindings[slot];
+                if binding.ty.is_reference() {
+                    ResultForm::Through(binding.label.clone())
+                } else {
+                    ResultForm::Into(binding.label.clone())
+                }
             } else {
                 ResultForm::Original
             },

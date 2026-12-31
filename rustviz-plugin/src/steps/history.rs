@@ -257,7 +257,8 @@ pub(super) enum Action {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         requires: Vec<Requirement>,
         /// Independent evidence of origin, unavailable from the
-        /// lifetime relation alone. Set only for String::as_str.
+        /// lifetime relation alone. The input binding of String::as_str
+        /// can own a String or hold a shared reference to one.
         #[serde(skip_serializing_if = "Option::is_none")]
         slice_of: Option<Slot>,
         args: Vec<Input>,

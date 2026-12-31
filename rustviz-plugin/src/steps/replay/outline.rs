@@ -124,12 +124,8 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             }
             E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
             E::Unary(_, arg) if !matches!(arg.kind, E::Lit(_)) => self.calculations.push((e, arg)),
-            E::MethodCall(_, receiver, _, _) => {
-                self.addresses.push(receiver);
-                self.calls.push(e);
-            }
             E::Tup([_, ..]) | E::Struct(..) | E::Path(..) => self.potential.push(e),
-            E::Call(..) => self.calls.push(e),
+            E::Call(..) | E::MethodCall(..) => self.calls.push(e),
             _ => {}
         }
         intravisit::walk_expr(self, e);
@@ -534,6 +530,22 @@ impl Outline {
         }
         if !declarations.is_empty() {
             return Err(Error::Binding);
+        }
+        // A receiver that already has type &T supplies a copy. In
+        // (&s).as_str() the address of s is recorded separately by
+        // AddrOf. The outer shared reborrow needs no second address.
+        for &e in &syntax.calls {
+            let E::MethodCall(_, receiver, _, _) = e.kind else {
+                continue;
+            };
+            if !e.span.from_expansion()
+                && !matches!(
+                    types.expr_ty(receiver).kind(),
+                    rustc_middle::ty::Ref(_, _, hir::Mutability::Not)
+                )
+            {
+                syntax.addresses.push(receiver);
+            }
         }
         // A reference path passed by name may be reborrowed without
         // an ampersand. Locate the token here. Only an actual MIR Ref

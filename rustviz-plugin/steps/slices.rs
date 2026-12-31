@@ -3,6 +3,148 @@
 use super::*;
 
 #[test]
+fn a_saved_string_reference_lends_its_referent_but_its_own_slot_is_free() {
+    let rows = checked("38/saved_string");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("view", "Inside"),
+            ("saved", "Inside"),
+            ("read_again", "Inside")
+        ]
+    );
+    let via = &rows[0]["values"]["Ok"];
+    assert_eq!(via["shared"]["results"], json!({"3":[]}));
+    assert_eq!(via["events"][3]["slice_of"], 0);
+    assert_eq!(ops(via)[4], ("Return", 3));
+
+    let src = include_str!("38/saved_string.rs");
+    let h = &rows[1]["values"]["Ok"];
+    for (arg, call) in [(4usize, 6usize), (9, 11)] {
+        assert_eq!(h["events"][arg]["mode"], "Copy");
+        assert_eq!(h["events"][arg]["receipt"], 2);
+        let e = &h["events"][call];
+        assert_eq!(e["args"], json!([{"From":arg}]));
+        assert_eq!(e["slice_of"], 1);
+        assert_eq!(e["requires"][0]["position"], 0);
+    }
+    assert_eq!(h["shared"]["results"], json!({"6":[1],"11":[1]}));
+    assert_eq!(h["shared"]["ends"][0]["after"], 16);
+    assert_eq!(ops(h)[16], ("Complete", 9));
+    for v in ["2", "7", "12"] {
+        assert_eq!(
+            h["shared"]["references"][v]["lost"],
+            json!({"Activation":20})
+        );
+    }
+    check_edit(
+        src,
+        h,
+        9,
+        0,
+        "exclusive",
+        "let probe=&mut text;",
+        &[("E0502", 9, 6)],
+    );
+    check_edit(src, h, 10, 0, "exclusive", "let probe=&mut text;", &[]);
+    for (slot, read) in [(1, "p;"), (2, "v;"), (3, "same;")] {
+        check_edit(src, h, 11, slot, "read", read, &[("E0502", 10, 6)]);
+    }
+    let again = &rows[2]["values"]["Ok"];
+    assert_eq!(again["shared"]["results"], json!({"3":[]}));
+    check_edit(src, again, 15, 0, "exclusive", "let probe=&mut p;", &[]);
+    check_edit(src, again, 16, 0, "exclusive", "let probe=&mut p;", &[]);
+}
+
+#[test]
+fn an_explicit_address_and_a_receiver_borrow_issue_one_loan_each() {
+    let rows = checked("38/written_slice");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("two", "Inside"),
+            ("different_path", "Inside"),
+            ("borrowed_once", "Inside")
+        ]
+    );
+    let h = &rows[0]["values"]["Ok"];
+    for (k, e) in [(1usize, 3usize), (4, 6), (9, 11)] {
+        assert_eq!(h["events"][k]["op"], "Borrow");
+        assert_eq!(h["events"][e]["slice_of"], 0);
+        assert_eq!(h["events"][e]["args"], json!([{"From":k}]));
+    }
+    assert_eq!(h["shared"]["results"], json!({"3":[1],"6":[4],"11":[9]}));
+    assert_eq!(h["shared"]["ends"][0]["after"], 2);
+    for j in [1usize, 2] {
+        assert_eq!(h["shared"]["ends"][j]["after"], 16);
+    }
+    let src = include_str!("38/written_slice.rs");
+    check_edit(src, h, 7, 0, "exclusive", "let probe=&mut s;", &[]);
+    check_edit(
+        src,
+        h,
+        9,
+        0,
+        "assign",
+        "s = String::new();",
+        &[("E0506", 9, 7)],
+    );
+    check_edit(src, h, 11, 1, "read", "a;", &[("E0506", 10, 7)]);
+    check_edit(src, h, 11, 2, "read", "b;", &[("E0506", 10, 8)]);
+    let alias = &rows[1]["values"]["Ok"];
+    assert_eq!(
+        alias["events"][3]["definition"],
+        "std::string::String::as_str"
+    );
+    assert_eq!(alias["shared"]["results"], json!({"3":[]}));
+    let written = &rows[2]["values"]["Ok"];
+    assert_eq!(written["shared"]["results"], json!({"3":[1]}));
+    assert_eq!(written["shared"]["ends"][0]["after"], 8);
+}
+
+#[test]
+fn a_slice_through_a_call_result_inherits_all_of_its_requirements() {
+    let rows = checked("38/slice_origins");
+    let h = &rows[2]["values"]["Ok"];
+    assert_eq!(
+        h["shared"]["results"],
+        json!({"5":[2,3],"10":[2,3],"15":[2,3]})
+    );
+    assert_eq!(h["events"][10]["slice_of"], 2);
+    assert!(h["events"][15].get("slice_of").is_none());
+    let src = include_str!("38/slice_origins.rs");
+    for (slot, op) in [(0, "let probe=&mut x;"), (1, "let probe=&mut y;")] {
+        check_edit(src, h, 10, slot, "exclusive", op, &[("E0502", 10, 7)]);
+        check_edit(src, h, 11, slot, "exclusive", op, &[]);
+    }
+    for (slot, op) in [(2, "p;"), (3, "a;"), (4, "b;")] {
+        check_edit(src, h, 12, slot, "read", op, &[("E0502", 11, 7)]);
+    }
+}
+
+#[test]
+fn using_the_view_finishes_before_the_push_needs_exclusive_access() {
+    let rows = checked("38/slice_forward");
+    let read = &rows[1]["values"]["Ok"];
+    assert_eq!(read["shared"]["results"], json!({"3":[],"8":[]}));
+    let h = &rows[2]["values"]["Ok"];
+    assert_eq!(h["shared"]["results"], json!({"7":[1]}));
+    assert_eq!(
+        h["shared"]["ends"][0],
+        json!({"issue":1,"after":8,"by":{"Argument":{"operand":7,"call":9}}})
+    );
+    assert_eq!(
+        h["shared"]["references"]["2"]["lost"],
+        json!({"Activation":11})
+    );
+    assert_eq!(ops(h)[8], ("Complete", 13));
+    assert_eq!(ops(h)[11], ("Call", 15));
+    let src = include_str!("38/slice_forward.rs");
+    check_edit(src, h, 14, 1, "read", "p;", &[]);
+    check_edit(src, h, 16, 1, "read", "p;", &[("E0502", 12, 11)]);
+}
+
+#[test]
 fn a_slice_copy_transmits_the_obligation_and_shares_the_loss() {
     let rows = checked("32/slice");
     assert_eq!(ledger(&rows), [("share", "Inside"), ("last", "Inside")]);
@@ -127,7 +269,7 @@ fn a_waiting_slice_and_a_returned_slice_reach_different_calls() {
 }
 
 #[test]
-fn the_resolved_method_can_have_a_raw_spelling_but_needs_a_named_owner() {
+fn the_resolved_method_can_have_a_raw_spelling_but_needs_a_named_input() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("spelling.rs");
     std::fs::write(
@@ -139,6 +281,9 @@ fn spell(s: Text) {
 }
 fn indirect(s: &String) { let x = s.as_str(); }
 fn temp(s: String) { s.clone().as_str(); }
+fn through_unique(p: &mut String) { let r = p.as_str(); }
+fn explicit_unique(p: &mut String) { let r = String::as_str(p); }
+fn temporary(s: String) { String::as_str(&s.clone()); }
 "#,
     )
     .unwrap();
@@ -147,8 +292,11 @@ fn temp(s: String) { s.clone().as_str(); }
         ledger(&rows),
         [
             ("spell", "Inside"),
-            ("indirect", "Outside"),
-            ("temp", "Outside")
+            ("indirect", "Inside"),
+            ("temp", "Outside"),
+            ("through_unique", "Outside"),
+            ("explicit_unique", "Outside"),
+            ("temporary", "Outside")
         ]
     );
     assert_eq!(rows[0]["values"]["Ok"]["events"][3]["slice_of"], 0);

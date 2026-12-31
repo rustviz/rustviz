@@ -1576,6 +1576,58 @@ fn a_converted_argument_highlights_both_calls_and_the_original_borrow() {
 }
 
 #[test]
+fn the_receiver_is_the_name_at_the_input_even_if_two_owners_are_required() {
+    let p = draw("38/slice_origins");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut results =
+        marks(&doc, "arrow").filter(|a| a.attribute("data-rv-label") == Some("as_str"));
+    let method = results.next().unwrap();
+    assert_eq!(method.attribute("data-tooltip-text"), Some("a is assigned a slice of the String that p refers to. By as_str’s signature, using a keeps x and y borrowed."));
+    assert_eq!(
+        details(method)["pieces"],
+        json!([[[8, 14, 20]], [[8, 8, 9]], [[8, 12, 13]]])
+    );
+    let function = results.next().unwrap();
+    assert_eq!(function.attribute("data-tooltip-text"), Some("b is assigned the immutable reference that as_str returns. By as_str’s signature, using b keeps x and y borrowed."));
+    assert_eq!(
+        details(function)["pieces"],
+        json!([[[9, 12, 18]], [[9, 8, 9]], [[9, 19, 20]]])
+    );
+    assert!(results.next().is_none());
+}
+
+#[test]
+fn both_spellings_link_the_result_to_the_original_argument() {
+    let p = draw("38/saved_string");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (binding, call, pieces) in [
+        (
+            "v",
+            "as_str",
+            json!([[[7, 14, 20]], [[7, 8, 9]], [[7, 12, 13]]]),
+        ),
+        (
+            "same",
+            "String::as_str",
+            json!([[[8, 15, 29]], [[8, 8, 12]], [[8, 30, 31]]]),
+        ),
+    ] {
+        let incoming = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == Some(binding))
+            .unwrap();
+        assert_eq!(incoming.attribute("data-rv-label"), Some(call));
+        assert_eq!(incoming.attribute("data-tooltip-text").unwrap(),format!("{binding} is assigned a slice of the String that p refers to. By {call}’s signature, using {binding} keeps text borrowed."));
+        assert_eq!(details(incoming)["pieces"], pieces);
+        let arg = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to") == incoming.attribute("data-rv-var"))
+            .unwrap();
+        assert_eq!(arg.attribute("data-rv-event"), Some("copy"));
+        assert_eq!(arg.attribute("data-rv-label"), Some("p"));
+        assert_eq!(details(arg)["pieces"][1], pieces[0]);
+    }
+}
+
+#[test]
 fn only_the_method_arrow_names_the_storage() {
     let p = draw("32/namesake");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
