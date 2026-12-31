@@ -243,6 +243,9 @@ impl Artist<'_> {
     fn paint(&mut self) {
         let fig = self.fig;
         for (slot, column) in fig.body.columns.iter().enumerate() {
+            if fig.body.omitted.contains(&slot) {
+                continue;
+            }
             let x = fig.x[slot];
             let y = fig.header + 5;
             let name = xml(&column.label);

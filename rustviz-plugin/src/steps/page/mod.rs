@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 mod describe;
 mod layout;
 mod model;
+mod project;
 mod svg;
 
 pub(super) struct Page<'a> {
@@ -132,7 +133,9 @@ pub(super) fn offer<'a>(
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (&r.written, &r.values, &r.proof) {
                 (Ok(f), Some(Ok(h)), Some(Ok(_))) => {
-                    bodies.push(describe::body(file, &lines, r.owner, r.heading, f, h));
+                    let mut body = describe::body(file, &lines, r.owner, r.heading, f, h);
+                    project::excerpt(file, f, h, &mut body);
+                    bodies.push(body);
                     None
                 }
                 _ => Some(Notice::Unchecked),

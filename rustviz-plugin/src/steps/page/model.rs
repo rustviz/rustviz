@@ -135,6 +135,8 @@ pub(super) struct Body {
     pub top: usize,
     pub bottom: usize,
     pub columns: Vec<Column>,
+    // The remaining columns retain their original slot numbers.
+    pub omitted: std::collections::BTreeSet<Slot>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub tokens: Vec<(Site, Port)>,
     pub moments: Vec<Moment>,

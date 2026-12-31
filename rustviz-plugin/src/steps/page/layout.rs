@@ -286,14 +286,18 @@ impl Plan {
                 extra[*s] = extra[*s].max((m.signs.len() - 1) * NEXT_SIGN);
             }
         }
-        for ((col, pad), space) in body.columns.iter().zip(extra).zip(arms) {
+        for (slot, ((col, pad), space)) in body.columns.iter().zip(extra).zip(arms).enumerate() {
+            if body.omitted.contains(&slot) {
+                x.push(0);
+                continue;
+            }
             // Allow a 16px cell for bold fallback fonts at 14px.
             let half = (8 * col.label.width() + 4).max(space);
             x.push(right + half);
             right += 2 * half + pad;
         }
         let end = right;
-        rows[body.top].header |= !x.is_empty();
+        rows[body.top].header |= right > left;
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {

@@ -168,6 +168,17 @@ fn accounting(
             );
             assert_eq!(rv.notes().len(), 4);
         }
+        "groups" => {
+            assert_eq!(rv.author_warnings().len(), 11);
+            assert!(gap(r, "x", 9));
+            assert!(!gap(r, "s", 23));
+            assert!(gap(r, "x", 28));
+            assert!(gap(r, "q", 39));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| matches!(g.name.as_str(), "old" | "both" | "trash" | "i")));
+        }
         "neighbors" => {
             assert_eq!(rv.author_warnings().len(), 1);
             assert_eq!(rv.author_warnings()[0].0, 7);
@@ -189,6 +200,11 @@ fn accounting(
 #[test]
 fn moves_and_omissions_reach_the_library() {
     let examples = [
+        (
+            "groups",
+            include_str!("../../rustviz-plugin/steps/15/groups.rs"),
+            (18, 0, 0),
+        ),
         (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),

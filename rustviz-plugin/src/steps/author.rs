@@ -19,14 +19,19 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub fn warnings<'a>(
-        &'a self,
-        applied: &'a BTreeSet<usize>,
-    ) -> impl Iterator<Item = (usize, &'static str)> + 'a {
-        self.problems
-            .iter()
-            .filter(move |(row, _)| !applied.contains(*row))
-            .map(|(&row, &msg)| (row, msg))
+    pub fn warnings(
+        &self,
+        requests: impl Iterator<Item = (usize, bool)>,
+    ) -> Vec<(usize, &'static str)> {
+        let mut warnings = self.problems.clone();
+        for (row, removed) in requests {
+            if removed {
+                warnings.remove(&row);
+            } else if let Some(reason) = warnings.get_mut(&row) {
+                *reason = "skip would also remove a mark or explanation needed elsewhere";
+            }
+        }
+        warnings.into_iter().collect()
     }
 }
 

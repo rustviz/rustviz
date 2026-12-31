@@ -3,6 +3,7 @@
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod construction;
+mod excerpt;
 mod literals;
 
 use super::super::{
@@ -140,6 +141,8 @@ pub(super) struct Diamond {
 #[derive(Default)]
 pub(super) struct Contract {
     pub columns: Vec<Column>,
+    pub omitted: BTreeSet<Slot>,
+    pub requests: Vec<(usize, bool)>,
     pub transfers: BTreeMap<Id, Transfer>,
     pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
     pub calls: BTreeMap<Id, (String, Site)>,
@@ -935,14 +938,18 @@ impl Contract {
         Ok((result.clone(), site))
     }
 
-    pub fn derive(file: &File, m: &Member<'_>, grid: &Grid) -> Result<Self> {
+    pub fn derive(
+        file: &File,
+        grid: &Grid,
+        f: &Function,
+        h: &History,
+        mut literal: Option<Site>,
+    ) -> Result<Self> {
         use Action::*;
-        let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f)?;
         c.constructions(file, f, h)?;
         c.arguments(h)?;
-        let mut literal = m.literal;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
         let mut replacement: Option<(Slot, Id)> = None;
@@ -1222,6 +1229,7 @@ impl Contract {
         for col in &mut c.columns {
             col.changes.sort_by_key(|change| change.order);
         }
+        c.excerpt(file, f, h);
         Ok(c)
     }
 }

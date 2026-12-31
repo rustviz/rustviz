@@ -999,3 +999,25 @@ fn names_alone_cannot_check_a_refusal_when_two_declarations_share_a_path() {
             .contains("omission notice"));
     });
 }
+
+#[test]
+fn a_projection_must_be_exact_even_with_complete_consistent_panels() {
+    with_compiler("15/groups", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let exact = page::render(&file, &records);
+        publish(tcx, &file, &records, exact).unwrap();
+        // Change only the artist's instructions. The links, headers
+        // and geometry of each new pair agree with each other.
+        assert!(file.author.skip.remove(&8));
+        let extra = page::render(&file, &records);
+        file.author.skip.insert(8);
+        assert!(extra.timeline_panel.contains("old: String,"));
+        assert!(publish(tcx, &file, &records, extra).is_err());
+        file.author.skip.insert(34);
+        let missing = page::render(&file, &records);
+        file.author.skip.remove(&34);
+        assert!(!missing.timeline_panel.contains("x₁: i32,"));
+        assert!(publish(tcx, &file, &records, missing).is_err());
+    });
+}

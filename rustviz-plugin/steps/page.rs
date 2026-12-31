@@ -1914,3 +1914,90 @@ fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
     let art = page["timeline_panel"].as_str().unwrap();
     assert!(art.contains("x: i32, which can be copied."));
 }
+
+#[test]
+fn skip_is_closed_under_every_mark_link_and_name() {
+    let p = draw("15/groups");
+    let inventory = p["inventory"].as_array().unwrap();
+    assert!(
+        inventory.iter().all(|f| f["drawn"] == true),
+        "{:?}",
+        p["notes"]
+    );
+    let warnings = p["author_warnings"].as_array().unwrap();
+    let rows: Vec<_> = warnings
+        .iter()
+        .map(|w| {
+            assert!(w[1].as_str().unwrap().contains("needed elsewhere"));
+            w[0].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(rows, [14, 19, 23, 24, 33, 38, 39, 51, 61, 66, 77]);
+    let code = Document::parse(p["code_panel"].as_str().unwrap()).unwrap();
+    for row in [8, 9, 28, 44, 45, 46, 47, 56, 71, 72, 82] {
+        let line = marks(&code, "code_line")
+            .find(|e| e.attribute("data-rv-line").unwrap() == row.to_string())
+            .unwrap();
+        assert!(
+            line.descendants().all(|e| !e.has_attribute("data-hash")),
+            "name still coloured at {row}"
+        );
+    }
+    let timeline = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let group = |name| {
+        let who = inventory.iter().find(|f| f["name"] == name).unwrap()["owner"].to_string();
+        timeline
+            .descendants()
+            .find(|e| e.attribute("data-rv-owner") == Some(&who))
+            .unwrap()
+    };
+    for (name, labels) in [
+        ("independent", "x y"),
+        ("joint", "x t"),
+        ("forward", "t"),
+        ("chain", "s a b"),
+        ("order", "x"),
+        ("names", "x₁ x₂"),
+        ("captured", "s r q"),
+        ("together", ""),
+        ("pair", "x t"),
+        ("disjoint", "k"),
+        ("preserved", "p"),
+        ("arithmetic", "n"),
+        ("diamonds", "s"),
+        ("alone", "a"),
+        ("free", "x w"),
+    ] {
+        let actual = group(name)
+            .children()
+            .filter(|n| n.attribute("data-rv-kind") == Some("header"))
+            .map(|n| n.attribute("data-rv-label").unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(actual.join(" "), labels, "{name}");
+    }
+    assert!(!group("together").has_children());
+    assert!(group("preserved")
+        .children()
+        .any(|n| n.attribute("data-rv-kind") == Some("temporary")));
+    assert!(group("joint")
+        .children()
+        .any(|n| n.attribute("data-tooltip-text")
+            == Some("t moves into relay. relay moves a String into take.")));
+    assert!(group("diamonds")
+        .children()
+        .any(|n| n.attribute("data-rv-label") == Some("◇2")));
+    // The removed write still separates the direct argument and end.
+    assert_eq!(
+        marks(&timeline, "dot")
+            .filter(|&n| at(n, "29", "x"))
+            .count(),
+        2
+    );
+    let checked = super::trace("checked", "15/groups");
+    assert!(checked.iter().all(|r| r["proof"]["Ok"].is_object()));
+    let read = checked.iter().find(|f| f["name"] == "independent").unwrap();
+    assert_eq!(
+        read["written"]["Ok"]["bindings"].as_array().unwrap().len(),
+        4
+    );
+}

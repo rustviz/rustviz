@@ -130,7 +130,7 @@ fn dots(
     axis: Vec<Mark<'_>>,
 ) -> Result<BTreeMap<Px, Option<Access>>> {
     let mut changes = col.changes.as_slice();
-    let x = geo.columns[slot];
+    let x = geo.columns[&slot];
     let mut states = BTreeMap::new();
     let mut previous = 0;
     for mut mark in axis {
@@ -509,29 +509,27 @@ fn signs(
     Ok(())
 }
 
-fn body(
-    grid: &mut Grid,
-    member: &Member<'_>,
-    group: Element<'_>,
-    contract: Contract,
-    width: Px,
-) -> Result<Bounds> {
+fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> Result<Bounds> {
     let owner = member.owner;
+    let contract = &member.contract;
     let mut tag = Tag::open(group, "g")?;
     tag.expect("data-rv-owner", owner.to_string())?;
     tag.finish()?;
     let mut contents = group.children();
-    let mut geo = Geometry::new(width, member.h, &contract)?;
+    let mut geo = Geometry::new(width, member.h, contract)?;
     let mut serial = 0;
     let y = grid.first(member.top) - 36 + 5;
-    let mut columns = vec![];
+    let mut columns = BTreeMap::new();
     for (s, col) in contract.columns.iter().enumerate() {
+        if contract.omitted.contains(&s) {
+            continue;
+        }
         let mut m = Mark::read(
             contents.next().context("missing column")?,
             owner,
             &mut serial,
         )?;
-        m.subject(grid, owner, &contract, Subject::Slot(s))?;
+        m.subject(grid, owner, contract, Subject::Slot(s))?;
         if col.title.is_empty() {
             ensure!(m.kind == "temporary", "wrong temporary header");
         } else {
@@ -545,8 +543,8 @@ fn body(
         let room = (8 * col.label.width() as Px + 4).max(52);
         ensure!(x - room >= geo.bounds.right, "overlapping labels");
         geo.bounds.include(x - room, x + room);
-        geo.columns.push(x);
-        columns.push(Axis::default());
+        geo.columns.insert(s, x);
+        columns.insert(s, Axis::default());
     }
     let mut routes = vec![];
     let mut glyphs = vec![];
@@ -567,8 +565,8 @@ fn body(
             4 => glyphs.push(m),
             _ => {
                 let slot = m.index('v', owner)?;
-                let axis = columns.get_mut(slot).context("unknown column")?;
-                m.subject(grid, owner, &contract, Subject::Slot(slot))?;
+                let axis = columns.get_mut(&slot).context("unknown column")?;
+                m.subject(grid, owner, contract, Subject::Slot(slot))?;
                 if z == 1 {
                     axis.strokes.push(m);
                 } else {
@@ -578,7 +576,7 @@ fn body(
         }
     }
     let mut lines = vec![];
-    for (slot, axis) in columns.into_iter().enumerate() {
+    for (slot, axis) in columns {
         let states = dots(
             member.h,
             grid,
@@ -588,12 +586,12 @@ fn body(
             axis.dots,
         )
         .with_context(|| format!("dots of column {slot}"))?;
-        lines.push((states, axis.strokes));
+        lines.push((slot, states, axis.strokes));
     }
     // A self-transfer dates the move at the arrow and the write
     // at the dot. Either date may be required by another column.
-    arrows(grid, &mut geo, owner, &contract, routes)?;
-    for (slot, (mut states, paths)) in lines.into_iter().enumerate() {
+    arrows(grid, &mut geo, owner, contract, routes)?;
+    for (slot, mut states, paths) in lines {
         geo.joined_loans(slot, &mut states)?;
         let invalid = member
             .h
@@ -606,7 +604,7 @@ fn body(
             .transpose()?;
         strokes(
             grid,
-            geo.columns[slot],
+            geo.columns[&slot],
             invalid,
             states,
             &contract.columns[slot],
@@ -614,12 +612,11 @@ fn body(
         )
         .with_context(|| format!("lines of column {slot}"))?;
     }
-    signs(grid, &mut geo, owner, &contract, glyphs)?;
+    signs(grid, &mut geo, owner, contract, glyphs)?;
     geo.finish(width)
 }
 
 pub(super) fn inspect(
-    file: &File,
     doc: &Document<'_>,
     members: &[Member<'_>],
     grid: &mut Grid,
@@ -633,14 +630,11 @@ pub(super) fn inspect(
     // active is the strongest bound, even with nested definitions.
     let mut extents = std::collections::BinaryHeap::<(Px, usize)>::new();
     for m in members {
-        let contract =
-            Contract::derive(file, m, grid).with_context(|| format!("history {}", m.owner))?;
         let group = groups.next().context("missing body")?;
-        if m.has_columns() {
+        if group.has_children() {
             sizes.push((group.range().len(), m.owner));
         }
-        let area =
-            body(grid, m, group, contract, width).with_context(|| format!("body {}", m.owner))?;
+        let area = body(grid, m, group, width).with_context(|| format!("body {}", m.owner))?;
         while extents.peek().is_some_and(|&(_, end)| end < m.top) {
             extents.pop();
         }

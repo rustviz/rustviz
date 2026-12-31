@@ -22,7 +22,7 @@ pub(super) enum Fact {
 pub(super) struct Sentence {
     pub fact: Fact,
     pub claim: Claim,
-    sites: Vec<Site>,
+    pub(super) sites: Vec<Site>,
 }
 
 impl Sentence {

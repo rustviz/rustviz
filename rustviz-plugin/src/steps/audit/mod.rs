@@ -51,26 +51,12 @@ struct Member<'a> {
     top: usize,
     f: &'a Function,
     h: &'a History,
-    literal: Option<Site>,
-}
-
-impl Member<'_> {
-    fn has_columns(&self) -> bool {
-        !self.f.bindings.is_empty()
-            || self.h.events.iter().any(|e| {
-                matches!(
-                    e.action,
-                    history::Action::Drop {
-                        cause: history::Cause::Discard,
-                        ..
-                    }
-                )
-            })
-    }
+    contract: Contract,
 }
 
 fn members<'a>(
     file: &File,
+    grid: &Grid,
     records: &'a [Record],
     page: &Page<'_>,
     limits: &BTreeMap<u32, Decision>,
@@ -125,7 +111,8 @@ fn members<'a>(
                     top: r.heading.first,
                     f,
                     h: &proof.observed,
-                    literal: proof.literal,
+                    contract: Contract::derive(file, grid, f, &proof.observed, proof.literal)
+                        .with_context(|| format!("history {}", r.owner))?,
                 });
                 (true, None)
             }
@@ -182,7 +169,8 @@ fn inspect(
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
-    let bodies = members(file, records, &page, limits)?;
+    let mut grid = Grid::new(file);
+    let bodies = members(file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -191,10 +179,15 @@ fn inspect(
             "unexpected wrapper"
         );
     }
-    let mut grid = code::inspect(file, &Document::parse(&page.code_panel)?, &bodies, height)
-        .context("source panel")?;
-    let sizes = marks::inspect(
+    code::inspect(
         file,
+        &Document::parse(&page.code_panel)?,
+        &bodies,
+        &mut grid,
+        height,
+    )
+    .context("source panel")?;
+    let sizes = marks::inspect(
         &Document::parse(&page.timeline_panel)?,
         &bodies,
         &mut grid,
@@ -208,13 +201,16 @@ fn inspect(
         notes,
         inventory,
     } = page;
+    let requests = bodies
+        .iter()
+        .flat_map(|m| m.contract.requests.iter().copied());
     let text = serde_json::to_string(&Verified {
         code_panel,
         timeline_panel,
         height,
         notes,
         inventory,
-        author_warnings: file.author.warnings(&BTreeSet::new()).collect(),
+        author_warnings: file.author.warnings(requests),
     })?;
     Ok(Checked { text, sizes })
 }
