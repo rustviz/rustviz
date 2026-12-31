@@ -52,8 +52,9 @@ separation. Dates in the history, notice names and type labels
 are already the printed dates. No statement or declaration changes
 its position. The [source reader](../src/steps/audit/code.rs)
 requires exactly one row for each input row, in order, including
-blanks. It checks the text with the documented character
-substitutions and the UTF-16 ranges on these very rows. The
+blanks. It checks the UTF-16 ranges on these very rows. If any
+character needs a substitute for XML, the [file has no
+drawings](source-and-arrival.md). The
 [compiler edits](../../rustviz-lib/tests/common/page.rs) address
 the original program including the comments.
 

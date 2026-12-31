@@ -131,6 +131,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         }
         expected.push((top, def, written));
     }
+    let changed = !code::visible_text(&file.text).eq(file.text.chars());
     let repeated = loads > 1 || first.len() > 1 || entries > 1 || duplicate;
     expected.sort_by_key(|(s, d, _)| (s.start, d.local_def_index.as_u32()));
     ensure!(
@@ -165,7 +166,9 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 }
             }
         }
-        let boundary = if repeated {
+        let boundary = if changed {
+            Some(Reason::Substitution)
+        } else if repeated {
             Some(Reason::Repeated)
         } else if !written {
             Some(Reason::Expansion)
@@ -181,25 +184,18 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 span.contains(tcx.hir_body_owned_by(def).value.span),
                 "function span does not cover body"
             );
-            let changed = locate(span)
-                .and_then(|s| fragment(file, s))
-                .is_some_and(|input| code::visible_text(input) != input);
-            if changed {
-                Some(Reason::Substitution)
+            let root = tcx.typeck_root_def_id_local(def);
+            if let Some(proof) = facts::evidence(root) {
+                let at = locate(proof.span.source_callsite());
+                ensure!(
+                    tcx.typeck_root_def_id_local(proof.body) == root
+                        && r.written.as_ref().is_err_and(|e| e.site == at)
+                        && r.lowered.as_ref().is_err_and(|e| e.site == at),
+                    "drop hint for another body or location"
+                );
+                Some(Reason::DropHint)
             } else {
-                let root = tcx.typeck_root_def_id_local(def);
-                if let Some(proof) = facts::evidence(root) {
-                    let at = locate(proof.span.source_callsite());
-                    ensure!(
-                        tcx.typeck_root_def_id_local(proof.body) == root
-                            && r.written.as_ref().is_err_and(|e| e.site == at)
-                            && r.lowered.as_ref().is_err_and(|e| e.site == at),
-                        "drop hint for another body or location"
-                    );
-                    Some(Reason::DropHint)
-                } else {
-                    None
-                }
+                None
             }
         };
         if let Some(why) = boundary {

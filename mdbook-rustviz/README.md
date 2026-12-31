@@ -64,7 +64,7 @@ fn main() {
 
 ### "Open in Playground" links
 
-Under every figure the preprocessor adds a small right-aligned
+For every nonempty code block the preprocessor adds a small right-aligned
 "Open in Playground" link. It opens the [RustViz playground](https://rustviz.github.io/)
 with that figure's code (the full text of the ` ```rv ` block, including any
 `// rustviz: hide` / `skip` markers) loaded and visualized. To point at a

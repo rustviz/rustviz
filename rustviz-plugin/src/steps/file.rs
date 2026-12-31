@@ -30,6 +30,18 @@ pub(super) struct Site {
     pub end: usize,
 }
 
+// XML 1.0 forbids some code points. The listing puts one
+// visible character in their place. Such a listing cannot be
+// the source of an ownership explanation.
+pub(super) fn xml_char(c: char) -> char {
+    match c {
+        '\t' | '\n' | '\r' => c,
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap(),
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        _ => c,
+    }
+}
+
 impl File {
     pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, inputs: Vec<Identity>) -> Option<Self> {
         let map = tcx.sess.source_map();
@@ -148,18 +160,6 @@ impl File {
                     .nth(1)
                     .is_some()
             })
-    }
-
-    // XML 1.0 cannot carry every source character. A substitution
-    // inside a function could change its only visible literal.
-    pub fn substitution(&self, span: Span) -> bool {
-        self.site(span).is_some_and(|s| {
-            self.snippet(s).chars().any(|c| {
-                matches!(c,
-                    '\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}'
-                )
-            })
-        })
     }
 
     pub fn range(&self, start: usize, end: usize) -> Option<Site> {

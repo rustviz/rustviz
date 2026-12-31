@@ -105,16 +105,14 @@ impl Grid {
     }
 }
 
-pub(super) fn visible_text(raw: &str) -> String {
-    raw.chars()
-        .map(|c| match c {
-            '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
-            c if c < ' ' && !matches!(c, '\t' | '\r' | '\n') => {
-                char::from_u32(c as u32 + 0x2400).unwrap()
-            }
-            c => c,
-        })
-        .collect()
+pub(super) fn visible_text(raw: &str) -> impl Iterator<Item = char> + '_ {
+    raw.chars().map(|c| match c {
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        c if c < ' ' && !matches!(c, '\t' | '\r' | '\n') => {
+            char::from_u32(c as u32 + 0x2400).unwrap()
+        }
+        c => c,
+    })
 }
 
 type Spans<'a> = BTreeMap<(usize, usize), Element<'a>>;
@@ -156,7 +154,10 @@ fn read_line<'a>(
         s.push_str(body);
         column += body.encode_utf16().count();
     }
-    ensure!(s == visible_text(raw), "source changed on line {n}");
+    ensure!(
+        s.chars().eq(visible_text(raw)),
+        "source changed on line {n}"
+    );
     Ok((y - 5, tracks))
 }
 
@@ -301,7 +302,10 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
                 if !class.is_empty() {
                     tag.expect("class", class)?;
                 }
-                ensure!(text(node)? == visible_text(piece), "span boundaries");
+                ensure!(
+                    text(node)?.chars().eq(visible_text(piece)),
+                    "span boundaries"
+                );
                 if let Some(names) = &subjects {
                     let keys = names
                         .iter()

@@ -18,7 +18,7 @@ A function here is a safe synchronous free function with a Rust ABI, no generics
 
 ## Three claims
 
-**Every compiled function body with a heading in the selected file gets one decision, excluding generated derive members.** [The driver](../src/steps/mod.rs) enumerates function and associated-function body owners before classification. It locates a heading by its source call site and sorts by offset and definition index, retaining both even when two headings share a row. An inactive `cfg` item has no body here. A generated derive method has no written body to explain. Other expansions may create bodies outside the lesson. Repeated input and XML substitution in a body prevent publication of its drawing. See [S](source-and-arrival.md).
+**Every compiled function body with a heading in the selected file gets one decision, excluding generated derive members.** [The driver](../src/steps/mod.rs) enumerates function and associated-function body owners before classification. It locates a heading by its source call site and sorts by offset and definition index, retaining both even when two headings share a row. An inactive `cfg` item has no body here. A generated derive method has no written body to explain. Other expansions may create bodies outside the lesson. A repeated input or an XML character substitution anywhere in the file prevents publication of its drawings. See [S](source-and-arrival.md).
 
 [Author directives](15-excerpts.md) use comment tokens. Compute the membership and compiler evidence on the entire program. Only the page applies an omission. A `skip` on a function removes its drawing, one on a `let` requests omission of a closed group of columns. See the [additional checks and page limits](15-checks.md).
 

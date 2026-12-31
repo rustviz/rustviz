@@ -51,10 +51,12 @@ the chapter received by the preprocessor. Quote prefixes and fence
 indentation belong to Markdown. A text event can be just part of a
 block. Consume Start, concatenate *all* text fragments through the
 matching End, or fail the transformation. The empty concatenation
-also denotes a program. Use this one string for compilation and for
-the optional UTF-8 link to the playground. Escaping the link is
-reversible. Book source lines in build diagnostics count from the
-opening fence.
+also denotes a program. Use the complete string for compilation.
+A playground link needs at least one byte. Emit none for an empty
+fence, since `#code=` opens the default example. For every nonempty
+string, even a single space, the UTF-8 encoding in the optional link
+is reversible. Book source lines in build diagnostics count from
+the opening fence.
 
 In the editor LF is the separator. Import and
 [link decoding](../../playground/frontend/src/linkCode.ts) require
@@ -160,14 +162,34 @@ from the source map and item definitions. It checks the normalized
 text, every line boundary, load count, module entries, heading
 multiplicity and the definition and interval of every record.
 A generated derive method has no editable body of its own. It
-contributes neither a column nor a notice. A substitution needed
-for XML inside a written function also rules out its drawing,
-including a substitution in an otherwise silent literal.
+contributes neither a column nor a notice.
+
+**Why the entire file?** A macro can distinguish the literal
+containing U+0000 from one containing its control picture U+2400.
+Replacing the former by the latter in a type alias can change a
+later `Option<i32>` to `Option<String>`. The function itself can
+be letter for letter the same. A copy becomes a move.
+
+For a drawing require the XML character map to fix every character
+of the selected normalized file. Check this before omitting even
+a directive comment. Escaping an ampersand or encoding a tab with
+a character reference recovers the original character. Substituting
+a visible symbol for an XML-forbidden character does not. On the
+writing side check the map used by the serializer. On the reading
+side compare the independently predicted display sequence with the
+file and check every displayed row. Any difference requiring a
+substitute rules out **all** drawings in the file. The listing can
+still display the symbols with the omission notice.
 
 **Selection lemma.** The [launcher](../src/steps/selection.rs)
 creates a private staging directory per invocation. A candidate must
 have loaded the selected file. With an explicit file there must be
-one answer. For the default root prefer a unique library, otherwise
+one answer. A single crate can read both its root and the selected
+module, so uniqueness alone proves too little. Compare the selected
+identity in the staged answer against the original `--file` path
+held by the launcher, independently of the driver's choice. A
+direct driver checks that identity before writing. For the default
+root prefer a unique library, otherwise
 a unique binary. In the presence of other candidates check that
 none of their input lists contains the selected root. Sharing or
 a tie fails the command. Only after Cargo reports success may the

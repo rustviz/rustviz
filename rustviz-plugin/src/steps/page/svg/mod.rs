@@ -44,11 +44,9 @@ fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
     )
 }
 
-// XML 1.0 cannot contain a literal NUL, for example in a Rust
-// comment. Keep one visible code point at every such position.
 fn xml(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
+    for c in raw.chars().map(crate::steps::file::xml_char) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -58,8 +56,6 @@ fn xml(raw: &str) -> String {
             '\t' => out.push_str("&#9;"),
             '\n' => out.push_str("&#10;"),
             '\r' => out.push_str("&#13;"),
-            '\0'..='\u{1f}' => out.push(char::from_u32(0x2400 + u32::from(c)).unwrap()),
-            '\u{fffe}' | '\u{ffff}' => out.push('\u{fffd}'),
             _ => out.push(c),
         }
     }
