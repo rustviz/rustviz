@@ -12,6 +12,7 @@ fn discarded() -> History {
     };
     let source = Place { slot: 0, token };
     History {
+        turns: vec![],
         shared: Shared::default(),
         events: vec![
             Event {
@@ -135,10 +136,10 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
         let proof = check(tcx, &file, def, &f, &h, &chain).unwrap();
         assert_eq!(proof.single().unwrap().drops.len(), 3);
         // The compiled order must cover exactly the visited blocks.
-        let mut damaged = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        damaged.normal.single_mut().pop().unwrap();
+        let mut altered = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        altered.normal.single_mut().pop().unwrap();
         assert!(matches!(
-            check(tcx, &file, def, &f, &h, &damaged),
+            check(tcx, &file, def, &f, &h, &altered),
             Err(Error::RuntimePath)
         ));
         h.single_mut().events[0].row += 1;
@@ -209,7 +210,7 @@ fn the_instructions_follow_silent_reads_through_scalar_calls() {
 }
 
 #[test]
-fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
+fn the_compiler_history_disagrees_with_an_altered_copy_tree() {
     use crate::steps::{compiler_test::with_compiler, values, written};
     with_compiler("10/copies", |tcx| {
         let file = File::select(tcx, None).unwrap();
@@ -239,11 +240,11 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
             |h| h.shared.ends[0].issue = 4,
             |h| h.shared.ends.push(h.shared.ends[0]),
         ];
-        for (i, corrupt) in wrong.into_iter().enumerate() {
+        for (i, alter) in wrong.into_iter().enumerate() {
             let mut proposal = values::evaluate(&f).unwrap();
-            corrupt(proposal.single_mut());
+            alter(proposal.single_mut());
             let result = check(tcx, &file, def, &f, &proposal, &chain);
-            assert!(matches!(result, Err(Error::Different { .. })), "damage {i}");
+            assert!(matches!(result, Err(Error::Different { .. })), "edit {i}");
         }
     });
 }
@@ -259,7 +260,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
             .unwrap();
         let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        for damage in 0..5 {
+        for edit in 0..5 {
             let mut paths = values::evaluate(&f).unwrap();
             let h = paths.single_mut();
             let Call {
@@ -270,7 +271,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
             else {
                 panic!()
             };
-            match damage {
+            match edit {
                 0 => shape.records.swap(0, 1),
                 1 => shape.records[1].argument = 0,
                 2 => args.swap(0, 1),
@@ -280,7 +281,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
                 }
             }
             let r = check(tcx, &file, def, &f, &paths, &chain);
-            assert!(matches!(r, Err(Error::Different { .. })), "damage {damage}");
+            assert!(matches!(r, Err(Error::Different { .. })), "edit {edit}");
         }
     });
 }
@@ -538,13 +539,116 @@ fn a_macro_statement_cannot_end_at_the_invocation() {
             assert!(file.snippet(*s).ends_with(';'));
             let end = s.start + file.snippet(*s).find(')').unwrap() + 1;
             *s = file.range(s.start, end).unwrap();
-            let damaged = values::evaluate(&f).unwrap();
+            let altered = values::evaluate(&f).unwrap();
             assert!(matches!(
-                check(tcx, &file, def, &f, &damaged, &chain),
+                check(tcx, &file, def, &f, &altered, &chain),
                 Err(Error::Different {
                     section: "closes",
                     ..
                 })
+            ));
+        }
+    });
+}
+
+#[test]
+fn neither_a_proposed_arm_nor_a_predecessor_privilege_guides_the_replay() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("21/successive", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "again")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let good = values::evaluate(&f).unwrap();
+        let observed = check(tcx, &file, def, &f, &good, &program).unwrap();
+        assert_eq!(observed.len(), 8);
+        let edits: &[fn(&mut History)] = &[
+            |h| h.turns[2].arm = 1,
+            |h| h.turns[1].start -= 1,
+            |h| h.turns[0].input = Input::Constant,
+            |h| h.turns[2].fork.arms.swap(0, 1),
+            |h| h.gaps.last_mut().unwrap().slots[1].read = true,
+            |h| h.gaps.last_mut().unwrap().slots[1].state = State::Full(1),
+            |h| h.gaps.last_mut().unwrap().slots[1].assign = false,
+            |h| h.exit[1] = State::Full(1),
+            |h| {
+                let e = h
+                    .events
+                    .iter_mut()
+                    .find(|e| {
+                        matches!(
+                            e.action,
+                            Drop {
+                                cause: Cause::Replace(1),
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                e.action = Drop {
+                    value: 1,
+                    cause: Cause::Replace(1),
+                };
+            },
+        ];
+        for (i, change) in edits.iter().enumerate() {
+            let mut proposed = values::evaluate(&f).unwrap();
+            change(proposed.values_mut().next().unwrap());
+            assert!(
+                matches!(
+                    check(tcx, &file, def, &f, &proposed, &program),
+                    Err(Error::Different { .. })
+                ),
+                "edit {i}"
+            );
+        }
+        let mut altered = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        altered.normal.values_mut().nth(3).unwrap().pop().unwrap();
+        assert!(matches!(
+            check(tcx, &file, def, &f, &good, &altered),
+            Err(Error::RuntimePath)
+        ));
+    });
+}
+
+#[test]
+fn each_pattern_and_each_tag_read_are_recovered_from_instructions() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("22/order_of_arms", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "choose")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let good = values::evaluate(&f).unwrap();
+        assert_eq!(check(tcx, &file, def, &f, &good, &p).unwrap().len(), 3);
+        for edit in [
+            (|h: &mut History| {
+                let Label::Case { selector, .. } = &mut h.turns[0].fork.arms[2].label else {
+                    unreachable!()
+                };
+                *selector = Selector::Rest;
+            }) as fn(&mut History),
+            |h| h.turns[0].fork.arms.swap(0, 1),
+            |h| {
+                let Read { mode, .. } = &mut h.events[3].action else {
+                    unreachable!()
+                };
+                *mode = Mode::Move;
+            },
+            |h| h.turns[0].end -= 1,
+            |h| h.gaps[0].slots[0].take = Some(true),
+        ] {
+            let mut proposed = values::evaluate(&f).unwrap();
+            edit(proposed.values_mut().next().unwrap());
+            assert!(matches!(
+                check(tcx, &file, def, &f, &proposed, &p),
+                Err(Error::Different { .. })
             ));
         }
     });

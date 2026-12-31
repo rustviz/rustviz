@@ -25,7 +25,9 @@ fn trace(mode: &str, example: &str) -> Vec<Value> {
     trace_path(mode, example, &source)
 }
 
+mod branches;
 mod delivery;
+mod matching;
 mod page;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
@@ -677,6 +679,10 @@ fn checked(file: &str) -> Vec<Value> {
     for r in &rows {
         if r["decision"] == "Inside" {
             let proof = &r["proof"]["Ok"];
+            if proof.is_array() {
+                branches::family(r);
+                continue;
+            }
             if !proof.is_object() {
                 errors.push(format!(
                     "{} {:?} {:?}",

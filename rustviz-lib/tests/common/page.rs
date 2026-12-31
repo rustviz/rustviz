@@ -403,11 +403,41 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let mut ends = BTreeSet::new();
+    let mut forks = BTreeMap::<(&str, usize), Vec<u64>>::new();
+    let mut paths = BTreeMap::new();
+    let mask = |node: Node<'_, '_>, key: &str| {
+        let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
+        assert_ne!(set, 0);
+        set
+    };
     for mark in group.children().filter(|c| c.has_tag_name("g")) {
         let kind = mark.attribute("data-rv-kind").unwrap();
-        let slot = mark.attribute("data-rv-var").unwrap();
-        let name = mark.attribute("data-rv-label").unwrap();
-        if matches!(kind, "connector" | "temporary") {
+        let (slot, name) = if mark.attribute("data-rv-control") == Some("true") {
+            assert!(matches!(kind, "leg" | "rail" | "fork"));
+            ("control", "")
+        } else {
+            (
+                mark.attribute("data-rv-var").unwrap(),
+                mark.attribute("data-rv-label").unwrap(),
+            )
+        };
+        if kind == "fork" {
+            let site = number(mark, "data-rv-choice");
+            let circles: Vec<_> = mark.children().filter(Node::is_element).collect();
+            assert_eq!(circles.len(), 2);
+            assert!(circles.iter().all(|n| n.has_tag_name("circle")));
+            assert_eq!(number(circles[0], "cx"), number(circles[1], "cx"));
+            assert!(number(circles[0], "cy") < number(circles[1], "cy"));
+            let arms = forks.remove(&(slot, site)).expect("rings without legs");
+            let mut union = 0;
+            for &w in &arms {
+                assert_eq!(union & w, 0);
+                union |= w;
+            }
+            assert_eq!(union, mask(mark, "data-rv-ways"));
+            assert_eq!(paths.entry(site).or_insert_with(|| arms.clone()), &arms);
+        }
+        if matches!(kind, "connector" | "temporary" | "fork") {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
         }
@@ -424,6 +454,17 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let b = number(mark, "data-rv-line-end");
         assert!(a > 0 && a <= b && b <= source.visible.len());
         match kind {
+            "leg" | "rail" => {
+                let site = number(mark, "data-rv-choice");
+                assert_eq!(details.items.len(), 1);
+                assert_eq!(details.items[0].fact["Way"][0], site);
+                let ways = mask(mark, "data-rv-ways");
+                if kind == "leg" {
+                    let list = forks.entry((slot, site)).or_insert_with(Vec::<u64>::new);
+                    assert_eq!(details.items[0].fact["Way"][1], list.len());
+                    list.push(ways);
+                }
+            }
             "header" => {
                 let [token] = details.pieces[0][..] else {
                     panic!("declaration on several rows")
@@ -455,8 +496,25 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .children()
                     .any(|n| n.attribute("class") == Some("notch"));
                 assert_eq!(triangle, mark.attribute("data-rv-drop") == Some("true"));
-                if triangle {
+                let hollow = mark
+                    .children()
+                    .any(|n| n.attribute("class") == Some("possible"));
+                assert_eq!(hollow, mark.attribute("data-rv-drop") == Some("may"));
+                if mark.has_attribute("data-rv-ways") {
+                    assert_eq!(triangle || hollow, mark.has_attribute("data-rv-drop-ways"));
+                    if triangle || hollow {
+                        let support = mask(mark, "data-rv-ways");
+                        let drops = mask(mark, "data-rv-drop-ways");
+                        assert_eq!(drops & support, drops);
+                        assert_eq!(drops == support, triangle);
+                        if hollow {
+                            assert!(mark.attribute("data-tooltip-text").unwrap().contains("If "));
+                        }
+                    }
+                } else if triangle {
                     assert!(ends.insert(number(mark, "data-rv-destruction")));
+                } else {
+                    assert!(!hollow);
                 }
             }
             "fn" => assert!(mark.children().any(|n| n.text() == Some("ƒ"))),
@@ -531,6 +589,25 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else if pointer && sentence.contains(" is a mutable reference to ") {
                     assert_eq!(details.pieces.len(), 1); // a parameter links to itself
                     assert!(sentence.ends_with(&format!("You can read or write through {label}.")));
+                } else if mark.has_attribute("data-rv-ways") && sentence.contains("moved on L") {
+                    assert!(details.pieces.len() >= 2);
+                    let mut latest = 0;
+                    for ranges in &details.pieces[1..] {
+                        let [site] = ranges[..] else {
+                            panic!("multiline loss")
+                        };
+                        assert_eq!(
+                            source.token(site).trim_start_matches("r#"),
+                            spelling.trim_start_matches("r#")
+                        );
+                        assert!(site[0] >= latest && site[0] <= a);
+                        latest = site[0];
+                    }
+                    assert!(sentence.contains(&format!("L{latest}")));
+                    assert_eq!(
+                        mark.attribute("data-rv-state"),
+                        Some("full_privilege_uninit")
+                    );
                 } else if reference && sentence.contains(" is an immutable reference to ") {
                     assert!(matches!(details.pieces.len(), 1 | 2));
                 } else {
@@ -610,6 +687,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             _ => panic!("unrecognized mark {kind}"),
         }
     }
+    assert!(forks.is_empty());
+    assert!(paths.values().all(|v| v.len() >= 2));
     assert!(
         winners.is_subset(&visible_names),
         "shadow without visible declaration"

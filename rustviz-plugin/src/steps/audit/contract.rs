@@ -5,7 +5,7 @@
 mod construction;
 
 use super::super::{
-    history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
+    history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
     words::{
         temporary, BorrowKind, Change as Why, Exit, Ground, Hidden, Referent, Restriction, To,
     },
@@ -51,6 +51,7 @@ pub(super) fn ink(color: usize) -> String {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Access {
+    Control,
     ReadWrite,
     Read,
     Hidden,
@@ -147,6 +148,9 @@ pub(super) struct Contract {
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
+    // Per-visit inverses of branching glyph keys. Each must identify
+    // exactly one local event, even if captions happen to be equal.
+    pub printed: BTreeMap<Fact, Id>,
     fresh: BTreeMap<Id, (Id, written::Place)>,
 }
 
@@ -208,6 +212,40 @@ enum Destination {
 }
 
 impl Contract {
+    pub fn key(&self, owner: u32, p: Subject) -> String {
+        match p {
+            Subject::Call(k) if !self.printed.is_empty() => {
+                Subject::Call(self.calls[&k].1.start).key(owner)
+            }
+            _ => p.key(owner),
+        }
+    }
+
+    pub fn project(&mut self) -> Result<()> {
+        for (&id, (_, s)) in &self.calls {
+            ensure!(
+                self.printed.insert(Fact::Function(s.start), id).is_none(),
+                "ambiguous call"
+            );
+        }
+        for word in self
+            .transfers
+            .values_mut()
+            .flat_map(|t| std::iter::once(&mut t.word).chain(&mut t.sign))
+            .chain(self.free.values_mut().map(|(_, _, w)| w))
+        {
+            let before = word.fact;
+            *word = word.printed();
+            if let Fact::Event(id) = before {
+                ensure!(
+                    self.printed.insert(word.fact, id).is_none_or(|k| k == id),
+                    "ambiguous transfer"
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn name(&self, p: Subject) -> &str {
         match p {
             Subject::Slot(s) => &self.columns[s].label,
@@ -973,9 +1011,8 @@ impl Contract {
         Ok((result.clone(), site))
     }
 
-    pub fn derive(file: &File, m: &Member<'_>, grid: &Grid) -> Result<Self> {
+    pub fn derive(file: &File, f: &Function, h: &History, grid: &Grid) -> Result<Self> {
         use Action::*;
-        let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f)?;
         c.constructions(f, h)?;
@@ -1207,6 +1244,49 @@ impl Contract {
             replacement.is_none() && discards.next().is_none(),
             "unused destructor"
         );
+        // A test consumes its operand, including a direct read which
+        // would otherwise look like an unused copy.
+        for turn in &h.turns {
+            match turn.input {
+                Input::From(k) => {
+                    ensure!(k < turn.start && seen.insert(k), "reused test value");
+                    match &h.events[k].action {
+                        Read { source, mode, .. } => {
+                            let kind = &f.bindings[source.slot].ty;
+                            let tag = matches!(
+                                turn.fork.arms.first().map(|a| a.label),
+                                Some(Label::Case {
+                                    selector: Selector::Variant(_),
+                                    ..
+                                })
+                            );
+                            ensure!(
+                                if tag {
+                                    *mode == Mode::Discriminant && kind.marked_result()
+                                } else {
+                                    *mode == Mode::Copy && !kind.marked_result() && !kind.moves()
+                                },
+                                "wrong kind of test read"
+                            );
+                            let col = &mut c.columns[source.slot];
+                            let claim = Claim::Test(col.label.clone());
+                            col.add(
+                                k,
+                                h.events[k].row,
+                                Sentence::event(k, claim, source.token),
+                                col.full,
+                            );
+                        }
+                        Call { .. } => {}
+                        _ => bail!("invalid test"),
+                    }
+                }
+                Input::Computed(k) => {
+                    Self::calculated(h, k, turn.start, &mut seen)?;
+                }
+                Input::Constant => {}
+            }
+        }
         for (id, e) in h
             .events
             .iter()

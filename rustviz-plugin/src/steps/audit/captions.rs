@@ -7,6 +7,11 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// A branching page identifies the marked occurrence in each
+    /// participating visit, never a receipt taken from another visit.
+    At(usize),
+    Prior(usize),
+    Way(usize, usize),
     Element(Id, usize),
     ResultType(Id),
     /// Issue and loan end, both checked against the observed call.
@@ -22,10 +27,25 @@ pub(super) enum Fact {
 pub(super) struct Sentence {
     pub fact: Fact,
     pub claim: Claim,
-    sites: Vec<Site>,
+    pub sites: Vec<Site>,
 }
 
 impl Sentence {
+    // On a forked page the event at this mark is resolved separately
+    // in each specified visit. These keys occur only in the SVG.
+    pub fn printed(&self) -> Self {
+        let mut w = self.clone();
+        w.fact = match self.fact {
+            Fact::Event(_) if matches!(self.claim, Claim::Replaced(..)) => {
+                Fact::Prior(self.sites[0].start)
+            }
+            Fact::Event(_) => Fact::At(self.sites[0].start),
+            Fact::Function(_) => Fact::Function(self.sites[0].start),
+            other => other,
+        };
+        w
+    }
+
     pub fn at(fact: Fact, claim: Claim, site: Site) -> Self {
         Self {
             fact,
@@ -48,7 +68,7 @@ impl Sentence {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Item {
     text: String,
@@ -56,7 +76,7 @@ pub(super) struct Item {
     pieces: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Caption {
     pub items: Vec<Item>,
@@ -67,7 +87,21 @@ pub(super) struct Caption {
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{
-        Assembly, BorrowKind, Change, Delivery, Ground, Product, Referent, Supply,
+        Assembly, BorrowKind, Change, Delivery, Exit, Ground, Product, Referent, Supply,
+    };
+    let verify_dates = |text: &str, lines: &[usize]| -> Result<()> {
+        ensure!(
+            !lines.is_empty() && lines.windows(2).all(|p| p[0] < p[1]),
+            "missing or disordered losses"
+        );
+        let last = lines[lines.len() - 1];
+        let expected = match lines.len() {
+            1 => format!("L{last}"),
+            2 => format!("L{} or L{last}", lines[0]),
+            _ => format!("L{last} or earlier"),
+        };
+        ensure!(text == expected, "wrong loss dates");
+        Ok(())
     };
     let ground = |description: &str, ty: &Ground| {
         let ty = match ty {
@@ -174,6 +208,68 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     )
                 }
             }
+        }
+        Claim::Test(name) => ensure!(text == format!("{name} is read here."), "test subject"),
+        Claim::MaybeEmpty(name) => ensure!(
+            text == format!("{name} may be uninitialized, so you can’t use {name}."),
+            "conditional initialization"
+        ),
+        Claim::Unavailable {
+            name,
+            lines,
+            possible,
+            empty,
+            mutable,
+        } => {
+            let rate = match (empty, possible) {
+                (true, _) => "may be uninitialized or may have moved",
+                (_, true) => "may have moved",
+                _ => "moved",
+            };
+            let until = if *mutable {
+                " until you assign it a new value"
+            } else {
+                ""
+            };
+            let dates = text
+                .strip_prefix(&format!("{name} {rate} on "))
+                .and_then(|s| s.strip_suffix(&format!(", so you can’t use {name}{until}.")))
+                .context("wrong loss, certainty or advice")?;
+            verify_dates(dates, lines)?;
+        }
+        Claim::MaybeReplaced { name, ty, still }
+        | Claim::Leaves(name, ty, Exit::MaybeDropped { still }) => {
+            let (prefix, when) = match claim {
+                Claim::Leaves(..) => (format!("{name} goes out of scope. If it"), "here"),
+                _ => (format!("If {name}"), "first"),
+            };
+            let (verb, noun) = if *ty == Kind::STRING {
+                ("owns", "String")
+            } else {
+                ("has", "value")
+            };
+            let prefix = if *still {
+                format!("{prefix} still")
+            } else {
+                prefix
+            };
+            ensure!(
+                text == format!("{prefix} {verb} a {noun}, that {noun} is dropped {when}."),
+                "wrong conditional destruction"
+            );
+        }
+        Claim::Leaves(name, ty, Exit::Departed { lines, possible }) => {
+            let noun = if *ty == Kind::STRING {
+                "String"
+            } else {
+                "value"
+            };
+            let how = if *possible { "may have moved" } else { "moved" };
+            let dates = text
+                .strip_prefix(&format!("{name} goes out of scope. Its {noun} {how} on "))
+                .and_then(|s| s.strip_suffix('.'))
+                .context("wrong departure")?;
+            verify_dates(dates, lines)?;
         }
         Claim::Full(name, ty) => {
             let verb = if ty.needs_drop() { "owns" } else { "holds" };

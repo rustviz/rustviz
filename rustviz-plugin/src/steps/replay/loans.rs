@@ -10,7 +10,6 @@ use super::{Check, Error, Machine, Outline};
 use crate::steps::{
     history::{Action::*, *},
     written::Slot,
-    Kind,
 };
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, PoloniusInput};
 use rustc_middle::{
@@ -199,6 +198,11 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
 }
 
 fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<Evidence> {
+    // The interval proof below requires a single linear continuation.
+    // No loan may enter the ground frontier check by this route.
+    if !m.program.switches.is_empty() {
+        return Err(bad(0, "loan across a choice"));
+    }
     let mut walk = Walk {
         facts: m.facts,
         outline: &m.outline,
@@ -217,7 +221,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.activations(h)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h)?;
-    walk.questions(h)?;
+    walk.questions(m, h)?;
     Ok(walk.evidence)
 }
 
@@ -882,27 +886,8 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok(())
     }
 
-    fn bounds(&self, g: &Gap, events: &[Event]) -> Check<(usize, usize)> {
-        let mut lo = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
-        let mut hi = self
-            .points
-            .get(g.cut)
-            .copied()
-            .unwrap_or(self.path.len())
-            .saturating_sub(1);
-        if hi < lo {
-            // Inserting a semicolon after a unit tail intercepts
-            // delivery. MIR can write that anonymous unit on the
-            // very same edge. No reference is received there.
-            match events[g.cut].action {
-                Write { target, .. }
-                    if self.outline.vars[target.slot].kind == Kind::UNIT
-                        && !g.active.contains(&target.slot) => {}
-                Return { .. } if self.facts.body.return_ty().is_unit() => {}
-                _ => return Err(bad(lo, "an operation straddles this gap")),
-            }
-            hi = lo;
-        }
+    fn storage(&self, g: &Gap, bracket: super::control::Bracket) -> Check<(usize, usize)> {
+        let (mut lo, mut hi) = (bracket.first, bracket.last);
         for v in &self.outline.vars {
             if let Some(&dead) = self.dead.get(&v.local) {
                 if v.scope.last < g.first {
@@ -918,13 +903,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok((lo, hi))
     }
 
-    fn questions(&self, h: &mut History) -> Check<()> {
-        let mut last_issue = BTreeMap::new();
-        for (&issue, loan) in &h.shared.loans {
-            last_issue.insert(loan.receipt, issue);
-        }
+    fn questions(&self, m: &Machine<'_, '_>, h: &mut History) -> Check<()> {
         for g in &mut h.gaps {
-            let (mut lo, hi) = self.bounds(g, &h.events)?;
+            let (mut lo, hi) = self.storage(g, m.bracket(g, &h.events, &h.turns)?)?;
             // A direct &x can still be forwarded through a private
             // reborrow before the next argument starts. Its final
             // operand has already been saved at the insertion.
@@ -1007,11 +988,6 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                 }
                 if let State::Full(id) = a.state {
-                    if let Some(t) = &mut a.take {
-                        if last_issue.get(&id).is_some_and(|&k| k >= g.cut) {
-                            *t = false;
-                        }
-                    }
                     if let Some(lost) = h.shared.references.get(&id).and_then(|r| r.lost) {
                         let past = match lost {
                             Loss::Move(k)
@@ -1062,7 +1038,7 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 prove(&m, &input, &mut h)
             };
             attempt(|_| {}).unwrap();
-            let damage: [fn(&mut PoloniusInput); 5] = [
+            let edits: [fn(&mut PoloniusInput); 5] = [
                 |raw| {
                     raw.loan_issued_at.pop().unwrap();
                 },
@@ -1071,10 +1047,10 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 |raw| raw.var_defined_at.clear(),
                 |raw| raw.subset_base.clear(),
             ];
-            for (i, change) in damage.into_iter().enumerate() {
+            for (i, change) in edits.into_iter().enumerate() {
                 assert!(
                     matches!(attempt(change), Err(Error::Loan { .. })),
-                    "{name} damage {i}"
+                    "{name} edit {i}"
                 );
             }
         }

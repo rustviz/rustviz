@@ -51,6 +51,12 @@ pub(super) enum Reason {
     Attribute,
     Type,
     TypeLimit(usize, usize),
+    Budget {
+        ways: usize,
+        dimension: &'static str,
+        measured: usize,
+        limit: usize,
+    },
     Name,
     Pattern,
     Block,
@@ -114,7 +120,7 @@ struct Record {
     #[serde(flatten)]
     decision: Decision,
     written: Result<written::Function, Exclusion>,
-    lowered: Result<lowered::Chain, Exclusion>,
+    lowered: Result<lowered::Program, Exclusion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Result<Paths<history::History>, values::Error>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,8 +144,9 @@ impl Record {
 
 // A spelling may refer to several locals. Both sequences must list
 // exactly the same declaration tokens in increasing source order.
-fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
-    chain.result == f.result
+fn agree(chain: &lowered::Program, f: &written::Function) -> bool {
+    chain.normal.len() == f.ways
+        && chain.result == f.result
         && chain.parameters == f.parameters
         && chain.roots.len() == f.bindings.len()
         && f.bindings.iter().enumerate().all(|(i, b)| {
@@ -163,7 +170,7 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
 fn decide(
     author: Option<file::Omission>,
     source: &Check<written::Function>,
-    code: &Check<lowered::Chain>,
+    code: &Check<lowered::Program>,
 ) -> Decision {
     const PER_ROW: usize = 16;
     if let Some(file::Omission { line, hidden }) = author {
@@ -177,12 +184,45 @@ fn decide(
                 limit: *limit,
             };
         }
+        Err((
+            Reason::Budget {
+                dimension,
+                measured,
+                limit,
+                ..
+            },
+            _,
+        )) => {
+            return Decision::TooLarge {
+                dimension,
+                measured: *measured,
+                limit: *limit,
+            };
+        }
         Err((Reason::MissingSource, _)) => return Decision::Unchecked,
         Err(_) => return Decision::Outside,
         Ok(f) => f,
     };
-    let Ok(chain) = code else {
-        return Decision::Unchecked;
+    let chain = match code {
+        Ok(chain) => chain,
+        // MIR can reach the work limit before we allocate its paths.
+        // A disagreement on the number of paths is still a discrepancy.
+        Err((
+            Reason::Budget {
+                ways,
+                dimension,
+                measured,
+                limit,
+            },
+            _,
+        )) if *ways == written.ways => {
+            return Decision::TooLarge {
+                dimension,
+                measured: *measured,
+                limit: *limit,
+            }
+        }
+        _ => return Decision::Unchecked,
     };
     if !agree(chain, written) {
         return Decision::Unchecked;
@@ -310,6 +350,7 @@ mod tests {
             end: 1,
         };
         let f = Ok(written::Function {
+            ways: 1,
             body: written::Scope {
                 block: site,
                 statements: vec![],
@@ -333,7 +374,7 @@ mod tests {
             busiest: Some((1, 1)),
         });
         let compare = |local, ty, mutable| {
-            let chain = lowered::Chain {
+            let chain = lowered::Program {
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),
@@ -345,6 +386,8 @@ mod tests {
                     mutable,
                 }],
                 normal: Paths::straight(vec![0]),
+                switches: Default::default(),
+                controls: Default::default(),
                 cleanup: Default::default(),
                 parameters: 1,
                 result: Kind::UNIT,

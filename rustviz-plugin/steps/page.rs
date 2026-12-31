@@ -169,14 +169,11 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
     let page = draw("4/neighbors");
     assert_eq!(
         page["notes"],
-        json!([
-            "Not drawn, because it has an `if`: `flow`.",
-            "Not drawn, because too much happens on one line: `busy`."
-        ])
+        json!(["Not drawn, because too much happens on one line: `busy`."])
     );
     let code = page["code_panel"].as_str().unwrap();
     assert!(!code.contains("hidden"));
-    assert!(code.contains("quiet"));
+    assert!(code.contains("quiet") && code.contains("flow"));
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(marks(&timeline, "header").any(|n| n.attribute("data-rv-label") == Some("v")));
     assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("11")));
@@ -1689,13 +1686,13 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
             .filter(|e| e["drawn"] == true)
             .map(|e| e["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["before", "after"]
+        ["before", "another", "after"]
     );
     assert_eq!(
         page["notes"],
         json!([
             "Not drawn, because this version only shows simple moves, copies and borrows: `pattern`, `repeat`.",
-            "Not drawn, because each has an `if`: `choose`, `another`.",
+            "Not drawn, because it has an `if`: `choose`.",
             "Not drawn, because it has a `match`: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
@@ -1728,4 +1725,227 @@ fn a_lowered_block_is_no_evidence_of_a_written_one() {
             null
         ])
     );
+}
+
+#[test]
+fn three_tests_share_a_verdict_but_keep_distinct_drop_supports() {
+    let page = draw("21/successive");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "fork").count(), 5);
+    assert_eq!(marks(&tl, "leg").count(), 10);
+    let find = |kind, row: &str, name: &str| marks(&tl, kind).find(|&n| at(n, row, name)).unwrap();
+    let dot = |row, name| find("dot", row, name);
+    let tip = |n: Node<'_, '_>| n.attribute("data-tooltip-text").unwrap().to_string();
+    for row in ["5", "6", "7"] {
+        assert_eq!(tip(dot(row, "c")), "c is read here.");
+    }
+    assert_eq!(tip(dot("5", "s")), "s moves into take.");
+    assert_eq!(
+        tip(dot("6", "s")),
+        "t moves into s. If s still owns a String, that String is dropped first."
+    );
+    assert_eq!(
+        tip(dot("9", "s")),
+        "s goes out of scope. If it still owns a String, that String is dropped here."
+    );
+    for (row, name, mask) in [
+        ("6", "s", "30"),
+        ("7", "s", "51"),
+        ("9", "s", "f7"),
+        ("9", "t", "cc"),
+        ("9", "u", "aa"),
+    ] {
+        let d = dot(row, name);
+        assert_eq!(d.attribute("data-rv-drop"), Some("may"));
+        assert_eq!(d.attribute("data-rv-drop-ways"), Some(mask));
+        let tri = d.last_element_child().unwrap();
+        assert_eq!(tri.attribute("class"), Some("possible"));
+        assert_eq!(tri.attribute("fill"), Some("none"));
+    }
+    let exits = ["u", "t", "s"].map(|name| {
+        dot("9", name)
+            .first_element_child()
+            .unwrap()
+            .attribute("cy")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap()
+    });
+    assert!(exits[0] < exits[1] && exits[1] < exits[2]);
+    let after: Vec<_> = marks(&tl, "line").filter(|&n| at(n, "7", "s")).collect();
+    assert_eq!(after.len(), 1);
+    let verdict = after[0];
+    assert_eq!(
+        verdict.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+    assert_eq!(verdict.attribute("data-rv-ways"), Some("ff"));
+    assert_eq!(
+        tip(verdict),
+        "s may have moved on L5, so you can’t use s until you assign it a new value."
+    );
+    assert_eq!(details(verdict)["pieces"][1], json!([[5, 16, 17]]));
+}
+
+#[test]
+fn nested_ways_and_moves_from_distinct_arms_survive_the_join() {
+    let page = draw("21/inside");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let left = marks(&tl, "arrow").find(|&n| at(n, "7", "x")).unwrap();
+    let right = marks(&tl, "arrow").find(|&n| at(n, "9", "y")).unwrap();
+    assert_eq!(left.attribute("data-rv-ways"), Some("1"));
+    assert_eq!(right.attribute("data-rv-ways"), Some("2"));
+    for (s, mask) in [("x", "6"), ("y", "5")] {
+        let end = marks(&tl, "dot").find(|&n| at(n, "13", s)).unwrap();
+        assert_eq!(end.attribute("data-rv-drop-ways"), Some(mask));
+    }
+    let after = marks(&tl, "line").find(|&n| at(n, "20", "s")).unwrap();
+    assert_eq!(
+        after.attribute("data-tooltip-text"),
+        Some("s may have moved on L17 or L19, so you can’t use s.")
+    );
+    assert_eq!(details(after)["pieces"].as_array().unwrap().len(), 3);
+    let page = draw("21/refill");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let dot = |row| marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+    assert_eq!(
+        dot("10").attribute("data-tooltip-text"),
+        Some("s goes out of scope. If it owns a String, that String is dropped here.")
+    );
+    assert_eq!(
+        dot("26").attribute("data-tooltip-text"),
+        Some("x moves into s. If s still owns a String, that String is dropped first.")
+    );
+    let line = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
+    assert_eq!(
+        line("8").attribute("data-tooltip-text"),
+        Some("s may be uninitialized, so you can’t use s.")
+    );
+    assert_eq!(
+        line("18").attribute("data-tooltip-text"),
+        Some("s owns a String.")
+    );
+    assert_eq!(
+        line("26").attribute("data-rv-state"),
+        Some("full_privilege")
+    );
+}
+
+#[test]
+fn distinguish_a_first_assignment_from_refilling_a_moved_slot() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("first.rs");
+    std::fs::write(
+        &file,
+        r#"fn fill(c:bool,d:bool,x:String,y:String,z:String) {
+    let mut s: String;
+    if c { s=x; }
+    if d { s=y; }
+    s=z;
+}"#,
+    )
+    .unwrap();
+    let page = output("page", "first", &file);
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, value) in [("4", "y"), ("5", "z")] {
+        let dot = marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+        assert_eq!(dot.attribute("data-rv-drop"), Some("may"));
+        assert_eq!(
+            dot.attribute("data-tooltip-text").unwrap(),
+            format!("{value} moves into s. If s owns a String, that String is dropped first.")
+        );
+    }
+}
+
+#[test]
+fn certainty_and_dates_are_for_the_receipts_still_missing_here() {
+    let page = draw("21/causes");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let at_s = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
+    let several = at_s("11");
+    assert_eq!(
+        several.attribute("data-tooltip-text"),
+        Some("s may have moved on L10 or earlier, so you can’t use s.")
+    );
+    let sources = details(several);
+    let all = sources["pieces"].as_array().unwrap();
+    assert_eq!(all.len(), 4);
+    for (piece, line) in all[1..].iter().zip([6, 8, 10]) {
+        assert_eq!(piece[0][0], line);
+    }
+    assert_eq!(
+        at_s("20").attribute("data-tooltip-text"),
+        Some("s may be uninitialized or may have moved on L19, so you can’t use s.")
+    );
+    assert_eq!(
+        at_s("29").attribute("data-tooltip-text"),
+        Some("s moved on L26 or L28, so you can’t use s.")
+    );
+    for row in ["22", "31"] {
+        let end = marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+        assert!(!end.has_attribute("data-rv-drop"));
+    }
+}
+
+#[test]
+fn match_legs_follow_written_patterns_and_share_the_choice_across_columns() {
+    let page = draw("22/order_of_arms");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "fork").count(), 2);
+    assert_eq!(marks(&tl, "leg").count(), 6);
+    for (name, drops) in [("x", "3"), ("y", "6")] {
+        let legs = marks(&tl, "leg")
+            .filter(|n| n.attribute("data-rv-label") == Some(name))
+            .collect::<Vec<_>>();
+        assert_eq!(legs.len(), 3);
+        let mut last = 0;
+        for (i, n) in legs.into_iter().enumerate() {
+            assert_eq!(n.attribute("data-rv-ways").unwrap(), ["1", "2", "4"][i]);
+            assert_eq!(
+                n.attribute("data-tooltip-text").unwrap(),
+                format!("Arm {}.", i + 1)
+            );
+            assert_eq!(
+                details(n)["pieces"][0][0],
+                json!([8 + i, 8, ([21, 23, 20][i])])
+            );
+            let hit = n
+                .first_element_child()
+                .unwrap()
+                .first_element_child()
+                .unwrap();
+            let (end, _) = hit
+                .attribute("points")
+                .unwrap()
+                .split_once(' ')
+                .unwrap()
+                .1
+                .split_once(',')
+                .unwrap();
+            let x = end.parse::<usize>().unwrap();
+            assert!(x > last);
+            last = x;
+        }
+        let end = marks(&tl, "dot").find(|&n| at(n, "13", name)).unwrap();
+        assert_eq!(end.attribute("data-rv-drop-ways"), Some(drops));
+        assert_eq!(end.attribute("data-rv-drop"), Some("may"));
+    }
+    let tag = marks(&tl, "dot").find(|&n| at(n, "7", "a")).unwrap();
+    assert_eq!(tag.attribute("data-tooltip-text"), Some("a is read here."));
+    assert_eq!(tag.attribute("data-rv-ways"), Some("7"));
+    let leg = marks(&tl, "line").find(|&n| at(n, "11", "a")).unwrap();
+    assert_eq!(leg.attribute("data-rv-state"), Some("partial_privilege"));
+}
+
+#[test]
+fn the_eight_legs_owe_one_join_and_four_actual_destructions() {
+    let page = draw("22/eight");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "leg").count(), 8);
+    let ring = marks(&tl, "fork").next().unwrap();
+    assert_eq!(ring.attribute("data-rv-ways"), Some("ff"));
+    let loss = marks(&tl, "line").find(|&n| at(n, "14", "s")).unwrap();
+    assert_eq!(details(loss)["pieces"].as_array().unwrap().len(), 5);
+    let exit = marks(&tl, "dot").find(|&n| at(n, "16", "s")).unwrap();
+    assert_eq!(exit.attribute("data-rv-drop-ways"), Some("aa"));
 }

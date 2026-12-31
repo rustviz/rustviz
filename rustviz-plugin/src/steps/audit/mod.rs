@@ -45,21 +45,23 @@ struct Member<'a> {
     top: usize,
     instance: Option<&'a str>,
     f: &'a Function,
-    h: &'a History,
+    visits: Vec<&'a History>,
 }
 
 impl Member<'_> {
     fn has_columns(&self) -> bool {
         self.instance.is_some()
             || !self.f.bindings.is_empty()
-            || self.h.events.iter().any(|e| {
-                matches!(
-                    e.action,
-                    history::Action::Drop {
-                        cause: history::Cause::Discard,
-                        ..
-                    }
-                )
+            || self.visits.iter().any(|h| {
+                h.events.iter().any(|e| {
+                    matches!(
+                        e.action,
+                        history::Action::Drop {
+                            cause: history::Cause::Discard,
+                            ..
+                        }
+                    )
+                })
             })
     }
 }
@@ -85,13 +87,13 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                 let f = r.written.as_ref().ok().context("missing function")?;
                 // The artist reads the source proposal. Derive this
                 // contract from the independently reconstructed walk.
-                let h = &r
+                let histories = r
                     .proof
                     .as_ref()
                     .and_then(|v| v.as_ref().ok())
-                    .and_then(|proofs| proofs.single())
-                    .context("expected single replay")?
-                    .observed;
+                    .context("missing replay")?;
+                ensure!(histories.len() == f.ways, "wrong number of visits");
+                let visits = histories.iter().map(|p| &p.value.observed).collect();
                 let shared = [i.wrapping_sub(1), i + 1].into_iter().any(|j| {
                     records
                         .get(j)
@@ -102,7 +104,7 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                     top: r.heading.first,
                     instance: shared.then_some(&r.name),
                     f,
-                    h,
+                    visits,
                 });
                 (true, None)
             }

@@ -2,6 +2,7 @@
 //! ordinary successors and elaborated drops. The proposed events
 //! enter only in compare(). No calls into the source interpreter.
 mod construction;
+mod control;
 mod loans;
 mod outline;
 mod places;
@@ -14,6 +15,7 @@ use super::{
     formatting::instructions::Role,
     history::{Action::*, *},
     lowered,
+    paths::Choice,
     written::{Function, Place, Slot},
     Kind, LocalDefId, Paths, TyCtxt,
 };
@@ -39,6 +41,11 @@ pub(super) enum Error {
         reason: &'static str,
     },
     Choices,
+    Joined {
+        gap: usize,
+        slot: Slot,
+        reason: &'static str,
+    },
     RuntimePath,
     RuntimeDrop,
     Ownership,
@@ -65,6 +72,9 @@ pub(super) struct Proof {
     answers: usize,
     /// Original blocks in the order that rustc retained these drops.
     drops: Vec<usize>,
+    /// Real instruction or incoming edge at each written break.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cuts: Vec<control::Cut>,
     #[serde(skip_serializing_if = "loans::Evidence::empty")]
     loans: loans::Evidence,
     /// Retain the compiler history as the independent source of
@@ -100,10 +110,13 @@ struct Machine<'a, 'tcx> {
     body: &'a Body<'tcx>,
     facts: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     path: Vec<mir::Location>,
+    turns: Vec<Turn>,
+    visits: Vec<control::Visit>,
+    open: Vec<usize>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
     outline: Outline,
-    program: &'a lowered::Chain,
+    program: &'a lowered::Program,
     events: Vec<Event>,
     parts: Vec<usize>,
     /// A named local holds its entry or last installing instruction.
@@ -626,6 +639,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();
         loop {
+            self.arrive(bb)?;
             let block = &body[bb];
             if block.is_cleanup || !seen.insert(bb) {
                 return Err(Error::Order);
@@ -636,6 +650,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     statement_index,
                 };
                 self.path.push(loc);
+                if self.program.controls.contains(&loc) {
+                    continue;
+                }
                 if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
                     self.formatting(loc, index, role)?;
                 } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
@@ -682,7 +699,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 continue;
             }
             bb = match &t.kind {
-                T::Goto { target } => *target,
+                T::Goto { target }
+                | T::FalseEdge {
+                    real_target: target,
+                    ..
+                } => *target,
+                T::SwitchInt { discr, targets } => self.depart(bb, discr, targets)?,
                 T::Assert { target, .. }
                     if matches!(
                         self.program.arithmetic.steps.get(&body.terminator_loc(bb)),
@@ -776,6 +798,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() {
             return Err(Error::RuntimeDrop);
         }
+        if !self.outline.tests.is_empty() || !self.open.is_empty() {
+            return Err(Error::Choices);
+        }
         if !self.outline.borrows.is_empty()
             || !self.outline.stores.is_empty()
             || !self.outline.builds.is_empty()
@@ -803,6 +828,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             &self.outline,
             std::mem::take(&mut self.events),
             std::mem::take(&mut self.parts),
+            std::mem::take(&mut self.turns),
         )
     }
 }
@@ -828,6 +854,7 @@ fn compare<T: PartialEq + std::fmt::Debug>(
 }
 
 fn agree(proposed: &History, observed: &History) -> Check<()> {
+    compare("turns", &proposed.turns, &observed.turns)?;
     compare("events", &proposed.events, &observed.events)?;
     compare("closes", &proposed.closes, &observed.closes)?;
     compare("gaps", &proposed.gaps, &observed.gaps)?;
@@ -845,12 +872,21 @@ pub(super) fn check(
     def: LocalDefId,
     f: &Function,
     proposed: &Paths<History>,
-    program: &lowered::Chain,
+    program: &lowered::Program,
 ) -> Check<Paths<Proof>> {
-    // Neither the source paths nor their payloads guide the walk.
-    let proofs = program
-        .normal
-        .try_map(|path| Machine::load(tcx, file, def, f, program)?.observe(&path.value))?;
+    // Neither the source paths nor their contents guide the walk.
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+    let elaboration = runtime::Runtime::new(tcx, &facts.body)?;
+    let mut census = places::Census::new(tcx, &facts.body, program)?;
+    let mut proofs = program.normal.try_map(|path| {
+        Machine::for_path(tcx, file, def, program, &path.via, &elaboration)?
+            .bindings(f)?
+            .visit(&path.value, &mut census)
+    })?;
+    let verified = census.verify(tcx, &facts.body)?;
+    if proofs.len() > 1 {
+        control::join(&verified, program, &mut proofs)?;
+    }
     for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {
         agree(history, &proof.observed)?;
     }
@@ -858,15 +894,19 @@ pub(super) fn check(
 }
 
 impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
+    #[cfg(test)]
     fn load(
         tcx: TyCtxt<'tcx>,
         file: &'a File,
         def: LocalDefId,
         f: &Function,
-        program: &'a lowered::Chain,
+        program: &'a lowered::Program,
     ) -> Check<Self> {
-        let machine = Self::from_compiler(tcx, file, def, program)?;
-        let outline = &machine.outline;
+        Self::from_compiler(tcx, file, def, program)?.bindings(f)
+    }
+
+    fn bindings(self, f: &Function) -> Check<Self> {
+        let outline = &self.outline;
         if outline.vars.len() != f.bindings.len()
             || outline.block != f.body.block
             || outline.discards != f.discards
@@ -881,19 +921,33 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         {
             return Err(Error::Binding);
         }
-        Ok(machine)
+        Ok(self)
     }
 
+    #[cfg(test)]
     fn from_compiler(
         tcx: TyCtxt<'tcx>,
         file: &'a File,
         def: LocalDefId,
-        program: &'a lowered::Chain,
+        program: &'a lowered::Program,
+    ) -> Check<Self> {
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let elaboration = runtime::Runtime::new(tcx, &facts.body)?;
+        Self::for_path(tcx, file, def, program, &[], &elaboration)
+    }
+
+    fn for_path(
+        tcx: TyCtxt<'tcx>,
+        file: &'a File,
+        def: LocalDefId,
+        program: &'a lowered::Program,
+        via: &[Choice],
+        elaboration: &runtime::Runtime<'tcx>,
     ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body, program)?;
-        let retained = runtime::drops(tcx, body)?;
+        let outline = Outline::read(tcx, file, def, body, program, via)?;
+        let retained = elaboration.drops(body, program, via)?;
         Ok(Self {
             tcx,
             file,
@@ -901,6 +955,9 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             facts,
             points: vec![],
             path: vec![],
+            turns: vec![],
+            visits: vec![],
+            open: vec![],
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,
@@ -913,7 +970,16 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         })
     }
 
-    fn observe(mut self, blocks: &[usize]) -> Check<Proof> {
+    #[cfg(test)]
+    fn observe(self, blocks: &[usize]) -> Check<Proof> {
+        let (tcx, body) = (self.tcx, self.body);
+        let mut census = places::Census::new(tcx, body, self.program)?;
+        let proof = self.visit(blocks, &mut census)?;
+        census.verify(tcx, body)?;
+        Ok(proof)
+    }
+
+    fn visit(mut self, blocks: &[usize], census: &mut places::Census<'tcx>) -> Check<Proof> {
         let drops = self.retained.iter().map(|bb| bb.index()).collect();
         let mut observed = self.trace()?;
         // Even an empty block has a terminator at index zero.
@@ -926,9 +992,10 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         {
             return Err(Error::RuntimePath);
         }
-        places::check(&self, &observed)?;
+        census.visit(&self, &observed)?;
         let loans = loans::check(&self, &mut observed)?;
         Ok(Proof {
+            cuts: self.cuts(&observed)?,
             events: observed.events.len(),
             gaps: observed.gaps.len(),
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),

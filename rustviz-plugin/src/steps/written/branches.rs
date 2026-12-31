@@ -1,0 +1,253 @@
+//! The extra rule applies only to functions with a written choice.
+//! Count completions structurally, before any history is expanded.
+use super::*;
+use crate::steps::{
+    history::{Label, Selector},
+    paths::MAX_WAYS,
+};
+
+impl<'tcx> Reader<'_, 'tcx> {
+    /// One tested literal or variant is required. A wildcard on
+    /// its own can mention an uninitialized place without reading it.
+    pub(super) fn matching(
+        &mut self,
+        extent: Site,
+        input: &hir::Expr<'tcx>,
+        alternatives: &'tcx [hir::Arm<'tcx>],
+    ) -> Check<Form> {
+        if alternatives.len() < 2 {
+            return Err((Match, input.span));
+        }
+        let ty = self.types.expr_ty(input);
+        let test = Box::new(self.expr(input, Use::Finish)?);
+        let count = match *ty.kind() {
+            ty::Bool => Some(2),
+            ty::Int(..) | ty::Uint(..) | ty::Char => None,
+            ty::Adt(d, _)
+                if d.is_enum()
+                    && (d.did().is_local()
+                        || Some(d.did()) == self.cx.lang_items().option_type())
+                    && matches!(test.form, Form::Read(_)) =>
+            {
+                Some(d.variants().len())
+            }
+            _ => return Err((Match, input.span)),
+        };
+        let mut arms = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut rest = false;
+        for a in alternatives {
+            source(self.cx, a.hir_id, a.span)?;
+            let pat = a.pat;
+            source(self.cx, pat.hir_id, pat.span)?;
+            let bad = (Match, pat.span);
+            if rest || a.guard.is_some() || self.types.node_type(pat.hir_id) != ty {
+                return Err(bad);
+            }
+            let pattern = self.file.written(pat.span)?;
+            let selector = match pat.kind {
+                P::Wild => {
+                    rest = true;
+                    Selector::Rest
+                }
+                P::Expr(p) => {
+                    source(self.cx, p.hir_id, p.span)?;
+                    match (p.kind, *ty.kind()) {
+                        (
+                            hir::PatExprKind::Lit { lit, negated },
+                            ty::Int(..) | ty::Uint(..) | ty::Char | ty::Bool,
+                        ) => Selector::Bits(self.bits(lit.node, ty, negated, p.span)?),
+                        (hir::PatExprKind::Path(q), ty::Adt(d, _)) => {
+                            let Res::Def(
+                                DefKind::Ctor(hir::def::CtorOf::Variant, hir::def::CtorKind::Const),
+                                id,
+                            ) = self.types.qpath_res(&q, p.hir_id)
+                            else {
+                                return Err(bad);
+                            };
+                            let index = d.variant_index_with_ctor_id(id);
+                            if !d.variant(index).fields.is_empty() {
+                                return Err(bad);
+                            }
+                            Selector::Variant(index.index())
+                        }
+                        _ => return Err(bad),
+                    }
+                }
+                _ => return Err(bad),
+            };
+            if !rest && !seen.insert(selector) {
+                return Err(bad);
+            }
+            arms.push(Alternative {
+                label: Label::Case { pattern, selector },
+                body: Some(self.expr(a.body, Use::Finish)?),
+            });
+        }
+        // For bool and enums the finite domain also proves that the
+        // last arm is nonempty. Integers and char require a default.
+        if match count {
+            None => !rest,
+            Some(n) => {
+                if rest {
+                    seen.len() >= n
+                } else {
+                    seen.len() != n
+                }
+            }
+        } {
+            return Err((Match, input.span));
+        }
+        self.choice(extent, test, arms)
+    }
+
+    fn choice(&mut self, extent: Site, test: Box<Expr>, arms: Vec<Alternative>) -> Check<Form> {
+        self.branching = true;
+        self.charge(test.site);
+        *self.transfers.entry(extent.last).or_default() += 1;
+        Ok(Form::Choose { test, arms })
+    }
+
+    pub(super) fn conditional(
+        &mut self,
+        extent: Site,
+        test: &hir::Expr<'tcx>,
+        yes: &hir::Expr<'tcx>,
+        no: Option<&hir::Expr<'tcx>>,
+    ) -> Check<Form> {
+        if matches!(test.kind, E::Let(_)) {
+            return Err((If, test.span));
+        }
+        let test = Box::new(self.expr(test, Use::Finish)?);
+        let yes = self.expr(yes, Use::Finish)?;
+        let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
+        self.choice(
+            extent,
+            test,
+            vec![
+                Alternative {
+                    label: Label::Then,
+                    body: Some(yes),
+                },
+                Alternative {
+                    label: if no.is_some() {
+                        Label::Else
+                    } else {
+                        Label::Skip
+                    },
+                    body: no,
+                },
+            ],
+        )
+    }
+}
+
+// At most eight side-by-side lanes in any column, even if all
+// choices touch it. Independent successive forks reuse that space.
+const MAX_LANES: usize = 8;
+
+#[derive(Clone, Copy, Default)]
+struct Cost {
+    ways: usize,
+    lanes: usize,
+}
+impl Cost {
+    const ONE: Self = Self { ways: 1, lanes: 1 };
+    fn arm(&mut self, b: Self) {
+        self.ways = self.ways.saturating_add(b.ways);
+        self.lanes = self.lanes.saturating_add(b.lanes);
+    }
+    fn then(&mut self, b: Self) {
+        self.ways = self.ways.saturating_mul(b.ways);
+        self.lanes = self.lanes.max(b.lanes);
+    }
+}
+
+// Unit statements and unit tails. Ground transfers and calculations
+// keep their straight rule. A choice never interrupts a saved operand.
+fn expression(e: &Expr, control: bool) -> Result<Cost, crate::steps::Reason> {
+    if e.ty.is_reference() {
+        return Err(Branch);
+    }
+    match &e.form {
+        Form::Choose { test, arms } if control && e.ty == Kind::UNIT => {
+            expression(test, false)?;
+            let mut cost = Cost::default();
+            for arm in arms {
+                let n = match &arm.body {
+                    Some(b) => expression(b, true)?,
+                    None => Cost::ONE,
+                };
+                cost.arm(n);
+            }
+            Ok(cost)
+        }
+        Form::Choose { arms, .. } => Err(match arms[0].label {
+            Label::Case { .. } => Match,
+            _ => If,
+        }),
+        Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err(Branch),
+        Form::Block(block) => scope(block, control),
+        Form::Calculate { args, .. } | Form::Call { args, .. } => {
+            for arg in args {
+                expression(arg, false)?;
+            }
+            Ok(Cost::ONE)
+        }
+        Form::Update { value, .. } | Form::Assign { value, .. } => expression(value, false),
+        Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
+    }
+}
+
+fn scope(b: &Scope, control: bool) -> Result<Cost, crate::steps::Reason> {
+    let mut cost = Cost::ONE;
+    for s in &b.statements {
+        let n = match &s.action {
+            Action::Let { value: Some(e), .. } => expression(e, false)?,
+            Action::Let { value: None, .. } => Cost::ONE,
+            Action::Evaluate(e) => expression(e, control)?,
+        };
+        cost.then(n);
+    }
+    if let Some(e) = &b.tail {
+        cost.then(expression(e, control && !b.ends_in_return())?);
+    }
+    Ok(cost)
+}
+
+pub(super) fn check(
+    body: &Scope,
+    bindings: &[Binding],
+    discards: &[Site],
+    at: Span,
+) -> Check<usize> {
+    if !discards.is_empty() || bindings.iter().any(|b| b.ty.is_reference()) {
+        return Err((Branch, at));
+    }
+    // A spelling can be reused in disjoint scopes. Keep a single
+    // lookup winner everywhere in an individual active stack.
+    let mut through = BTreeMap::new();
+    for b in bindings {
+        if through
+            .insert(&b.name, b.scope.end)
+            .is_some_and(|end| end > b.token.start)
+        {
+            return Err((Name, at));
+        }
+    }
+    let Cost { ways, lanes } = scope(body, true).map_err(|why| (why, at))?;
+    for (dimension, measured, limit) in [("ways", ways, MAX_WAYS), ("lanes", lanes, MAX_LANES)] {
+        if measured > limit {
+            return Err((
+                Budget {
+                    ways,
+                    dimension,
+                    measured,
+                    limit,
+                },
+                at,
+            ));
+        }
+    }
+    Ok(ways)
+}

@@ -11,14 +11,63 @@ pub(super) type Id = usize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<Turn>,
     pub events: Vec<Event>,
     #[serde(skip_serializing_if = "Shared::empty")]
     pub shared: Shared,
     pub gaps: Vec<Gap>,
     #[serde(skip_serializing_if = "outer_only")]
     pub closes: Vec<Close>,
-    /// Each slot just before destruction in its own frame.
+    /// Each departing slot just before destruction in its own frame.
+    /// Slots without a close on this path are inactive, padded by Empty.
     pub exit: Vec<State>,
+}
+
+/// The subject is the actual tested operand. The extent includes the
+/// whole expression. Each alternative is identified even when empty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Fork {
+    pub extent: Site,
+    pub test: Site,
+    pub arms: Vec<Arm>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Arm {
+    pub label: Label,
+    pub body: Option<Site>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Label {
+    Then,
+    Else,
+    Skip,
+    Case { pattern: Site, selector: Selector },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+pub(super) enum Selector {
+    Bits(#[serde(serialize_with = "exact")] u128),
+    Variant(usize),
+    Rest,
+}
+
+// As with scalar construction inputs, keep even a u128 exact in JSON.
+fn exact<S: serde::Serializer>(value: &u128, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&format!("{value:x}"))
+}
+
+/// The selected arm owns events [start, end). Two empty arms can
+/// have identical cuts. It is the choice that identifies the visit.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Turn {
+    pub fork: Fork,
+    pub arm: usize,
+    pub input: Input,
+    pub start: usize,
+    pub end: usize,
 }
 
 impl History {
@@ -233,6 +282,8 @@ pub(super) enum Action {
 pub(super) enum Mode {
     /// The implicit copy after the right operand of a compound store.
     Update,
+    /// Testing a variant reads the tag even for a non-Copy enum.
+    Discriminant,
     Copy,
     Move,
 }

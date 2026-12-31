@@ -1,6 +1,7 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
 mod borrowing;
+mod branches;
 mod construction;
 mod format;
 mod vector;
@@ -28,6 +29,8 @@ pub(super) type Slot = usize;
 
 #[derive(Serialize)]
 pub(super) struct Function {
+    #[serde(skip)]
+    pub ways: usize,
     #[serde(flatten)]
     pub body: Scope,
     #[serde(skip)]
@@ -130,7 +133,17 @@ pub(super) struct Ingredient {
 }
 
 #[derive(Serialize)]
+pub(super) struct Alternative {
+    pub label: super::history::Label,
+    pub body: Option<Expr>,
+}
+
+#[derive(Serialize)]
 pub(super) enum Form {
+    Choose {
+        test: Box<Expr>,
+        arms: Vec<Alternative>,
+    },
     Build {
         shape: Shape,
         fields: Vec<Ingredient>,
@@ -409,6 +422,7 @@ enum Use {
 
 struct Reader<'a, 'tcx> {
     bangs: BTreeSet<BytePos>,
+    branching: bool,
     cx: TyCtxt<'tcx>,
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
@@ -933,6 +947,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
+    fn bits(&self, lit: rustc_ast::LitKind, ty: Ty<'tcx>, neg: bool, at: Span) -> Check<u128> {
+        let env = ty::TypingEnv::non_body_analysis(self.cx, self.types.hir_owner.def_id);
+        self.cx
+            .at(at)
+            .lit_to_const(ty::LitToConstInput {
+                lit,
+                ty: Some(ty),
+                neg,
+            })
+            .and_then(|n| n.try_to_bits(self.cx, env))
+            .ok_or((Expression, at))
+    }
+
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         if e.span.from_expansion() {
             return match Invocation::read(self.cx, e.span)? {
@@ -1010,10 +1037,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::MethodCall(..) => self.method(e, ty.clone())?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
-            E::If(..) => return Err((If, e.span)),
-            E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix) => {
-                return Err((Match, e.span))
-            }
+            E::If(test, yes, no) => self.conditional(site, test, yes, no)?,
+            E::Match(test, arms, hir::MatchSource::Normal) => self.matching(site, test, arms)?,
+            E::Match(_, _, hir::MatchSource::Postfix) => return Err((Match, e.span)),
             E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
                 return Err((Branch, e.span))
             }
@@ -1048,6 +1074,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     }
     let mut r = Reader {
         bangs,
+        branching: false,
         cx: tcx,
         types: tcx.typeck(def),
         file,
@@ -1092,6 +1119,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
+    let ways = if r.branching {
+        branches::check(&scope, &r.bindings, &r.discards, block.span)?
+    } else {
+        1
+    };
     let busiest = r
         .transfers
         .into_iter()
@@ -1122,6 +1154,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         offset = end;
     }
     Ok(Function {
+        ways,
         body: scope,
         discards: r.discards,
         in_comment,

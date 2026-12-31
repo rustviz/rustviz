@@ -6,7 +6,9 @@
 use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
+    history::{Arm, Fork, Label},
     lowered,
+    paths::Choice,
     written::{Place, Slot},
     Kind,
 };
@@ -34,6 +36,7 @@ pub(super) struct Var {
     pub mutable: bool,
     pub declared: Site,
     pub scope: Site,
+    pub entered: bool,
     pub uninitialized: bool,
     pub local: Local,
     pub initializer_close: Option<usize>,
@@ -64,6 +67,7 @@ pub(super) struct Calculation {
 }
 
 pub(super) struct Outline {
+    pub tests: VecDeque<(Choice, Fork)>,
     pub block: Site,
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
@@ -88,6 +92,7 @@ pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
 
 #[derive(Default)]
 struct Syntax<'tcx> {
+    branches: Vec<&'tcx hir::Expr<'tcx>>,
     blocks: Vec<&'tcx hir::Block<'tcx>>,
     assignments: Vec<&'tcx hir::Expr<'tcx>>,
     addresses: Vec<&'tcx hir::Expr<'tcx>>,
@@ -109,6 +114,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             return;
         }
         match e.kind {
+            E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
             E::Assign(..) => self.assignments.push(e),
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
@@ -133,19 +139,126 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
 }
 
+/// Bind compiler choices to HIR occurrences independently of the
+/// source interpreter. Keep the complete declaration inventory even
+/// for arms that have no instructions on this particular visit.
+#[derive(Default)]
+struct Route<'tcx> {
+    tests: VecDeque<(Choice, Fork)>,
+    selected: HashMap<hir::HirId, Option<&'tcx hir::Expr<'tcx>>>,
+    skipped: Vec<Span>,
+}
+
+impl<'tcx> Route<'tcx> {
+    fn entered(&self, at: Span) -> bool {
+        !self
+            .skipped
+            .iter()
+            .any(|s| s.contains(at.source_callsite()))
+    }
+
+    fn read(
+        file: &File,
+        syntax: &mut Syntax<'tcx>,
+        via: &[Choice],
+        program: &lowered::Program,
+    ) -> Check<Self> {
+        let mut route = Self::default();
+        let mut choices = via.iter();
+        for e in &syntax.branches {
+            if !route.entered(e.span) {
+                continue;
+            }
+            let &c = choices.next().ok_or(Error::Choices)?;
+            let mut matching = program.switches.values().filter(|s| s.test == c.test);
+            let switch = matching.next().ok_or(Error::Choices)?;
+            if matching.next().is_some() {
+                return Err(Error::Choices);
+            }
+            let mut alternatives = vec![];
+            let subject = match (e.kind, &switch.matching) {
+                (E::If(cond, yes, no), None) => {
+                    alternatives.push((Label::Then, Some(yes)));
+                    alternatives.push((
+                        if no.is_some() {
+                            Label::Else
+                        } else {
+                            Label::Skip
+                        },
+                        no,
+                    ));
+                    cond
+                }
+                (E::Match(cond, arms, hir::MatchSource::Normal), Some(table)) => {
+                    for (index, a) in arms.iter().enumerate() {
+                        let at = site(file, a.pat.span)?;
+                        let wildcard = matches!(a.pat.kind, hir::PatKind::Wild);
+                        let label = table.label(index, at, wildcard).ok_or(Error::Choices)?;
+                        alternatives.push((label, Some(a.body)));
+                    }
+                    cond
+                }
+                _ => return Err(Error::Choices),
+            };
+            let test = site(file, subject.span)?;
+            if c.test != test || c.arity != alternatives.len() || c.arm >= alternatives.len() {
+                return Err(Error::Choices);
+            }
+            let mut arms = vec![];
+            for (i, (label, body)) in alternatives.into_iter().enumerate() {
+                arms.push(Arm {
+                    label,
+                    body: body.map(|b| site(file, b.span)).transpose()?,
+                });
+                if c.arm == i {
+                    route.selected.insert(e.hir_id, body);
+                } else if let Some(body) = body {
+                    route.skipped.push(body.span);
+                }
+            }
+            route.tests.push_back((
+                c,
+                Fork {
+                    extent: site(file, e.span)?,
+                    test,
+                    arms,
+                },
+            ));
+        }
+        if choices.next().is_some() {
+            return Err(Error::Choices);
+        }
+        syntax.assignments.retain(|e| route.entered(e.span));
+        syntax.addresses.retain(|e| route.entered(e.span));
+        syntax.calculations.retain(|(e, _)| route.entered(e.span));
+        syntax.calls.retain(|e| route.entered(e.span));
+        syntax.potential.retain(|e| route.entered(e.span));
+        Ok(route)
+    }
+}
+
 // A simple let and the return place can receive an inner tail
 // directly. A final unit expression permits an edit adding ';' before
 // the delivery, so use its enclosing close as the delivery boundary.
-fn receipt(
+fn receipt<'tcx>(
     file: &File,
-    mut e: &hir::Expr<'_>,
+    route: &Route<'tcx>,
+    mut e: &'tcx hir::Expr<'tcx>,
     unit: bool,
     mut brace: Option<Site>,
 ) -> Check<(usize, Option<Site>)> {
-    while let E::Block(b, _) = e.kind {
-        if e.span.from_expansion() {
-            break;
+    while !e.span.from_expansion() {
+        if let Some(selected) = route.selected.get(&e.hir_id) {
+            let Some(arm) = *selected else {
+                let extent = site(file, e.span)?;
+                return Ok((extent.end - 1, Some(extent)));
+            };
+            // An unbraced match arm has its own delivery point.
+            brace = None;
+            e = arm;
+            continue;
         }
+        let E::Block(b, _) = e.kind else { break };
         let scope = site(file, b.span)?;
         brace = Some(scope);
         let Some(tail) = b.expr else {
@@ -229,9 +342,9 @@ impl Outline {
         file: &File,
         def: LocalDefId,
         b: &Body<'tcx>,
-        chain: &crate::steps::lowered::Chain,
+        program: &lowered::Program,
+        via: &[Choice],
     ) -> Check<Self> {
-        let formats = &chain.formats;
         let body = tcx.hir_body_owned_by(def);
         let E::Block(block, _) = body.value.kind else {
             return Err(Error::Scope);
@@ -240,6 +353,8 @@ impl Outline {
         let types = tcx.typeck(def);
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
+        let formats = &program.formats;
+        let route = Route::read(file, &mut syntax, via, program)?;
         let returned = block.stmts.last().and_then(|s| match s.kind {
             S::Semi(hir::Expr {
                 kind: E::Ret(Some(arg)),
@@ -252,6 +367,7 @@ impl Outline {
             .map(|e| {
                 receipt(
                     file,
+                    &route,
                     e,
                     b.return_ty().is_unit(),
                     returned.is_none().then_some(outer),
@@ -274,6 +390,7 @@ impl Outline {
         let mut blocks = Vec::new();
         for frame in syntax.blocks {
             let scope = site(file, frame.span)?;
+            let entered = route.entered(frame.span);
             let mut statements = Vec::new();
             let mut start = scope.start + 1;
             let mut row = scope.first;
@@ -292,14 +409,16 @@ impl Outline {
                 };
                 let next = enclosure(file, start, scope.end - 1, anchor, finish)?;
                 statements.push(next);
-                intervals.push(Between { start, row, next });
+                if entered {
+                    intervals.push(Between { start, row, next });
+                }
                 (start, row) = (next.end, next.last);
                 match s.kind {
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
-                    S::Semi(e) | S::Expr(e) if super::whole_value(types.expr_ty(e)) => {
+                    S::Semi(e) | S::Expr(e) if entered && super::whole_value(types.expr_ty(e)) => {
                         discards.push(next)
                     }
                     _ => {}
@@ -309,7 +428,9 @@ impl Outline {
                 let anchor = site(file, e.span.source_callsite())?;
                 let next = enclosure(file, start, scope.end - 1, anchor, End::Tail)?;
                 statements.push(next);
-                intervals.push(Between { start, row, next });
+                if entered {
+                    intervals.push(Between { start, row, next });
+                }
                 (start, row) = (next.end, next.last);
                 if types.expr_ty(e).is_unit()
                     && scope != outer
@@ -318,12 +439,16 @@ impl Outline {
                     unit_calls.insert(e.hir_id, scope.last);
                 }
             }
-            blocks.push((scope, statements));
+            if entered {
+                blocks.push((scope, statements));
+            }
             if (scope != outer || returned.is_none())
                 && frame.expr.is_none_or(|e| types.expr_ty(e).is_unit())
             {
                 let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
-                intervals.push(Between { start, row, next });
+                if entered {
+                    intervals.push(Between { start, row, next });
+                }
             }
         }
         intervals.sort_by_key(|g| g.start);
@@ -363,8 +488,9 @@ impl Outline {
             if local.index() <= b.arg_count && local.index() != index + 1 {
                 return Err(Error::Binding);
             }
-            if let Some(rhs) = init {
-                let (point, brace) = receipt(file, rhs, kind == Kind::UNIT, None)?;
+            let entered = route.entered(pat.span);
+            if let Some(rhs) = init.filter(|_| entered) {
+                let (point, brace) = receipt(file, &route, rhs, kind == Kind::UNIT, None)?;
                 stores.push(Store {
                     place: Place { slot: index, token },
                     point,
@@ -379,6 +505,7 @@ impl Outline {
                 mutable: d.mutability.is_mut(),
                 declared,
                 scope,
+                entered,
                 uninitialized,
                 local,
                 initializer_close: match init.map(|e| &e.kind) {
@@ -485,13 +612,13 @@ impl Outline {
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
-        let mut vectors = chain
+        let mut vectors = program
             .vectors
             .calls
             .values()
             .map(|v| (v.site.start, v))
             .collect::<BTreeMap<_, _>>();
-        if vectors.len() != chain.vectors.calls.len() {
+        if vectors.len() != program.vectors.calls.len() {
             return Err(Error::Operand);
         }
         let mut generated = formats
@@ -599,6 +726,7 @@ impl Outline {
         }
         builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
         Ok(Self {
+            tests: route.tests,
             builds: builds.into(),
             block: outer,
             blocks,
