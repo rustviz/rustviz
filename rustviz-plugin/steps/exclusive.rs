@@ -177,3 +177,19 @@ fn silent_inputs_cannot_cross_a_possible_mutation() {
     assert_eq!(gap(h, 23)[0]["through"], json!({"read":true,"write":false}));
     assert_eq!(gap(h, 26)[0]["through"]["write"], true);
 }
+
+#[test]
+fn the_shared_address_ends_before_the_push_activates() {
+    let rows = all("16/reservations");
+    let row = rows.iter().find(|r| r["name"] == "snapshot").unwrap();
+    let proof = &row["proof"]["Ok"]["loans"];
+    assert_eq!(proof["formatting"].as_array().unwrap().len(), 2);
+    assert_eq!(proof["activations"].as_object().unwrap().len(), 2);
+    let h = &row["values"]["Ok"];
+    assert_eq!(gap(h, 47)[0]["demands"].as_array().unwrap().len(), 2);
+    assert_eq!(gap(h, 48)[0]["demands"].as_array().unwrap().len(), 1);
+    let src = include_str!("16/reservations.rs");
+    check_edit(src, h, 48, 1, "read", "view;", &[]);
+    check_edit(src, h, 50, 1, "read", "view;", &[("E0502", 46, 45)]);
+    check_edit(src, h, 51, 0, "exclusive", "&mut words;", &[]);
+}

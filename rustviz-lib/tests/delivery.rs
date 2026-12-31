@@ -151,6 +151,7 @@ fn accounting(
             assert!(gap(r, "s", 18) && gap(r, "s", 19) && gap(r, "s", 21));
             assert!(!gap(r, "s", 30) && !gap(r, "s", 31) && gap(r, "s", 33));
             assert!(gap(r, "r", 37) && gap(r, "r", 38));
+            assert!(gap(r, "view", 47) && !gap(r, "view", 49));
         }
         "tokens" => {
             assert!(gap(r, "r#type", 17));
@@ -426,7 +427,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "reservations",
             include_str!("../../rustviz-plugin/steps/16/reservations.rs"),
-            (6, 0, 0),
+            (7, 0, 0),
         ),
         (
             "contents",

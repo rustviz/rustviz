@@ -70,7 +70,11 @@ fn ordinary_cargo_emits_only_the_verified_page_and_writes_after_success() {
     assert_eq!(updated.stdout, success(run(root, &selected)).stdout);
     let newer: Value = serde_json::from_slice(&updated.stdout).unwrap();
     assert!(newer["notes"].is_null());
-    assert_eq!(newer["inventory"].as_array().unwrap().len(), 6);
+    assert_eq!(newer["inventory"].as_array().unwrap().len(), 7);
+    assert!(newer["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("format! borrows words immutably"));
     assert!(newer["timeline_panel"]
         .as_str()
         .unwrap()

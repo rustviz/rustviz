@@ -40,3 +40,12 @@ fn through(mut r: &mut String) {
     });
     r.push_str("?");
 }
+
+fn snapshot(mut words: Vec<String>) {
+    let view = &words;
+    words.push({
+        let line = format!("{view:?}");
+        line
+    });
+    words.push(format!("{words:?}"));
+}

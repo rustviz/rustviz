@@ -52,8 +52,19 @@ two cases for the new argument types.
   local lender to invent. A local origin, as in `queue`, has to
   remain valid through the use.
 
-Thus the lifetime positions visible in the caller are precisely
-those in the [address and record proof](12-formatting.md).
+A trait obligation may impose a longer lifetime. For example, if
+the only Debug implementation is for `&'static P`, a reference to a
+local `p: P` cannot supply it. The issue would have to survive
+invalidation of `p` at storage death or function exit. Analysis MIR
+here has a route to that end even when a callee never returns in
+execution. Rustc rejects that body before membership. An external
+static referent would impose no such demand on a local owner. Its
+reference slot is still borrowed for the print. Extensions with loops
+must check this reasoning on the borrow checker's graph, including
+false unwind edges to cleanup and unwind resume.
+
+Thus the lifetime positions visible in the admitted caller are
+precisely those in the [address and record proof](12-formatting.md).
 The same argument applies through recursion in `U` because the
 closed graph introduces no additional region. Every address has
 a record, every record reaches the packaged arguments, and there

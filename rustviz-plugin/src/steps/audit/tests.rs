@@ -868,9 +868,14 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let page = draft();
-        assert_eq!(page.inventory.iter().filter(|b| b.drawn).count(), 6);
+        assert_eq!(page.inventory.iter().filter(|b| b.drawn).count(), 7);
         publish(&file, &records, page).unwrap();
         for (find, replace) in [
+            ("format! borrows view immutably", "format! moves view"),
+            (
+                "words was borrowed exclusively on L49",
+                "words was borrowed exclusively on L47",
+            ),
             (
                 r#"stroke-width="4" stroke-dasharray="5 3""#,
                 r#"stroke-width="2" stroke-dasharray="5 3""#,

@@ -191,6 +191,16 @@ replacement, no alias edge into the old loans is introduced. For
 a take also check the next use before any store, including a later
 reborrow. As before an added move may suppress a final drop.
 
+The [whole formatter](15-printing.md) can itself supply the
+element for a push. In `snapshot`, the reservation on line 46
+coexists with the loan held by `view`. Using the captured address
+on line 47 needs both that loan and a shorter one of the slot.
+Both shared demands are over before push needs exclusive access.
+Only the owned String is forwarded. On line 50 the tuple instead
+holds an address of `words` itself. This issue too ends at the
+inner return. The reservation must survive both the formatting
+instructions and that return.
+
 **Extending an old shared reference can cross activation.** Follow
 the issue of `old` in `prepare`. An extra read before activation
 adds shared demand only up to this read. After activation, backward
