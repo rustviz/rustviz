@@ -851,6 +851,45 @@ fn taking_a_slice_and_copying_a_reference_have_different_claims() {
 }
 
 #[test]
+fn the_page_checks_the_required_inputs_of_each_method_result() {
+    for (source, old, new) in [
+        (
+            "39/elided_receiver",
+            "using z keeps y borrowed.",
+            "using z keeps s borrowed.",
+        ),
+        ("39/elided_receiver", "[[19,22,24]]", "[[19,12,13]]"),
+        (
+            "39/impl_lifetime",
+            "using r keeps s and y borrowed.",
+            "using r keeps y borrowed.",
+        ),
+        (
+            "39/receiver_bounds",
+            "using direct keeps b and s borrowed.",
+            "using direct keeps s borrowed.",
+        ),
+        (
+            "39/receiver_paths",
+            "other is assigned the immutable reference that as_str returns.",
+            "other is assigned an immutable reference into d.",
+        ),
+    ] {
+        with_compiler(source, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(old), "{old}");
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{old}");
+        });
+    }
+}
+
+#[test]
 fn the_saved_reference_and_the_owners_cannot_replace_each_other() {
     with_compiler("38/slice_origins", |tcx| {
         let mut file = File::select(tcx, None).unwrap();

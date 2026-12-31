@@ -365,6 +365,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn normalizing_the_receiver_must_not_change_the_output_lifetime() {
+        use super::compiler_test::with_compiler;
+        with_compiler("39/elided_receiver", |tcx| {
+            let file = File::select(tcx, None).unwrap();
+            let locate = |name: &str| {
+                tcx.hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap()
+            };
+            let method = locate("S::aliased");
+            for def in [method, locate("alias")] {
+                let mut source = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let code = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                assert!(agree(&code, &source));
+                let s = source
+                    .interfaces
+                    .get_mut(&method.local_def_index.as_u32())
+                    .unwrap();
+                assert_eq!(s.selected, [1]);
+                assert_eq!(s.output, s.inputs[1]);
+                // A rule that always selects &self would agree with the
+                // normalized type of the receiver and the two signatures
+                // would differ only at the output.
+                s.output = s.inputs[0];
+                s.selected = vec![0];
+                assert!(!agree(&code, &source));
+            }
+        });
+    }
+
+    #[test]
     fn a_shortcut_changes_the_interface_even_with_the_same_selected_inputs() {
         use super::compiler_test::with_compiler;
         with_compiler("31/through", |tcx| {

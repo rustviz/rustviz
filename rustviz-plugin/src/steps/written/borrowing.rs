@@ -107,6 +107,77 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
+    // For a dot call the receiver is operand zero. Path calls,
+    // including Type::method(&x), already have all their operands.
+    pub(super) fn program_call(
+        &mut self,
+        local: LocalDefId,
+        path: Site,
+        at: Span,
+        result: Kind,
+        receiver: Option<&hir::Expr<'tcx>>,
+        rest: &[hir::Expr<'tcx>],
+    ) -> Check<Form> {
+        let (output, interface) =
+            signature(self.cx, local, None).map_err(|(reason, _)| match reason {
+                TypeLimit(..) => (reason, at),
+                _ => (Call, at),
+            })?;
+        if output != result
+            || interface.inputs.len() != rest.len() + usize::from(receiver.is_some())
+        {
+            return Err((Type, at));
+        }
+        // A reborrow through a mutable pointer must end at this
+        // call. It cannot supply a reference result.
+        if result.is_reference()
+            && rest.iter().any(|arg| {
+                matches!(
+                    self.types.expr_ty(arg).kind(),
+                    ty::Ref(_, _, hir::Mutability::Mut)
+                )
+            })
+        {
+            return Err((Call, at));
+        }
+        let selected = interface.selected.clone();
+        self.interfaces
+            .insert(local.local_def_index.as_u32(), interface);
+        let mut args = vec![];
+        if let Some(r) = receiver {
+            let id = local.to_def_id();
+            let imp = self.cx.inherent_impl_of_assoc(id).ok_or((Call, at))?;
+            let owner = self.cx.type_of(imp).instantiate_identity().skip_norm_wip();
+            if !self.cx.associated_item(id).is_method()
+                || !matches!(*self.types.expr_ty_adjusted(r).kind(),ty::Ref(_,base,hir::Mutability::Not) if base==owner)
+            {
+                return Err((Call, at));
+            }
+            // A shared pointer is an argument like any other. For
+            // an owner require one implicit loan of the named place.
+            args.push(if self.types.expr_ty(r).is_ref() {
+                self.expr(r, Use::Argument)?
+            } else {
+                let place = self.local(r)?;
+                if self.autoref(r)? != (owner, BorrowKind::Shared) {
+                    return Err((Adjustment, r.span));
+                }
+                self.lent(r, place, Access::SHARED, None)?
+            });
+        }
+        for arg in rest {
+            args.push(self.argument(arg)?);
+        }
+        Ok(Form::Call {
+            path,
+            definition: self.cx.def_path_str(local),
+            args,
+            selected,
+            slice_of: None,
+            text: None,
+        })
+    }
+
     // A direct path can take &s or an existing shared reference.
     // Method notation on that reference can also add a built-in
     // dereference and reborrow. plain() checks that exact adjustment.
@@ -154,7 +225,21 @@ impl<'tcx> Reader<'_, 'tcx> {
             .types
             .type_dependent_def_id(e.hir_id)
             .ok_or((Call, e.span))?;
-        if !id.is_local()
+        if let Some(local) = id.as_local() {
+            if (segment.args().span_ext().is_some() && !segment.args().args.is_empty())
+                || self
+                    .types
+                    .node_args(e.hir_id)
+                    .iter()
+                    .any(|a| a.as_region().is_none())
+            {
+                return Err((Call, e.span));
+            }
+            let path = self.file.written(segment.ident.span)?;
+            self.charge(path);
+            return self.program_call(local, path, e.span, result, Some(receiver), rest);
+        }
+        if self.cx.inherent_impl_of_assoc(id).is_some()
             && self
                 .cx
                 .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
@@ -179,7 +264,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         let vector = self.cx.is_diagnostic_item(rustc_span::sym::Vec, adt.did());
         let length = Kind::Value(Ground::Usize);
         let slice = string
-            && !id.is_local()
             && self
                 .cx
                 .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id);

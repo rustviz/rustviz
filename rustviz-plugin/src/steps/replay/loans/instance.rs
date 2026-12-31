@@ -34,9 +34,10 @@ fn constraints(
     Ok(arcs.into_iter().collect())
 }
 
-// In a free function with lifetime parameters only, UniversalRegionsBuilder
-// numbers 'static first, then the item arguments in declaration order,
-// then the regions of the binder, then the function body.
+// For free and inherent functions with lifetime parameters only,
+// UniversalRegionsBuilder numbers 'static first, then parent and
+// item arguments in declaration order, then the regions of the
+// binder, then the function body.
 pub(super) struct Boundary {
     early: usize,
     pub(super) assumptions: Vec<[usize; 2]>,

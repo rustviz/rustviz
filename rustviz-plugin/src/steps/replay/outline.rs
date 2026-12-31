@@ -378,7 +378,12 @@ impl Outline {
         let mut unit_calls = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
-            let name = token(file, param.pat.span, false)?;
+            let hir::PatKind::Binding(_, _, ident, None) = param.pat.kind else {
+                return Err(Error::Binding);
+            };
+            let name = file
+                .binding(param.pat.span, ident.name)
+                .map_err(|_| Error::Binding)?;
             declarations.insert(
                 name.start,
                 (param.pat, site(file, param.span)?, outer, None),
@@ -445,7 +450,8 @@ impl Outline {
                 (start, row) = (next.end, next.last);
                 if types.expr_ty(e).is_unit()
                     && scope != outer
-                    && (e.span.from_expansion() || matches!(e.kind, E::Call(..)))
+                    && (e.span.from_expansion()
+                        || matches!(e.kind, E::Call(..) | E::MethodCall(..)))
                 {
                     unit_calls.insert(e.hir_id, scope.last);
                 }
@@ -473,7 +479,9 @@ impl Outline {
             if formats.bindings.contains(&p.local) {
                 continue;
             }
-            let name = token(file, debug.source_info.span, false)?;
+            let name = file
+                .binding(debug.source_info.span, debug.name)
+                .map_err(|_| Error::Binding)?;
             roots.push((name, debug.name, p.local));
         }
         roots.sort_by_key(|(s, _, _)| s.start);

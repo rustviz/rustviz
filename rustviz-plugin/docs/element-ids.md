@@ -53,6 +53,11 @@ owner. An assignment of the result has event `copy` from this call.
 Its pieces identify the callee, destination and sole argument.
 The `slice` event is for an implicit conversion.
 
+For a [method in the program](../steps/39-methods.md) the receiver
+is argument zero. A dot call links the method name and a path call
+links the qualified name. A result may require other arguments
+without requiring the receiver.
+
 For a discarded reference the ƒ on the last input arrow carries
 the result description. If there is no input arrow, look on the
 first separate end arrow from this call. The fact is Function

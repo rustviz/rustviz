@@ -162,6 +162,17 @@ impl File {
         self.written(range.ok_or((Reason::MissingSource, span))?)
     }
 
+    // For an implicit receiver the debug span includes the ampersand
+    // and any written lifetime. A comment can also contain "self".
+    pub fn binding(&self, span: Span, name: rustc_span::Symbol) -> Check<Site> {
+        if name != rustc_span::kw::SelfLower {
+            return self.token(span, false);
+        }
+        let range = self.written(span)?;
+        self.keyword(range.start, range.end, "self")
+            .ok_or((Reason::MissingSource, span))
+    }
+
     // Parentheses belong to an expression span. Locate the keyword
     // itself in the small interval left by its two neighbours.
     pub fn keyword(&self, mut start: usize, end: usize, name: &str) -> Option<Site> {

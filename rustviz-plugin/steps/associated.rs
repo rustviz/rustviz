@@ -125,7 +125,7 @@ fn the_local_and_standard_box_constructors_have_distinct_results() {
 }
 
 #[test]
-fn impl_requirements_and_receivers_do_not_disappear() {
+fn closed_shared_receivers_leave_the_other_impl_requirements_intact() {
     let rows = membership(
         "impl_conditions",
         r#"
@@ -141,7 +141,7 @@ fn through_trait()->u8{Other::make()}
 struct R;
 impl R {
     fn value(self:&Self)->u8{0}
-    fn count(&self)->u8{0}
+    fn count(& /* self */ self)->u8{0}
 }
 fn use_it(x:&R)->u8{R::value(x)}
 
@@ -151,13 +151,21 @@ fn type_argument()->u8{Generic::<u8>::n()}
 "#,
     );
     assert_eq!(rows.len(), 9);
+    let mut admitted = vec![];
     for row in rows {
+        let f = row["name"].as_str().unwrap();
+        if matches!(f, "R::value" | "R::count" | "use_it") {
+            admitted.push(f.to_owned());
+            assert_eq!(row["decision"], "Inside", "{row}");
+            continue;
+        }
         assert_eq!(row["decision"], "Outside", "{row}");
         assert!(
             row["written"].get("Err").is_some() && row["lowered"].get("Err").is_some(),
             "{row}"
         );
     }
+    assert_eq!(admitted, ["R::value", "R::count", "use_it"]);
 }
 
 #[test]

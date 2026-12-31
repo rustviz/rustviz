@@ -663,7 +663,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         let d = &b.local_decls[p.local];
         let root = Root {
             name: info.name.to_string(),
-            token: file.token(at, false)?,
+            token: file.binding(at, info.name)?,
             local: p.local.index(),
             ty: classify(tcx, d.ty, at)?,
             mutable: d.mutability.is_mut(),
@@ -691,14 +691,15 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         }
         if named {
             if let mir::LocalInfo::User(form) = d.local_info() {
-                if !matches!(
-                    form,
+                match form {
                     mir::BindingForm::Var(mir::VarBindingForm {
                         binding_mode: rustc_hir::BindingMode(rustc_hir::ByRef::No, _),
                         ..
-                    })
-                ) {
-                    return Err((Pattern, at));
+                    }) => {}
+                    mir::BindingForm::ImplicitSelf(rustc_hir::ImplicitSelfKind::RefImm)
+                        if l.index() == 1 && l.index() <= b.arg_count && !d.mutability.is_mut() => {
+                    }
+                    _ => return Err((Pattern, at)),
                 }
             }
         }

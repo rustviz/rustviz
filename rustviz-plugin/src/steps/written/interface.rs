@@ -98,6 +98,8 @@ pub(super) fn signature(
     root: Option<&mut BTreeSet<BytePos>>,
 ) -> Check<(Kind, Signature)> {
     let span = tcx.def_span(d);
+    let mut lifetimes = Lifetimes::default();
+    let mut receiver_type = None;
     let (sig, generics, site, id) = match tcx.hir_node_by_def_id(d) {
         hir::Node::Item(item) => {
             let hir::ItemKind::Fn {
@@ -131,13 +133,13 @@ pub(super) fn signature(
             let receiver = tcx.hir_body(body).params.first().is_some_and(|p| {
                 matches!(p.pat.kind, P::Binding(_, _, name, _) if name.name == rustc_span::kw::SelfLower)
             });
-            if imp.of_trait.is_some() || receiver || sig.decl.implicit_self().has_implicit_self() {
+            if imp.of_trait.is_some() {
                 return Err((unsupported, span));
             }
             source(tcx, owner.hir_id(), owner.span)?;
-            if !imp.generics.params.is_empty() || !imp.generics.predicates.is_empty() {
-                return Err((Generic, imp.self_ty.span));
-            }
+            // A parent lifetime can supply an input directly or
+            // connect two other names through the parent's bounds.
+            lifetimes.generics(imp.generics)?;
             if let ControlFlow::Break(at) = WrittenTypes.visit_ty_unambig(imp.self_ty) {
                 return Err((Type, at));
             }
@@ -146,6 +148,9 @@ pub(super) fn signature(
                 return Err((Type, imp.self_ty.span));
             }
             kind(tcx, d, ty, imp.self_ty.span)?;
+            if receiver || sig.decl.implicit_self().has_implicit_self() {
+                receiver_type = Some((ty, unsupported));
+            }
             (sig, item.generics, item.span, item.hir_id())
         }
         _ => return Err((FunctionItem, span)),
@@ -163,7 +168,6 @@ pub(super) fn signature(
     {
         return Err((Header, sig.span));
     }
-    let mut lifetimes = Lifetimes::default();
     lifetimes.generics(generics)?;
     let signature = tcx
         .fn_sig(d)
@@ -172,6 +176,15 @@ pub(super) fn signature(
         .skip_binder();
     if signature.inputs().len() != sig.decl.inputs.len() {
         return Err((Header, sig.span));
+    }
+    // Check the self type separately. Elision has already selected
+    // a declaration at each outer reference, including the output.
+    if let Some((owner, reason)) = receiver_type {
+        if !matches!(signature.inputs().first().map(|t| *t.kind()),
+            Some(ty::Ref(_,base,hir::Mutability::Not)) if base==owner)
+        {
+            return Err((reason, sig.span));
+        }
     }
     let mut inputs = vec![];
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
@@ -190,7 +203,9 @@ pub(super) fn signature(
         if result.is_reference() {
             return Err((Type, sig.decl.output.span()));
         }
-        if !generics.predicates.is_empty()
+        if !lifetimes.outlives.is_empty()
+            || lifetimes.declared.len() != generics.params.len()
+            || !generics.predicates.is_empty()
             || generics.params.iter().any(|p| {
                 !matches!(
                     p.kind,

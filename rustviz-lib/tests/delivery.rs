@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "elided_receiver",
+            include_str!("../../rustviz-plugin/steps/39/elided_receiver.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "impl_lifetime",
+            include_str!("../../rustviz-plugin/steps/39/impl_lifetime.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "receiver_paths",
+            include_str!("../../rustviz-plugin/steps/39/receiver_paths.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "receiver_bounds",
+            include_str!("../../rustviz-plugin/steps/39/receiver_bounds.rs"),
+            (2, 0, 0),
+        ),
+        (
             "saved_string",
             include_str!("../../rustviz-plugin/steps/38/saved_string.rs"),
             (3, 0, 0),

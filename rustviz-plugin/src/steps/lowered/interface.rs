@@ -42,27 +42,22 @@ pub(in crate::steps) fn signature<'tcx>(
     if !id.is_local() {
         return Err((FunctionItem, at));
     }
-    match tcx.def_kind(id) {
-        DefKind::Fn => {}
-        DefKind::AssocFn if !tcx.associated_item(id).is_method() => {
+    let receiver = match tcx.def_kind(id) {
+        DefKind::Fn => None,
+        DefKind::AssocFn => {
             let parent = tcx.inherent_impl_of_assoc(id).ok_or((FunctionItem, at))?;
-            if tcx.generics_of(parent).count() != 0
-                || !tcx
-                    .predicates_of(parent)
-                    .instantiate_identity(tcx)
-                    .predicates
-                    .is_empty()
-            {
-                return Err((Generic, at));
-            }
             let ty = tcx.type_of(parent).instantiate_identity().skip_norm_wip();
             if !matches!(ty.kind(),ty::Adt(def,args) if def.did().is_local() && args.is_empty()) {
                 return Err((Type, at));
             }
             classify(tcx, ty, at)?;
+            tcx.associated_item(id).is_method().then_some(ty)
         }
         _ => return Err((FunctionItem, at)),
-    }
+    };
+    // count and param_at include all parent parameters. In the
+    // same order instantiate_identity visits the parent predicates
+    // before the item's own clauses.
     let g = tcx.generics_of(id);
     if (0..g.count()).any(|index| {
         !matches!(
@@ -74,6 +69,13 @@ pub(in crate::steps) fn signature<'tcx>(
     }
     let binder = tcx.fn_sig(id).instantiate_identity().skip_norm_wip();
     let sig = binder.skip_binder();
+    if let Some(owner) = receiver {
+        if !matches!(sig.inputs().first().map(|t| *t.kind()),
+            Some(ty::Ref(_,base,mir::Mutability::Not)) if base==owner)
+        {
+            return Err((FunctionItem, at));
+        }
+    }
     if !sig.is_fn_trait_compatible() || tcx.is_const_fn(id) {
         return Err((Header, at));
     }
@@ -113,6 +115,7 @@ pub(in crate::steps) fn signature<'tcx>(
     {
         let mut seen = BTreeSet::new();
         if sig.output().is_ref()
+            || g.count() != 0
             || !incoming.is_empty()
             || inputs
                 .iter()

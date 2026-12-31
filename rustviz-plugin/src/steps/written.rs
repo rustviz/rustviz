@@ -602,7 +602,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         self.charge(path);
         let definition = self.cx.def_path_str(id);
-        let mut selected = vec![];
         let (args, text) = match role {
             DefKind::Fn | DefKind::AssocFn if id.is_local() => {
                 // The formal regions at a direct call are fresh. An explicit
@@ -629,34 +628,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     }
                 }
                 let local = id.as_local().ok_or((Call, f.span))?;
-                let (output, interface) =
-                    signature(self.cx, local, None).map_err(|(reason, _)| match reason {
-                        TypeLimit(..) => (reason, f.span),
-                        _ => (Call, f.span),
-                    })?;
-                if output != ty {
-                    return Err((Type, f.span));
-                }
-                // A reborrow through a mutable pointer must end at
-                // this call. It cannot supply a reference result.
-                if ty.is_reference()
-                    && args.iter().any(|arg| {
-                        matches!(
-                            self.types.expr_ty(arg).kind(),
-                            ty::Ref(_, _, hir::Mutability::Mut)
-                        )
-                    })
-                {
-                    return Err((Call, f.span));
-                }
-                selected = interface.selected.clone();
-                self.interfaces
-                    .insert(local.local_def_index.as_u32(), interface);
-                let values = args
-                    .iter()
-                    .map(|arg| self.argument(arg))
-                    .collect::<Check<Vec<_>>>()?;
-                (values, None)
+                return self.program_call(local, path, f.span, ty, None, args);
             }
             DefKind::AssocFn
                 if !id.is_local()
@@ -733,7 +705,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             path,
             definition,
             args,
-            selected,
+            selected: vec![],
             slice_of: None,
             text,
         })

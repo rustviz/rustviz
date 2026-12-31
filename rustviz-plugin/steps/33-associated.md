@@ -7,13 +7,14 @@ just before that statement would break it.
 
 ## One qualified path, one direct call
 
-**The path supplies no receiver.** Accept a local inherent function
-of a concrete, supported local type. The enclosing impl has no
-parameters or bounds. The [source check](../src/steps/written/interface.rs)
-visits the written impl type and excludes a receiver, including
-`self: &Self`. The [instruction check](../src/steps/lowered/interface.rs)
-requires a non-method associated item, the inherent impl and the
-same closed type with no inherited obligations. Keep the ordinary
+**The path supplies no implicit receiver.** Here the inherent
+function belongs to a concrete local type. The
+[source check](../src/steps/written/interface.rs) visits the
+written impl type and checks for a self parameter. The
+[instruction check](../src/steps/lowered/interface.rs) requires
+the inherent impl and the same closed type. For P::new there is no
+self parameter and no inherited obligation. For a method or bounds
+on the impl, see [shared receivers](39-methods.md). Keep the ordinary
 [interface](30-results.md) for the function itself. A caller can
 use its signature even if its body needs a notice.
 

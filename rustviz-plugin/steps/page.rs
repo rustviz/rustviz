@@ -1628,6 +1628,96 @@ fn both_spellings_link_the_result_to_the_original_argument() {
 }
 
 #[test]
+fn the_elided_result_underlines_the_input_selected_by_the_declaration() {
+    let p = draw("39/elided_receiver");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut args = marks(&doc, "arrow").filter(|a| a.attribute("data-rv-to-label") == Some("z"));
+    for (name, needed, pieces) in [
+        (
+            "ordinary",
+            "s",
+            json!([[[12, 14, 22]], [[12, 8, 9]], [[12, 12, 13]]]),
+        ),
+        (
+            "aliased",
+            "y",
+            json!([[[19, 14, 21]], [[19, 8, 9]], [[19, 22, 24]]]),
+        ),
+    ] {
+        let mark = args.next().unwrap();
+        assert_eq!(mark.attribute("data-rv-label"), Some(name));
+        assert_eq!(mark.attribute("data-tooltip-text").unwrap(),format!("z is assigned the immutable reference that {name} returns. By {name}’s signature, using z keeps {needed} borrowed."));
+        assert_eq!(details(mark)["pieces"], pieces);
+    }
+    assert!(args.next().is_none());
+}
+
+#[test]
+fn the_receiver_token_and_its_two_different_arguments_have_separate_ranges() {
+    let p = draw("39/receiver_bounds");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let own = marks(&doc, "header")
+        .find(|a| a.attribute("data-rv-label") == Some("self"))
+        .unwrap();
+    // Exclude the ampersand and lifetime from the name of the binding.
+    assert_eq!(details(own)["pieces"], json!([[[6, 25, 29]]]));
+    for (target, pieces) in [
+        (
+            "via",
+            json!([
+                [[13, 16, 20]],
+                [[13, 8, 11]],
+                [[13, 14, 15]],
+                [[13, 21, 23]]
+            ]),
+        ),
+        (
+            "direct",
+            json!([
+                [[14, 17, 29]],
+                [[14, 8, 14]],
+                [[14, 30, 32]],
+                [[14, 34, 36]]
+            ]),
+        ),
+    ] {
+        let a = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == Some(target))
+            .unwrap();
+        assert!(a
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .ends_with("keeps b and s borrowed."));
+        assert_eq!(details(a)["pieces"], pieces);
+    }
+}
+
+#[test]
+fn a_method_called_as_str_can_return_a_literal() {
+    let p = draw("39/receiver_paths");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let at = |name| {
+        marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == Some(name))
+            .unwrap()
+    };
+    assert_eq!(at("other").attribute("data-tooltip-text"),Some("other is assigned the immutable reference that as_str returns. By as_str’s signature, using other keeps d borrowed."));
+    let input = at("select");
+    assert_eq!(input.attribute("data-rv-event"), Some("copy"));
+    assert_eq!(
+        input.attribute("data-tooltip-text"),
+        Some("v is copied into select.")
+    );
+    let result = at("z");
+    assert_eq!(result.attribute("data-rv-event"), Some("slice"));
+    assert_eq!(result.attribute("data-tooltip-text"),Some("select returns an immutable reference to a String. z is assigned a slice of that String. By select’s signature, using z keeps t borrowed."));
+    assert_eq!(
+        details(result)["pieces"],
+        json!([[[13, 20, 26]], [[13, 8, 9]], [[13, 27, 29]]])
+    );
+}
+
+#[test]
 fn only_the_method_arrow_names_the_storage() {
     let p = draw("32/namesake");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
