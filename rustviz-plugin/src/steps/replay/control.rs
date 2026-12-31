@@ -302,8 +302,13 @@ impl Bracket {
 /// its own exact predictions for absence and prior installation, in
 /// scope order. A shared instruction joins all its predecessors. A
 /// selected edge joins only the prefixes leading to that edge.
+struct Selected {
+    ways: u64,
+    bits: Vec<(bool, bool)>,
+}
+
 struct Frontier {
-    points: BTreeMap<Cut, Vec<(bool, bool)>>,
+    points: BTreeMap<Cut, Selected>,
     slots: BTreeMap<Slot, Witnesses>,
 }
 
@@ -324,7 +329,8 @@ pub(super) fn join(
     proofs: &mut Paths<Proof>,
 ) -> Check<()> {
     let mut visits = BTreeMap::new();
-    for path in proofs.iter() {
+    for (i, path) in proofs.iter().enumerate() {
+        let way = 1u64.checked_shl(i as u32).ok_or(Error::Choices)?;
         let h = &path.value.observed;
         if path.value.cuts.len() != h.gaps.len() {
             return Err(Error::Scope);
@@ -341,11 +347,17 @@ pub(super) fn join(
             if g.active.len() != g.slots.len() || !g.active.iter().eq(frontier.slots.keys()) {
                 return Err(Error::Scope);
             }
-            let at = frontier
-                .points
-                .entry(cut)
-                .or_insert_with(|| vec![(false, false); g.active.len()]);
-            for ((w, a), (missing, prior)) in frontier.slots.values_mut().zip(&g.slots).zip(at) {
+            let at = frontier.points.entry(cut).or_insert_with(|| Selected {
+                ways: 0,
+                bits: vec![(false, false); g.active.len()],
+            });
+            if at.ways & way != 0 {
+                return Err(Error::Scope);
+            }
+            at.ways |= way;
+            for ((w, a), (missing, prior)) in
+                frontier.slots.values_mut().zip(&g.slots).zip(&mut at.bits)
+            {
                 *missing |= !matches!(a.state, State::Full(_));
                 *prior |= a.state != State::Empty;
                 // Replay has already checked this receipt's last use
@@ -361,7 +373,12 @@ pub(super) fn join(
     // Match the gap answers there before taking the union for one edit.
     for (&(first, _), frontier) in &mut visits {
         for (&cut, at) in &frontier.points {
-            for ((&slot, w), &expected) in frontier.slots.iter_mut().zip(at) {
+            // Every ordinary word reaching this position must have
+            // selected it, even if another word pays for the same bits.
+            if facts.ways(cut)? != at.ways {
+                return Err(Error::Order);
+            }
+            for ((&slot, w), &expected) in frontier.slots.iter_mut().zip(&at.bits) {
                 let (missing, seen) = facts.bits(cut, slot)?;
                 if expected != (missing, seen) {
                     return Err(Error::Joined {
@@ -394,7 +411,13 @@ pub(super) fn join(
 #[test]
 fn every_point_in_the_bracket_preserves_the_active_roots() {
     use crate::steps::compiler_test::with_compiler;
-    for source in ["21/positions", "21/frontiers", "21/braces", "22/messages"] {
+    for source in [
+        "21/positions",
+        "21/frontiers",
+        "21/braces",
+        "22/messages",
+        "24/redirect",
+    ] {
         with_compiler(source, move |tcx| {
             let file = File::select(tcx, None).unwrap();
             let mut caught = BTreeSet::new();
@@ -429,6 +452,22 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
                     }
                 }
                 let verified = census.verify(tcx, b).unwrap();
+                if name == "first" {
+                    // The unretained exit drop can be crossed on the
+                    // moving prefix. Both prefixes reach every point.
+                    let ends: Vec<_> = spans
+                        .iter()
+                        .filter(|(row, _, _)| *row == 25)
+                        .map(|(_, _, ps)| (ps[0], *ps.last().unwrap()))
+                        .collect();
+                    assert_eq!(ends.len(), 2);
+                    assert_eq!(ends[0].0, ends[1].0);
+                    assert_ne!(ends[0].1, ends[1].1);
+                    for (a, b) in ends {
+                        assert_eq!(verified.ways(a).unwrap(), 3);
+                        assert_eq!(verified.ways(b).unwrap(), 3);
+                    }
+                }
                 for (row, active, points) in spans {
                     for s in active {
                         let start = verified.bits(points[0], s).unwrap();

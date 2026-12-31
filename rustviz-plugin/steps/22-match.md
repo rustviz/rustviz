@@ -21,8 +21,9 @@ values covered by each arm. Use these patterns in source order.
   at the subject type, including its width. Neither floating point
   equality nor matching a named constant enters this rule.
 * For a named place of a local enum type or `Option` from the
-  [whole type language](13-wholes.md), use unit variants. Give all
-  variants or end with `_`. An omitted variant may have fields.
+  [whole type language](13-wholes.md), use path patterns naming unit
+  variants. `None {}` and `None { .. }` use a different pattern form.
+  Give all variants or end with `_`. An omitted variant may have fields.
   Nothing in this match looks inside it. For example `None` and `_`
   cover `Option<String>`.
 

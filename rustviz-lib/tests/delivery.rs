@@ -228,6 +228,8 @@ fn accounting(
         "redirect" => {
             assert!(!gap(r, "z", 6) && !gap(r, "z", 13));
             assert!(gap(r, "x", 18) && gap(r, "x", 19));
+            assert!(!gap(r, "s", 24) && !gap(r, "s", 28));
+            assert!(gap(r, "s", 29) && !gap(r, "fresh", 29));
         }
         "choose_one" => {
             assert!(gap(r, "x", 4) && gap(r, "y", 4));
@@ -437,7 +439,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "redirect",
             include_str!("../../rustviz-plugin/steps/24/redirect.rs"),
-            (3, 0, 0),
+            (5, 0, 0),
         ),
         (
             "choose_one",

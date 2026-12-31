@@ -19,3 +19,12 @@ fn another(c: bool) {
     ;
     if c { let y = x; }
 }
+
+fn first(b: bool, s: String) {
+    if b { let x = s; }
+}
+
+fn first_again(b: bool, mut s: String, fresh: String) {
+    if b { let x = s; }
+    s = fresh;
+}

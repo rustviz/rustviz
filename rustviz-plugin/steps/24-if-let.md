@@ -10,8 +10,8 @@ whole value in place. Follow `s` instead. Entering the block moves
 Keep [23](23-results.md). Wherever an `if` condition is allowed,
 also admit one `let P = e`. Use the subject and explicit pattern
 of [22](22-match.md). An integer, character or boolean subject
-can be computed. For an enum require a named variable and a unit
-variant. The complement must be nonempty. The ordinary `if` rules
+can be computed. For an enum require a named variable and a path
+pattern naming a unit variant. The complement must be nonempty. The ordinary `if` rules
 give the arms, their result positions and the unwritten skip. Count
 the same two alternatives even when testing a literal, even after
 another test of the same variable.
