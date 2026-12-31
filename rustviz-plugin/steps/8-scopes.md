@@ -87,11 +87,18 @@ opening brace. For a direct unit tail an edit can add a semicolon,
 so its final gap follows evaluation and precedes outward delivery.
 A child block used as a tail has already closed at the parent's gap.
 
-In [end](8/end.rs), only a direct final `return e;` in the function
-body has a special rule. Use the operand as the result and the whole
-statement as the last item. No later gap is reachable. Only this
-outer block may coerce never to its result, and no instruction may
-mention the anonymous never destination.
+In [end](8/end.rs) and [final_return](18/final_return.rs), only
+a direct final `return e` in the function body has a special rule.
+The last item can be a statement ending in a semicolon or the
+entire tail, including any enclosing parentheses. The source
+reader inspects the last statement only if the tail is absent.
+The replay takes the operand of a return only at that same outer
+boundary. Date the result as a delivery of e in its own right.
+Preserve the whole enclosing item for the break *before* it. No
+later gap in that body is reachable even when e has type unit.
+A block inside e still has its own gaps. Only this outer block
+may coerce never to its result, and no instruction may mention
+the anonymous never destination.
 
 ## What the page must show
 

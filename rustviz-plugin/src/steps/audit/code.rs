@@ -34,6 +34,46 @@ pub(super) struct Grid {
 }
 
 impl Grid {
+    // Dates belong to the verified excerpt. Decide what is due at
+    // those dates before checking either panel's links or geometry.
+    pub fn new(file: &File) -> Self {
+        let mut visible = 0;
+        let rows = file
+            .text
+            .split('\n')
+            .enumerate()
+            .map(|(i, raw)| {
+                let start = file.lines[i];
+                let end = file
+                    .author
+                    .ends
+                    .get(&(i + 1))
+                    .copied()
+                    .unwrap_or(start + raw.len());
+                let number = if file.author.hidden.contains(&(i + 1)) {
+                    0
+                } else {
+                    visible += 1;
+                    visible
+                };
+                Row {
+                    start,
+                    end,
+                    content: end,
+                    visible: number,
+                    first: 0,
+                    last: 0,
+                    offsets: vec![],
+                    tracks: BTreeSet::new(),
+                }
+            })
+            .collect();
+        Self {
+            rows,
+            call_colors: BTreeMap::new(),
+        }
+    }
+
     pub fn visible(&self, row: usize) -> usize {
         self.rows[row - 1].visible
     }
@@ -80,7 +120,7 @@ impl Grid {
     }
 }
 
-fn visible_text(raw: &str) -> String {
+pub(super) fn visible_text(raw: &str) -> String {
     raw.chars()
         .map(|c| match c {
             '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
@@ -147,6 +187,9 @@ impl Links {
         let mut links = Self::default();
         for m in bodies {
             let mut add = |at: usize, subject: Subject| {
+                if matches!(subject, Subject::Slot(s) if m.contract.omitted.contains(&s)) {
+                    return;
+                }
                 links
                     .by_start
                     .entry(at)
@@ -204,7 +247,7 @@ impl Links {
                     Read { source, .. } | Borrow { source, .. } | Load { source, .. } => {
                         add(source.token.start, Subject::Slot(source.slot))
                     }
-                    Call { path, .. } => {
+                    Call { path, .. } if m.contract.calls.contains_key(&id) => {
                         grid.call_colors
                             .entry(path.start)
                             .or_insert(Subject::Call(id).color());
@@ -232,6 +275,11 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
+        if offset == grid.rows[row].end && matches!(token.kind, K::LineComment { doc_style: None })
+        {
+            offset = end;
+            continue;
+        }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
             K::Ident | K::RawIdent if subjects.is_some() => {
@@ -301,8 +349,9 @@ pub(super) fn inspect(
     file: &File,
     doc: &Document<'_>,
     bodies: &[Member<'_>],
+    grid: &mut Grid,
     height: Px,
-) -> Result<Grid> {
+) -> Result<()> {
     let (width, mut roots) = xml::panel(doc, "code", height)?;
     let group = roots.next().context("missing code")?;
     ensure!(roots.next().is_none(), "extra source layer");
@@ -312,30 +361,20 @@ pub(super) fn inspect(
     let mut elements = group.children();
     let headers: BTreeSet<_> = bodies
         .iter()
-        .filter(|m| m.has_columns())
+        .filter(|m| m.contract.omitted.len() < m.contract.columns.len())
         .map(|m| m.top)
         .collect();
     let mut spans = Spans::new();
-    let mut rows: Vec<Row> = vec![];
-    let digits = (file.lines.len() - file.hidden.len()).to_string().len();
+    let digits = (file.lines.len() - file.author.hidden.len())
+        .to_string()
+        .len();
     let mut expected_width = 160;
-    let mut visible = 0;
-    let mut previous: Option<usize> = None;
-    for (i, raw) in file.text.split('\n').enumerate() {
-        let start = file.lines[i];
-        let mut row = Row {
-            start,
-            content: start + raw.len(),
-            end: start + raw.len(),
-            visible: 0,
-            first: 0,
-            last: 0,
-            offsets: vec![],
-            tracks: BTreeSet::new(),
-        };
-        if !file.hidden.contains(&(i + 1)) {
-            visible += 1;
-            row.visible = visible;
+    let mut previous: Option<&Row> = None;
+    for (i, row) in grid.rows.iter_mut().enumerate() {
+        if row.visible != 0 {
+            let start = row.start;
+            let raw = &file.text[start..row.end];
+            let visible = row.visible;
             let line = elements.next().context("missing code line")?;
             let (center, tracks) = read_line(line, visible, digits, &mut spans, raw)?;
             // Every advertised track must be occupied (see complete).
@@ -347,8 +386,7 @@ pub(super) fn inspect(
             row.first = center - half;
             row.last = center + half;
             let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
-            if let Some(p) = previous {
-                let above = &rows[p];
+            if let Some(above) = previous {
                 let mid = (above.first + above.last) / 2;
                 // Both extremes must be nearer to their own text.
                 ensure!(
@@ -366,7 +404,6 @@ pub(super) fn inspect(
             } else {
                 ensure!(row.first == 28 + header, "first baseline");
             }
-            previous = Some(i);
             expected_width = expected_width.max(
                 32 + 9
                     * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
@@ -380,11 +417,11 @@ pub(super) fn inspect(
                     }
                 }
             }
+            previous = Some(row);
         }
-        rows.push(row);
     }
     if let Some(p) = previous {
-        ensure!(rows[p].last == height - 30, "last baseline");
+        ensure!(p.last == height - 30, "last baseline");
     } else {
         ensure!(height == 50, "empty page height");
     }
@@ -392,11 +429,6 @@ pub(super) fn inspect(
         elements.next().is_none() && expected_width as Px == width,
         "extra row or wrong width"
     );
-    let mut grid = Grid {
-        rows,
-        call_colors: BTreeMap::new(),
-    };
-    let links = Links::gather(file, bodies, &mut grid)?;
-    tokens(file, &mut grid, links, spans)?;
-    Ok(grid)
+    let links = Links::gather(file, bodies, grid)?;
+    tokens(file, grid, links, spans)
 }

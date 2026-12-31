@@ -310,7 +310,12 @@ this type. It says nothing about which variant is present or
 which destructors a particular execution will call. A move
 without a drop has no triangle. The heading
 distinguishes the transfer rule for the pointer from the answer
-about copying its pointee.
+about copying its pointee. It has no program point. “\*r is
+an i32, so reading it makes a copy” describes what follows from
+a successful read. To ask whether that read is permitted, use a
+line at the chosen break. For instance in `let q = &mut *r;`
+followed by `*q = 0;` the type still describes a copy, but
+before the write only q permits it.
 
 Follow the receiving arrows to recover the supplier of each
 pointer, stopping at an input or an address of a ground slot.
@@ -329,7 +334,12 @@ between them. Two pointer accesses in `*r = *q;` similarly
 require two dots, even if the names coincide. A call cannot
 share a sign with its last input across a release. A compound
 target has a starred read and a starred installation. Hover over
-each in [stars](18/stars.rs).
+each in [stars](18/stars.rs). The host measures the whole dot
+groups on that row when placing a tooltip, including both stars.
+It tries positions clear of these groups and the highlighted
+code. This last part of the reading requires space in the
+viewport. If all these exclusions cannot fit, the links take
+priority.
 
 The third reader takes its obligations from the independently
 replayed path. Reconstruct the address of each supplier by
@@ -342,6 +352,14 @@ release sharing a date can stand in for it. Require the same
 source roles and links in each occurrence of a transfer and the
 full order of the effects, using the checked simultaneous
 receipt rule above.
+
+The [excerpt rule](15-excerpts.md) applies to these incidences
+before placement. In [two_stars](18/two_stars.rs) there is no
+arrow from source to target. The saved read and its subsequent
+write each address *both* pointers. Following these links, then
+the identity of each address, reaches both ground variables.
+Keeping just y therefore retains all four columns in `keep`.
+All four disappear together in `omit`.
 
 ## E and F · Accounting in both directions
 

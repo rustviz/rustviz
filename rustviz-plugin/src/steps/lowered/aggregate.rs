@@ -94,7 +94,7 @@ pub(super) fn twin<'tcx>(
 #[cfg(test)]
 #[test]
 fn the_other_installation_has_to_match_too() {
-    crate::steps::compiler_test::with_compiler("14/replace_whole", |tcx| {
+    crate::steps::compiler_test::with_compiler("14/replace_whole", |tcx, _| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "tuple")

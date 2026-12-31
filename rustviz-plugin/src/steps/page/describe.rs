@@ -324,10 +324,10 @@ pub(super) fn body(
 ) -> Body {
     let mut b = Body {
         owner,
-        instance: None,
         top: heading.first,
         bottom: f.body.block.last,
         columns: vec![],
+        omitted: Default::default(),
         tokens: vec![],
         calls: BTreeMap::new(),
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),

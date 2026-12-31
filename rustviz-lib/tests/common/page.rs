@@ -93,6 +93,66 @@ fn displayed(s: &str) -> String {
         .collect()
 }
 
+// Put a fresh identifier just before every possible directive in
+// a test copy. It becomes an identifier token precisely outside
+// strings, block comments and earlier line comments. Preserve
+// line numbers so the probe below can still edit the full file.
+fn directives(text: &str) -> BTreeMap<usize, (usize, bool)> {
+    use proc_macro2::{TokenStream, TokenTree};
+    let mut result = BTreeMap::new();
+    if !text.contains("rustviz") {
+        return result;
+    }
+    let mut prefix = String::from("__rv_directive");
+    while text.contains(&prefix) {
+        prefix.push('_');
+    }
+    let mut tagged = String::new();
+    let mut tags = BTreeMap::new();
+    for (n, line) in text.split('\n').enumerate() {
+        let mut cursor = 0;
+        if n == 0 && line.starts_with("#!") && !line[2..].trim_start().starts_with('[') {
+            tagged.push('\n');
+            continue;
+        }
+        for (i, _) in line.match_indices("//") {
+            let Some((a, b)) = line[i + 2..].split_once(':') else {
+                continue;
+            };
+            if a.trim() != "rustviz" {
+                continue;
+            }
+            let name = format!("{prefix}{}", tags.len());
+            tags.insert(
+                name.clone(),
+                (n + 1, i, b.split_whitespace().next() == Some("hide")),
+            );
+            tagged.push_str(&line[cursor..i]);
+            tagged.push_str(&format!(" {name} "));
+            cursor = i;
+        }
+        tagged.push_str(&line[cursor..]);
+        tagged.push('\n');
+    }
+    if !tags.is_empty() {
+        let mut pending = vec![tagged.parse::<TokenStream>().expect("tokenize fixture")];
+        while let Some(group) = pending.pop() {
+            for token in group {
+                match token {
+                    TokenTree::Group(g) => pending.push(g.stream()),
+                    TokenTree::Ident(id) => {
+                        if let Some(&(n, i, hide)) = tags.get(&id.to_string()) {
+                            assert!(result.insert(n, (i, hide)).is_none());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    result
+}
+
 // RustViz can remove whole rows at author request. Track physical
 // offsets independently, so compiler edits never use the gutter as a
 // file coordinate. A gap within a drawn body is anchored at its heading.
@@ -100,6 +160,9 @@ struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
+    numbers: Vec<usize>,
+    // One exact excerpt per physical input line, before hiding whole items.
+    expected: Vec<String>,
     baselines: Vec<usize>,
 }
 
@@ -108,8 +171,21 @@ impl<'a> Source<'a> {
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
-        let mut original = text.split('\n').map(displayed);
-        let may_hide = text.contains("rustviz") && text.contains("hide");
+        let directives = directives(text);
+        let may_hide = directives.values().any(|&(_, hide)| hide);
+        let expected: Vec<_> = text
+            .split('\n')
+            .enumerate()
+            .map(|(i, line)| {
+                displayed(
+                    directives
+                        .get(&(i + 1))
+                        .map_or(line, |&(end, _)| &line[..end]),
+                )
+            })
+            .collect();
+        let mut numbers = vec![0; physical.len()];
+        let mut original = expected.iter().enumerate();
         let mut baselines = vec![];
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
             let i = visible.len() + 1;
@@ -129,20 +205,24 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            if may_hide {
-                assert!(
-                    original.any(|s| s == line),
-                    "invented visible row {i}: {line:?}"
-                );
+            let (physical, expected) = if may_hide {
+                original
+                    .by_ref()
+                    .find(|(_, s)| *s == &line)
+                    .unwrap_or_else(|| panic!("invented visible row {i}: {line:?}"))
             } else {
-                assert_eq!(original.next().as_ref(), Some(&line), "source row {i}");
-            }
+                original.next().expect("extra source line")
+            };
+            assert_eq!(&line, expected, "source row {i}");
+            numbers[physical] = i;
             visible.push(line);
         }
         assert!(may_hide || original.next().is_none(), "truncated source");
         Self {
             text,
             physical,
+            numbers,
+            expected,
             visible,
             baselines,
         }
@@ -174,6 +254,33 @@ impl<'a> Source<'a> {
             .take(to - from)
             .collect::<Vec<_>>();
         String::from_utf16(&units).unwrap()
+    }
+
+    fn title(&self, f: &Function, all: &[Function]) -> String {
+        let same = || {
+            all.iter().filter(|other| {
+                other.name == f.name
+                    && !matches!(other.decision, Decision::Author { hidden: true, .. })
+            })
+        };
+        let row = self.numbers[f.heading.first - 1];
+        if same().nth(1).is_none() {
+            return f.name.clone();
+        }
+        assert_ne!(row, 0);
+        if same()
+            .filter(|other| other.heading.first == f.heading.first)
+            .nth(1)
+            .is_none()
+        {
+            return format!("{} (L{row})", f.name);
+        }
+        let prefix = &self.text[self.physical[f.heading.first - 1]..f.heading.start];
+        format!(
+            "{} (L{row}, C{})",
+            f.name,
+            1 + prefix.encode_utf16().count()
+        )
     }
 
     fn heading(&self, f: &Function) {
@@ -514,8 +621,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 };
                 let reference = details.items[0].text.starts_with(&format!("{name}: &"));
                 let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
-                if reference && details.items[0].text.contains(". You can copy ") {
-                    copies.insert(slot);
+                if reference {
+                    let title = &details.items[0].text;
+                    if title.ends_with(", so reading it makes a copy.") {
+                        assert!(title.contains(&format!(". *{name} is ")));
+                        copies.insert(slot);
+                    } else {
+                        assert!(
+                            title == &format!("{name}: &str, which can be copied.")
+                                || title.ends_with(&format!(" out through {name}.")),
+                            "{title}"
+                        );
+                    }
                 }
                 let fixed = details.items.len() == 2;
                 assert!(headers
@@ -696,11 +813,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 // before every row in (a,b]. Check every break it spans.
                 for visible in a..b {
                     let row = f.heading.first + (visible - heading);
-                    let end = source.physical[row];
-                    assert_eq!(
-                        displayed(&source.text[source.physical[row - 1]..end - 1]),
-                        source.visible[visible - 1]
-                    );
+                    // Every gap is inside a visible body. Compare
+                    // the exact prefix at this physical line. The
+                    // compiler still receives the complete comment.
+                    assert_eq!(source.expected[row - 1], source.visible[visible - 1]);
                     r.gaps.push(Gap {
                         function: f.name.clone(),
                         name: name.to_owned(),
@@ -800,10 +916,15 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 Some(Notice::Crowded)
             }
             Decision::TooLarge {
-                measured, limit, ..
+                ref dimension,
+                measured,
+                limit,
             } => {
                 assert!(measured > limit);
-                Some(Notice::TooLong)
+                Some(match dimension.as_str() {
+                    "page" | "marks" => Notice::PageLimit,
+                    _ => Notice::TooLong,
+                })
             }
             Decision::Outside => match f.notice {
                 Some(Notice::If) => {
@@ -826,6 +947,10 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[..f.heading.start].contains("impl"));
                     Some(Notice::Impl)
                 }
+                Some(Notice::Substitution) => {
+                    assert!(normalized.chars().any(|c|matches!(c,'\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}')));
+                    Some(Notice::Substitution)
+                }
                 _ => Some(Notice::Outside),
             },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
@@ -836,7 +961,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             reasons
                 .entry(reason)
                 .or_default()
-                .push(format!("`{}`", f.name));
+                .push(format!("`{}`", source.title(f, rv.inventory())));
         }
     }
     assert!(groups.next().is_none(), "extra timeline");
@@ -853,9 +978,15 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::MutableBlock => "a block gives a mutable reference",
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
             Notice::Impl => "each is inside an `impl`",
+            Notice::Repeated | Notice::DropHint => panic!("single-file 2024 example"),
+            Notice::Substitution if names.len() == 1 => {
+                "some characters in its source can’t be shown exactly"
+            }
+            Notice::Substitution => "some characters in their source can’t be shown exactly",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
+            Notice::PageLimit => "the page would be too large",
             Notice::Unchecked => unreachable!(),
         };
         assert_eq!(

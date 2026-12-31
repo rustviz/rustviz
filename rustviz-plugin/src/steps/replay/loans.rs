@@ -167,6 +167,28 @@ impl Carrier {
     }
 }
 
+// Index the actual loans reaching the operand locals, including the
+// private formatting storage. Reading the source's list of ancestors
+// here could let both histories miss the same final argument.
+#[derive(Default)]
+struct LastOperand(BTreeMap<(Id, usize), Id>);
+
+impl LastOperand {
+    fn record(&mut self, call: Id, operand: Id, trail: &[usize]) {
+        for &index in trail {
+            self.0
+                .entry((call, index))
+                .and_modify(|k| *k = (*k).max(operand))
+                .or_insert(operand);
+        }
+    }
+
+    fn at(&self, call: Id, index: usize) -> Option<Holder> {
+        let &operand = self.0.get(&(call, index))?;
+        Some(Holder::Argument { operand, call })
+    }
+}
+
 struct Walk<'a, 'tcx> {
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
@@ -177,6 +199,7 @@ struct Walk<'a, 'tcx> {
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
     writes: BTreeMap<Id, Vec<Slot>>,
+    last_operand: LastOperand,
     file: &'a super::File,
     /// For a loan of *r only the lifetime of that base matters to a
     /// primary kill. Continue tracking its other ancestors separately.
@@ -221,6 +244,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         carriers: BTreeMap::new(),
         saved: BTreeMap::new(),
         writes: BTreeMap::new(),
+        last_operand: LastOperand::default(),
         dead: BTreeMap::new(),
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
@@ -708,8 +732,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .iter()
                     .rev()
                     .filter_map(|i| self.issued.get(i).copied());
-                if !public.eq(h.shared.lineage(k)) {
-                    return Err(bad(c.first, "issue ancestry"));
+                let mut next = Some(k);
+                for seen in public {
+                    if Some(seen) != next {
+                        return Err(bad(c.first, "issue ancestry"));
+                    }
+                    next = h.shared.loans[&seen].parent;
+                }
+                if next.is_some() {
+                    return Err(bad(c.first, "incomplete issue ancestry"));
                 }
             }
         }
@@ -851,17 +882,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             .find_map(|after| {
                 let (slot, receipt) = match h.events[after].action {
                     Complete { call } => {
-                        return h
-                            .shared
-                            .arguments
-                            .iter()
-                            .rev()
-                            .find(|(_, w)| w.call == call && h.shared.kept(**w).any(|k| k == issue))
-                            .map(|(&operand, _)| LoanEnd {
-                                issue,
-                                after,
-                                by: Holder::Argument { operand, call },
-                            })
+                        let by = self
+                            .last_operand
+                            .at(call, self.evidence.issues[&issue].index)?;
+                        return Some(LoanEnd { issue, after, by });
                     }
                     Write { target, .. } => (target.slot, after),
                     Read {
@@ -1104,9 +1128,8 @@ impl<'tcx> Walk<'_, 'tcx> {
 
 #[test]
 fn each_loan_needs_its_own_compiler_evidence() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("10/copies", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("10/copies", |tcx, file| {
         for name in ["separate", "layers"] {
             let def = tcx
                 .hir_body_owners()
@@ -1142,9 +1165,8 @@ fn each_loan_needs_its_own_compiler_evidence() {
 
 #[test]
 fn one_carrier_cannot_stand_in_for_both_call_operands() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("11/holders", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("11/holders", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "repeated")

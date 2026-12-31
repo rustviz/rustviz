@@ -201,7 +201,13 @@ pub(super) enum Form {
     },
 }
 
-fn kind<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, t: Ty<'tcx>, span: Span) -> Check<Kind> {
+fn kind<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    owner: LocalDefId,
+    t: Ty<'tcx>,
+    span: Span,
+) -> Check<Kind> {
     match t.kind() {
         ty::Int(ty::IntTy::I8) => Ok(Kind::Value(Ground::I8)),
         ty::Int(ty::IntTy::I16) => Ok(Kind::Value(Ground::I16)),
@@ -223,13 +229,17 @@ fn kind<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, t: Ty<'tcx>, span: Span) -> 
         ty::Adt(a, args) if args.is_empty() && tcx.is_lang_item(a.did(), hir::LangItem::String) => {
             Ok(Kind::STRING)
         }
-        ty::Tuple(_) | ty::Adt(..) => {
-            super::whole::classify(tcx, ty::TypingEnv::non_body_analysis(tcx, owner), t, span)
-        }
+        ty::Tuple(_) | ty::Adt(..) => super::whole::classify(
+            tcx,
+            file,
+            ty::TypingEnv::non_body_analysis(tcx, owner),
+            t,
+            span,
+        ),
         ty::Ref(_, inner, m) => match inner.kind() {
             ty::Str if !m.is_mut() => Ok(Kind::STR),
             ty::Str | ty::Ref(..) => Err((Type, span)),
-            _ => match kind(tcx, owner, *inner, span)? {
+            _ => match kind(tcx, file, owner, *inner, span)? {
                 Kind::Value(ground) if m.is_mut() => Ok(Kind::Mutable(ground)),
                 Kind::Value(ground) => Ok(Kind::Shared(ground)),
                 Kind::Shared(_) | Kind::Mutable(_) => Err((Type, span)),
@@ -302,9 +312,23 @@ fn syntax(tcx: TyCtxt<'_>, span: Span, bangs: &mut BTreeSet<BytePos>) -> Check<(
 // Normalization can erase part of a type, including an entire
 // anonymous body in an alias argument. Check the written declaration
 // and the annotations and paths of this body before relying on types.
-struct WrittenTypes;
+struct WrittenTypes<'tcx> {
+    tcx: TyCtxt<'tcx>,
+    // An underscore alone in angle brackets can stand for either
+    // a type or a constant. Only the declaration can settle it.
+    type_arguments: std::collections::HashSet<hir::HirId>,
+}
 
-impl<'hir> Visitor<'hir> for WrittenTypes {
+impl<'tcx> WrittenTypes<'tcx> {
+    fn new(tcx: TyCtxt<'tcx>) -> Self {
+        Self {
+            tcx,
+            type_arguments: Default::default(),
+        }
+    }
+}
+
+impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     type Result = ControlFlow<Span>;
 
     // A binder such as for<'a> fn(i32) declares a lifetime
@@ -329,6 +353,73 @@ impl<'hir> Visitor<'hir> for WrittenTypes {
         }
     }
 
+    fn visit_path_segment(&mut self, seg: &'hir hir::PathSegment<'hir>) -> Self::Result {
+        use ty::GenericParamDefKind as Param;
+        if let Some(args) = seg.args.filter(|a| {
+            a.args
+                .iter()
+                .any(|a| matches!(a, hir::GenericArg::Infer(_)))
+        }) {
+            if let Res::Def(kind, mut def) = seg.res {
+                if matches!(kind, DefKind::Ctor(..)) {
+                    def = self.tcx.parent(def);
+                }
+                if self.tcx.def_kind(def) == DefKind::Variant {
+                    def = self.tcx.parent(def);
+                }
+                if matches!(
+                    self.tcx.def_kind(def),
+                    DefKind::Struct
+                        | DefKind::Union
+                        | DefKind::Enum
+                        | DefKind::TyAlias
+                        | DefKind::AssocTy
+                        | DefKind::Trait
+                        | DefKind::TraitAlias
+                        | DefKind::Fn
+                        | DefKind::AssocFn
+                ) {
+                    let sig = self.tcx.generics_of(def);
+                    let params = sig.own_params.iter().filter(|p| {
+                        !matches!(p.kind, Param::Lifetime) && !(p.index == 0 && sig.has_self)
+                    });
+                    let explicit = args
+                        .args
+                        .iter()
+                        .filter(|a| !matches!(a, hir::GenericArg::Lifetime(_)));
+                    for (p, a) in params.zip(explicit) {
+                        if let (Param::Type { .. }, hir::GenericArg::Infer(arg)) = (&p.kind, a) {
+                            self.type_arguments.insert(arg.hir_id);
+                        }
+                    }
+                }
+            }
+        }
+        hir::intravisit::walk_path_segment(self, seg)
+    }
+
+    fn visit_infer(
+        &mut self,
+        id: hir::HirId,
+        at: Span,
+        kind: hir::intravisit::InferKind<'hir>,
+    ) -> Self::Result {
+        use hir::intravisit::InferKind;
+        match kind {
+            InferKind::Ty(_) => ControlFlow::Continue(()),
+            InferKind::Ambig(_) if self.type_arguments.remove(&id) => ControlFlow::Continue(()),
+            _ => ControlFlow::Break(at),
+        }
+    }
+
+    fn visit_param_bound(&mut self, b: &'hir hir::GenericBound<'hir>) -> Self::Result {
+        ControlFlow::Break(b.span())
+    }
+
+    fn visit_poly_trait_ref(&mut self, b: &'hir hir::PolyTraitRef<'hir>) -> Self::Result {
+        ControlFlow::Break(b.span)
+    }
+
     fn visit_const_arg(&mut self, c: &'hir hir::ConstArg<'hir, hir::AmbigArg>) -> Self::Result {
         ControlFlow::Break(c.span)
     }
@@ -336,7 +427,12 @@ impl<'hir> Visitor<'hir> for WrittenTypes {
 
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
-fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>>) -> Check<Kind> {
+fn signature(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    d: LocalDefId,
+    root: Option<&mut BTreeSet<BytePos>>,
+) -> Check<Kind> {
     let span = tcx.def_span(d);
     let item = match tcx.hir_node_by_def_id(d) {
         hir::Node::Item(item) => item,
@@ -380,7 +476,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>
     {
         return Err((Generic, sig.span));
     }
-    if let ControlFlow::Break(at) = WrittenTypes.visit_fn_decl(sig.decl) {
+    if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_fn_decl(sig.decl) {
         return Err((Type, at));
     }
     let signature = tcx
@@ -393,7 +489,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>
         return Err((Header, sig.span));
     }
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        if kind(tcx, d, t, sig.span)?.is_reference() {
+        if kind(tcx, file, d, t, sig.span)?.is_reference() {
             reference_type(syntax)?;
             let ty::Ref(r, _, _) = *t.kind() else {
                 return Err((Type, syntax.span));
@@ -409,7 +505,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>
     if regions.len() != generics.params.len() {
         return Err((Generic, sig.span));
     }
-    let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
+    let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
     if result.is_reference() {
         return Err((Type, sig.decl.output.span()));
     }
@@ -487,6 +583,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             token: self.file.written(ident.span)?,
             ty: kind(
                 self.cx,
+                self.file,
                 self.types.hir_owner.def_id,
                 self.types.pat_ty(p),
                 p.span,
@@ -690,7 +787,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (args, text) = match role {
             DefKind::Fn => {
                 let local = id.as_local().ok_or((Call, f.span))?;
-                signature(self.cx, local, None).map_err(|(reason, _)| match reason {
+                signature(self.cx, self.file, local, None).map_err(|(reason, _)| match reason {
                     TypeLimit(..) => (reason, f.span),
                     _ => (Call, f.span),
                 })?;
@@ -770,8 +867,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut ranges = self.file.statements(block.span)?;
         let site = ranges.block;
         let mut statements = Vec::new();
-        let mut enclosure = None;
-        let mut tail = block.expr;
+        let mut terminal = None;
         for (i, stmt) in block.stmts.iter().enumerate() {
             let here = match stmt.kind {
                 S::Semi(e) | S::Expr(e)
@@ -804,17 +900,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                     self.activate(slot);
                     Action::Let { slot, value }
                 }
-                S::Semi(
-                    e @ hir::Expr {
-                        kind: E::Ret(Some(operand)),
-                        ..
-                    },
-                ) if outer && i + 1 == block.stmts.len() && tail.is_none() => {
-                    // The never-typed control node has no value. Preserve
-                    // its own boundary and check the actual operand below.
-                    source(self.cx, e.hir_id, e.span)?;
-                    enclosure = Some(Enclosure::Terminal(statement));
-                    tail = Some(*operand);
+                S::Semi(e)
+                    if outer
+                        && i + 1 == block.stmts.len()
+                        && block.expr.is_none()
+                        && matches!(e.kind, E::Ret(Some(_))) =>
+                {
+                    terminal = Some((e, statement));
                     break;
                 }
                 S::Semi(e) | S::Expr(e) => {
@@ -846,10 +938,25 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
 
-        let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
-        if block.expr.is_some() {
-            enclosure = Some(Enclosure::TailStatement(ranges.tail()?));
-        }
+        // A direct final return has one operand and no later gap.
+        // With a semicolon it was the last statement. Without one
+        // it occupies the complete tail, including any parentheses.
+        let last = match block.expr {
+            Some(e) => Some((e, ranges.tail()?)),
+            None => terminal,
+        };
+        let (tail, enclosure) = if let Some((e, extent)) = last {
+            let (operand, enclosure) = match e.kind {
+                E::Ret(Some(arg)) if outer => {
+                    source(self.cx, e.hir_id, e.span)?;
+                    (arg, Enclosure::Terminal(extent))
+                }
+                _ => (e, Enclosure::TailStatement(extent)),
+            };
+            (Some(self.expr(operand, usage)?), Some(enclosure))
+        } else {
+            (None, None)
+        };
         for s in statements.iter().rev() {
             if let Action::Let { slot, .. } = s.action {
                 self.visible
@@ -953,6 +1060,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let comparison = matches!(op, O::Eq | O::Ne | O::Lt | O::Le | O::Gt | O::Ge);
         let input = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty(left),
             left.span,
@@ -1004,6 +1112,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let base = self.pending.len();
         let ty = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty(e),
             e.span,
@@ -1097,9 +1206,9 @@ impl<'tcx> Reader<'_, 'tcx> {
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
     let mut bangs = BTreeSet::new();
-    let result = signature(tcx, def, Some(&mut bangs))?;
+    let result = signature(tcx, file, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
-    if let ControlFlow::Break(at) = WrittenTypes.visit_body(body) {
+    if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_body(body) {
         return Err((Type, at));
     }
     let mut r = Reader {
@@ -1143,7 +1252,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
             target,
         }] if scope.ends_in_return()
             && r.types.expr_ty(e).is_never()
-            && kind(tcx, def, *target, e.span)? == result => {}
+            && kind(tcx, file, def, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),
     }
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {

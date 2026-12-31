@@ -241,6 +241,16 @@ each participating carrier and each relevant base to agree
 throughout the interval allowed for the insertion. Compare
 witnesses individually, including the argument and call indices.
 
+For each call and compiler loan index, record the last operand
+among the actual inputs whose trails contain that index. Include
+the receiver and, for each formatting address, the trail of the
+pointer it reads. Operand event order is evaluation order. Thus an
+induction over successive inputs maintains the maximum event number
+for each index, even when an earlier input supplies the same address.
+Use this index to explain an end at call completion. It is obtained
+without traversing the source reader’s parent links or its table of
+pending arguments.
+
 A break after a tail of type `()` requires a semicolon. In the
 unedited code MIR may already have delivered this unit before
 the tail's temporary storage ends. First put the break on the
@@ -304,4 +314,21 @@ Read the participants, permission, dates, affected dots, widths
 and endpoints separately. The ordinary track, compression and
 hover checks still apply. An additional size bound charges
 mutable bases times possible carriers times the greater of rows
-and instruction count before following the chains.
+and instruction count before following the chains. Recount these
+factors independently over MIR declarations and locations when
+checking a refusal.
+
+The page reader starts at each argument position and traces its
+supply once. It derives the saved head, the extra demand for a
+formatting address and the full ancestry from its own paths.
+Compare the complete table of operands, then use the list at each
+call and issue for gap links and the final release. Even an earlier
+operand whose removal would leave the maximum unchanged is owed.
+A sentence about surviving loans at a closing brace joins the
+entire run of storage ends to the pointer and all those holders.
+These are also edges of the [excerpt relation](15-excerpts.md).
+In [loan_groups](17/loan_groups.rs) both children of pen stop
+restricting it at its closing brace. Both still require the earlier
+loan of s for the print. Only the request that includes s can
+remove their columns. The two transfers from x into y are unrelated
+and stay.

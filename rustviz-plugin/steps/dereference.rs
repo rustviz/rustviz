@@ -288,7 +288,7 @@ impl Copy for Token {}
             .unwrap();
         let claim = header.attribute("data-tooltip-text").unwrap();
         assert_eq!(
-            claim.contains("You can copy a Token through r."),
+            claim.contains("*r is a Token, so reading it makes a copy."),
             copy,
             "{claim}"
         );
@@ -327,4 +327,34 @@ impl Copy for Token {}
         }
         assert_eq!(errors, if copy { vec![] } else { vec![json!("E0507")] });
     }
+}
+
+#[test]
+fn a_final_return_uses_its_operand_and_all_of_its_delimiters() {
+    let h = histories_in("18/final_return");
+    assert_eq!(ops(&h[0]), [("Enter", 3), ("Load", 4), ("Return", 4)]);
+    for (i, start, operand) in [(1, 8, 8), (2, 13, 14), (3, 19, 19)] {
+        let steps = ops(&h[i]);
+        assert_eq!(
+            &steps[1..],
+            [("Load", operand), ("Compute", operand), ("Store", operand)]
+        );
+        let [cut] = h[i]["gaps"].as_array().unwrap().as_slice() else {
+            panic!("a break after return");
+        };
+        assert_eq!(cut["first"], start);
+        assert_eq!(cut["last"], start);
+    }
+    assert_eq!(ops(&h[4]), [("Return", 23)]);
+    for (i, row) in [(5, 27), (6, 31), (7, 35)] {
+        assert_eq!(ops(&h[i]).last(), Some(&("Return", row)));
+        assert_eq!(h[i]["gaps"].as_array().unwrap().len(), 1);
+    }
+    let gaps = h[8]["gaps"].as_array().unwrap();
+    assert_eq!(
+        gaps.iter()
+            .map(|c| c["first"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [39, 40, 41]
+    );
 }
