@@ -258,7 +258,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
                 0 => shape.records.swap(0, 1),
                 1 => shape.records[1].argument = 0,
                 2 => args.swap(0, 1),
-                3 => h.shared.arguments.get_mut(&7).unwrap().through = None,
+                3 => h.shared.arguments.get_mut(&7).unwrap().issues.truncate(1),
                 _ => {
                     h.shared.ends.remove(0);
                 }

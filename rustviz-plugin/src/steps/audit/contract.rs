@@ -3,6 +3,7 @@
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod construction;
+mod results;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
@@ -140,6 +141,9 @@ pub(super) struct Contract {
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
     fresh: BTreeMap<Id, (Id, written::Place)>,
+    extended: BTreeMap<Id, Sentence>,
+    results: BTreeMap<Id, Sentence>,
+    unused: BTreeSet<Id>,
 }
 
 fn spelling(raw: &str) -> String {
@@ -232,48 +236,53 @@ impl Contract {
             To::Named(self.name(dest).into())
         };
         let who = self.name(from).to_owned();
-        let claim = match (from, moves) {
-            (Slot(_), true) => Claim::Move(who, target),
-            (Slot(_), false) if matches!(e.action, Action::Borrow { .. }) => match dest {
-                Slot(_) => Claim::Borrow {
-                    owner: who,
-                    name: self.name(dest).into(),
-                },
-                Call(i) => {
-                    ensure!(
-                        h.shared
-                            .arguments
-                            .get(&id)
-                            .is_some_and(|a| a.issue == id && a.call == i),
-                        "misdirected direct borrow"
-                    );
-                    Claim::CallBorrow {
-                        still: false,
+        let word = if let Some(word) = self.results.get(&id).or_else(|| self.extended.get(&id)) {
+            word.clone()
+        } else {
+            let claim = match (from, moves) {
+                (Slot(_), true) => Claim::Move(who, target),
+                (Slot(_), false) if matches!(e.action, Action::Borrow { .. }) => match dest {
+                    Slot(_) => Claim::Borrow {
                         owner: who,
-                        call: self.name(dest).into(),
+                        name: self.name(dest).into(),
+                    },
+                    Call(i) => {
+                        ensure!(
+                            h.shared
+                                .arguments
+                                .get(&id)
+                                .is_some_and(|a| a.keeps(id) && a.call == i),
+                            "misdirected direct borrow"
+                        );
+                        Claim::CallBorrow {
+                            result: None,
+                            still: false,
+                            owner: who,
+                            call: self.name(dest).into(),
+                        }
+                    }
+                    _ => bail!("borrow without receiver"),
+                },
+                (Slot(_), false) => Claim::Copy(who, target),
+                (Call(_), _) => {
+                    let Action::Call { result, .. } = &e.action else {
+                        bail!("missing result")
+                    };
+                    if result.marked_result() {
+                        Claim::Result(who, result.clone(), target)
+                    } else {
+                        match dest {
+                            Call(_) => return Ok(()), // directly forwarded scalar
+                            Caller if *result == Kind::UNIT => return Ok(()),
+                            Caller => Claim::Return(result.clone()),
+                            _ => Claim::Assigned(self.name(dest).into(), result.clone()),
+                        }
                     }
                 }
-                _ => bail!("borrow without receiver"),
-            },
-            (Slot(_), false) => Claim::Copy(who, target),
-            (Call(_), _) => {
-                let Action::Call { result, .. } = &e.action else {
-                    bail!("missing result")
-                };
-                if result.marked_result() {
-                    Claim::Result(who, result.clone(), target)
-                } else {
-                    match dest {
-                        Call(_) => return Ok(()), // directly forwarded scalar
-                        Caller if *result == Kind::UNIT => return Ok(()),
-                        Caller => Claim::Return(result.clone()),
-                        _ => Claim::Assigned(self.name(dest).into(), result.clone()),
-                    }
-                }
-            }
-            _ => bail!("unexpected producer"),
+                _ => bail!("unexpected producer"),
+            };
+            Sentence::event(id, claim, origin).to(token)
         };
-        let word = Sentence::event(id, claim, origin).to(token);
 
         if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
             // Only a direct argument read immediately before the
@@ -420,11 +429,9 @@ impl Contract {
                         format: Some(_),
                         ..
                     }
-                ) && h
-                    .shared
-                    .references
-                    .get(&receipt)
-                    .is_some_and(|r| r.slot == source.slot && r.origin == Origin::Issue(issue)) =>
+                ) && h.shared.references.get(&receipt).is_some_and(|r| {
+                    r.slot == source.slot && r.origin.issues(&h.shared.results).contains(&issue)
+                }) =>
             {
                 source.token
             }
@@ -432,7 +439,21 @@ impl Contract {
                 source,
                 mode: Mode::Copy,
                 receipt,
-            } if h.shared.references[&receipt].origin == Origin::Issue(issue) => source.token,
+            } if h.shared.references[&receipt]
+                .origin
+                .issues(&h.shared.results)
+                .contains(&issue) =>
+            {
+                source.token
+            }
+            Action::Call { path, .. }
+                if h.shared
+                    .results
+                    .get(&id)
+                    .is_some_and(|ks| ks.contains(&issue)) =>
+            {
+                path
+            }
             _ => bail!("wrong argument origin"),
         })
     }
@@ -451,6 +472,7 @@ impl Contract {
     }
 
     fn reference(
+        &self,
         f: &Function,
         h: &History,
         slot: Slot,
@@ -467,6 +489,9 @@ impl Contract {
                 };
                 links.push(f.bindings[s].token);
                 Referent::External(base.clone())
+            }
+            Origin::Result(_) => {
+                Referent::Result(self.via(r.origin, links)?.context("no result call")?)
             }
             Origin::Literal => Referent::Literal,
             Origin::Issue(k) => {
@@ -517,14 +542,23 @@ impl Contract {
                     let State::Full(receipt) = answer.state else {
                         bail!("empty reference")
                     };
-                    let Origin::Issue(issue) = h.shared.references[&receipt].origin else {
-                        bail!("expired external reference")
-                    };
+                    let origin = h.shared.references[&receipt].origin;
+                    let issue = Self::conflict(h, origin, lost)?;
                     let x = h.shared.loans[&issue].owner;
                     let owner = &f.bindings[x];
                     let Action::Borrow { source, .. } = h.events[issue].action else {
                         bail!("invalid issue")
                     };
+                    let via = self.via(origin, &mut links)?;
+                    for &id in origin.issues(&h.shared.results) {
+                        if id == issue {
+                            continue;
+                        }
+                        let Action::Borrow { source, .. } = h.events[id].action else {
+                            bail!("not a required loan")
+                        };
+                        links.push(source.token);
+                    }
                     links.extend([owner.token, source.token]);
                     let (cause, date) = match lost {
                         Loss::Move(k) => {
@@ -574,6 +608,7 @@ impl Contract {
                         }
                     };
                     Claim::Invalid {
+                        via,
                         name,
                         owner: owner.label.clone(),
                         cause,
@@ -583,6 +618,7 @@ impl Contract {
                 } else if !answer.demands.is_empty() {
                     let mut holders = vec![];
                     let mut waiting = BTreeSet::new();
+                    let mut previous = None;
                     let mut latest = None;
                     for d in &answer.demands {
                         let l = &h.shared.loans[&d.issue];
@@ -599,13 +635,22 @@ impl Contract {
                                     .map_err(|_| anyhow::anyhow!("missing holder"))?;
                                 ensure!(
                                     gap.slots[index].state == State::Full(receipt)
-                                        && h.shared.references[&receipt].origin
-                                            == Origin::Issue(d.issue),
+                                        && h.shared.references[&receipt]
+                                            .origin
+                                            .issues(&h.shared.results)
+                                            .contains(&d.issue),
                                     "wrong holder at gap"
                                 );
                                 let v = &f.bindings[s];
-                                holders.push(v.label.clone());
-                                links.push(v.token);
+                                if previous.replace(receipt) != Some(receipt) {
+                                    links.push(v.token);
+                                    let via =
+                                        self.via(h.shared.references[&receipt].origin, &mut links)?;
+                                    holders.push(match via {
+                                        Some(name) => format!("{} (from {name})", v.label),
+                                        None => v.label.clone(),
+                                    });
+                                }
                             }
                             Holder::Argument { operand, call } => {
                                 ensure!(
@@ -654,7 +699,7 @@ impl Contract {
                             mutable: b.mutable,
                         },
                         State::Full(receipt) if b.ty.is_reference() => {
-                            Self::reference(f, h, slot, receipt, &mut links)?
+                            self.reference(f, h, slot, receipt, &mut links)?
                         }
                         State::Full(_) => Claim::Full(name, b.ty.clone()),
                     }
@@ -722,7 +767,10 @@ impl Contract {
                 Holder::Named { slot: s, receipt } => {
                     ensure!(
                         h.shared.references[&receipt].slot == s
-                            && h.shared.references[&receipt].origin == Origin::Issue(k),
+                            && h.shared.references[&receipt]
+                                .origin
+                                .issues(&h.shared.results)
+                                .contains(&k),
                         "bad release endpoints"
                     );
                     let claim = Claim::Release {
@@ -743,6 +791,7 @@ impl Contract {
                     );
                     let (name, path) = &self.calls[&call];
                     let claim = Claim::Returned {
+                        unused: self.unused.contains(&call) && h.shared.results[&call].contains(&k),
                         still,
                         call: name.clone(),
                         owner: label,
@@ -796,8 +845,18 @@ impl Contract {
                                 .find(|d| d.order == k)
                                 .context("no borrow dot")?;
                             for word in [&mut tr.word, &mut dot.words[0]] {
-                                if let Claim::CallBorrow { still: r, .. } = &mut word.claim {
+                                if let Claim::CallBorrow {
+                                    still: r, result, ..
+                                } = &mut word.claim
+                                {
                                     *r = still;
+                                    if let Some(c) = result {
+                                        ensure!(
+                                            self.unused.contains(&call),
+                                            "kept result ends on return"
+                                        );
+                                        c.joined = true;
+                                    }
                                 } else {
                                     bail!("missing direct borrow");
                                 }
@@ -877,6 +936,7 @@ impl Contract {
         let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f)?;
+        c.results(file, f, h, grid)?;
         c.constructions(f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
@@ -956,8 +1016,7 @@ impl Contract {
                         );
                     }
                 }
-                Call { args, path, .. } => {
-                    c.calls.insert(i, (spelling(file.snippet(*path)), *path));
+                Call { args, .. } => {
                     for arg in args {
                         if let Input::From(k) = arg {
                             c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
@@ -1133,6 +1192,10 @@ impl Contract {
                 Borrow { .. } => bail!("borrow without a consumer"),
                 Read { .. } => bail!("move without a consumer"),
                 Build { .. } => bail!("construction without a consumer"),
+                Call { result, .. } if result.is_reference() => {
+                    ensure!(c.unused.contains(&id), "missing recipient");
+                    c.free.insert(id, (e.row, None, c.results[&id].clone()));
+                }
                 Call { result, .. } if result.marked_result() => bail!("result without a consumer"),
                 _ => {}
             }

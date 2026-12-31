@@ -360,7 +360,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         index,
                     });
                     let mut from = vec![outer];
-                    let mut through = None;
+                    let mut needed = vec![k];
                     if b.local_decls[input.source].ty.is_ref() {
                         let c = self
                             .carriers
@@ -370,14 +370,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                             return Err(bad(start, "format receipt"));
                         }
                         from.push(c.region);
-                        if let Origin::Issue(inner) = c.origin {
+                        for &inner in c.origin.issues(&h.shared.results) {
                             let index = self.evidence.issues[&inner].index;
                             self.packed.push(Held {
                                 start,
                                 until,
                                 index,
                             });
-                            through = Some(inner);
+                            needed.push(inner);
                         }
                     }
                     slots.copy(&mut proof, input.local, &from)?;
@@ -386,9 +386,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .insert(
                             k,
                             Waiting {
-                                issue: k,
                                 call,
-                                through,
+                                issues: needed,
                             },
                         )
                         .is_some()

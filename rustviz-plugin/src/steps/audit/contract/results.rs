@@ -1,0 +1,210 @@
+//! A result arrow has one supplier. Check the lifetime requirements
+//! separately, by the operand at each selected position in replay.
+use super::*;
+use crate::steps::words::{Continuation, Receipt};
+
+impl Contract {
+    // Recover the disposition by looking for the consumer. The calls
+    // used as destinations need names before their inputs are checked.
+    pub(super) fn results(
+        &mut self,
+        file: &File,
+        f: &Function,
+        h: &History,
+        grid: &Grid,
+    ) -> Result<()> {
+        let mut uses = BTreeMap::new();
+        for (i, e) in h.events.iter().enumerate() {
+            match &e.action {
+                Action::Write {
+                    target,
+                    input: Input::From(k),
+                } => {
+                    uses.insert(
+                        *k,
+                        (
+                            Receipt::Binding(f.bindings[target.slot].label.clone()),
+                            Some(target.token),
+                        ),
+                    );
+                }
+                Action::Call { path, args, .. } => {
+                    let name = spelling(file.snippet(*path));
+                    self.calls.insert(i, (name.clone(), *path));
+                    for input in args {
+                        if let Input::From(k) = input {
+                            uses.insert(*k, (Receipt::Argument(name.clone()), Some(*path)));
+                        }
+                    }
+                }
+                Action::Return {
+                    input: Input::From(k),
+                } => {
+                    uses.insert(*k, (Receipt::Caller, None));
+                }
+                _ => {}
+            }
+        }
+        let shared = &h.shared;
+        for (i, e) in h.events.iter().enumerate() {
+            let Action::Call {
+                args,
+                path,
+                requires,
+                result,
+                ..
+            } = &e.action
+            else {
+                continue;
+            };
+            if !result.is_reference() {
+                ensure!(requires.is_empty(), "requirements on a ground result");
+                continue;
+            }
+            let call = &self.calls[&i].0;
+            let (to, target) = uses.remove(&i).unwrap_or((Receipt::Unused, None));
+            let mut previous = None;
+            let mut positions = vec![];
+            let mut issues = BTreeSet::new();
+            for r in requires {
+                ensure!(
+                    previous.is_none_or(|p| p < r.position),
+                    "repeated or reordered requirement"
+                );
+                previous = Some(r.position);
+                positions.push((r.position + 1).to_string());
+                let operand = args.get(r.position).context("missing argument position")?;
+                let k = match *operand {
+                    Input::Constant => continue,
+                    Input::From(k) if k < i => k,
+                    _ => bail!("not a reference operand"),
+                };
+                let (origin, token) = match h.events[k].action {
+                    Action::Read {
+                        source,
+                        receipt,
+                        mode: Mode::Copy,
+                    } => (
+                        shared
+                            .references
+                            .get(&receipt)
+                            .context("no reference supplier")?
+                            .origin,
+                        source.token,
+                    ),
+                    Action::Call {
+                        path, ref result, ..
+                    } if result.is_reference() => (Origin::Result(k), path),
+                    Action::Borrow { source, .. } => {
+                        let end = shared
+                            .ends
+                            .iter()
+                            .find(|end| end.issue == k)
+                            .context("untimed argument")?
+                            .after;
+                        ensure!(
+                            end < i || !matches!(to, Receipt::Unused),
+                            "discard prolonged a borrow"
+                        );
+                        let continuation = Continuation {
+                            to: to.clone(),
+                            until: grid.visible(h.events[end].row),
+                            joined: false,
+                        };
+                        let claim = Claim::CallBorrow {
+                            call: call.clone(),
+                            owner: f.bindings[source.slot].label.clone(),
+                            still: false,
+                            result: Some(continuation),
+                        };
+                        let word = Sentence::event(k, claim, source.token)
+                            .to(Some(*path))
+                            .to(target)
+                            .to(Some(Self::last_token(f, h, end)?));
+                        ensure!(
+                            self.extended.insert(k, word).is_none(),
+                            "shared argument site"
+                        );
+                        (Origin::Issue(k), source.token)
+                    }
+                    _ => bail!("no reference supplier"),
+                };
+                ensure!(
+                    r.site.start <= token.start && token.end <= r.site.end,
+                    "wrong argument span"
+                );
+                for &issue in origin.issues(&shared.results) {
+                    Self::argument(h, k, i, issue)?;
+                    issues.insert(issue);
+                }
+            }
+            ensure!(
+                issues
+                    .iter()
+                    .eq(shared.results.get(&i).context("missing result")?),
+                "incomplete result requirements"
+            );
+            let mut owners = vec![];
+            let mut seen = BTreeSet::new();
+            for issue in issues {
+                let slot = shared.loans[&issue].owner;
+                if seen.insert(slot) {
+                    owners.push(f.bindings[slot].label.clone());
+                }
+            }
+            if matches!(to, Receipt::Caller) {
+                ensure!(owners.is_empty(), "local borrow escaped");
+            }
+            if matches!(to, Receipt::Unused) {
+                self.unused.insert(i);
+            }
+            let claim = Claim::ReferenceResult {
+                call: call.clone(),
+                to,
+                positions,
+                owners,
+            };
+            let mut receipt = Sentence::event(i, claim, *path).to(target);
+            for r in requires {
+                receipt = receipt.to(Some(r.site));
+            }
+            self.results.insert(i, receipt);
+        }
+        ensure!(
+            self.results.keys().eq(shared.results.keys()),
+            "result inventory"
+        );
+        Ok(())
+    }
+
+    pub(super) fn via(&self, origin: Origin, links: &mut Vec<Site>) -> Result<Option<String>> {
+        if let Origin::Result(id) = origin {
+            ensure!(self.results.contains_key(&id), "missing supplier");
+            let (call, path) = &self.calls[&id];
+            links.push(*path);
+            Ok(Some(call.clone()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) fn conflict(h: &History, origin: Origin, loss: Loss) -> Result<Id> {
+        for &issue in origin.issues(&h.shared.results) {
+            let loan = &h.shared.loans[&issue];
+            match loss {
+                Loss::Close(slot) if slot == loan.owner => return Ok(issue),
+                Loss::Move(k) | Loss::Replace(k) => match h.events[k].action {
+                    Action::Read { receipt, .. } | Action::Drop { value: receipt, .. }
+                        if receipt == loan.receipt =>
+                    {
+                        return Ok(issue)
+                    }
+                    Action::Write { target, .. } if target.slot == loan.owner => return Ok(issue),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        bail!("no requirement on invalidated value")
+    }
+}

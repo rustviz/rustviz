@@ -223,6 +223,7 @@ pub enum Hidden {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Referent {
+    Result(String),
     Local(String),
     External(Ground),
     Literal,
@@ -288,6 +289,23 @@ pub enum Delivery {
     Unused,
 }
 
+/// Where a successful reference result goes. This is independent
+/// of the input lifetimes required by the result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Receipt {
+    Binding(String),
+    Argument(String),
+    Caller,
+    Unused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Continuation {
+    pub to: Receipt,
+    pub until: usize,
+    pub joined: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     Contribute {
@@ -308,12 +326,20 @@ pub enum Claim {
         name: String,
         owner: String,
     },
+    ReferenceResult {
+        call: String,
+        to: Receipt,
+        positions: Vec<String>,
+        owners: Vec<String>,
+    },
     CallBorrow {
+        result: Option<Continuation>,
         call: String,
         owner: String,
         still: bool,
     },
     Returned {
+        unused: bool,
         call: String,
         owner: String,
         still: bool,
@@ -333,6 +359,7 @@ pub enum Claim {
         owner: String,
     },
     Invalid {
+        via: Option<String>,
         name: String,
         owner: String,
         cause: Change,
@@ -367,6 +394,15 @@ pub enum Claim {
     Leaves(String, Kind, Exit),
     Function(String),
     TemporaryEnd(Kind, usize),
+}
+
+fn list(items: &[String]) -> String {
+    match items {
+        [only] => only.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        [] => unreachable!("a list needs an item"),
+    }
 }
 
 fn end_of_borrow(owner: &str, still: bool) -> String {
@@ -437,21 +473,95 @@ impl Claim {
                 format!("The caller {action} {} into {x}.", ty.noun())
             }
             Borrow { name, owner } => format!("{name} borrows {owner} immutably."),
-            CallBorrow { call, owner, still } => {
+            CallBorrow {
+                call,
+                owner,
+                still,
+                result,
+            } => {
+                if let Some(Continuation { to, until, joined }) = result {
+                    let sent = match to {
+                        Receipt::Binding(name) => format!("goes to {name}"),
+                        Receipt::Argument(outer) => format!("is passed to {outer}"),
+                        Receipt::Unused if *joined => {
+                            return format!(
+                                "{call} borrows {owner} immutably. Its result isn’t used, so {}",
+                                end_of_borrow(owner, *still)
+                            );
+                        }
+                        Receipt::Unused => {
+                            return format!("{call} borrows {owner} immutably until it returns.")
+                        }
+                        Receipt::Caller => unreachable!("a local loan cannot escape"),
+                    };
+                    return format!("{owner} is borrowed immutably by {call}. Its result {sent}, so this borrow ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.");
+                }
                 let mut text = format!("{call} borrows {owner} immutably until it returns.");
                 if *still {
                     text.push_str(&format!(" After that, {owner} is still borrowed."));
                 }
                 text
             }
-            Returned { call, owner, still } => {
-                format!("{call} has returned, so {}", end_of_borrow(owner, *still))
+            Returned {
+                call,
+                owner,
+                still,
+                unused,
+            } => {
+                if *unused {
+                    format!(
+                        "The result of {call} isn’t used, so {}",
+                        end_of_borrow(owner, *still)
+                    )
+                } else {
+                    format!("{call} has returned, so {}", end_of_borrow(owner, *still))
+                }
+            }
+            ReferenceResult {
+                call,
+                to,
+                positions,
+                owners,
+            } => {
+                let mut text = match to {
+                    Receipt::Binding(name) => {
+                        format!("{name} is assigned the immutable reference that {call} returns.")
+                    }
+                    Receipt::Argument(outer) => {
+                        format!("The immutable reference that {call} returns is passed to {outer}.")
+                    }
+                    Receipt::Caller => {
+                        format!("The immutable reference that {call} returns goes to the caller.")
+                    }
+                    Receipt::Unused => {
+                        format!("The immutable reference that {call} returns isn’t used.")
+                    }
+                };
+                if !owners.is_empty() && !matches!(to, Receipt::Unused) {
+                    text.push_str(&format!(" It keeps {} borrowed.", list(owners)));
+                }
+                if !positions.is_empty() {
+                    let inputs = if positions.len() == 1 {
+                        "argument"
+                    } else {
+                        "arguments"
+                    };
+                    text.push_str(&format!(
+                        " The signature ties the result to {inputs} {}.",
+                        list(positions)
+                    ));
+                }
+                text
+            }
+            Reference(name, Referent::Result(call)) => {
+                format!("{name} holds the immutable reference returned by {call}.")
             }
             Reference(name, referent) => {
                 let object = match referent {
                     Referent::Local(x) => x.clone(),
                     Referent::External(ty) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
+                    Referent::Result(_) => unreachable!(),
                 };
                 format!("{name} is an immutable reference to {object}.")
             }
@@ -462,12 +572,7 @@ impl Claim {
                 until,
                 hidden,
             } => {
-                let names = match holders.as_slice() {
-                    [first] => first.clone(),
-                    [a, b] => format!("{a} and {b}"),
-                    [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
-                    [] => unreachable!("a live loan has a holder"),
-                };
+                let names = list(holders);
                 let loan = format!("{owner} is borrowed immutably by {names}.");
                 if let Some((spelling, by)) = hidden {
                     format!("{owner} still has its value, but here {spelling} means {by}. {loan}")
@@ -490,6 +595,7 @@ impl Claim {
                 end_of_borrow(owner, *still)
             ),
             Invalid {
+                via,
                 name,
                 owner,
                 cause,
@@ -501,11 +607,15 @@ impl Claim {
                     Change::Assignment => "was reassigned",
                     Change::End => "went out of scope",
                 };
+                let detail = via.as_ref().map_or_else(String::new, |call| {
+                    format!(" The result of {call} requires the old value of {owner}.")
+                });
                 let mut sentence = format!("{owner} {change} on L{line}, so you can’t use {name}");
                 if let Some((spelling, by)) = hidden {
                     sentence.push_str(&format!(", and here {spelling} means {by}"));
                 }
                 sentence.push('.');
+                sentence.push_str(&detail);
                 sentence
             }
             Empty(x) => format!("{x} has no value yet."),
@@ -677,6 +787,7 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                result: None,
                 call: "see".into(),
                 still: false,
                 owner: x()
@@ -686,6 +797,7 @@ mod tests {
         );
         assert_eq!(
             Returned {
+                unused: false,
                 call: "see".into(),
                 still: false,
                 owner: x()
@@ -732,6 +844,7 @@ mod tests {
         );
         let expired = |cause| {
             Invalid {
+                via: None,
                 name: r(),
                 owner: x(),
                 cause,
@@ -751,6 +864,7 @@ mod tests {
         );
         assert_eq!(
             Invalid {
+                via: None,
                 name: "r₁".into(),
                 owner: x(),
                 line: 9,

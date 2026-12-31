@@ -32,6 +32,9 @@ pub(super) struct Evidence {
     issues: BTreeMap<Id, Witness>,
     /// Destination local -> path from the supplier region to its region.
     flows: BTreeMap<usize, Vec<usize>>,
+    /// Return slot and the universal it must satisfy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    promise: Option<[usize; 2]>,
     /// Formal inputs for all shared arguments, including literals.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     formals: Vec<calls::Formal>,
@@ -46,6 +49,7 @@ impl Evidence {
     pub(super) fn empty(&self) -> bool {
         self.issues.is_empty()
             && self.flows.is_empty()
+            && self.promise.is_none()
             && self.formals.is_empty()
             && self.formatting.is_empty()
             && self.arguments.is_empty()
@@ -202,7 +206,6 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         evidence: Evidence::default(),
     };
     walk.suppliers(m.tcx, h, input)?;
-    walk.arguments(m.tcx, h, input)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h)?;
     walk.questions(h)?;
@@ -359,19 +362,21 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
 
-        let mut parameters = BTreeSet::new();
-        for l in b.args_iter().filter(|&l| b.local_decls[l].ty.is_ref()) {
-            let slot = self.outline.named(l).ok_or(Error::Binding)?;
-            let origin = Origin::Parameter(slot);
+        // At definition time the quantifier is universal. The
+        // argument locals and _0 are equated with the corresponding
+        // signature regions. Two positions can name one universal.
+        let mut parameters = calls::Instance::default();
+        let signature = tcx
+            .fn_sig(b.source.def_id())
+            .instantiate_identity()
+            .skip_norm_wip()
+            .skip_binder();
+        let boundary = b
+            .args_iter()
+            .zip(signature.inputs().iter().copied())
+            .chain([(mir::RETURN_PLACE, signature.output())]);
+        for (l, t) in boundary.filter(|&(l, _)| b.local_decls[l].ty.is_ref()) {
             let region = self.region(l, &regions)?;
-            let receipt = h
-                .events
-                .iter()
-                .position(|e| matches!(e.action,Enter{slot:s} if s==slot))
-                .ok_or(Error::Binding)?;
-            // The signature ties the local to one fresh universal
-            // region in both directions. Never infer the tie from
-            // equal live ranges of two unrelated parameters.
             let mut sources = input
                 .universal_region
                 .iter()
@@ -380,10 +385,22 @@ impl<'tcx> Walk<'_, 'tcx> {
                     regions.edges.get(v).is_some_and(|s| s.contains(&region))
                         && regions.edges.get(&region).is_some_and(|s| s.contains(v))
                 });
-            let source = sources.next().ok_or(bad(0, "missing input region"))?;
-            if sources.next().is_some() || !parameters.insert(source) {
-                return Err(bad(0, "shared input region"));
+            let source = sources.next().ok_or(bad(0, "missing boundary region"))?;
+            if sources.next().is_some() {
+                return Err(bad(0, "ambiguous boundary region"));
             }
+            parameters.bind(t, source, 0)?;
+            if l == mir::RETURN_PLACE {
+                self.evidence.promise = Some([region, source]);
+                continue;
+            }
+            let slot = self.outline.named(l).ok_or(Error::Binding)?;
+            let origin = Origin::Parameter(slot);
+            let receipt = h
+                .events
+                .iter()
+                .position(|e| matches!(e.action, Enter { slot:s } if s==slot))
+                .ok_or(Error::Binding)?;
             self.evidence.flows.insert(l.index(), vec![source, region]);
             self.carriers.insert(
                 l,
@@ -405,8 +422,30 @@ impl<'tcx> Walk<'_, 'tcx> {
             );
         }
 
+        let mut edges = calls::Edges::new(input);
+        let carrier = |dest, i: usize, region, origin| Carrier {
+            origin,
+            region,
+            receipt: None,
+            first: i + 1,
+            last: uses.get(&dest).map(|&(_, n)| n),
+        };
         for (i, &loc) in self.path.iter().enumerate() {
+            let point = table.mid_index(loc).as_usize();
             let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
+                if let Some((dest, call, output)) = self.call(tcx, h, &mut edges, i, point)? {
+                    if !defs.contains(&(dest, point)) {
+                        return Err(bad(i, "call definition"));
+                    }
+                    let region = self.region(dest, &regions)?;
+                    self.install(
+                        h,
+                        i,
+                        dest,
+                        carrier(dest, i, region, Origin::Result(call)),
+                        vec![output, region],
+                    )?;
+                }
                 continue;
             };
             if let S::StorageDead(l) = s.kind {
@@ -419,7 +458,6 @@ impl<'tcx> Walk<'_, 'tcx> {
             if !b.local_decls[dest].ty.is_ref() || self.formats.private.contains_key(&dest) {
                 continue;
             }
-            let point = table.mid_index(loc).as_usize();
             if !defs.contains(&(dest, point)) || !a.0.projection.is_empty() {
                 return Err(bad(i, "definition"));
             }
@@ -496,40 +534,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if let Some(r) = base {
                 path.insert(0, r);
             }
-            let receipt = if let Some(slot) = self.outline.named(dest) {
-                let id = self
-                    .events(i)
-                    .find(|&k| matches!(h.events[k].action,Write{target,..} if target.slot==slot))
-                    .ok_or(bad(i, "named definition"))?;
-                h.shared.references.insert(
-                    id,
-                    Reference {
-                        slot,
-                        origin,
-                        lost: None,
-                    },
-                );
-                Some(id)
-            } else {
-                None
-            };
-            self.evidence.flows.insert(dest.index(), path);
-            if self
-                .carriers
-                .insert(
-                    dest,
-                    Carrier {
-                        origin,
-                        region,
-                        receipt,
-                        first: i + 1,
-                        last: None,
-                    },
-                )
-                .is_some()
-            {
-                return Err(bad(i, "second value"));
-            }
+            self.install(h, i, dest, carrier(dest, i, region, origin), path)?;
         }
         let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
         if map.len() != self.issued.len() + hidden
@@ -539,7 +544,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "issue inventory"));
         }
-        relations::origins(self, input, &regions)?;
+        relations::origins(self, input, &regions, &h.shared.results)?;
         for (&l, a) in &mut self.carriers {
             if let Some(&(first, last)) = uses.get(&l) {
                 // No intervening definition is allowed, even a storage
@@ -553,6 +558,40 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
                 a.last = Some(last);
             }
+        }
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        h: &mut History,
+        i: usize,
+        dest: Local,
+        mut carrier: Carrier,
+        path: Vec<usize>,
+    ) -> Check<()> {
+        let origin = carrier.origin;
+        let receipt = if let Some(slot) = self.outline.named(dest) {
+            let id = self
+                .events(i)
+                .find(|&k| matches!(h.events[k].action,Write{target,..} if target.slot==slot))
+                .ok_or(bad(i, "named definition"))?;
+            h.shared.references.insert(
+                id,
+                Reference {
+                    slot,
+                    origin,
+                    lost: None,
+                },
+            );
+            Some(id)
+        } else {
+            None
+        };
+        self.evidence.flows.insert(dest.index(), path);
+        carrier.receipt = receipt;
+        if self.carriers.insert(dest, carrier).is_some() {
+            return Err(bad(i, "second value"));
         }
         Ok(())
     }
@@ -576,7 +615,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             // after early kills, even where no mark will be drawn.
             let mut demand = BTreeSet::new();
             for c in self.carriers.values().filter(|c| c.live(i)) {
-                if let Origin::Issue(k) = c.origin {
+                for &k in c.origin.issues(&h.shared.results) {
                     demand.insert(self.evidence.issues[&k].index);
                 }
             }
@@ -669,11 +708,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                     _ => return None,
                 };
                 let r = h.shared.references.get(&receipt)?;
-                (r.slot == slot && r.origin == Origin::Issue(issue)).then_some(LoanEnd {
-                    issue,
-                    after,
-                    by: Holder::Named { slot, receipt },
-                })
+                (r.slot == slot && r.origin.issues(&h.shared.results).contains(&issue)).then_some(
+                    LoanEnd {
+                        issue,
+                        after,
+                        by: Holder::Named { slot, receipt },
+                    },
+                )
             })
             .ok_or(bad(i, "no carrier at last point"))
     }
@@ -691,68 +732,79 @@ impl<'tcx> Walk<'_, 'tcx> {
         // when rustc has no remaining loan on the original program.
         for value in h.shared.references.values_mut() {
             let slot = value.slot;
-            let Origin::Issue(k) = value.origin else {
-                continue;
-            };
-            let owner = h.shared.loans[&k].owner;
-            let a = &vars[owner];
-            let mut loss = None;
-            for j in k + 1..closed[slot].min(closed[owner]) {
-                match h.events[j].action {
-                    Read {
-                        source,
-                        mode: Mode::Move,
-                        ..
-                    } if source.slot == owner => {
-                        loss = Some(Loss::Move(j));
-                        break;
-                    }
-                    Drop {
-                        value: old,
-                        cause: Cause::Replace(s),
-                    } if s == owner => {
-                        let at = self.points[j] - 1;
-                        let loc = self.path[at];
-                        let block = &self.facts.body[loc.block];
-                        if old != h.shared.loans[&k].receipt
-                            || loc.statement_index != block.statements.len()
-                            || !matches!(block.terminator().kind,
+            let mut first = None;
+            for &k in value.origin.issues(&h.shared.results) {
+                let owner = h.shared.loans[&k].owner;
+                let a = &vars[owner];
+                let mut loss = None;
+                for j in k + 1..closed[slot].min(closed[owner]) {
+                    match h.events[j].action {
+                        Read {
+                            source,
+                            mode: Mode::Move,
+                            ..
+                        } if source.slot == owner => {
+                            loss = Some(Loss::Move(j));
+                            break;
+                        }
+                        Drop {
+                            value: old,
+                            cause: Cause::Replace(s),
+                        } if s == owner => {
+                            let at = self.points[j] - 1;
+                            let loc = self.path[at];
+                            let block = &self.facts.body[loc.block];
+                            if old != h.shared.loans[&k].receipt
+                                || loc.statement_index != block.statements.len()
+                                || !matches!(block.terminator().kind,
                                 mir::TerminatorKind::Drop {place,replace: true, ..}
                                 if place.as_local() == Some(a.local))
-                        {
-                            return Err(bad(at, "missing first conflict at replacing drop"));
+                            {
+                                return Err(bad(at, "missing first conflict at replacing drop"));
+                            }
+                            loss = Some(Loss::Replace(j));
+                            break;
                         }
-                        loss = Some(Loss::Replace(j));
-                        break;
-                    }
-                    Write { target, .. } if target.slot == owner => {
-                        if a.kind.needs_drop() {
-                            return Err(bad(j, "write without replacing live value"));
+                        Write { target, .. } if target.slot == owner => {
+                            if a.kind.needs_drop() {
+                                return Err(bad(j, "write without replacing live value"));
+                            }
+                            loss = Some(Loss::Replace(j));
+                            break;
                         }
-                        loss = Some(Loss::Replace(j));
-                        break;
+                        _ => {}
                     }
-                    _ => {}
+                }
+                if loss.is_none() && a.scope.end < vars[slot].scope.end {
+                    let stop = *self
+                        .dead
+                        .get(&a.local)
+                        .ok_or(bad(k, "missing storage end"))?;
+                    if stop <= self.points[k]
+                        || stop
+                            >= self
+                                .dead
+                                .get(&vars[slot].local)
+                                .copied()
+                                .unwrap_or(self.path.len() + 1)
+                    {
+                        return Err(bad(k, "storage order"));
+                    }
+                    loss = Some(Loss::Close(owner));
+                }
+                if let Some(cause) = loss {
+                    // Compare by the instruction that spoils this use.
+                    // Several storage ends can share a written brace.
+                    let at = match cause {
+                        Loss::Move(j) | Loss::Replace(j) => self.points[j],
+                        Loss::Close(_) => self.dead[&a.local],
+                    };
+                    if first.is_none_or(|(old, _)| at < old) {
+                        first = Some((at, cause));
+                    }
                 }
             }
-            if loss.is_none() && a.scope.end < vars[slot].scope.end {
-                let stop = *self
-                    .dead
-                    .get(&a.local)
-                    .ok_or(bad(k, "missing storage end"))?;
-                if stop <= self.points[k]
-                    || stop
-                        >= self
-                            .dead
-                            .get(&vars[slot].local)
-                            .copied()
-                            .unwrap_or(self.path.len() + 1)
-                {
-                    return Err(bad(k, "storage order"));
-                }
-                loss = Some(Loss::Close(owner));
-            }
-            value.lost = loss;
+            value.lost = first.map(|(_, loss)| loss);
         }
         Ok(())
     }
@@ -816,9 +868,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let mut holders = BTreeMap::<Slot, Vec<Demand>>::new();
             for (&local, c) in &self.carriers {
-                let Origin::Issue(issue) = c.origin else {
+                let issues = c.origin.issues(&h.shared.results);
+                if issues.is_empty() {
                     continue;
-                };
+                }
                 if c.first > hi || c.last.is_none_or(|last| last < lo) {
                     continue;
                 }
@@ -841,12 +894,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .get(&local)
                         .ok_or(bad(lo, "anonymous carrier at gap"))?
                 };
-                let owner = h.shared.loans[&issue].owner;
-                holders.entry(owner).or_default().push(Demand { issue, by });
+                for &issue in issues {
+                    let owner = h.shared.loans[&issue].owner;
+                    holders.entry(owner).or_default().push(Demand { issue, by });
+                }
             }
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(mut list) = holders.remove(&slot) {
-                    list.sort_by_key(|item| item.by);
+                    list.sort_by_key(|item| (item.by, item.issue));
                     a.demands = list;
                     a.exclusive = false;
                     a.assign = false;

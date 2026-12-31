@@ -1,5 +1,8 @@
 # Shared references in calls
 
+[Reference results](30-results.md) extend the input-only rule below
+to functions that can require arguments after they return.
+
 [Formatting](12-formatting.md) extends this rule to standard
 macros. Taking the address of a reference can also require the
 loan behind it.

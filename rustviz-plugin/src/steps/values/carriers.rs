@@ -1,21 +1,16 @@
-//! Source prediction. Follow the value supplied to each declaration,
-//! then remember the last operation that needed that particular issue.
-//! The result does not depend on any compiler lifetimes.
+//! A value has one supplier. Using the value can require many loans.
+//! Follow the written positions selected by the signature, independently
+//! of the compiler's inferred regions and actual loan sets.
 use super::{Check, Error, Function, Kind};
 use crate::steps::history::{Action::*, *};
 use crate::steps::written::Place;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<Shared> {
     let mut shared = Shared::default();
-    if !f.bindings.iter().any(|b| b.ty.is_reference())
-        && !events.iter().any(|e| matches!(e.action, Borrow { .. }))
-    {
-        return Ok(shared);
-    }
     let mut latest = vec![None; f.bindings.len()];
     let mut losses = BTreeMap::new();
-    let mut operands = BTreeMap::new();
+    let mut operands = BTreeMap::<Id, Origin>::new();
     // On this chain the last demand for each issue is unique.
     let mut final_use = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
@@ -39,36 +34,58 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     let Input::From(operand) = *input else {
                         continue;
                     };
-                    let Some(&Origin::Issue(issue)) = operands.get(&operand) else {
+                    let Some(value) = operands.get(&operand) else {
                         continue;
                     };
-                    let by = Holder::Argument {
-                        operand,
-                        call: *call,
-                    };
-                    let mut through = None;
+                    let mut issues = value.issues(&shared.results).to_vec();
                     if format.is_some() {
                         let Borrow { source, receipt } = events[operand].action else {
                             return Err(Error::Carrier);
                         };
                         if f.bindings[source.slot].ty.is_reference() {
                             let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
-                            if let Origin::Issue(inner) = r.origin {
-                                through = Some(inner);
-                                final_use.insert(inner, (id, by));
-                            }
+                            issues.extend(r.origin.issues(&shared.results));
                         }
+                    }
+                    if issues.is_empty() {
+                        continue;
+                    }
+                    let by = Holder::Argument {
+                        operand,
+                        call: *call,
+                    };
+                    for &issue in &issues {
+                        final_use.insert(issue, (id, by));
                     }
                     shared.arguments.insert(
                         operand,
                         Waiting {
-                            issue,
+                            issues,
                             call: *call,
-                            through,
                         },
                     );
-                    final_use.insert(issue, (id, by));
                 }
+                continue;
+            }
+            Call {
+                args,
+                result,
+                requires,
+                ..
+            } if result.is_reference() => {
+                let mut needs = BTreeSet::new();
+                for route in requires {
+                    match args.get(route.position) {
+                        Some(Input::Constant) => {} // a string literal
+                        Some(Input::From(k)) => {
+                            let origin = operands.get(k).ok_or(Error::Carrier)?;
+                            needs.extend(origin.issues(&shared.results));
+                        }
+                        _ => return Err(Error::Carrier),
+                    }
+                }
+                shared.results.insert(id, needs.into_iter().collect());
+                operands.insert(id, Origin::Result(id));
                 continue;
             }
             Drop {
@@ -143,7 +160,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         if r.slot != slot {
             return Err(Error::Carrier);
         }
-        if let Origin::Issue(issue) = r.origin {
+        for &issue in r.origin.issues(&shared.results) {
             final_use.insert(issue, (id, Holder::Named { slot, receipt }));
         }
     }
@@ -165,17 +182,29 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     }
     for r in shared.references.values_mut() {
         let slot = r.slot;
-        let Origin::Issue(issue) = r.origin else {
-            continue;
-        };
-        let loan = &shared.loans[&issue];
-        r.lost = match losses.get(&loan.receipt) {
-            Some(&cause @ (Loss::Move(k) | Loss::Replace(k))) if k < ends[slot] => Some(cause),
-            None if f.bindings[loan.owner].scope.end < f.bindings[slot].scope.end => {
-                Some(Loss::Close(loan.owner))
-            }
-            _ => None,
-        };
+        // Compare in event order. A close at cut k precedes event k.
+        // For simultaneous storage ends take the last declared owner.
+        r.lost = r
+            .origin
+            .issues(&shared.results)
+            .iter()
+            .filter_map(|issue| {
+                let loan = &shared.loans[issue];
+                match losses.get(&loan.receipt) {
+                    Some(&cause @ (Loss::Move(k) | Loss::Replace(k))) if k < ends[slot] => {
+                        Some(((k, usize::MAX), cause))
+                    }
+                    None if f.bindings[loan.owner].scope.end < f.bindings[slot].scope.end => {
+                        Some((
+                            (ends[loan.owner], usize::MAX - loan.owner),
+                            Loss::Close(loan.owner),
+                        ))
+                    }
+                    _ => None,
+                }
+            })
+            .min_by_key(|(key, _)| *key)
+            .map(|(_, loss)| loss);
     }
     Ok(shared)
 }

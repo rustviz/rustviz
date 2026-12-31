@@ -340,6 +340,7 @@ impl Frame<'_> {
                         args: inputs,
                         result: e.ty.clone(),
                         format: Some(format.clone()),
+                        requires: vec![],
                     },
                 );
                 Ok(Pending {
@@ -351,6 +352,7 @@ impl Frame<'_> {
                 path,
                 definition,
                 args,
+                selected,
                 text,
             } => {
                 let mut row = unit_end.unwrap_or(path.first);
@@ -376,6 +378,13 @@ impl Frame<'_> {
                         path: *path,
                         definition: definition.clone(),
                         format: None,
+                        requires: selected
+                            .iter()
+                            .map(|&position| Requirement {
+                                position,
+                                site: args[position].site,
+                            })
+                            .collect(),
                         args: inputs,
                         result: e.ty.clone(),
                     },
@@ -604,31 +613,22 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
             let State::Full(receipt) = state else {
                 continue;
             };
-            if let Some(Reference {
-                origin: Origin::Issue(issue),
-                ..
-            }) = shared.references.get(&receipt)
-            {
-                let owner = shared.loans[issue].owner;
-                waiting.entry(owner).or_default().push(Demand {
-                    issue: *issue,
-                    by: Holder::Named { slot, receipt },
-                });
+            if let Some(r) = shared.references.get(&receipt) {
+                for &issue in r.origin.issues(&shared.results) {
+                    let owner = shared.loans[&issue].owner;
+                    waiting.entry(owner).or_default().push(Demand {
+                        issue,
+                        by: Holder::Named { slot, receipt },
+                    });
+                }
             }
         }
         // A copied operand can outlive the spelling it came from.
         // Count it independently of later reads of the same reference.
-        for (
-            &operand,
-            &Waiting {
-                issue,
-                call,
-                through,
-            },
-        ) in &shared.arguments
-        {
+        for (&operand, pending) in &shared.arguments {
+            let call = pending.call;
             if operand < cut.at && cut.at < call {
-                for issue in std::iter::once(issue).chain(through) {
+                for &issue in &pending.issues {
                     let owner = shared.loans[&issue].owner;
                     waiting.entry(owner).or_default().push(Demand {
                         issue,

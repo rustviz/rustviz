@@ -527,6 +527,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         path: op.path,
                         definition: op.definition.clone(),
                         format: Some(op.format.clone()),
+                        requires: vec![],
                         args,
                         result: op.result.clone(),
                     },
@@ -683,6 +684,15 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let ty = self.body.local_decls[destination.local].ty;
                     let result = lowered::classify(self.tcx, ty, t.source_info.span)
                         .map_err(|_| Error::Operand)?;
+                    let mut requires = vec![];
+                    if result.is_reference() {
+                        let selected = lowered::signature(self.tcx, id, t.source_info.span)
+                            .map_err(|_| Error::Operand)?;
+                        for position in selected {
+                            let site = *call.sites.get(position).ok_or(Error::Operand)?;
+                            requires.push(Requirement { position, site });
+                        }
+                    }
                     let id = self.record(
                         part,
                         row,
@@ -690,6 +700,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             path,
                             definition,
                             format: None,
+                            requires,
                             args: inputs,
                             result,
                         },

@@ -306,6 +306,12 @@ when the call returns. String's `len` and `clone` work this way too.
 The reference can remain usable until its source moves, changes or goes
 out of scope. References receive at most one value in this lesson.
 
+A [function returning a shared reference](rustviz-plugin/steps/30-results.md)
+can keep several arguments borrowed. In `let r = longest(&x, &y);`, if
+both inputs and the output share a lifetime, both x and y must stay
+borrowed while the result is needed. The result arrow goes from
+`longest` to r. Its hover names the inputs required by the signature.
+
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
 a literal template and whole variables. For example, `println!("{x}")`

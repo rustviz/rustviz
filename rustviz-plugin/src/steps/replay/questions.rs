@@ -69,7 +69,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
             Action::Compute { args, .. } => (args, boundary[i]),
             Action::Call { args, result, .. } => (
                 args,
-                if result.marked_result() {
+                if result.marked_result() || result.is_reference() {
                     i
                 } else {
                     boundary[i]

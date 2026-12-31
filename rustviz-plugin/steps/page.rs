@@ -1474,3 +1474,54 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
     assert_eq!(details(mark)["pieces"][0][0], json!([4, 16, 17]));
     draw("14/waiting");
 }
+
+#[test]
+fn a_reference_result_has_one_arrow_and_a_range_for_each_requirement() {
+    let page = draw("30/longest");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrows = marks(&doc, "arrow");
+    let mut input = 0;
+    let mut output = 0;
+    let mut released = 0;
+    for a in arrows {
+        let text = a.attribute("data-tooltip-text").unwrap();
+        let d = details(a);
+        let role = a.attribute("data-rv-event").unwrap();
+        if text.contains("by longest.") {
+            assert_eq!(role, "borrow");
+            assert!(text.contains("Its result goes to r, so this borrow ends on L10."));
+            assert!(!text.contains("until it returns"));
+            assert_eq!(d["pieces"][3], json!([[10, 4, 12]]));
+            input += 1;
+        } else if text.contains("that longest returns.") {
+            assert_eq!(role, "copy");
+            assert_eq!(text,"r is assigned the immutable reference that longest returns. It keeps x and y borrowed. The signature ties the result to arguments 1 and 2.");
+            assert_eq!(
+                d["pieces"],
+                json!([[[8, 12, 19]], [[8, 8, 9]], [[8, 20, 22]], [[8, 24, 26]]])
+            );
+            output += 1;
+        } else if role == "end_borrow" {
+            assert!(text.starts_with("println! has returned"));
+            assert_eq!(d["pieces"][0], json!([[10, 4, 12]]));
+            released += 1;
+        }
+    }
+    assert_eq!((input, output, released), (2, 1, 2));
+    assert!(!page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("points to"));
+}
+
+#[test]
+fn a_forwarded_and_a_discarded_reference_each_get_a_result_sign() {
+    for (file,phrase) in [
+        ("30/forward","The immutable reference that keep returns is passed to see. It keeps x and y borrowed."),
+        ("30/last_use","The immutable reference that id returns isn’t used."),
+    ] {
+        let page=draw(file);
+        let doc=Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        assert_eq!(marks(&doc,"fn").filter(|m| m.attribute("data-tooltip-text").unwrap().contains(phrase)).count(),1);
+    }
+}

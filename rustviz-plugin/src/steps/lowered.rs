@@ -67,6 +67,12 @@ pub(super) struct Size {
     rows: usize,
     occurrences: usize,
     path_cells: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    witnesses: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl Size {
@@ -84,6 +90,7 @@ impl Size {
             ("grid", grid, 1_200_000),
             ("uses", uses, 1_200_000),
             ("paths", self.path_cells, 400_000_000),
+            ("witnesses", self.witnesses, 1_200_000),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -127,8 +134,29 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     (locations, count.0)
 }
 
-fn size(
-    facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>,
+// Only calls can join lifetime requirements. Count possible joins
+// before any loan replay. A whole-place Ref can introduce at most
+// one loan, each shared local can hold at most one set of loans.
+fn witness_cells<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, span: usize) -> usize {
+    let join = b.basic_blocks.iter().any(|bb| {
+        matches!(&bb.terminator().kind,
+            T::Call { destination, args, .. }
+                if b.local_decls[destination.local].ty.is_ref()
+                    && args.iter().filter(|a| a.node.ty(&b.local_decls,tcx).is_ref()).nth(1).is_some())
+    });
+    if !join {
+        return 0;
+    }
+    let addresses = b.basic_blocks.iter().flat_map(|bb| &bb.statements).filter(|s|
+        matches!(&s.kind, S::Assign(a) if matches!(&a.1, Rvalue::Ref(_,_,p) if p.projection.is_empty()))
+    ).count();
+    let references = b.local_decls.iter().filter(|d| d.ty.is_ref()).count();
+    references.saturating_mul(addresses).saturating_mul(span)
+}
+
+fn size<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
@@ -157,6 +185,7 @@ fn size(
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
+            witnesses: witness_cells(tcx, b, locations.max(rows)),
         },
         counts,
     ))
@@ -215,7 +244,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
     Err((Type, at))
 }
 
-fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
+pub(super) fn signature<'tcx>(tcx: TyCtxt<'tcx>, id: DefId, at: Span) -> Check<Vec<usize>> {
     if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
         return Err((FunctionItem, at));
     }
@@ -230,24 +259,35 @@ fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
     if !sig.is_fn_trait_compatible() || tcx.is_const_fn(id) {
         return Err((Header, at));
     }
-    let mut lifetimes = BTreeSet::new();
-    for &t in sig.inputs() {
-        if classify(tcx, t, at)?.is_reference() {
-            let ty::Ref(r, _, _) = *t.kind() else {
-                return Err((Type, at));
-            };
-            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
-                return Err((Generic, at));
-            };
-            if !lifetimes.insert(arg.var) {
-                return Err((Call, at));
+    let lifetime = |t: Ty<'tcx>| {
+        if !classify(tcx, t, at)?.is_reference() {
+            return Ok(None);
+        }
+        let ty::Ref(r, _, _) = *t.kind() else {
+            return Err((Type, at));
+        };
+        let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
+            return Err((Generic, at));
+        };
+        Ok(Some(arg.var))
+    };
+    let inputs = sig
+        .inputs()
+        .iter()
+        .map(|&t| lifetime(t))
+        .collect::<Check<Vec<_>>>()?;
+    let mut selected = vec![];
+    if let Some(output) = lifetime(sig.output())? {
+        for (i, input) in inputs.iter().enumerate() {
+            if *input == Some(output) {
+                selected.push(i);
             }
         }
+        if selected.is_empty() {
+            return Err((Generic, at));
+        }
     }
-    if classify(tcx, sig.output(), at)?.is_reference() {
-        return Err((Type, at));
-    }
-    Ok(())
+    Ok(selected)
 }
 
 fn place(p: Place<'_>, at: Span) -> Check<()> {
@@ -598,6 +638,10 @@ fn instructions<'tcx>(
                 return Err((Call, at));
             };
             place(*destination, at)?;
+            if b.local_decls[destination.local].ty.is_ref() && !installed.insert(destination.local)
+            {
+                return Err((SecondReference, at));
+            }
             if (params.is_empty() && signature(tcx, id, at).is_ok())
                 || container(
                     tcx,
@@ -758,7 +802,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             }
         }
     }
-    let (size, counts) = size(facts, snippet.lines().count())?;
+    let (size, counts) = size(tcx, facts, snippet.lines().count())?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Chain {
         formats,
@@ -784,9 +828,17 @@ mod tests {
             rows: 800,
             occurrences: 400,
             path_cells: 400_000_000,
+            witnesses: 1_200_000,
         };
         assert_eq!(exact.excess(), None);
         for (s, excess) in [
+            (
+                Size {
+                    witnesses: 1_200_001,
+                    ..exact
+                },
+                ("witnesses", 1_200_001, 1_200_000),
+            ),
             (
                 Size {
                     locals: 401,

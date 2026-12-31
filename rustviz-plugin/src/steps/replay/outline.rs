@@ -52,6 +52,7 @@ pub(super) struct Store {
 }
 
 pub(super) struct Call {
+    pub sites: Vec<Site>,
     pub finish: usize,
     pub point: usize,
     pub wait: usize,
@@ -432,6 +433,7 @@ impl Outline {
                         .insert(
                             op.path.start,
                             Call {
+                                sites: vec![],
                                 point: outer.end,
                                 finish: outer.last,
                                 wait,
@@ -471,6 +473,13 @@ impl Outline {
                 .insert(
                     path.start,
                     Call {
+                        sites: if types.expr_ty(e).is_ref() {
+                            args.iter()
+                                .map(|arg| site(file, arg.span.source_callsite()))
+                                .collect::<Check<Vec<_>>>()?
+                        } else {
+                            vec![]
+                        },
                         point,
                         wait,
                         finish,

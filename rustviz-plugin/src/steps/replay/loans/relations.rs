@@ -1,6 +1,7 @@
 //! Compare the input relations with the MIR and with the actual
 //! outlives graph used by the default borrow checker.
-use super::{bad, Check, Origin, PoloniusInput, Regions, Walk};
+use super::{bad, Check, PoloniusInput, Regions, Walk};
+use crate::steps::history::Results;
 use rustc_borrowck::consumers::PoloniusLocationTable;
 use rustc_middle::{
     mir::{
@@ -85,26 +86,12 @@ pub(super) fn locations(
     Ok(())
 }
 
-// For an ordinary reference we need only distinguish one particular
-// issue from zero or several. The graph itself can have joins.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Roots {
-    None,
-    One(usize),
-    Several,
-}
-
-impl Roots {
-    fn add(&mut self, other: Self) {
-        if *self == Roots::None {
-            *self = other;
-        } else if other != Roots::None && *self != other {
-            *self = Roots::Several;
-        }
-    }
-}
-
-pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) -> Check<()> {
+pub(super) fn origins(
+    w: &Walk<'_, '_>,
+    raw: &PoloniusInput,
+    regions: &Regions,
+    results: &Results,
+) -> Check<()> {
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
         graph
@@ -128,29 +115,31 @@ pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) 
     // Propagate over *all* compiler edges, including those not
     // needed to witness a copy. A path from any unrelated issue
     // could make a future use revive a second, unreported loan.
-    let mut reach = vec![Roots::None; graph.num_sccs()];
+    let mut reach = vec![BTreeSet::new(); graph.num_sccs()];
     for &(r, loan, _) in &raw.loan_issued_at {
         let i = component(r.as_usize())?.as_usize();
-        reach[i].add(Roots::One(loan.as_usize()));
+        reach[i].insert(loan.as_usize());
     }
     // all_sccs is in dependency order, with successors first.
     for a in graph.all_sccs().collect::<Vec<_>>().into_iter().rev() {
-        let roots = reach[a.as_usize()];
+        let roots = reach[a.as_usize()].clone();
         for &b in graph.successors(a) {
-            reach[b.as_usize()].add(roots);
+            reach[b.as_usize()].extend(roots.iter().copied());
         }
     }
     for c in w.carriers.values() {
-        let expected = match c.origin {
-            Origin::Issue(k) => Roots::One(w.evidence.issues[&k].index),
-            Origin::Parameter(_) | Origin::Literal => Roots::None,
-        };
+        let expected = c
+            .origin
+            .issues(results)
+            .iter()
+            .map(|k| w.evidence.issues[k].index)
+            .collect::<BTreeSet<_>>();
         if reach[component(c.region)?.as_usize()] != expected {
             return Err(bad(c.first, "unrelated loan"));
         }
     }
     for &r in &raw.universal_region {
-        if reach[component(r.as_usize())?.as_usize()] != Roots::None {
+        if !reach[component(r.as_usize())?.as_usize()].is_empty() {
             return Err(bad(0, "loan reaches a universal region"));
         }
     }

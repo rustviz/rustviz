@@ -1,10 +1,9 @@
-//! Each ordinary shared argument has a dedicated temporary and
-//! one last constraint to its own instance of a bound input region.
+//! Check the instantiated signature against constraints at each call.
 use super::{bad, position, Check, Origin, PoloniusInput, Walk};
 use crate::steps::history::{Action::*, *};
 use rustc_middle::{
-    mir::{self, Operand},
-    ty::TyCtxt,
+    mir::{self, Local, Operand},
+    ty::{self, TyCtxt},
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,134 +54,250 @@ pub(super) fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usi
         .collect()
 }
 
+// Incidence at a single call, before taking any transitive closure.
+// An SCC or two equal region solutions would lose both the position
+// and the instruction which imposed the requirement.
+type Arcs = BTreeMap<usize, BTreeSet<(usize, usize)>>;
+
+#[derive(Default)]
+pub(super) struct Edges {
+    outgoing: Arcs,
+    incoming: Arcs,
+    reserved: BTreeSet<usize>,
+}
+
+impl Edges {
+    pub(super) fn new(raw: &PoloniusInput) -> Self {
+        let mut edges = Self::default();
+        edges
+            .reserved
+            .extend(raw.universal_region.iter().map(|r| r.as_usize()));
+        edges.reserved.extend(
+            raw.use_of_var_derefs_origin
+                .iter()
+                .map(|(_, r)| r.as_usize()),
+        );
+        for &(a, b, p) in &raw.subset_base {
+            let (a, b, p) = (a.as_usize(), b.as_usize(), p.as_usize());
+            edges.outgoing.entry(a).or_default().insert((b, p));
+            edges.incoming.entry(b).or_default().insert((a, p));
+        }
+        edges
+    }
+
+    // The operand has a fresh slot. Even in k(p, p), each saved
+    // operand has exactly one outgoing constraint at this terminator.
+    fn target(&self, actual: usize, mid: usize, i: usize) -> Check<usize> {
+        let edges = self.outgoing.get(&actual).ok_or(bad(i, "formal region"))?;
+        let &(formal, at) = edges.first().ok_or(bad(i, "formal region"))?;
+        if at != mid || edges.len() != 1 {
+            return Err(bad(i, "call constraint"));
+        }
+        Ok(formal)
+    }
+}
+
+// Match occurrences of a bound variable, in either a declaration
+// or one fresh call instance. Distinct variables cannot alias here.
+#[derive(Default)]
+pub(super) struct Instance {
+    assigned: BTreeMap<usize, usize>,
+    taken: BTreeSet<usize>,
+}
+
+impl Instance {
+    pub(super) fn bind(&mut self, formal: ty::Ty<'_>, vid: usize, i: usize) -> Check<()> {
+        let ty::Ref(r, _, mir::Mutability::Not) = *formal.kind() else {
+            return Err(bad(i, "shared formal"));
+        };
+        let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), r) = r.kind() else {
+            return Err(bad(i, "bound formal"));
+        };
+        let key = r.var.as_usize();
+        let ok = match self.assigned.insert(key, vid) {
+            None => self.taken.insert(vid),
+            Some(old) => old == vid,
+        };
+        if !ok {
+            return Err(bad(i, "inconsistent signature instance"));
+        }
+        Ok(())
+    }
+}
+
 impl<'tcx> Walk<'_, 'tcx> {
-    // The compiler can save a copy (or a reborrow) of r, then
-    // destroy r's storage while preparing a later argument. Identify
-    // the actual operand by position and its last use at the terminator.
-    pub(super) fn arguments(
+    // Consume the saved operands before installing any result on
+    // success. The caller never consults a callee's body.
+    pub(super) fn call(
         &mut self,
         tcx: TyCtxt<'tcx>,
         h: &mut History,
-        raw: &PoloniusInput,
-    ) -> Check<()> {
+        edges: &mut Edges,
+        i: usize,
+        mid: usize,
+    ) -> Check<Option<(Local, Id, usize)>> {
         let b = &self.facts.body;
-        let table = self
-            .facts
-            .location_table
-            .as_ref()
-            .ok_or(bad(0, "locations"))?;
-        let edges = terminal_edges(raw);
-        let mut taken = BTreeSet::new();
-        for (i, &loc) in self.path.iter().enumerate() {
-            let block = &b[loc.block];
-            if loc.statement_index != block.statements.len() {
+        let loc = self.path[i];
+        let mir::TerminatorKind::Call {
+            func: Operand::Constant(func),
+            args,
+            destination,
+            ..
+        } = &b[loc.block].terminator().kind
+        else {
+            return Ok(None);
+        };
+        let Some(call) = self
+            .events(i)
+            .find(|&k| matches!(h.events[k].action, Call { format: None, .. }))
+        else {
+            return Ok(None);
+        };
+        let Call {
+            args: inputs,
+            requires,
+            result,
+            ..
+        } = &h.events[call].action
+        else {
+            unreachable!()
+        };
+        let end = self
+            .events(i)
+            .find(|&k| matches!(h.events[k].action, Complete { call: j } if j == call));
+        if end.is_none() && !result.is_reference() {
+            return Ok(None); // includes String::from with a direct literal
+        }
+        if end.is_some_and(|k| k + 1 != call) || inputs.len() != args.len() {
+            return Err(bad(i, "return edge"));
+        }
+        let ty::FnDef(def, params) = *func.const_.ty().kind() else {
+            return Err(bad(i, "direct call"));
+        };
+        let sig = tcx
+            .fn_sig(def)
+            .instantiate(tcx, params)
+            .skip_norm_wip()
+            .skip_binder();
+        if inputs.len() != sig.inputs().len() {
+            return Err(bad(i, "argument count"));
+        }
+        let mut instance = Instance::default();
+        let mut incoming = Arcs::new();
+        let mut actuals = vec![];
+        for (argument, (arg, input)) in args.iter().zip(inputs).enumerate() {
+            let formal = sig.inputs()[argument];
+            if !formal.is_ref() {
                 continue;
             }
-            let mir::TerminatorKind::Call { args, .. } = &block.terminator().kind else {
+            let (Operand::Move(p) | Operand::Copy(p)) = arg.node else {
+                return Err(bad(i, "argument temporary"));
+            };
+            let c = self
+                .carriers
+                .get(&p.local)
+                .ok_or(bad(i, "argument carrier"))?;
+            if !p.projection.is_empty()
+                || self.outline.named(p.local).is_some()
+                || c.last != Some(i)
+            {
+                return Err(bad(i, "argument lifetime"));
+            }
+            let region = edges.target(c.region, mid, i)?;
+            instance.bind(formal, region, i)?;
+            incoming.entry(region).or_default().insert((c.region, mid));
+            actuals.push((argument, region, c.origin));
+            self.evidence.formals.push(Formal {
+                call,
+                argument,
+                at: position(loc),
+                local: p.local.index(),
+                region,
+            });
+            if *input == Input::Constant && c.origin == Origin::Literal {
+                continue;
+            }
+            let Input::From(operand) = *input else {
+                return Err(bad(i, "lost argument"));
+            };
+            if end.is_none_or(|k| operand >= k) || self.points[operand] > c.first {
+                return Err(bad(i, "argument order"));
+            }
+            match h.events[operand].action {
+                Borrow { .. } if c.origin == Origin::Issue(operand) => {}
+                Call { .. } if c.origin == Origin::Result(operand) => {}
+                Read {
+                    source,
+                    mode: Mode::Copy,
+                    receipt,
+                } if h
+                    .shared
+                    .references
+                    .get(&receipt)
+                    .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
+                _ => return Err(bad(i, "argument supplier")),
+            }
+            let issues = c.origin.issues(&h.shared.results);
+            if issues.is_empty() {
+                continue;
+            }
+            let pending = Waiting {
+                call,
+                issues: issues.to_vec(),
+            };
+            if self
+                .saved
+                .insert(p.local, Holder::Argument { operand, call })
+                .is_some()
+                || h.shared.arguments.insert(operand, pending).is_some()
+            {
+                return Err(bad(i, "reused argument"));
+            }
+            self.evidence.arguments.insert(operand, p.local.index());
+        }
+
+        // Only the selected input region may have an edge out, and
+        // only into the actual result slot. Match both directions of
+        // the incidence to exclude another call sharing a private node.
+        let mut returned = None;
+        for (formal, sources) in incoming {
+            if !edges.reserved.insert(formal) || edges.incoming.get(&formal) != Some(&sources) {
+                return Err(bad(i, "shared call instance"));
+            }
+            let Some(out) = edges.outgoing.get(&formal) else {
                 continue;
             };
-            let Some(end) = self
-                .events(i)
-                .find(|&k| matches!(h.events[k].action, Complete { .. }))
-            else {
-                continue;
+            let ty::Ref(r, _, _) = *b.local_decls[destination.local].ty.kind() else {
+                return Err(bad(i, "unexpected call result"));
             };
-            let Complete { call } = h.events[end].action else {
-                unreachable!()
+            let ty::ReVar(v) = r.kind() else {
+                return Err(bad(i, "result region"));
             };
-            if call <= end || !self.events(i).contains(&call) {
-                return Err(bad(i, "return edge"));
+            if !out.iter().copied().eq([(v.as_usize(), mid)]) || returned.replace(formal).is_some()
+            {
+                return Err(bad(i, "call result constraint"));
             }
-            if matches!(
-                h.events[call].action,
-                Call {
-                    format: Some(_),
-                    ..
-                }
-            ) {
-                continue;
-            }
-            let Call { args: inputs, .. } = &h.events[call].action else {
-                return Err(bad(i, "missing delivery"));
-            };
-            if inputs.len() != args.len() {
-                return Err(bad(i, "argument count"));
-            }
-            for (argument, (arg, input)) in args.iter().zip(inputs).enumerate() {
-                if !arg.node.ty(&b.local_decls, tcx).is_ref() {
-                    continue;
-                }
-                let (Operand::Move(p) | Operand::Copy(p)) = arg.node else {
-                    return Err(bad(i, "argument temporary"));
-                };
-                let c = self
-                    .carriers
-                    .get(&p.local)
-                    .ok_or(bad(i, "argument carrier"))?;
-                if !p.projection.is_empty()
-                    || self.outline.named(p.local).is_some()
-                    || c.last != Some(i)
-                {
-                    return Err(bad(i, "argument lifetime"));
-                }
-                let &(point, region) = edges.get(&c.region).ok_or(bad(i, "formal region"))?;
-                if point != table.mid_index(loc).as_usize() || !taken.insert(region) {
-                    return Err(bad(i, "call constraint"));
-                }
-                self.evidence.formals.push(Formal {
-                    call,
-                    argument,
-                    at: position(loc),
-                    local: p.local.index(),
-                    region,
-                });
-                if *input == Input::Constant && c.origin == Origin::Literal {
-                    continue;
-                }
-                let Input::From(operand) = *input else {
-                    return Err(bad(i, "lost argument"));
-                };
-                if operand >= end || self.points[operand] > c.first {
-                    return Err(bad(i, "argument order"));
-                }
-                match h.events[operand].action {
-                    Borrow { .. } if c.origin == Origin::Issue(operand) => {}
-                    Read {
-                        source,
-                        mode: Mode::Copy,
-                        receipt,
-                    } if h
-                        .shared
-                        .references
-                        .get(&receipt)
-                        .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
-                    _ => return Err(bad(i, "argument supplier")),
-                }
-                let Origin::Issue(issue) = c.origin else {
-                    continue;
-                };
-                if self
-                    .saved
-                    .insert(p.local, Holder::Argument { operand, call })
-                    .is_some()
-                    || h.shared
-                        .arguments
-                        .insert(
-                            operand,
-                            Waiting {
-                                issue,
-                                call,
-                                through: None,
-                            },
-                        )
-                        .is_some()
-                {
-                    return Err(bad(i, "reused argument"));
-                }
-                self.evidence.arguments.insert(operand, p.local.index());
+            instance.bind(sig.output(), formal, i)?;
+        }
+        if result.is_reference() != returned.is_some() {
+            return Err(bad(i, "missing call result"));
+        }
+        let Some(output) = returned else {
+            return Ok(None);
+        };
+        let mut selected = vec![];
+        let mut needs = BTreeSet::<Id>::new();
+        for (position, region, origin) in actuals {
+            if region == output {
+                selected.push(position);
+                needs.extend(origin.issues(&h.shared.results));
             }
         }
-        Ok(())
+        if selected.into_iter().ne(requires.iter().map(|r| r.position)) {
+            return Err(bad(i, "wrong call requirements"));
+        }
+        h.shared.results.insert(call, needs.into_iter().collect());
+        Ok(Some((destination.local, call, output)))
     }
 }
 
@@ -253,4 +368,49 @@ fn each_formal_needs_its_own_edge_at_the_call() {
             }
         });
     }
+}
+
+#[test]
+fn a_join_requires_both_input_edges_and_the_output_edge_on_this_call() {
+    use super::{prove, Machine};
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    with_compiler("30/positions", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "ties")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let check = |alter: &dyn Fn(&mut PoloniusInput, &mut History)| {
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut input = m.facts.input_facts.as_deref().unwrap().clone();
+            alter(&mut input, &mut h);
+            prove(&m, &input, &mut h)
+        };
+        let evidence = check(&|_, _| {}).unwrap();
+        let join = evidence.formals[0].region;
+        assert_eq!(join, evidence.formals[1].region);
+        let from = |i: usize| *evidence.flows[&evidence.formals[i].local].last().unwrap();
+        for source in [from(0), from(1), join] {
+            assert!(check(&|input, _| {
+                let other = input.cfg_edge[0].0;
+                let edge = input
+                    .subset_base
+                    .iter_mut()
+                    .find(|(a, _, _)| a.as_usize() == source)
+                    .unwrap();
+                assert_ne!(other, edge.2);
+                edge.2 = other;
+            })
+            .is_err());
+        }
+        assert!(check(&|_, h| {
+            let Call { requires, .. } = &mut h.events[5].action else {
+                unreachable!()
+            };
+            requires.pop();
+        })
+        .is_err());
+    });
 }

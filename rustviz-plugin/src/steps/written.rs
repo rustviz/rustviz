@@ -9,7 +9,7 @@ use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, S
 use rustc_hir::{
     self as hir,
     def::{DefKind, Res},
-    intravisit::Visitor,
+    intravisit::{Visitor, VisitorExt},
     ExprKind as E, PatKind as P, StmtKind as S,
 };
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -157,6 +157,8 @@ pub(super) enum Form {
         path: Site,
         definition: String,
         args: Vec<Expr>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        selected: Vec<usize>,
         // Only the standard String constructor receives an immediate
         // literal directly here. Other references are ordinary args.
         text: Option<Site>,
@@ -297,7 +299,11 @@ impl<'hir> Visitor<'hir> for WrittenTypes {
 
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
-fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>>) -> Check<Kind> {
+fn signature(
+    tcx: TyCtxt<'_>,
+    d: LocalDefId,
+    root: Option<&mut BTreeSet<BytePos>>,
+) -> Check<(Kind, Vec<usize>)> {
     let span = tcx.def_span(d);
     let hir::Node::Item(item) = tcx.hir_node_by_def_id(d) else {
         return Err((FunctionItem, span));
@@ -324,54 +330,81 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>
     {
         return Err((Header, sig.span));
     }
-    // Only the independent late-bound regions that rustc introduces
-    // for elided input lifetimes may appear in a signature.
+    // Elision and repeated names have already been resolved to HIR
+    // declarations. Only the outer reference can declare a lifetime.
     if !generics.predicates.is_empty()
         || generics.params.iter().any(|p| {
             !matches!(
                 p.kind,
                 hir::GenericParamKind::Lifetime {
-                    kind: hir::LifetimeParamKind::Elided(hir::MissingLifetimeKind::Ampersand)
+                    kind: hir::LifetimeParamKind::Explicit
+                        | hir::LifetimeParamKind::Elided(
+                            hir::MissingLifetimeKind::Ampersand
+                                | hir::MissingLifetimeKind::Underscore
+                        )
                 }
             )
         })
     {
         return Err((Generic, sig.span));
     }
-    if let ControlFlow::Break(at) = WrittenTypes.visit_fn_decl(sig.decl) {
-        return Err((Type, at));
-    }
+
+    // Still visit everything *under* an allowed lifetime, even a
+    // binder or const argument erased by a type alias.
+    let parameter = |syntax: &hir::Ty<'_>, ty: &Kind| -> Check<Option<u32>> {
+        let (inside, name) = if ty.is_reference() {
+            let hir::TyKind::Ref(lt, t) = syntax.kind else {
+                return Err((Type, syntax.span));
+            };
+            let hir::LifetimeKind::Param(id) = lt.kind else {
+                return Err((Generic, syntax.span));
+            };
+            (t.ty, Some(id.local_def_index.as_u32()))
+        } else {
+            (syntax, None)
+        };
+        if let ControlFlow::Break(at) = WrittenTypes.visit_ty_unambig(inside) {
+            return Err((Type, at));
+        }
+        Ok(name)
+    };
     let signature = tcx
         .fn_sig(d)
         .instantiate_identity()
         .skip_norm_wip()
         .skip_binder();
-    let mut regions = BTreeSet::new();
     if signature.inputs().len() != sig.decl.inputs.len() {
         return Err((Header, sig.span));
     }
+    let mut inputs = vec![];
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        if kind(tcx, d, t, sig.span)?.is_reference() {
-            reference_type(syntax)?;
-            let ty::Ref(r, _, _) = *t.kind() else {
-                return Err((Type, syntax.span));
-            };
-            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound) = r.kind() else {
-                return Err((Generic, syntax.span));
-            };
-            if !regions.insert(bound.var) {
-                return Err((Generic, syntax.span));
-            }
-        }
+        inputs.push(parameter(syntax, &kind(tcx, d, t, sig.span)?)?);
     }
-    if regions.len() != generics.params.len() {
+    let used: BTreeSet<_> = inputs.iter().flatten().copied().collect();
+    if used
+        != generics
+            .params
+            .iter()
+            .map(|p| p.def_id.local_def_index.as_u32())
+            .collect()
+    {
         return Err((Generic, sig.span));
     }
     let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
-    if result.is_reference() {
-        return Err((Type, sig.decl.output.span()));
+    let mut selected = vec![];
+    if let hir::FnRetTy::Return(syntax) = sig.decl.output {
+        if let Some(output) = parameter(syntax, &result)? {
+            if !used.contains(&output) {
+                return Err((Generic, syntax.span));
+            }
+            for (i, input) in inputs.into_iter().enumerate() {
+                if input == Some(output) {
+                    selected.push(i);
+                }
+            }
+        }
     }
-    Ok(result)
+    Ok((result, selected))
 }
 
 fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
@@ -566,6 +599,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             path,
             definition: self.cx.def_path_str(id),
             text: None,
+            selected: vec![],
             args: vec![Expr {
                 site: self.file.written(receiver.span)?,
                 ty: Kind::Shared(Ground::String),
@@ -606,13 +640,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         self.charge(path);
         let definition = self.cx.def_path_str(id);
+        let mut selected = vec![];
         let (args, text) = match role {
             DefKind::Fn => {
                 let local = id.as_local().ok_or((Call, f.span))?;
-                signature(self.cx, local, None).map_err(|(reason, _)| match reason {
-                    TypeLimit(..) => (reason, f.span),
-                    _ => (Call, f.span),
-                })?;
+                let (output, positions) =
+                    signature(self.cx, local, None).map_err(|(reason, _)| match reason {
+                        TypeLimit(..) => (reason, f.span),
+                        _ => (Call, f.span),
+                    })?;
+                if output != ty {
+                    return Err((Type, f.span));
+                }
+                selected = positions;
                 let values = args
                     .iter()
                     .map(|arg| self.expr(arg, Use::Argument))
@@ -688,6 +728,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             path,
             definition,
             args,
+            selected,
             text,
         })
     }
@@ -983,7 +1024,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
-        if usage == Use::Finish || ty.marked_result() {
+        if usage == Use::Finish
+            || ty.marked_result()
+            || (ty.is_reference() && matches!(form, Form::Call { .. }))
+        {
             self.finish(base)?;
         }
         Ok(Expr { site, ty, form })
@@ -992,7 +1036,7 @@ impl<'tcx> Reader<'_, 'tcx> {
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
     let mut bangs = BTreeSet::new();
-    let result = signature(tcx, def, Some(&mut bangs))?;
+    let (result, _) = signature(tcx, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
     if let ControlFlow::Break(at) = WrittenTypes.visit_body(body) {
         return Err((Type, at));

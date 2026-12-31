@@ -254,6 +254,7 @@ impl Source<'_> {
 struct Conflict {
     code: &'static str,
     issued: Bytes,
+    other_issues: Vec<Bytes>,
     lost: Bytes,
 }
 
@@ -316,22 +317,19 @@ impl Question<'_> {
                             .as_str()
                             .is_some_and(|label| label.contains("later used"))
                 });
-                // Extending the loan across a move *and* a later
-                // assignment can produce two diagnostics. Every one
-                // must connect this issue to exactly the added use.
-                // At least one must also prove the first conflict.
+                // One read can extend several loans. Every diagnostic
+                // must still cite an actual issue required by this
+                // reference and the inserted use. Require a witness
+                // for the earliest conflict independently.
                 let end = code == "E0597";
-                assert!(
-                    later
-                        && if end {
-                            primary(&c.issued)
-                        } else {
-                            secondary(&c.issued)
-                        },
-                    "{}",
-                    context()
-                );
+                let points_to = |at: &Bytes| if end { primary(at) } else { secondary(at) };
+                let issued = std::iter::once(&c.issued)
+                    .chain(&c.other_issues)
+                    .find(|at| points_to(at))
+                    .unwrap_or_else(|| panic!("{}", context()));
+                assert!(later, "{}", context());
                 if c.code == code
+                    && points_to(&c.issued)
                     && if end {
                         secondary(&c.lost)
                     } else {
@@ -345,7 +343,7 @@ impl Question<'_> {
                             let start = s["byte_start"].as_u64().unwrap() as usize;
                             let stop = s["byte_end"].as_u64().unwrap() as usize;
                             s["is_primary"] == !end
-                                && c.issued.end <= start
+                                && issued.end <= start
                                 && stop <= offset
                                 && s["label"].as_str().is_some_and(|label| match code {
                                     "E0505" => label.contains("move out of"),
@@ -387,6 +385,22 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let from = mark.attribute("data-rv-var").unwrap();
         let evidence = caption(mark, source);
         issues.entry(from).or_default().push(evidence.pieces[0][0]);
+    }
+    // Match the origin link on a reference stroke to the arrow
+    // that delivered the result, including when a later name is a copy.
+    let mut results = BTreeMap::new();
+    for mark in group
+        .children()
+        .filter(|n| n.attribute("data-rv-event") == Some("copy"))
+    {
+        let d = caption(mark, source);
+        let to = mark.attribute("data-rv-to-label").unwrap();
+        let call = mark.attribute("data-rv-label").unwrap();
+        if d.items[0].text.starts_with(&format!(
+            "{to} is assigned the immutable reference that {call} returns."
+        )) {
+            assert!(results.insert(d.pieces[0].clone(), call).is_none());
+        }
     }
     let mut headers = BTreeMap::new();
     let mut visible_names = BTreeSet::new();
@@ -500,15 +514,44 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         assert!(sentence.contains(" went out of scope on L"));
                         "E0597"
                     };
-                    let [.., issue, loss] = details.pieces.as_slice() else {
+                    let prefix = 1 + usize::from(other.is_some());
+                    let [before @ .., _owner, issue, loss] = &details.pieces[prefix..] else {
                         panic!("no conflict")
                     };
-                    assert_eq!(details.pieces.len(), 4 + usize::from(other.is_some()));
+                    let mut other_issues = vec![];
+                    if let Some((via, rest)) = before.split_first() {
+                        let name = results[via];
+                        assert!(sentence.contains(&format!(
+                            " The result of {name} requires the old value of "
+                        )));
+                        for evidence in rest {
+                            let [at] = evidence[..] else {
+                                panic!("expected an issue token")
+                            };
+                            assert!(issues.values().any(|arrows| arrows.contains(&at)));
+                            other_issues.push(source.bytes(shift, at));
+                        }
+                    } else {
+                        assert!(!sentence.contains(" The result of "));
+                    }
+                    assert!(issues.values().any(|arrows| arrows.contains(&issue[0])));
                     invalid = Some(Conflict {
                         code,
                         issued: source.bytes(shift, issue[0]),
+                        other_issues,
                         lost: source.bytes(shift, loss[0]),
                     });
+                } else if reference
+                    && sentence.contains(" holds the immutable reference returned by ")
+                {
+                    let [_, origin] = details.pieces.as_slice() else {
+                        panic!("reference without call")
+                    };
+                    let call = results[origin];
+                    assert_eq!(
+                        sentence,
+                        &format!("{name} holds the immutable reference returned by {call}.")
+                    );
                 } else if reference && sentence.contains(" is an immutable reference to ") {
                     assert!(matches!(details.pieces.len(), 1 | 2));
                 } else {

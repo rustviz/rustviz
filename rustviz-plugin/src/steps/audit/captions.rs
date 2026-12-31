@@ -65,7 +65,7 @@ pub(super) struct Caption {
 // Check the participants and date independently of say(). Preserve
 // repetitions and declaration order, including numbered shadowed names.
 fn names(claim: &Claim, text: &str) -> Result<()> {
-    use crate::steps::words::{Assembly, Change, Delivery, Product, Referent, Supply};
+    use crate::steps::words::{Assembly, Change, Delivery, Product, Receipt, Referent, Supply};
     let product = |p: &Product| {
         let suffix = p
             .variant
@@ -168,7 +168,38 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             text == format!("{name} borrows {owner} immutably."),
             "borrow endpoints"
         ),
-        Claim::CallBorrow { call, owner, still } => {
+        Claim::CallBorrow {
+            call,
+            owner,
+            still,
+            result,
+        } => {
+            if let Some(c) = result {
+                match &c.to {
+                    Receipt::Binding(name) | Receipt::Argument(name) => {
+                        let sent = if matches!(c.to, Receipt::Binding(_)) {
+                            "goes to"
+                        } else {
+                            "is passed to"
+                        };
+                        let date = c.until;
+                        ensure!(!c.joined && !*still && text == format!("{owner} is borrowed immutably by {call}. Its result {sent} {name}, so this borrow ends on L{date}. While it’s borrowed, you can only read {owner} or borrow it immutably."), "result borrow date");
+                        return Ok(());
+                    }
+                    Receipt::Unused if c.joined => {
+                        ensure!(
+                            text == format!(
+                                "{call} borrows {owner} immutably. Its result isn’t used, so {}",
+                                ending(owner, *still)
+                            ),
+                            "discarded result borrow end"
+                        );
+                        return Ok(());
+                    }
+                    Receipt::Caller => bail!("loan passed to caller"),
+                    Receipt::Unused => {}
+                }
+            }
             let first = format!("{call} borrows {owner} immutably until it returns.");
             let expected = if *still {
                 format!("{first} After that, {owner} is still borrowed.")
@@ -177,9 +208,79 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             };
             ensure!(text == expected, "call borrow endpoints")
         }
-        Claim::Returned { call, owner, still } => ensure!(
-            text == format!("{call} has returned, so {}", ending(owner, *still)),
-            "wrong return"
+        Claim::Returned {
+            call,
+            owner,
+            still,
+            unused,
+        } => {
+            let head = if *unused {
+                format!("The result of {call} isn’t used")
+            } else {
+                format!("{call} has returned")
+            };
+            ensure!(
+                text == format!("{head}, so {}", ending(owner, *still)),
+                "wrong return"
+            )
+        }
+        Claim::ReferenceResult {
+            call,
+            to,
+            positions,
+            owners,
+        } => {
+            let head = match to {
+                Receipt::Binding(x) => {
+                    format!("{x} is assigned the immutable reference that {call} returns.")
+                }
+                Receipt::Argument(f) => {
+                    format!("The immutable reference that {call} returns is passed to {f}.")
+                }
+                Receipt::Caller => {
+                    format!("The immutable reference that {call} returns goes to the caller.")
+                }
+                Receipt::Unused => {
+                    format!("The immutable reference that {call} returns isn’t used.")
+                }
+            };
+            let mut tail = text
+                .strip_prefix(&head)
+                .context("wrong supplier or receiver")?;
+            let check_list = |s: &str, wanted: &[String]| {
+                s.replace(", and ", ", ")
+                    .replace(" and ", ", ")
+                    .split(", ")
+                    .eq(wanted.iter().map(String::as_str))
+            };
+            if !owners.is_empty() && !matches!(to, Receipt::Unused) {
+                let (names, left) = tail
+                    .strip_prefix(" It keeps ")
+                    .and_then(|s| s.split_once(" borrowed."))
+                    .context("missing owners")?;
+                ensure!(check_list(names, owners), "wrong owners");
+                tail = left;
+            }
+            if positions.is_empty() {
+                ensure!(tail.is_empty(), "extra requirements");
+            } else {
+                let rest = tail
+                    .strip_prefix(" The signature ties the result to ")
+                    .and_then(|s| {
+                        s.strip_prefix(if positions.len() == 1 {
+                            "argument "
+                        } else {
+                            "arguments "
+                        })
+                    })
+                    .and_then(|s| s.strip_suffix('.'))
+                    .context("no argument list")?;
+                ensure!(check_list(rest, positions), "wrong requirements");
+            }
+        }
+        Claim::Reference(name, Referent::Result(call)) => ensure!(
+            text == format!("{name} holds the immutable reference returned by {call}."),
+            "wrong result"
         ),
         Claim::Reference(name, Referent::Local(owner)) => ensure!(
             text == format!("{name} is an immutable reference to {owner}."),
@@ -198,6 +299,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             "release endpoints"
         ),
         Claim::Invalid {
+            via,
             name,
             owner,
             cause,
@@ -218,7 +320,13 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             } else {
                 format!("{name}.")
             };
-            ensure!(text.ends_with(&format!(" use {tail}")), "invalid reference");
+            let via = via.as_ref().map_or_else(String::new, |call| {
+                format!(" The result of {call} requires the old value of {owner}.")
+            });
+            ensure!(
+                text.ends_with(&format!(" use {tail}{via}")),
+                "invalid reference"
+            );
         }
         Claim::Borrowed {
             owner,

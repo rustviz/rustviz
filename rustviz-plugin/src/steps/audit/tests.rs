@@ -623,7 +623,7 @@ fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
             .unwrap()
             .as_mut()
             .unwrap();
-        h.shared.arguments.get_mut(&7).unwrap().through = None;
+        h.shared.arguments.get_mut(&7).unwrap().issues.truncate(1);
         assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
 }
@@ -766,5 +766,35 @@ fn the_three_actions_on_an_installation_dot_are_ordered() {
             Document::parse(xml).unwrap();
             assert!(publish(&file, &records, p).is_err());
         }
+    });
+}
+
+#[test]
+fn a_result_cannot_lose_one_input_or_certify_a_target() {
+    with_compiler("30/longest", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        for (old, new) in [
+            ("[8,24,26]", "[8,20,22]"),
+            ("arguments 1 and 2.", "argument 1."),
+            ("It keeps x and y borrowed.", "It points to x."),
+            ("so this borrow ends on L10.", "so this borrow ends on L9."),
+            ("the old value of y.", "the old value of x."),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(old));
+            // Corrupt the details and their visible projection together.
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "accepted {new}");
+        }
+        let h = records[1].values.as_mut().unwrap().as_mut().unwrap();
+        let history::Action::Call { requires, .. } = &mut h.events[5].action else {
+            unreachable!()
+        };
+        requires.pop();
+        assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
 }

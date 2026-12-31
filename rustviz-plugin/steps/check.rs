@@ -1334,7 +1334,7 @@ fn shared_inputs_and_literals_have_no_local_loan() {
 }
 
 #[test]
-fn only_one_layer_without_a_written_lifetime() {
+fn named_signature_lifetimes_but_one_reference_layer_and_inferred_locals() {
     let p = membership(
         "reference_boundary",
         r#"
@@ -1360,7 +1360,7 @@ fn unused(x:i32){&x;}
         [
             ("ground", "Inside"),
             ("hidden", "Outside"),
-            ("explicit", "Outside"),
+            ("explicit", "Inside"),
             ("local", "Outside"),
             ("nested", "Outside"),
             ("change", "Outside"),
@@ -1368,7 +1368,7 @@ fn unused(x:i32){&x;}
             ("reborrow", "Outside"),
             ("converted", "Outside"),
             ("temporary", "Outside"),
-            ("result", "Outside"),
+            ("result", "Inside"),
             ("unused", "Outside"),
         ]
     );
@@ -1797,8 +1797,8 @@ fn printing_a_reference_can_keep_two_loans_until_one_return() {
     assert_eq!(
         h["shared"]["arguments"],
         json!({
-            "7":{"issue":7,"call":10,"through":1},
-            "8":{"issue":8,"call":10,"through":1}
+            "7":{"call":10,"issues":[7,1]},
+            "8":{"call":10,"issues":[8,1]}
         })
     );
     let proof = &rows[0]["proof"]["Ok"]["loans"];
@@ -1822,7 +1822,7 @@ fn printing_a_reference_can_keep_two_loans_until_one_return() {
         .as_object()
         .unwrap()
         .values()
-        .all(|a| a.get("through").is_none()));
+        .all(|a| a["issues"].as_array().unwrap().len() == 1));
 }
 
 #[test]
@@ -1949,4 +1949,5 @@ fn after(x:i32) -> i32 { x }
 }
 
 mod construction;
+mod results;
 mod wholes;

@@ -133,6 +133,14 @@ pub(super) struct Contribution {
     pub element: Element,
 }
 
+/// A numbered input required by the output lifetime. Two positions
+/// can constrain one result even when both operands copy the same value.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Requirement {
+    pub position: usize,
+    pub site: Site,
+}
+
 /// Each read is its own occurrence, even in pair(x, x). A receipt
 /// names an Enter or Write event. An operand names a Read, Call, Build or Compute.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -176,6 +184,8 @@ pub(super) enum Action {
         definition: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<super::formatting::Format>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        requires: Vec<Requirement>,
         args: Vec<Input>,
         result: Kind,
     },
@@ -281,6 +291,10 @@ pub(super) struct Shared {
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
+    /// Deduplicate by issue only here. Each call keeps the immediate
+    /// edges, so following one route never requires unfolding a tree.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub results: Results,
     /// In delivery order, with simultaneous ends in issue order.
     /// The index is the identity used on the page.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -294,6 +308,7 @@ impl Shared {
     fn empty(&self) -> bool {
         self.references.is_empty()
             && self.loans.is_empty()
+            && self.results.is_empty()
             && self.ends.is_empty()
             && self.arguments.is_empty()
     }
@@ -304,6 +319,19 @@ pub(super) enum Origin {
     Parameter(Slot),
     Literal,
     Issue(Id),
+    Result(Id),
+}
+
+pub(super) type Results = std::collections::BTreeMap<Id, Vec<Id>>;
+
+impl Origin {
+    pub fn issues<'a>(&'a self, results: &'a Results) -> &'a [Id] {
+        match self {
+            Self::Issue(k) => std::slice::from_ref(k),
+            Self::Result(call) => &results[call],
+            Self::Parameter(_) | Self::Literal => &[],
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
@@ -343,19 +371,17 @@ pub(super) enum Holder {
     Argument { operand: Id, call: Id },
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Waiting {
-    pub issue: Id,
     pub call: Id,
-    /// Taking the address of r for formatting can also require
-    /// the existing loan behind the reference in r.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub through: Option<Id>,
+    /// Includes both the borrow of r by a formatting record and
+    /// any loans required by the value in r.
+    pub issues: Vec<Id>,
 }
 
 impl Waiting {
-    pub fn keeps(self, id: Id) -> bool {
-        self.issue == id || self.through == Some(id)
+    pub fn keeps(&self, id: Id) -> bool {
+        self.issues.contains(&id)
     }
 }
 
