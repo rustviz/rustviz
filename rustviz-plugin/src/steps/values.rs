@@ -499,23 +499,24 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
         end = cut.at;
         let mut meanings = std::collections::BTreeMap::new();
         let mut waiting = std::collections::BTreeMap::<Slot, Vec<Demand>>::new();
-        for &slot in &cut.active {
+        for (&slot, &state) in cut.active.iter().zip(&cut.states) {
             meanings.insert(&f.bindings[slot].name, slot);
-            if next[slot] == Some(Next::Demand) {
-                if let Some(Reference {
-                    origin: Origin::Issue(issue),
-                    installed,
-                    ..
-                }) = shared.references.get(&slot)
-                {
-                    if *installed < cut.at {
-                        let owner = shared.loans[issue].owner;
-                        waiting.entry(owner).or_default().push(Demand {
-                            issue: *issue,
-                            by: Holder::Named(slot),
-                        });
-                    }
-                }
+            if next[slot] != Some(Next::Demand) {
+                continue;
+            }
+            let State::Full(receipt) = state else {
+                continue;
+            };
+            if let Some(Reference {
+                origin: Origin::Issue(issue),
+                ..
+            }) = shared.references.get(&receipt)
+            {
+                let owner = shared.loans[issue].owner;
+                waiting.entry(owner).or_default().push(Demand {
+                    issue: *issue,
+                    by: Holder::Named { slot, receipt },
+                });
             }
         }
         // A copied operand can outlive the spelling it came from.
@@ -529,38 +530,40 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 });
             }
         }
-        let slots =
-            cut.active
-                .iter()
-                .zip(cut.states)
-                .map(|(&slot, state)| {
-                    let binding = &f.bindings[slot];
-                    let current = meanings[&binding.name];
-                    let visible = current == slot;
-                    let invalid = shared.references.get(&slot).and_then(|r| r.lost).filter(
-                        |loss| match *loss {
-                            Loss::Move(k) | Loss::Replace(k) => k < cut.at,
-                            Loss::Close(owner) => f.bindings[owner].scope.last < cut.first,
-                        },
-                    );
-                    let demands = waiting.remove(&slot).unwrap_or_default();
-                    let free = demands.is_empty();
-                    let read = visible && matches!(state, State::Full(_)) && invalid.is_none();
-                    Answer {
-                        invalid,
-                        demands,
-                        state,
-                        hidden_by: (!visible).then_some(current),
-                        read,
-                        exclusive: free && read && binding.mutable,
-                        take: (binding.ty == Kind::STRING)
-                            .then_some(free && read && next[slot] != Some(Next::Demand)),
-                        assign: free
-                            && visible
-                            && (binding.mutable || (state == State::Empty && next[slot].is_none())),
-                    }
-                })
-                .collect();
+        let slots = cut
+            .active
+            .iter()
+            .zip(cut.states)
+            .map(|(&slot, state)| {
+                let binding = &f.bindings[slot];
+                let current = meanings[&binding.name];
+                let visible = current == slot;
+                let invalid = match state {
+                    State::Full(receipt) => shared.references.get(&receipt).and_then(|r| r.lost),
+                    _ => None,
+                }
+                .filter(|loss| match *loss {
+                    Loss::Move(k) | Loss::Replace(k) => k < cut.at,
+                    Loss::Close(owner) => f.bindings[owner].scope.last < cut.first,
+                });
+                let demands = waiting.remove(&slot).unwrap_or_default();
+                let free = demands.is_empty();
+                let read = visible && matches!(state, State::Full(_)) && invalid.is_none();
+                Answer {
+                    invalid,
+                    demands,
+                    state,
+                    hidden_by: (!visible).then_some(current),
+                    read,
+                    exclusive: free && read && binding.mutable,
+                    take: (binding.ty == Kind::STRING)
+                        .then_some(free && read && next[slot] != Some(Next::Demand)),
+                    assign: free
+                        && visible
+                        && (binding.mutable || (state == State::Empty && next[slot].is_none())),
+                }
+            })
+            .collect();
         gaps.push(Gap {
             first: cut.first,
             last: cut.last,

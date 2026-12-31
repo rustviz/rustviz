@@ -403,7 +403,7 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
         for (old, new) in [
             ("data-rv-event=\"end_borrow\"", "data-rv-event=\"copy\""),
             ("stroke-dasharray=\"5 3\"", "stroke-dasharray=\"4 3\""),
-            ("&quot;Release&quot;:1", "&quot;Release&quot;:4"),
+            ("&quot;Release&quot;:0", "&quot;Release&quot;:1"),
             ("last isn’t used after this", "s isn’t used after this"),
             ("Until L9,", "Until L8,"),
         ] {
@@ -422,7 +422,10 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
             .unwrap()
             .as_mut()
             .unwrap();
-        h.shared.loans.get_mut(&1).unwrap().by = history::Holder::Named(1);
+        h.shared.ends[0].by = history::Holder::Named {
+            slot: 1,
+            receipt: 2,
+        };
         assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
 }
@@ -459,5 +462,31 @@ fn two_copies_in_one_call_need_both_argument_links() {
         let p = page::render(&file, &records);
         let err = publish(&file, &records, p).unwrap_err();
         assert!(format!("{err:#}").contains("link count"), "{err:#}");
+    });
+}
+
+#[test]
+fn simultaneous_ends_keep_their_own_issues() {
+    with_compiler("11/holders", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let h = records
+            .iter_mut()
+            .find(|r| r.name == "two")
+            .unwrap()
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        let ends = &mut h.shared.ends;
+        assert_eq!(ends[0].after, ends[1].after);
+        assert_ne!(ends[0].issue, ends[1].issue);
+        // Same text, same owner, same return. The two distinct
+        // arguments still determine the order of the links.
+        ends.swap(0, 1);
+        let damaged = page::render(&file, &records);
+        assert!(publish(&file, &records, damaged).is_err());
     });
 }

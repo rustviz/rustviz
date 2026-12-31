@@ -48,6 +48,7 @@ fn accounting(
                     assert!(gap(r, "x", pending) && !exclusive("x", pending));
                     assert!(exclusive("x", done));
                 }
+                assert!(exclusive("r", 7));
                 assert!(!r.gaps.iter().any(|g| g.row == 17 && g.name == "q"));
             } else if name == "holders" {
                 assert!(!exclusive("x", 8));

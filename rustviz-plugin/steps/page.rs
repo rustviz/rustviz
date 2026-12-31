@@ -916,7 +916,7 @@ fn release_follows_the_copy_or_inner_destruction_and_never_transfers_a_value() {
     assert_eq!(end.attribute("data-rv-event"), Some("end_borrow"));
     assert_eq!(end.attribute("data-rv-to"), issue.attribute("data-rv-var"));
     assert_eq!(end.attribute("data-rv-var"), issue.attribute("data-rv-to"));
-    assert_eq!(details(end)["items"][0]["fact"], json!({"Release":4}));
+    assert_eq!(details(end)["items"][0]["fact"], json!({"Release":0}));
     let height = |n: Node<'_, '_>| {
         n.first_element_child()
             .unwrap()

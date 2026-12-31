@@ -7,6 +7,7 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// Index in the observed sequence of loan ends.
     Release(Id),
     Function(Id),
     End(Slot),

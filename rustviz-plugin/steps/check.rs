@@ -1202,9 +1202,10 @@ fn each_reference_has_one_supplier_and_only_future_reads_keep_it_live() {
         assert_eq!(r["origin"], json!({"Issue":1}));
         assert_eq!(r["lost"], json!({"Replace":19}));
     }
+    assert_eq!(shared["loans"]["1"], json!({"owner":0,"receipt":0}));
     assert_eq!(
-        shared["loans"]["1"],
-        json!({"owner":0,"receipt":0,"end":16,"by":{"Named":5}})
+        shared["ends"],
+        json!([{"issue":1,"after":16,"by":{"Named":{"slot":5,"receipt":15}}}])
     );
     for (line, slots) in [
         (5, vec![1]),
@@ -1216,7 +1217,10 @@ fn each_reference_has_one_supplier_and_only_future_reads_keep_it_live() {
         let x = &gap(h, line)[0];
         let list = slots
             .into_iter()
-            .map(|s| json!({"issue":1,"by":{"Named":s}}))
+            .map(|s| {
+                let id = [0, 2, 5, 8][s];
+                json!({"issue":1,"by":{"Named":{"slot":s,"receipt":id}}})
+            })
             .collect::<Vec<_>>();
         assert_eq!(x["demands"], json!(list));
         assert_eq!(
@@ -1230,20 +1234,26 @@ fn each_reference_has_one_supplier_and_only_future_reads_keep_it_live() {
     let parallel = &bodies[1]["values"]["Ok"];
     assert_eq!(
         gap(parallel, 16)[0]["demands"],
-        json!([{"issue":1,"by":{"Named":1}},{"issue":4,"by":{"Named":2}}])
+        json!([{"issue":1,"by":{"Named":{"slot":1,"receipt":2}}},{"issue":4,"by":{"Named":{"slot":2,"receipt":5}}}])
     );
     assert_eq!(
         gap(parallel, 17)[0]["demands"],
-        json!([{"issue":4,"by":{"Named":2}}])
+        json!([{"issue":4,"by":{"Named":{"slot":2,"receipt":5}}}])
     );
     assert_eq!(gap(parallel, 17)[0]["exclusive"], false);
     assert_eq!(gap(parallel, 18)[0]["exclusive"], true);
     for body in &bodies {
         let loans = &body["proof"]["Ok"]["loans"];
-        for (k, entry) in body["values"]["Ok"]["shared"]["loans"].as_object().unwrap() {
-            let w = &loans["issues"][k];
-            assert!(w["index"].is_number() && w["reserve"].is_array() && w["last"].is_array());
-            assert!(entry["end"].as_u64().unwrap() > k.parse::<u64>().unwrap());
+        let ends = body["values"]["Ok"]["shared"]["ends"].as_array().unwrap();
+        assert_eq!(ends.len(), loans["ends"].as_array().unwrap().len());
+        for (i, entry) in ends.iter().enumerate() {
+            let issue = entry["issue"].as_u64().unwrap();
+            let w = &loans["issues"][issue.to_string()];
+            assert!(w["index"].is_number() && w["reserve"].is_array());
+            assert!(entry["after"].as_u64().unwrap() > issue);
+            let edge = &loans["ends"][i];
+            assert_eq!(edge["issue"], issue);
+            assert_ne!(edge["after"], edge["before"]);
         }
     }
 }
@@ -1256,10 +1266,10 @@ fn a_completed_initializer_and_a_first_assignment_have_different_ends() {
         ops(after)[4..8],
         [("Borrow", 6), ("Write", 6), ("Drop", 7), ("Inspect", 7)]
     );
-    assert_eq!(after["shared"]["loans"]["4"]["end"], 7);
+    assert_eq!(after["shared"]["ends"][0]["after"], 7);
     let ended = &bodies[2]["values"]["Ok"];
     assert_eq!(ops(ended)[2..4], [("Borrow", 21), ("Write", 21)]);
-    assert_eq!(ended["shared"]["loans"]["2"]["end"], 3);
+    assert_eq!(ended["shared"]["ends"][0]["after"], 3);
     assert_eq!(gap(ended, 23)[0]["read"], true);
     assert_eq!(gap(ended, 24)[0]["invalid"], json!({"Close":1}));
     let moved = &bodies[3]["values"]["Ok"];
@@ -1267,7 +1277,10 @@ fn a_completed_initializer_and_a_first_assignment_have_different_ends() {
     let hidden = checked("10/hidden");
     let h = &hidden[0]["values"]["Ok"];
     let both = gap(h, 8);
-    assert_eq!(both[0]["demands"], json!([{"issue":1,"by":{"Named":1}}]));
+    assert_eq!(
+        both[0]["demands"],
+        json!([{"issue":1,"by":{"Named":{"slot":1,"receipt":2}}}])
+    );
     assert_eq!(both[0]["hidden_by"], 2);
     assert_eq!(both[1]["hidden_by"], 3);
     let old = &gap(h, 13)[1];
@@ -1298,11 +1311,11 @@ fn shared_inputs_and_literals_have_no_local_loan() {
             .all(|r| r["lost"].is_null()));
     }
     assert_eq!(
-        bodies[0]["values"]["Ok"]["shared"]["references"]["4"]["origin"],
+        bodies[0]["values"]["Ok"]["shared"]["references"]["8"]["origin"],
         json!({"Parameter":1})
     );
     assert_eq!(
-        bodies[1]["values"]["Ok"]["shared"]["references"]["1"]["origin"],
+        bodies[1]["values"]["Ok"]["shared"]["references"]["3"]["origin"],
         "Literal"
     );
     assert!(bodies[2]["proof"]["Ok"]["loans"]["flows"]
@@ -1441,13 +1454,21 @@ fn a_saved_argument_counts_even_after_its_supplier_leaves_scope() {
         let before = gap(h, at);
         assert_eq!(before[0]["demands"], json!([{"issue":1,"by":arg}]));
         assert_eq!(before[0]["assign"], false);
-        let end = &h["shared"]["loans"]["1"];
+        let end = &h["shared"]["ends"][0];
+        assert_eq!(end["issue"], 1);
         assert_eq!(end["by"], arg);
-        assert_eq!(end["end"], call - 1);
+        assert_eq!(end["after"], call - 1);
+        let witness = &records[pos]["proof"]["Ok"]["loans"];
+        let edge = &witness["ends"][0];
+        assert_eq!(edge["issue"], 1);
+        assert_ne!(edge["after"][0], edge["before"][0]);
+        assert_eq!(edge["before"][1], 0);
+        assert!(witness["reborrows"].is_object());
         assert_eq!(ops(h)[call - 1], ("Complete", at + 1));
         assert_eq!(gap(h, at + 2)[0]["exclusive"], true);
         assert!(records[pos]["proof"]["Ok"]["loans"]["arguments"][operand.to_string()].is_number());
     }
+    assert_eq!(gap(&records[1]["values"]["Ok"], 8)[1]["exclusive"], true);
     let thru = &records[2]["values"]["Ok"];
     assert_eq!(gap(thru, 18).as_array().unwrap().len(), 1);
     assert_eq!(gap(thru, 20)[0]["take"], true);
@@ -1470,7 +1491,7 @@ fn waiting_for_one_call_can_keep_multiple_copies_or_separate_loans() {
     assert_eq!(
         gap(nested, 19)[0]["demands"],
         json!([
-            {"issue":2,"by":{"Named":2}},
+            {"issue":2,"by":{"Named":{"slot":2,"receipt":3}}},
             {"issue":2,"by":{"Argument":{"operand":8,"call":16}}},
             {"issue":9,"by":{"Argument":{"operand":9,"call":16}}}
         ])
@@ -1478,11 +1499,17 @@ fn waiting_for_one_call_can_keep_multiple_copies_or_separate_loans() {
     assert_eq!(gap(nested, 21)[1]["exclusive"], true);
     assert_eq!(
         gap(nested, 23)[0]["demands"],
-        json!([{"issue":2,"by":{"Named":2}}])
+        json!([{"issue":2,"by":{"Named":{"slot":2,"receipt":3}}}])
     );
     let loans = &records[4]["values"]["Ok"]["shared"]["loans"];
     assert_eq!(loans.as_object().unwrap().len(), 2);
-    assert_eq!(loans["1"]["end"], loans["2"]["end"]);
+    let ends = &records[4]["values"]["Ok"]["shared"]["ends"];
+    assert_eq!(ends[0]["issue"], 1);
+    assert_eq!(ends[1]["issue"], 2);
+    assert_eq!(ends[0]["after"], ends[1]["after"]);
+    let proof = &records[4]["proof"]["Ok"]["loans"]["ends"];
+    assert_eq!(proof[0]["after"], proof[1]["after"]);
+    assert_eq!(proof[0]["before"], proof[1]["before"]);
     assert_eq!(records[6]["values"]["Ok"]["shared"]["loans"], json!({}));
 }
 
@@ -1494,7 +1521,7 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
         ops(tail)[1..5],
         [("Borrow", 9), ("Complete", 9), ("Call", 10), ("Write", 10)]
     );
-    assert_eq!(tail["shared"]["loans"]["1"]["end"], 2);
+    assert_eq!(tail["shared"]["ends"][0]["after"], 2);
     assert_eq!(gap(tail, 10)[0]["exclusive"], true);
     let methods = checked("11/methods");
     assert_eq!(
@@ -1520,6 +1547,6 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
             ("Write", 15)
         ]
     );
-    assert_eq!(replace["shared"]["loans"]["5"]["end"], 6);
+    assert_eq!(replace["shared"]["ends"][1]["after"], 6);
     assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
 }

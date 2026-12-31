@@ -2,7 +2,8 @@
 
 Start in [arguments](11/arguments.rs). In `send`, try to borrow x
 mutably just before `let k`. The last written r is already behind us.
-Rust still refuses the edit. After the call the same edit works.
+Rust refuses the edit but accepts a mutable borrow of r there.
+After the call the same edit on x works.
 In `through`, even the name q has gone by the time we reach k.
 
 ## Which calls?
@@ -58,6 +59,16 @@ In [tail](11/returns.rs) the borrow ends on line 9. The unit value
 arrives in delivered on line 10. A mutable borrow of x is already
 possible at the break. In `s = s.clone()` the end dot precedes the
 destruction and receipt on the same line.
+
+Reference records are keyed by the operation supplying the value.
+A named holder identifies both declaration and receipt. Each end
+has its own index, issue, operation and holder. The compiler records
+each disappearance from the set just after a primary effect to the
+set before the next primary effect, after early kills. That pair can
+cross the normal edge of a call. On this chain a primary effect can
+generate a loan but cannot remove a live one. Check those effects
+separately. Check that each issue has just one end before using its
+date. A later invalidation belongs to the reference receipt.
 
 The [page](../src/steps/page/describe.rs) links a waiting call to
 each contributing argument. An address passed directly earns one

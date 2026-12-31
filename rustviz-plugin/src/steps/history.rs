@@ -183,13 +183,19 @@ pub(super) struct Answer {
     pub assign: bool,
 }
 
-/// A declaration gets at most one reference. Its supplier is fixed
-/// even after the last actual use or the loss of its referent.
+/// Receipts, loans and ends have independent identities. The current
+/// language proves one receipt per reference binding and one end per
+/// issue on its single path. Those are checks on the records.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
-    pub references: std::collections::BTreeMap<Slot, Reference>,
+    /// Keyed by the Enter or Write supplying the reference.
+    pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
+    /// In delivery order, with simultaneous ends in issue order.
+    /// The index is the identity used on the page.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ends: Vec<LoanEnd>,
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
@@ -197,7 +203,10 @@ pub(super) struct Shared {
 
 impl Shared {
     fn empty(&self) -> bool {
-        self.references.is_empty() && self.loans.is_empty()
+        self.references.is_empty()
+            && self.loans.is_empty()
+            && self.ends.is_empty()
+            && self.arguments.is_empty()
     }
 }
 
@@ -217,7 +226,7 @@ pub(super) enum Loss {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Reference {
-    pub installed: Id,
+    pub slot: Slot,
     pub origin: Origin,
     pub lost: Option<Loss>,
 }
@@ -226,14 +235,20 @@ pub(super) struct Reference {
 pub(super) struct Loan {
     pub owner: Slot,
     pub receipt: Id,
-    /// Last operation demanding this particular shared borrow.
-    pub end: Id,
+}
+
+/// The cause is the final demand at `after` (a read, installation,
+/// inspection or call completion) together with its specific holder.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct LoanEnd {
+    pub issue: Id,
+    pub after: Id,
     pub by: Holder,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Holder {
-    Named(Slot),
+    Named { slot: Slot, receipt: Id },
     Argument { operand: Id, call: Id },
 }
 

@@ -25,7 +25,7 @@ pub(super) struct Geometry {
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<(Id, usize, usize), Px>,
     count: usize,
-    releases: BTreeMap<Id, Id>,
+    releases: Vec<Id>,
     closed: BTreeMap<Slot, Px>,
     closing: BTreeMap<Slot, usize>,
     barriers: BTreeSet<Id>,
@@ -51,7 +51,7 @@ impl Geometry {
             columns: vec![],
             order: BTreeMap::new(),
             count: h.events.len(),
-            releases: h.shared.loans.iter().map(|(&k, l)| (k, l.end)).collect(),
+            releases: h.shared.ends.iter().map(|e| e.after).collect(),
             closed: BTreeMap::new(),
             barriers: h.closes.iter().map(|c| c.cut).collect(),
             closing: h
@@ -69,12 +69,9 @@ impl Geometry {
         }
     }
 
-    pub fn release(&self, issue: Id) -> Result<Id> {
-        ensure!(
-            self.releases.contains_key(&issue),
-            "release without an issue"
-        );
-        Ok(self.count + issue)
+    pub fn release(&self, end: Id) -> Result<Id> {
+        ensure!(end < self.releases.len(), "missing release");
+        Ok(self.count + end)
     }
 
     pub fn invalid(&self, loss: history::Loss) -> Result<Px> {
@@ -88,11 +85,11 @@ impl Geometry {
     }
 
     pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
-        let key = if let Some(issue) = index.checked_sub(self.count) {
+        let key = if let Some(end) = index.checked_sub(self.count) {
             (
-                *self.releases.get(&issue).context("unaccounted release")?,
+                *self.releases.get(end).context("unaccounted release")?,
                 usize::MAX,
-                issue + 1,
+                end + 1,
             )
         } else {
             (index, usize::MAX, 0)
@@ -110,8 +107,8 @@ impl Geometry {
             "overlaid dots"
         );
         for effect in changes {
-            if let Fact::Release(issue) = effect.words[0].fact {
-                self.date(self.release(issue)?, y)?;
+            if let Fact::Release(end) = effect.words[0].fact {
+                self.date(self.release(end)?, y)?;
             } else if matches!(effect.words[0].fact, Fact::End(_)) {
                 self.closed.insert(s, y);
                 let key = (

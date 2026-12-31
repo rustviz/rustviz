@@ -204,11 +204,16 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
             .unwrap();
         let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        let wrong: [fn(&mut History); 7] = [
-            |h| h.shared.references.get_mut(&3).unwrap().origin = Origin::Issue(4),
-            |h| h.shared.references.get_mut(&2).unwrap().lost = None,
-            |h| h.shared.loans.get_mut(&1).unwrap().end += 1,
-            |h| h.shared.loans.get_mut(&4).unwrap().by = Holder::Named(1),
+        let wrong: [fn(&mut History); 9] = [
+            |h| h.shared.references.get_mut(&8).unwrap().origin = Origin::Issue(4),
+            |h| h.shared.references.get_mut(&5).unwrap().lost = None,
+            |h| h.shared.ends[0].after += 1,
+            |h| {
+                h.shared.ends[1].by = Holder::Named {
+                    slot: 1,
+                    receipt: 2,
+                }
+            },
             |h| {
                 h.shared.loans.remove(&4);
             },
@@ -216,6 +221,8 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
                 h.gaps[2].slots[0].demands.remove(0);
             },
             |h| h.gaps[3].slots[0].exclusive = true,
+            |h| h.shared.ends[0].issue = 4,
+            |h| h.shared.ends.push(h.shared.ends[0]),
         ];
         for (i, corrupt) in wrong.into_iter().enumerate() {
             let mut proposal = values::evaluate(&f).unwrap();

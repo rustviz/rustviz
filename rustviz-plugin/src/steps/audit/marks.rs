@@ -529,7 +529,8 @@ fn body(
             .h
             .shared
             .references
-            .get(&slot)
+            .values()
+            .find(|r| r.slot == slot)
             .and_then(|r| r.lost)
             .map(|l| geo.invalid(l))
             .transpose()?;

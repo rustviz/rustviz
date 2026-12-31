@@ -3,7 +3,7 @@
 fn see(r: &String, u: ()) {}
 
 fn send(mut x: String) {
-    let r = &x;
+    let mut r = &x;
     see(r, {
         let k = 1;
     });
@@ -12,7 +12,7 @@ fn send(mut x: String) {
 
 fn through(mut x: String) {
     see({
-        let q = &x;
+        let q: &String = &x;
         q
     }, {
         let k = 2;

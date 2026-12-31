@@ -8,6 +8,7 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// Index in Shared::ends.
     Release(Id),
     Function(Id),
     End(Slot),
