@@ -1,25 +1,26 @@
 //! Answer insertions from complete per-local histories. There is no
 //! backwards search. Each live String generation can be taken at most
 //! once, and a fixed binding can be initialized at most once.
-use super::{outline::Outline, Check, Error};
+use super::{
+    outline::{Between, Outline},
+    Check, Error,
+};
 use crate::steps::{
     file::File,
-    history::{Action, Answer, Event, Gap, History, Mode, State},
+    history::{Action, Answer, Close, Event, Gap, History, Mode, State},
     Kind,
 };
 
 // Read only the text *between* successive compiled items. A newline
 // in a whitespace token gives a place to type a statement. Consecutive
 // places at the same cut form a single interval.
-fn insertions(file: &File, outline: &Outline, i: usize) -> Check<Vec<(usize, usize)>> {
+fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
-    let (start, mut row) = if i == 0 {
-        (outline.block.start + 1, outline.block.first)
-    } else {
-        let previous = outline.items[i - 1];
-        (previous.end, previous.last)
-    };
-    let next = outline.items[i];
+    let Between {
+        start,
+        mut row,
+        next,
+    } = *range;
     let between = file.text.get(start..next.start).ok_or(Error::Source)?;
     let mut spans: Vec<(usize, usize)> = vec![];
     let mut offset = 0;
@@ -80,40 +81,70 @@ pub(super) fn finish(
     }
 
     let mut gaps = Vec::new();
-    // Parts are numbered 1..=n. Part 0 is entry and n+1 is exit.
-    for i in 0..outline.items.len() {
-        for (first, last) in insertions(file, outline, i)? {
-            let cut = parts.partition_point(|&part| part <= i);
-            let mut slots = Vec::new();
+    for range in &outline.intervals {
+        let point = range.start;
+        for (first, last) in insertions(file, range)? {
+            let cut = parts.partition_point(|&part| part <= point);
+            let mut active = Vec::new();
+            let mut current = std::collections::HashMap::new();
             for (slot, var) in outline.vars.iter().enumerate() {
-                if var.intro > i {
-                    break;
+                if var.declared.end <= point && point < var.scope.end {
+                    active.push(slot);
+                    current.insert(&var.name, slot);
                 }
+            }
+            let mut slots = vec![];
+            for &slot in &active {
+                let var = &outline.vars[slot];
                 let changes = &revisions[slot];
                 let n = changes.partition_point(|&(at, _)| at < cut);
                 let state = changes[n.checked_sub(1).ok_or(Error::Scope)?].1;
-                let read = matches!(state, State::Full(_));
+                let winner = current[&var.name];
+                let hidden_by = (winner != slot).then_some(winner);
+                let read = hidden_by.is_none() && matches!(state, State::Full(_));
                 let take = (var.kind == Kind::String)
-                    .then(|| matches!(state, State::Full(id) if !used[id]));
+                    .then(|| read && matches!(state,State::Full(id) if !used[id]));
                 slots.push(Answer {
                     state,
+                    hidden_by,
                     read,
                     exclusive: var.mutable && read,
                     take,
-                    assign: var.mutable || !installed[slot],
+                    assign: hidden_by.is_none() && (var.mutable || !installed[slot]),
                 });
             }
             gaps.push(Gap {
                 first,
                 last,
                 cut,
+                active,
                 slots,
             });
         }
     }
+    let mut by_end = std::collections::BTreeMap::new();
+    for (slot, var) in outline.vars.iter().enumerate() {
+        let block = var.scope;
+        by_end
+            .entry(block.end)
+            .or_insert_with(|| Close {
+                block,
+                slots: vec![],
+                cut: parts.partition_point(|&point| point <= block.end),
+                outer: block == outline.block,
+            })
+            .slots
+            .push(slot);
+    }
+    let closes = by_end.into_values().collect();
     let exit = revisions
         .into_iter()
         .map(|changes| changes.last().map(|&(_, state)| state).ok_or(Error::Scope))
         .collect::<Check<Vec<_>>>()?;
-    Ok(History { events, gaps, exit })
+    Ok(History {
+        events,
+        gaps,
+        closes,
+        exit,
+    })
 }

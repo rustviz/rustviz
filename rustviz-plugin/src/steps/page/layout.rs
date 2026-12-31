@@ -321,21 +321,61 @@ impl Figure {
             .into_iter()
             .map(|v| v.into_iter().peekable())
             .collect();
+        // A change of spelling need not have a dot on the older
+        // column. Start just below the declaring row and restore at
+        // the closing row. No edit fits between two tracks of one row.
+        let mut switches: Vec<_> = self
+            .body
+            .columns
+            .iter_mut()
+            .map(|col| {
+                let mut changes = BTreeMap::new();
+                col.hidden.sort_unstable();
+                for &(start, end) in &col.hidden {
+                    let a = rows[start].last;
+                    if let Some(row) = end {
+                        let b = rows[row].first;
+                        if a >= b {
+                            continue;
+                        }
+                        changes.insert(b, false);
+                    }
+                    changes.insert(a, true);
+                }
+                let mut previous = false;
+                changes.retain(|_, now| std::mem::replace(&mut previous, *now) != *now);
+                changes.into_iter().peekable()
+            })
+            .collect();
+        let mut hidden = vec![false; self.x.len()];
         let mut cursor = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
-            if let Some((mut start, mut brush)) = cursor[slot] {
-                let mut stroke = |end, brush, gap| {
-                    if start < end {
+            if let Some((mut start, brush)) = cursor[slot] {
+                let mut stroke = |end, mut gap: Option<Interval>| {
+                    let points = &mut switches[slot];
+                    while start < end {
+                        while let Some((_, hide)) = points.next_if(|&(at, _)| at <= start) {
+                            hidden[slot] = hide;
+                        }
+                        let bottom = points.peek().map_or(end, |&(at, _)| at.min(end));
+                        let paint = if hidden[slot] && brush != Brush::Missing {
+                            Brush::Hidden
+                        } else {
+                            brush
+                        };
+                        if let Some(g) = &gap {
+                            debug_assert_eq!((g.brush, end), (paint, bottom));
+                        }
                         self.lines.push(Stroke {
                             slot,
                             start,
-                            end,
-                            brush,
-                            gap,
+                            end: bottom,
+                            brush: paint,
+                            gap: gap.take(),
                         });
+                        start = bottom;
                     }
-                    start = end;
                 };
                 while next[slot]
                     .peek()
@@ -344,11 +384,10 @@ impl Figure {
                     let gap = next[slot].next().unwrap();
                     let begin = rows[gap.first - 1].last;
                     let end = rows[gap.last].first;
-                    stroke(begin, brush, None);
-                    brush = gap.brush;
-                    stroke(end, brush, Some(gap));
+                    stroke(begin, None);
+                    stroke(end, Some(gap));
                 }
-                stroke(dot.y, brush, None);
+                stroke(dot.y, None);
             }
             cursor[slot] = dot.item.after.map(|b| (dot.y, b));
         }

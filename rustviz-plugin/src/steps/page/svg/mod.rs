@@ -277,6 +277,7 @@ impl Artist<'_> {
         let (state, dash) = match s.brush {
             Brush::Full => ("full_privilege", ""),
             Brush::Double => ("partial_privilege", ""),
+            Brush::Hidden => ("hidden", ""),
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
         };
         write!(
@@ -291,7 +292,12 @@ impl Artist<'_> {
             )
             .unwrap();
         }
-        if s.brush == Brush::Full {
+        if s.brush == Brush::Hidden {
+            write!(
+                self.out,
+                r#"<polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="{x},{a} {x},{b}"/>"#
+            ).unwrap();
+        } else if s.brush == Brush::Full {
             write!(
                 self.out,
                 r#"<polyline stroke-width="5" points="{x},{a} {x},{b}"/>"#

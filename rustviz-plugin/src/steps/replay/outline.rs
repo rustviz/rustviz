@@ -1,7 +1,8 @@
-//! MIR gives us the instructions and their order. Two details need
-//! original syntax. A statement boundary need not emit an instruction,
-//! and the span of an assignment can point at the RHS. Collect just
-//! the outer intervals and the written targets. Never evaluate the RHS.
+//! The normal path comes from MIR. To place its operations in the
+//! source we also need the ends of expressions, the lexical intervals
+//! of declarations and statement boundaries that emit no instruction.
+//! All points are byte boundaries. A display row alone cannot order
+//! a receipt, inner drops and a later operation on that same row.
 use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
@@ -11,10 +12,11 @@ use crate::steps::{
 };
 use rustc_hir::{
     self as hir,
+    def::Res,
     def_id::LocalDefId,
     intravisit::{self, Visitor},
+    ExprKind as E, StmtKind as S,
 };
-use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_middle::{
     mir::{Body, Local, VarDebugInfoContents},
     ty::TyCtxt,
@@ -22,7 +24,7 @@ use rustc_middle::{
 use rustc_span::{BytePos, Span};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
 };
 
 pub(super) struct Var {
@@ -30,79 +32,102 @@ pub(super) struct Var {
     pub token: Site,
     pub kind: Kind,
     pub mutable: bool,
-    pub intro: usize,
+    pub declared: Site,
+    pub scope: Site,
     pub uninitialized: bool,
+}
+
+pub(super) struct Between {
+    pub start: usize,
+    pub row: usize,
+    pub next: Site,
+}
+
+pub(super) struct Store {
+    pub place: Place,
+    pub point: usize,
+    pub brace: Option<Site>,
+}
+
+pub(super) struct Call {
+    pub point: usize,
+    pub wait: usize,
 }
 
 pub(super) struct Outline {
     pub block: Site,
-    pub items: Vec<Site>,
+    pub intervals: Vec<Between>,
     pub tail: Option<usize>,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
-    pub stores: VecDeque<Place>,
+    pub stores: VecDeque<Store>,
+    pub calls: BTreeMap<usize, Call>,
+    pub discards: VecDeque<Site>,
 }
 
 pub(super) fn site(file: &File, span: Span) -> Check<Site> {
     file.written(span).map_err(|_| Error::Source)
 }
 
-// Read the actual MIR operand. Its enclosing parentheses have been
-// kept in the span. For an identifier or a literal we need just the
-// first meaningful token. For a callee retain the whole path.
 pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
-    let text = file.snippet(site(file, span)?);
-    let mut at = span.lo();
-    let mut range: Option<Span> = None;
-    for t in tokenize(text, FrontmatterAllowed::No) {
-        let here = span.with_lo(at).with_hi(at + BytePos(t.len));
-        at = here.hi();
-        if matches!(
-            t.kind,
-            K::Whitespace
-                | K::LineComment { .. }
-                | K::BlockComment { .. }
-                | K::OpenParen
-                | K::CloseParen
-        ) {
-            continue;
-        }
-        if t.kind == K::Ident && file.snippet(site(file, here)?) == "mut" {
-            continue;
-        }
-        if !path {
-            return site(file, here);
-        }
-        range = Some(range.map_or(here, |s| s.to(here)));
+    file.token(span, path).map_err(|_| Error::Source)
+}
+
+#[derive(Default)]
+struct Syntax<'tcx> {
+    blocks: Vec<&'tcx hir::Block<'tcx>>,
+    assignments: Vec<&'tcx hir::Expr<'tcx>>,
+    calls: Vec<&'tcx hir::Expr<'tcx>>,
+}
+
+impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
+    fn visit_block(&mut self, b: &'tcx hir::Block<'tcx>) {
+        self.blocks.push(b);
+        intravisit::walk_block(self, b);
     }
-    site(file, range.ok_or(Error::Source)?)
-}
-
-fn part(items: &[Site], s: Site) -> Check<usize> {
-    let i = items.partition_point(|x| x.end <= s.start);
-    items
-        .get(i)
-        .filter(|x| x.start <= s.start && s.end <= x.end)
-        .map(|_| i + 1)
-        .ok_or(Error::Scope)
-}
-
-struct Targets<'tcx>(Vec<(Span, &'tcx hir::Expr<'tcx>)>);
-
-impl<'tcx> Visitor<'tcx> for Targets<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
-        if let hir::ExprKind::Assign(left, _, _) = e.kind {
-            self.0.push((e.span, left));
+        match e.kind {
+            E::Assign(..) => self.assignments.push(e),
+            E::Call(..) => self.calls.push(e),
+            _ => {}
         }
         intravisit::walk_expr(self, e);
     }
+    // Type arguments can contain other bodies. Only index expressions
+    // of this function, never operands or declarations in type syntax.
+    fn visit_ty(&mut self, _: &'tcx hir::Ty<'tcx, hir::AmbigArg>) {}
+    fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
+}
+
+// A simple let and the return place can receive an inner tail
+// directly. A final unit expression permits an edit adding ';' before
+// the delivery, so use its enclosing close as the delivery boundary.
+fn receipt(
+    file: &File,
+    mut e: &hir::Expr<'_>,
+    unit: bool,
+    mut brace: Option<Site>,
+) -> Check<(usize, Option<Site>)> {
+    while let E::Block(b, _) = e.kind {
+        let scope = site(file, b.span)?;
+        brace = Some(scope);
+        let Some(tail) = b.expr else {
+            return Ok((scope.end, brace));
+        };
+        e = tail;
+    }
+    let point = site(file, e.span)?.end;
+    Ok((
+        if unit {
+            brace.map_or(point, |s| s.end)
+        } else {
+            point
+        },
+        brace,
+    ))
 }
 
 impl Outline {
-    pub fn part(&self, s: Site) -> Check<usize> {
-        part(&self.items, s)
-    }
-
     pub fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
@@ -110,38 +135,81 @@ impl Outline {
         b: &Body<'tcx>,
     ) -> Check<Self> {
         let body = tcx.hir_body_owned_by(def);
-        let hir::ExprKind::Block(block, _) = body.value.kind else {
+        let E::Block(block, _) = body.value.kind else {
             return Err(Error::Scope);
         };
-        let mut items = block
-            .stmts
-            .iter()
-            .map(|s| site(file, s.span))
-            .collect::<Check<Vec<_>>>()?;
-        let terminal = matches!(
-            block.stmts.last().map(|s| s.kind),
-            Some(hir::StmtKind::Semi(hir::Expr {
-                kind: hir::ExprKind::Ret(Some(_)),
-                ..
-            }))
-        );
-        let tail = if let Some(e) = block.expr {
-            items.push(site(file, e.span)?);
-            Some(items.len())
-        } else if terminal {
-            Some(items.len())
-        } else {
-            None
-        };
         let outer = site(file, block.span)?;
-        if b.return_ty().is_unit() && !terminal {
-            items.push(site(
-                file,
-                block.span.with_lo(block.span.hi() - BytePos(1)),
-            )?);
-        }
+        let types = tcx.typeck(def);
+        let mut syntax = Syntax::default();
+        syntax.visit_body(body);
+        let returned = block.stmts.last().and_then(|s| match s.kind {
+            S::Semi(hir::Expr {
+                kind: E::Ret(Some(arg)),
+                ..
+            }) => Some(*arg),
+            _ => None,
+        });
+        let tail = returned
+            .or(block.expr)
+            .map(|e| {
+                receipt(
+                    file,
+                    e,
+                    b.return_ty().is_unit(),
+                    returned.is_none().then_some(outer),
+                )
+                .map(|p| p.0)
+            })
+            .transpose()?;
 
-        let mut roots = Vec::new();
+        let mut intervals = vec![];
+        let mut discards = vec![];
+        let mut unit_calls = HashMap::new();
+        let mut declarations = BTreeMap::new();
+        for param in body.params {
+            let name = token(file, param.pat.span, false)?;
+            declarations.insert(
+                name.start,
+                (param.pat, site(file, param.span)?, outer, None),
+            );
+        }
+        for frame in syntax.blocks {
+            let scope = site(file, frame.span)?;
+            let mut start = scope.start + 1;
+            let mut row = scope.first;
+            for s in frame.stmts {
+                let next = site(file, s.span)?;
+                intervals.push(Between { start, row, next });
+                (start, row) = (next.end, next.last);
+                match s.kind {
+                    S::Let(l) => {
+                        let name = token(file, l.pat.span, false)?;
+                        declarations.insert(name.start, (l.pat, next, scope, l.init));
+                    }
+                    S::Semi(e) | S::Expr(e) if types.expr_ty(e).is_adt() => discards.push(next),
+                    _ => {}
+                }
+            }
+            if let Some(e) = frame.expr {
+                let next = site(file, e.span)?;
+                intervals.push(Between { start, row, next });
+                if !types.expr_ty(e).is_unit() {
+                    continue;
+                }
+                (start, row) = (next.end, next.last);
+                if scope != outer && matches!(e.kind, E::Call(..)) {
+                    unit_calls.insert(e.hir_id, scope.last);
+                }
+            }
+            if scope != outer || returned.is_none() {
+                let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
+                intervals.push(Between { start, row, next });
+            }
+        }
+        intervals.sort_by_key(|g| g.start);
+        discards.sort_by_key(|s| s.end);
+
+        let mut roots = vec![];
         for debug in &b.var_debug_info {
             let VarDebugInfoContents::Place(p) = debug.value else {
                 return Err(Error::Binding);
@@ -150,61 +218,98 @@ impl Outline {
             roots.push((name, debug.name, p.local));
         }
         roots.sort_by_key(|(s, _, _)| s.start);
-        let mut names = BTreeMap::new();
-        let mut vars = Vec::new();
+        let mut vars = vec![];
         let mut slot = vec![None; b.local_decls.len()];
         let mut stores = Vec::new();
+        let mut ids = HashMap::new();
         for (index, (token, name, local)) in roots.into_iter().enumerate() {
             let d = &b.local_decls[local];
             let kind =
                 lowered::classify(tcx, d.ty, d.source_info.span).map_err(|_| Error::Binding)?;
-            let mut intro = 0;
-            let mut uninitialized = false;
-            if local.index() > b.arg_count {
-                intro = part(&items, token)?;
-                let s = block.stmts.get(intro - 1).ok_or(Error::Binding)?;
-                let hir::StmtKind::Let(decl) = s.kind else {
-                    return Err(Error::Binding);
-                };
-                uninitialized = decl.init.is_none();
-                if !uninitialized {
-                    stores.push((s.span, Place { slot: index, token }));
-                }
-            } else if local.index() != index + 1 {
+            let (pat, declared, scope, init) =
+                declarations.remove(&token.start).ok_or(Error::Binding)?;
+            let hir::PatKind::Binding(_, id, ident, None) = pat.kind else {
+                return Err(Error::Binding);
+            };
+            if site(file, ident.span)? != token
+                || ident.name != name
+                || ids.insert(id, index).is_some()
+            {
                 return Err(Error::Binding);
             }
+            if local.index() <= b.arg_count && local.index() != index + 1 {
+                return Err(Error::Binding);
+            }
+            if let Some(rhs) = init {
+                let (point, brace) = receipt(file, rhs, kind == Kind::Unit, None)?;
+                stores.push(Store {
+                    place: Place { slot: index, token },
+                    point,
+                    brace,
+                });
+            }
+            let uninitialized = index >= b.arg_count && init.is_none();
             vars.push(Var {
                 name: name.to_string(),
                 token,
                 kind,
                 mutable: d.mutability.is_mut(),
-                intro,
+                declared,
+                scope,
                 uninitialized,
             });
-            names.insert(name, index);
             slot[local.index()] = Some(index);
         }
-        let mut targets = Targets(Vec::new());
-        targets.visit_body(body);
-        for (span, left) in targets.0 {
-            let hir::ExprKind::Path(hir::QPath::Resolved(_, p)) = left.kind else {
+        if !declarations.is_empty() {
+            return Err(Error::Binding);
+        }
+        for e in syntax.assignments {
+            let E::Assign(left, _, _) = e.kind else {
+                return Err(Error::Destination);
+            };
+            let E::Path(hir::QPath::Resolved(_, p)) = left.kind else {
                 return Err(Error::Binding);
             };
-            let sym = p.segments.last().ok_or(Error::Binding)?.ident.name;
-            let slot = *names.get(&sym).ok_or(Error::Binding)?;
+            let Res::Local(id) = p.res else {
+                return Err(Error::Binding);
+            };
+            let slot = *ids.get(&id).ok_or(Error::Binding)?;
             let token = token(file, left.span, false)?;
-            stores.push((span, Place { slot, token }));
+            stores.push(Store {
+                place: Place { slot, token },
+                point: site(file, e.span)?.end,
+                brace: None,
+            });
         }
-        // Stores follow the closing ends of their expressions. If
-        // two share an end the innermost one completes first.
-        stores.sort_by_key(|(s, _)| (s.hi(), Reverse(s.lo())));
+        // Inside-out on equal ends, even when the left tokens are
+        // written in the reverse order of their actual writes.
+        stores.sort_by_key(|s| (s.point, Reverse(s.place.token.start)));
+        let mut calls = BTreeMap::new();
+        for e in syntax.calls {
+            let E::Call(f, args) = e.kind else {
+                return Err(Error::Operand);
+            };
+            let mut wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
+            for arg in args {
+                if let E::Block(b, _) = arg.kind {
+                    wait = wait.max(site(file, b.span)?.last);
+                }
+            }
+            let path = token(file, f.span, true)?;
+            let point = site(file, e.span)?.end;
+            if calls.insert(path.start, Call { point, wait }).is_some() {
+                return Err(Error::Operand);
+            }
+        }
         Ok(Self {
             block: outer,
-            items,
+            intervals,
             tail,
             vars,
             slot,
-            stores: stores.into_iter().map(|(_, p)| p).collect(),
+            stores: stores.into(),
+            calls,
+            discards: discards.into(),
         })
     }
 

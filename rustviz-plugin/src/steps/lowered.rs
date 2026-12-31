@@ -1,6 +1,6 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! normal chain is ordered by successors, never by block number.
-use super::{Check, DefKind, Kind, LocalDefId, Reason::*, Span, TyCtxt};
+use super::{Check, DefKind, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
     self, Body, Operand, Place, Rvalue, StatementKind as S, TerminatorKind as T,
@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Chain {
     pub normal: Vec<usize>,
     pub cleanup: BTreeSet<usize>,
-    pub roots: BTreeMap<String, Root>,
+    #[serde(serialize_with = "root_map")]
+    pub roots: Vec<Root>,
     pub parameters: usize,
     pub result: Kind,
     pub size: Size,
@@ -21,9 +22,34 @@ pub(super) struct Chain {
 
 #[derive(Serialize)]
 pub(super) struct Root {
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub token: Site,
     pub local: usize,
     pub ty: Kind,
     pub mutable: bool,
+}
+
+// Preserve the step 1 trace for unique names. Disambiguate every
+// repeated spelling with the byte offset of the declaration token.
+fn root_map<S: serde::Serializer>(roots: &[Root], s: S) -> Result<S::Ok, S::Error> {
+    let mut counts = BTreeMap::new();
+    for r in roots {
+        *counts.entry(&r.name).or_insert(0) += 1;
+    }
+    roots
+        .iter()
+        .map(|r| {
+            let key = if counts[&r.name] > 1 {
+                format!("{}@{}", r.name, r.token.start)
+            } else {
+                r.name.clone()
+            };
+            (key, r)
+        })
+        .collect::<BTreeMap<_, _>>()
+        .serialize(s)
 }
 
 #[derive(Serialize, Default)]
@@ -354,7 +380,7 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
     Ok((normal, unwind_blocks))
 }
 
-pub(super) fn read(tcx: TyCtxt<'_>, id: LocalDefId) -> Check<Chain> {
+pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
     signature(tcx, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
@@ -399,7 +425,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, id: LocalDefId) -> Check<Chain> {
         return Err((Header, b.span));
     }
 
-    let mut roots = BTreeMap::new();
+    let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
         let at = info.source_info.span;
@@ -415,13 +441,20 @@ pub(super) fn read(tcx: TyCtxt<'_>, id: LocalDefId) -> Check<Chain> {
         place(p, at)?;
         let d = &b.local_decls[p.local];
         let root = Root {
+            name: info.name.to_string(),
+            token: file.token(at, false)?,
             local: p.local.index(),
             ty: classify(tcx, d.ty, at)?,
             mutable: d.mutability.is_mut(),
         };
-        if roots.insert(info.name.to_string(), root).is_some() || !slots.insert(p.local) {
+        roots.push(root);
+        if !slots.insert(p.local) {
             return Err((Name, at));
         }
+    }
+    roots.sort_by_key(|r| r.token.start);
+    if roots.windows(2).any(|p| p[0].token.end > p[1].token.start) {
+        return Err((Name, b.span));
     }
     for (l, d) in b.local_decls.iter_enumerated() {
         let at = d.source_info.span;

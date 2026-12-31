@@ -107,15 +107,17 @@ struct Record {
     proof: Option<Result<replay::Proof, replay::Error>>,
 }
 
-// The first point at which the two recognizers meet. The name
-// bijection is sound only because each side rejected duplicates.
+// A spelling may refer to several locals. Both sequences must list
+// exactly the same declaration tokens in increasing source order.
 fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
     chain.result == f.result
         && chain.parameters == f.parameters
         && chain.roots.len() == f.bindings.len()
         && f.bindings.iter().enumerate().all(|(i, b)| {
-            chain.roots.get(&b.name).is_some_and(|r| {
-                b.ty == r.ty
+            chain.roots.get(i).is_some_and(|r| {
+                b.name == r.name
+                    && b.token == r.token
+                    && b.ty == r.ty
                     && b.mutable == r.mutable
                     && if i < f.parameters {
                         r.local == i + 1
@@ -187,7 +189,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             // Ask the resolver which expansion created the definition.
             let (written, lowered) =
                 if tcx.expn_that_defined(d.to_def_id()) == rustc_span::ExpnId::root() {
-                    (written::read(tcx, file, d), lowered::read(tcx, d))
+                    (written::read(tcx, file, d), lowered::read(tcx, file, d))
                 } else {
                     let why = (Reason::Expansion, tcx.def_span(d));
                     (Err(why), Err(why))
@@ -269,25 +271,37 @@ mod tests {
             end: 1,
         };
         let f = Ok(written::Function {
-            block: site,
+            body: written::Scope {
+                block: site,
+                statements: vec![],
+                tail: None,
+                terminal: None,
+            },
+            discards: vec![],
             in_comment: Default::default(),
             result: Kind::Unit,
             parameters: 1,
             bindings: vec![written::Binding {
                 name: "n".into(),
                 label: "n".into(),
+                spelling: "n".into(),
+                declared: site,
+                scope: site,
                 token: site,
                 ty: Kind::I32,
                 mutable: false,
             }],
-            statements: vec![],
-            tail: None,
-            terminal: None,
             busiest: Some((1, 1)),
         });
         let compare = |local, ty, mutable| {
             let chain = lowered::Chain {
-                roots: [("n".into(), lowered::Root { local, ty, mutable })].into(),
+                roots: vec![lowered::Root {
+                    name: "n".into(),
+                    token: site,
+                    local,
+                    ty,
+                    mutable,
+                }],
                 normal: vec![0],
                 cleanup: Default::default(),
                 parameters: 1,

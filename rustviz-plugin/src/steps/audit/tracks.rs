@@ -21,7 +21,11 @@ impl Bounds {
 pub(super) struct Geometry {
     pub bounds: Bounds,
     pub columns: Vec<Px>,
-    order: BTreeMap<Id, Px>,
+    // At a cut, inner closures precede outer ones and all precede
+    // the next instruction. Several can have no intervening drop.
+    order: BTreeMap<(Id, usize), Px>,
+    closing: BTreeMap<Slot, usize>,
+    barriers: BTreeSet<Id>,
     events: BTreeMap<(Slot, Id), Px>,
     dots: BTreeMap<Px, BTreeSet<Px>>,
     // Open horizontal spans. Only a common endpoint can be shared.
@@ -35,7 +39,7 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    pub fn new(width: Px) -> Self {
+    pub fn new(width: Px, h: &History) -> Self {
         Self {
             bounds: Bounds {
                 left: width,
@@ -43,6 +47,12 @@ impl Geometry {
             },
             columns: vec![],
             order: BTreeMap::new(),
+            barriers: h.closes.iter().map(|c| c.cut).collect(),
+            closing: h
+                .closes
+                .iter()
+                .flat_map(|c| c.slots.iter().map(|&s| (s, c.block.end)))
+                .collect(),
             events: BTreeMap::new(),
             dots: BTreeMap::new(),
             spans: BTreeMap::new(),
@@ -55,7 +65,9 @@ impl Geometry {
 
     pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
         ensure!(
-            self.order.insert(index, y).is_none_or(|old| old == y),
+            self.order
+                .insert((index, usize::MAX), y)
+                .is_none_or(|old| old == y),
             "inconsistent tracks"
         );
         Ok(())
@@ -67,7 +79,18 @@ impl Geometry {
             "overlaid dots"
         );
         for effect in changes {
-            self.date(effect.order, y)?;
+            if matches!(effect.words[0].fact, Fact::End(_)) {
+                let key = (
+                    effect.order,
+                    *self.closing.get(&s).context("missing scope")?,
+                );
+                ensure!(
+                    self.order.insert(key, y).is_none_or(|at| at == y),
+                    "split closure"
+                );
+            } else {
+                self.date(effect.order, y)?;
+            }
             for sentence in &effect.words {
                 if let Fact::Event(id) = sentence.fact {
                     ensure!(
@@ -244,7 +267,7 @@ impl Geometry {
             if let Some(&(u, v)) = self
                 .results
                 .get(&(consumer, row))
-                .filter(|_| consumer == call + 1)
+                .filter(|_| consumer == call + 1 && !self.barriers.contains(&consumer))
             {
                 let previous = self.signs[&y]
                     .range(..x)

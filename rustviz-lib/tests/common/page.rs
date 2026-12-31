@@ -163,6 +163,15 @@ impl<'a> Source<'a> {
         }
     }
 
+    fn token(&self, [n, from, to]: [usize; 3]) -> String {
+        let units = self.visible[n - 1]
+            .encode_utf16()
+            .skip(from)
+            .take(to - from)
+            .collect::<Vec<_>>();
+        String::from_utf16(&units).unwrap()
+    }
+
     fn heading(&self, f: &Function) {
         let h = &f.heading;
         assert!(
@@ -187,7 +196,7 @@ struct Item {
     fact: serde_json::Value,
 }
 
-fn caption(mark: Node<'_, '_>, source: &Source<'_>) {
+fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
     let d: Details = serde_json::from_str(mark.attribute("data-rv-details").unwrap()).unwrap();
     assert!(!d.items.is_empty());
     let joined = d
@@ -206,12 +215,13 @@ fn caption(mark: Node<'_, '_>, source: &Source<'_>) {
         }
     }
     assert_eq!(d.pieces.len(), used.len());
-    for piece in d.pieces {
+    for piece in &d.pieces {
         assert!(!piece.is_empty());
-        for range in piece {
+        for &range in piece {
             source.range(range);
         }
     }
+    d
 }
 
 // Ask about the full Rust program with exactly one use added. A
@@ -239,6 +249,8 @@ fn probe(source: &Source<'_>, row: usize, name: &str, mutable: bool, allowed: bo
 
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
     let mut headers = BTreeMap::new();
+    let mut visible_names = BTreeSet::new();
+    let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let mut ends = BTreeSet::new();
     for mark in group.children().filter(|c| c.has_tag_name("g")) {
@@ -257,12 +269,17 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .any(|c| c == "tooltip-trigger"));
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
-        caption(mark, source);
+        let details = caption(mark, source);
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
         assert!(a > 0 && a <= b && b <= source.visible.len());
         match kind {
-            "header" => assert!(headers.insert(slot, (a, name)).is_none()),
+            "header" => {
+                let [token] = details.pieces[0][..] else {
+                    panic!("declaration on several rows")
+                };
+                assert!(headers.insert(slot, (a, name, token)).is_none());
+            }
             "arrow" => {
                 assert!(mark.has_attribute("data-rv-to"));
                 assert!(mark.has_attribute("data-rv-event"));
@@ -279,12 +296,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             }
             "fn" => assert!(mark.children().any(|n| n.text() == Some("ƒ"))),
             "line" => {
-                let &(heading, label) = headers.get(slot).expect("stroke with no binding");
+                let &(heading, label, token) = headers.get(slot).expect("stroke with no binding");
+                let spelling = source.token(token);
+                assert_eq!(details.pieces[0], [token]);
+                let other = match details.pieces.len() {
+                    1 => None,
+                    2 => {
+                        let [by] = details.pieces[1][..] else {
+                            panic!("long shadow link")
+                        };
+                        assert!(token < by);
+                        assert!(details.items[0].text.contains("here "));
+                        Some(by)
+                    }
+                    _ => panic!("unexpected gap evidence"),
+                };
                 assert_eq!(label, name);
                 assert!(a < b && a >= heading);
                 let (read, exclusive) = match mark.attribute("data-rv-state").unwrap() {
                     "full_privilege" => (true, true),
                     "partial_privilege" => (true, false),
+                    "hidden" => {
+                        assert!(other.is_some());
+                        (false, false)
+                    }
                     "full_privilege_uninit" => (false, false),
                     s => panic!("unknown line state {s}"),
                 };
@@ -303,9 +338,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         row,
                         full: read,
                     });
+                    // A numbered heading is a display label. The edit
+                    // spells the actual declaration and can test only
+                    // the one selected here. Every hidden line must
+                    // point to that selected declaration's own line.
+                    if let Some(winner) = other {
+                        assert!(!read && !exclusive);
+                        winners.insert((row, winner));
+                        continue;
+                    }
+                    assert!(visible_names.insert((row, token)));
                     if oracle {
-                        probe(source, row, name, false, read);
-                        probe(source, row, name, true, exclusive);
+                        probe(source, row, &spelling, false, read);
+                        probe(source, row, &spelling, true, exclusive);
                         r.probes += 2;
                     }
                 }
@@ -313,6 +358,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             _ => panic!("unrecognized mark {kind}"),
         }
     }
+    assert!(
+        winners.is_subset(&visible_names),
+        "shadow without visible declaration"
+    );
 }
 
 pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {

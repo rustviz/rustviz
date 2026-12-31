@@ -240,3 +240,30 @@ fn a_forwarding_sentence_dates_the_result() {
         );
     });
 }
+
+#[test]
+fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
+    with_compiler("8/names", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for (old, new) in [
+            ("stroke-dasharray=\"0 7\"", "stroke-dasharray=\"4 3\""),
+            (
+                "data-rv-state=\"hidden\"",
+                "data-rv-state=\"full_privilege\"",
+            ),
+            ("here x means x₃.", "here x means x₂."),
+            ("[[3,15,16]],[[6,12,13]]", "[[3,15,16]],[[9,12,13]]"),
+            ("[[[10,4,5]]]", "[[[13,0,1]]]"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(old), "absent {old}");
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "published {new}");
+        }
+    });
+}

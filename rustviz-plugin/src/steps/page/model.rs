@@ -40,12 +40,14 @@ impl Word {
 pub(super) struct Column {
     pub label: String,
     pub heading: Vec<Word>,
+    pub hidden: Vec<(usize, Option<usize>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Brush {
     Full,
     Double,
+    Hidden,
     Missing,
 }
 

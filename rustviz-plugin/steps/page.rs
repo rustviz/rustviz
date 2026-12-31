@@ -737,3 +737,109 @@ fn an_inferred_integer_a_byte_and_a_character_have_distinct_evidence() {
     assert_eq!(checked[1]["lowered"]["Ok"]["roots"]["start"]["ty"], "U8");
     assert!(checked.iter().all(|r| r["proof"]["Ok"].is_object()));
 }
+
+#[test]
+fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
+    let p = draw("8/names");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+    for (row, label, text, link, state) in [
+        (
+            "6",
+            "x₁",
+            "x₁ still has its value, but here x means x₂.",
+            6,
+            "hidden",
+        ),
+        (
+            "9",
+            "x₁",
+            "x₁ still has its value, but here x means x₃.",
+            9,
+            "hidden",
+        ),
+        (
+            "8",
+            "missing₁",
+            "missing₁ has no value, and here missing means missing₂.",
+            8,
+            "full_privilege_uninit",
+        ),
+        (
+            "7",
+            "y₁",
+            "y₁ moved on L6, and here y means y₂.",
+            7,
+            "full_privilege_uninit",
+        ),
+        (
+            "17",
+            "x₁",
+            "x₁ moved on L17, and here x means x₃.",
+            17,
+            "full_privilege_uninit",
+        ),
+        (
+            "29",
+            "r#type₁",
+            "r#type₁ moved on L27, and here r#type means r#type₂.",
+            29,
+            "full_privilege_uninit",
+        ),
+    ] {
+        let mark = line(row, label);
+        assert_eq!(mark.attribute("data-tooltip-text"), Some(text));
+        assert_eq!(mark.attribute("data-rv-state"), Some(state));
+        assert_eq!(details(mark)["items"][0]["pieces"], json!([1, 2]));
+        assert_eq!(details(mark)["pieces"][1][0][0], link);
+    }
+    assert_eq!(
+        line("10", "x₁").attribute("data-rv-state"),
+        Some("full_privilege")
+    );
+    assert!(line("30", "r#type₁")
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .contains("until it is assigned"));
+    assert_eq!(
+        line("6", "x₁")
+            .last_element_child()
+            .unwrap()
+            .attribute("stroke-linecap"),
+        Some("round")
+    );
+}
+
+#[test]
+fn a_close_without_a_drop_still_separates_two_signs() {
+    let p = draw("8/operands");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, count) in [("35", 3), ("39", 2)] {
+        let signs = marks(&doc, "fn")
+            .filter(|&n| at(n, line, "pass"))
+            .collect::<Vec<_>>();
+        assert_eq!(signs.len(), count);
+        assert!(signs
+            .iter()
+            .all(|&n| details(n)["items"].as_array().unwrap().len() == 1));
+    }
+}
+
+#[test]
+fn every_scope_closes_at_its_own_brace() {
+    let p = draw("8/tails");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (label, row, start) in [
+        ("c", 9, 8),
+        ("b", 10, 4),
+        ("d", 14, 4),
+        ("c", 22, 8),
+        ("b", 31, 0),
+    ] {
+        let dot = marks(&doc, "dot")
+            .find(|&n| at(n, &row.to_string(), label))
+            .unwrap();
+        assert_eq!(details(dot)["pieces"], json!([[[row, start, start + 1]]]));
+        assert_eq!(dot.has_attribute("data-rv-drop"), row < 15);
+    }
+}

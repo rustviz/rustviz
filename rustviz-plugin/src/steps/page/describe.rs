@@ -1,8 +1,8 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
 use super::{model::*, *};
-use crate::steps::words::{temporary, Claim, Exit, To};
-use crate::steps::written::{self, Form, Place};
+use crate::steps::words::{temporary, Claim, Exit, Hidden, To};
+use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, Input, State};
 
 fn path(file: &File, site: Site) -> String {
@@ -69,7 +69,7 @@ pub(super) fn body(
         owner,
         instance: None,
         top: heading.first,
-        bottom: f.block.last,
+        bottom: f.body.block.last,
         columns: vec![],
         tokens: vec![],
         calls: BTreeMap::new(),
@@ -90,7 +90,21 @@ pub(super) fn body(
                 var.token,
             ));
         }
-        b.columns.push(Column { label, heading });
+        // Only the previously selected column changes visibility.
+        // Within one frame the older name never comes back.
+        if let Some(old) = f.bindings[..slot].iter().rposition(|v| {
+            v.name == var.name
+                && v.declared.end <= var.declared.start
+                && var.declared.start < v.scope.end
+        }) {
+            let restore = (var.scope != f.bindings[old].scope).then_some(var.scope.last);
+            b.columns[old].hidden.push((var.declared.last, restore));
+        }
+        b.columns.push(Column {
+            label,
+            heading,
+            hidden: vec![],
+        });
         b.tokens.push((var.token, Port::Column(slot)));
     }
 
@@ -139,6 +153,7 @@ pub(super) fn body(
                 b.columns.push(Column {
                     label,
                     heading: vec![],
+                    hidden: vec![],
                 });
                 b.intervals.push(vec![]);
             }
@@ -146,20 +161,40 @@ pub(super) fn body(
         }
     }
     for (i, gap) in h.gaps.iter().enumerate() {
-        for (slot, answer) in gap.slots.iter().enumerate() {
+        for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
             let var = &f.bindings[slot];
             let name = var.label.clone();
-            let claim = match answer.state {
-                State::Full(_) if var.ty == Kind::String => Claim::Owns(name),
-                State::Full(_) => Claim::Holds(name, var.ty),
-                State::Empty => Claim::Empty(name),
-                State::Moved(id) => Claim::Lost {
+            let claim = if let Some(by) = answer.hidden_by {
+                let value = match answer.state {
+                    State::Full(_) => Hidden::Full,
+                    State::Empty => Hidden::Empty,
+                    State::Moved(id) => Hidden::Moved(lines.number(h.events[id].row)),
+                };
+                Claim::Shadow {
                     name,
-                    line: lines.number(h.events[id].row),
-                    refilled: last_write[slot].is_some_and(|n| n >= gap.cut),
-                },
+                    value,
+                    spelling: var.spelling.clone(),
+                    by: f.bindings[by].label.clone(),
+                }
+            } else {
+                match answer.state {
+                    State::Full(_) if var.ty == Kind::String => Claim::Owns(name),
+                    State::Full(_) => Claim::Holds(name, var.ty),
+                    State::Empty => Claim::Empty(name),
+                    State::Moved(id) => Claim::Lost {
+                        name,
+                        line: lines.number(h.events[id].row),
+                        refilled: last_write[slot].is_some_and(|n| n >= gap.cut),
+                    },
+                }
             };
-            let brush = if answer.exclusive {
+            let mut word = Word::new(Fact::Gap(i, slot), claim, var.token);
+            if let Some(by) = answer.hidden_by {
+                word = word.also(f.bindings[by].token);
+            }
+            let brush = if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
+                Brush::Hidden
+            } else if answer.exclusive {
                 Brush::Full
             } else if answer.read {
                 Brush::Double
@@ -170,32 +205,13 @@ pub(super) fn body(
                 first: gap.first,
                 last: gap.last,
                 brush,
-                word: Word::new(Fact::Gap(i, slot), claim, var.token),
+                word,
             });
         }
     }
     let mut book = Book { f, h, body: b, to };
-    book.events();
+    book.events(lines, &dropped);
     book.group_results();
-    let mut ends = vec![];
-    for (slot, state) in h.exit.iter().enumerate() {
-        let reason = match state {
-            State::Moved(id) => Exit::Moved(lines.number(h.events[*id].row)),
-            _ if dropped[slot].is_some() => Exit::Dropped,
-            _ => Exit::Plain,
-        };
-        let claim = Claim::Leaves(f.bindings[slot].label.clone(), reason);
-        ends.push(Dot {
-            slot,
-            installs: false,
-            words: vec![Word::new(Fact::End(slot), claim, last_byte(f.block))],
-            drop: dropped[slot],
-            after: None,
-        });
-    }
-    if !ends.is_empty() {
-        book.body.moments.push(Moment::dots(f.block.last, ends));
-    }
     book.body
 }
 
@@ -329,7 +345,8 @@ impl Book<'_> {
             };
             if let Some(&at) = anchor
                 .get(&(consumer, m.row))
-                .filter(|_| consumer == call + 1)
+                // Even an exit with no destructor has its own dot.
+                .filter(|_| consumer == call + 1 && self.h.closes.iter().all(|c| c.cut != consumer))
             {
                 let sign = m.signs.pop().unwrap();
                 moments[at].signs.push(sign);
@@ -411,13 +428,32 @@ impl Book<'_> {
         self.transfer(row, from, dest, moved, word, dots);
     }
 
-    fn events(&mut self) {
+    fn events(&mut self, lines: &Lines, dropped: &[Option<Id>]) {
         let f = self.f;
-        let mut discarded = f.statements.iter().filter_map(|s| match &s.action {
-            written::Action::Evaluate(e) if e.ty == Kind::String => Some(last_byte(s.site)),
-            _ => None,
-        });
-        for (id, e) in self.h.events.iter().enumerate() {
+        let h = self.h;
+        let mut discarded = f.discards.iter().map(|&s| last_byte(s));
+        let mut closes = h.closes.iter().peekable();
+        for id in 0..=h.events.len() {
+            while let Some(end) = closes.next_if(|end| end.cut == id) {
+                let mut dots = vec![];
+                for &slot in &end.slots {
+                    let reason = match h.exit[slot] {
+                        State::Moved(k) => Exit::Moved(lines.number(h.events[k].row)),
+                        _ if dropped[slot].is_some() => Exit::Dropped,
+                        _ => Exit::Plain,
+                    };
+                    let claim = Claim::Leaves(f.bindings[slot].label.clone(), reason);
+                    dots.push(Dot {
+                        slot,
+                        installs: false,
+                        words: vec![Word::new(Fact::End(slot), claim, last_byte(end.block))],
+                        drop: dropped[slot],
+                        after: None,
+                    });
+                }
+                self.body.moments.push(Moment::dots(end.block.last, dots));
+            }
+            let Some(e) = h.events.get(id) else { break };
             let row = e.row;
             let fact = Fact::Event(id);
             let dot = match &e.action {
@@ -488,7 +524,7 @@ impl Book<'_> {
                 Return {
                     input: Input::Constant,
                 } => {
-                    let Some(Form::Literal(site)) = f.tail.as_ref().map(|e| &e.form) else {
+                    let Some(Form::Literal(site)) = f.body.result().map(|e| &e.form) else {
                         unreachable!("constant tail")
                     };
                     let word = Word::new(fact, Claim::Return(f.result), *site);

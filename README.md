@@ -291,7 +291,9 @@ The [moves lesson](rustviz-plugin/steps/1-membership.md) covers
 straight-line free functions over `String`, integers, `f32`, `f64`,
 `char`, `bool` and `()`.
 It shows moves, copies, calls, reassignments and drops during ordinary
-execution. A compile error gives rustc's diagnostic.
+execution. [Nested blocks and shadowing](rustviz-plugin/steps/8-scopes.md)
+give each declaration its own column. A direct final `return e;` is
+treated like the function's last expression. A compile error gives rustc's diagnostic.
 
 Functions using borrows, projections, control flow, closures or macros
 such as `println!` generally get a notice. Other functions in the same

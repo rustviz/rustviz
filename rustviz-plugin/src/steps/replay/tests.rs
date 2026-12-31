@@ -38,7 +38,9 @@ fn discarded() -> History {
                 first: 2,
                 last: 2,
                 cut: 1,
+                active: vec![0],
                 slots: vec![Answer {
+                    hidden_by: None,
                     state: State::Full(0),
                     read: true,
                     exclusive: true,
@@ -50,7 +52,9 @@ fn discarded() -> History {
                 first: 3,
                 last: 3,
                 cut: 3,
+                active: vec![0],
                 slots: vec![Answer {
+                    hidden_by: None,
                     state: State::Moved(1),
                     read: false,
                     exclusive: false,
@@ -59,6 +63,7 @@ fn discarded() -> History {
                 }],
             },
         ],
+        closes: vec![],
         exit: vec![State::Moved(1)],
     }
 }
@@ -90,6 +95,8 @@ fn the_whole_history_is_compared_including_negative_answers() {
         |h| h.gaps[1].last += 1,
         |h| h.gaps[0].slots[0].take = Some(true),
         |h| h.gaps[1].slots[0].assign = false,
+        |h| h.gaps[0].slots[0].hidden_by = Some(0),
+        |h| h.gaps[0].active[0] += 1,
         |h| h.gaps[1].slots[0].read = true,
         |h| h.gaps[1].slots.clear(),
         |h| h.exit[0] = State::Empty,

@@ -106,7 +106,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return self.scratch[local.index()].take().ok_or(Error::Operand);
         };
         let token = token(self.file, span, false)?;
-        let part = self.outline.part(token)?;
+        let part = token.end;
         let receipt = self.named[slot].ok_or(Error::Ownership)?;
         let mode = if matches!(operand, Operand::Move(_)) {
             self.named[slot] = None;
@@ -139,21 +139,22 @@ impl<'tcx> Machine<'_, 'tcx> {
                 Some(row) => row,
                 None => token(self.file, span, false)?.first,
             };
-            self.outline.tail.ok_or(Error::Scope)?;
+            let point = self.outline.tail.take().ok_or(Error::Scope)?;
             // The return place receives its value after every edit
             // cut, including one after a tail of type unit.
-            self.record(
-                self.outline.items.len() + 1,
-                row,
-                Return { input: value.input },
-            );
+            self.record(point, row, Return { input: value.input });
         } else if let Some(slot) = self.outline.named(dst) {
-            let target = self.outline.stores.pop_front().ok_or(Error::Destination)?;
+            let store = self.outline.stores.pop_front().ok_or(Error::Destination)?;
+            let target = store.place;
             if target.slot != slot {
                 return Err(Error::Destination);
             }
-            let part = self.outline.part(target.token)?;
-            let row = value.row.unwrap_or(target.token.first);
+            let part = store.point;
+            let row = match (store.brace, &value.input) {
+                (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::Unit => b.last,
+                (Some(_), Input::Constant) => token(self.file, span, false)?.first,
+                _ => value.row.unwrap_or(target.token.first),
+            };
             if let Some((prior, old, at)) = self.replacement.take() {
                 if prior != slot || at != self.events.len() {
                     return Err(Error::Order);
@@ -205,7 +206,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if let Some(slot) = self.outline.named(*local) {
                     let var = &self.outline.vars[slot];
                     if var.uninitialized {
-                        self.record(var.intro, var.token.first, Empty { slot });
+                        self.record(var.declared.end, var.token.first, Empty { slot });
                     }
                 }
             }
@@ -242,9 +243,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                         return Err(Error::Order);
                     }
                 } else {
+                    let scope = self.outline.vars[slot].scope;
                     self.record(
-                        self.outline.items.len() + 1,
-                        self.outline.block.last,
+                        scope.end,
+                        scope.last,
                         Drop {
                             value,
                             cause: Cause::Exit(slot),
@@ -261,8 +263,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 let Input::From(value) = value.input else {
                     return Err(Error::Ownership);
                 };
-                let part = self.parts[value];
-                let row = self.outline.items[part - 1].last;
+                let stmt = self.outline.discards.pop_front().ok_or(Error::Scope)?;
+                if self.parts[value] < stmt.start || self.parts[value] > stmt.end {
+                    return Err(Error::Scope);
+                }
+                let part = stmt.end;
+                let row = stmt.last;
                 self.record(
                     part,
                     row,
@@ -323,9 +329,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                     // fn_span can cover the arguments too. The function
                     // operand carries the path itself, possibly grouped.
                     let path = token(self.file, c.span, true)?;
-                    let part = self.outline.part(path)?;
+                    let call = self
+                        .outline
+                        .calls
+                        .remove(&path.start)
+                        .ok_or(Error::Operand)?;
+                    let part = call.point;
                     let mut inputs = Vec::new();
-                    let mut row = path.first;
+                    let mut row = path.first.max(call.wait);
                     for arg in args.iter() {
                         let v = self.operand(&arg.node, arg.span)?;
                         if let Some(at) = v.row {
@@ -363,7 +374,10 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() {
             return Err(Error::RuntimeDrop);
         }
-        if !self.outline.stores.is_empty() {
+        if !self.outline.stores.is_empty()
+            || !self.outline.calls.is_empty()
+            || !self.outline.discards.is_empty()
+        {
             return Err(Error::Destination);
         }
         if self
@@ -406,6 +420,7 @@ fn compare<T: PartialEq + std::fmt::Debug>(
 fn agree(proposed: &History, observed: &History) -> Check<()> {
     compare("events", &proposed.events, &observed.events)?;
     compare("gaps", &proposed.gaps, &observed.gaps)?;
+    compare("closes", &proposed.closes, &observed.closes)?;
     compare("exit", &proposed.exit, &observed.exit)
 }
 
@@ -425,9 +440,15 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         let body = &facts.body;
         let outline = Outline::read(tcx, file, def, body)?;
         if outline.vars.len() != f.bindings.len()
-            || outline.block != f.block
+            || outline.block != f.body.block
+            || outline.discards != f.discards
             || outline.vars.iter().zip(&f.bindings).any(|(v, b)| {
-                v.name != b.name || v.token != b.token || v.kind != b.ty || v.mutable != b.mutable
+                v.name != b.name
+                    || v.token != b.token
+                    || v.kind != b.ty
+                    || v.mutable != b.mutable
+                    || v.scope != b.scope
+                    || v.declared != b.declared
             })
         {
             return Err(Error::Binding);

@@ -183,6 +183,35 @@ fn column(
     // and the required gap boundaries. The last dot before a segment
     // determines its shape independently of any insertion answer.
     let mut boundaries: BTreeSet<Px> = states.keys().copied().collect();
+    // Turn the union of the later lexical intervals into an
+    // independent mask. A move or an empty declaration still has
+    // short dashes while the spelling selects a different binding.
+    let mut cover = BTreeMap::new();
+    for &(from, to) in &col.shadows {
+        let a = grid.last(from);
+        if let Some(last) = to {
+            let b = grid.first(last);
+            if b <= a {
+                continue;
+            }
+            *cover.entry(b).or_insert(0isize) -= 1;
+        }
+        *cover.entry(a).or_insert(0isize) += 1;
+    }
+    let mut count = 0;
+    let mut hidden = BTreeMap::new();
+    let (&first, &last) = (boundaries.first().unwrap(), boundaries.last().unwrap());
+    for (y, delta) in cover {
+        let start = count == 0;
+        count += delta;
+        ensure!(count >= 0, "scope restoration without hiding");
+        if start != (count == 0) {
+            if first < y && y < last {
+                boundaries.insert(y);
+            }
+            hidden.insert(y, count > 0);
+        }
+    }
     let mut starts = BTreeMap::new();
     for g in &col.intervals {
         let a = grid.last(g.first - 1);
@@ -200,6 +229,10 @@ fn column(
             .next_back()
             .and_then(|(_, v)| *v)
             .context("stroke outside lifetime")?;
+        let state = match (hidden.range(..=a).next_back(), state) {
+            (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
+            _ => state,
+        };
         let mut mark = lines.next().context("missing stroke")?;
         if let Some((end, g)) = starts.remove(&a) {
             ensure!(end == b && state == g.state, "gap crosses a change");
@@ -221,6 +254,7 @@ fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
     let class = match state {
         Access::ReadWrite => "full_privilege",
         Access::Read => "partial_privilege",
+        Access::Hidden => "hidden",
         Access::None => "full_privilege_uninit",
     };
     m.tag.expect("data-rv-state", class)?;
@@ -241,7 +275,18 @@ fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
             ],
         )?;
     }
-    if state == Access::ReadWrite {
+    if state == Access::Hidden {
+        leaf(
+            take()?,
+            "polyline",
+            &[
+                ("points", &points(x)),
+                ("stroke-width", "4"),
+                ("stroke-linecap", "round"),
+                ("stroke-dasharray", "0 7"),
+            ],
+        )?;
+    } else if state == Access::ReadWrite {
         leaf(
             take()?,
             "polyline",
@@ -371,7 +416,7 @@ fn body(
     tag.expect("data-rv-owner", owner.to_string())?;
     tag.finish()?;
     let mut contents = group.children();
-    let mut geo = Geometry::new(width);
+    let mut geo = Geometry::new(width, member.h);
     let mut serial = 0;
     let y = grid.first(member.top) - 36 + 5;
     if let Some(label) = member.instance {
@@ -477,7 +522,7 @@ pub(super) fn inspect(
         if let Some(&(right, _)) = extents.peek() {
             ensure!(right <= area.left, "overlapping functions");
         }
-        extents.push((area.right, m.f.block.last));
+        extents.push((area.right, m.f.body.block.last));
     }
     ensure!(groups.next().is_none(), "extra body");
     grid.complete()

@@ -35,6 +35,25 @@ fn accounting(
             assert!(gap(r, "ready", 15));
             assert!(!gap(r, "t", 15));
         }
+        "names" => {
+            assert!(gap(r, "x₁", 5));
+            assert!(!gap(r, "x₁", 7));
+            assert!(gap(r, "x₂", 7));
+            assert!(gap(r, "x₁", 10));
+            assert!(!gap(r, "x₁", 17));
+            assert!(gap(r, "x₃", 17));
+            assert!(!r.gaps.iter().any(|g| g.name == "x₂" && g.row == 17));
+            assert!(gap(r, "r#type₁", 31));
+        }
+        "tails" => {
+            assert!(gap(r, "c", 21));
+            assert!(!r.gaps.iter().any(|g| g.name == "b" && g.row == 22));
+            assert!(gap(r, "b", 23));
+        }
+        "operands" => {
+            assert!(!gap(r, "x", 9));
+            assert!(gap(r, "x", 11));
+        }
         "tokens" => {
             assert!(gap(r, "r#type", 17));
             assert!(!gap(r, "r#type", 18));
@@ -93,6 +112,21 @@ fn moves_and_omissions_reach_the_library() {
             "inference",
             include_str!("../../rustviz-plugin/steps/7/inference.rs"),
             (3, 0, 0),
+        ),
+        (
+            "names",
+            include_str!("../../rustviz-plugin/steps/8/names.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "tails",
+            include_str!("../../rustviz-plugin/steps/8/tails.rs"),
+            (2, 0, 2),
+        ),
+        (
+            "operands",
+            include_str!("../../rustviz-plugin/steps/8/operands.rs"),
+            (7, 0, 0),
         ),
         (
             "end",

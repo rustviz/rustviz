@@ -4,7 +4,7 @@
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 use super::super::{
     history::{Action, Cause, Input, Mode, State},
-    words::{temporary, Exit, To},
+    words::{temporary, Exit, Hidden, To},
     written,
 };
 use super::captions::{Fact, Sentence};
@@ -46,6 +46,7 @@ pub(super) fn ink(color: usize) -> String {
 pub(super) enum Access {
     ReadWrite,
     Read,
+    Hidden,
     None,
 }
 
@@ -69,6 +70,7 @@ pub(super) struct Column {
     pub title: Vec<Sentence>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
+    pub shadows: Vec<(usize, Option<usize>)>,
     full: Access,
 }
 
@@ -238,6 +240,7 @@ impl Contract {
             let last = args.iter().find_map(|v| match *v {
                 Input::From(k)
                     if k + 1 == id
+                        && h.closes.iter().all(|end| end.cut != id)
                         && h.events[k].row == row
                         && matches!(h.events[k].action, Action::Read { .. }) =>
                 {
@@ -313,8 +316,27 @@ impl Contract {
                     b.token,
                 ));
             }
+            // Union of the lexical intervals of all later declarations
+            // which take over this spelling. A variable in its own
+            // initializer is not active there.
+            let shadows = f
+                .bindings
+                .iter()
+                .filter(|v| {
+                    v.name == b.name
+                        && b.declared.end <= v.declared.start
+                        && v.declared.end < b.scope.end
+                })
+                .map(|v| {
+                    (
+                        v.declared.last,
+                        (v.scope.end < b.scope.end).then_some(v.scope.last),
+                    )
+                })
+                .collect();
             self.columns.push(Column {
                 label,
+                shadows,
                 title,
                 changes: vec![],
                 intervals: vec![],
@@ -329,26 +351,44 @@ impl Contract {
 
     fn gaps(&mut self, f: &Function, h: &History, grid: &Grid) {
         for (i, gap) in h.gaps.iter().enumerate() {
-            for (slot, answer) in gap.slots.iter().enumerate() {
+            for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
                 let b = &f.bindings[slot];
                 let name = b.label.clone();
-                let claim = match answer.state {
-                    State::Empty => Claim::Empty(name),
-                    State::Moved(id) => Claim::Lost {
+                let other = answer.hidden_by.map(|s| &f.bindings[s]);
+                let claim = if let Some(current) = other {
+                    let value = match answer.state {
+                        State::Moved(i) => Hidden::Moved(grid.visible(h.events[i].row)),
+                        State::Full(_) => Hidden::Full,
+                        State::Empty => Hidden::Empty,
+                    };
+                    Claim::Shadow {
                         name,
-                        line: grid.visible(h.events[id].row),
-                        // A unique move ID stays until the next write.
-                        refilled: h.exit[slot] != answer.state,
-                    },
-                    State::Full(_) => {
-                        if b.ty == Kind::String {
-                            Claim::Owns(name)
-                        } else {
-                            Claim::Holds(name, b.ty)
+                        value,
+                        spelling: b.spelling.clone(),
+                        by: current.label.clone(),
+                    }
+                } else {
+                    match answer.state {
+                        State::Empty => Claim::Empty(name),
+                        State::Moved(id) => Claim::Lost {
+                            name,
+                            line: grid.visible(h.events[id].row),
+                            // A unique move ID stays until the next write.
+                            refilled: h.exit[slot] != answer.state,
+                        },
+                        State::Full(_) => {
+                            if b.ty == Kind::String {
+                                Claim::Owns(name)
+                            } else {
+                                Claim::Holds(name, b.ty)
+                            }
                         }
                     }
                 };
                 let state = match (answer.read, answer.exclusive) {
+                    (false, false) if other.is_some() && matches!(answer.state, State::Full(_)) => {
+                        Access::Hidden
+                    }
                     (true, true) => Access::ReadWrite,
                     (true, false) => Access::Read,
                     _ => Access::None,
@@ -357,7 +397,8 @@ impl Contract {
                     first: gap.first,
                     last: gap.last,
                     state,
-                    word: Sentence::at(Fact::Gap(i, slot), claim, b.token),
+                    word: Sentence::at(Fact::Gap(i, slot), claim, b.token)
+                        .to(other.map(|v| v.token)),
                 });
             }
         }
@@ -368,10 +409,7 @@ impl Contract {
         let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f);
-        let mut discards = f
-            .statements
-            .iter()
-            .filter(|s| matches!(&s.action,written::Action::Evaluate(e) if e.ty==Kind::String));
+        let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
         let mut replacement = None;
         let mut exit = vec![None; f.bindings.len()];
@@ -450,13 +488,14 @@ impl Contract {
                         c.columns.push(Column {
                             label: temporary(Kind::String, n),
                             title: vec![],
+                            shadows: vec![],
                             changes: vec![],
                             intervals: vec![],
                             full: Access::Read,
                         });
                         c.use_input(h, *value, Destination::Discard(s), &mut seen)?;
                         let stmt = discards.next().context("missing statement")?;
-                        let token = end_token(file, stmt.site, ";")?;
+                        let token = end_token(file, *stmt, ";")?;
                         let word = Sentence::event(i, Claim::TemporaryEnd(n), token);
                         c.columns[s].close(i, row, word, Some(i));
                     }
@@ -467,7 +506,7 @@ impl Contract {
                 Return {
                     input: Input::Constant,
                 } => {
-                    let Some(written::Form::Literal(token)) = f.tail.as_ref().map(|e| &e.form)
+                    let Some(written::Form::Literal(token)) = f.body.result().map(|e| &e.form)
                     else {
                         bail!("literal return")
                     };
@@ -516,19 +555,24 @@ impl Contract {
             }
         }
         c.gaps(f, h, grid);
-        let brace = end_token(file, f.block, "}")?;
-        for (s, b) in f.bindings.iter().enumerate() {
-            let (why, destruction) = match (h.exit[s], exit[s]) {
-                (State::Moved(id), None) => (Exit::Moved(grid.visible(h.events[id].row)), None),
-                (State::Full(k), Some((id, value))) if b.ty == Kind::String && k == value => {
-                    (Exit::Dropped, Some(id))
-                }
-                (State::Empty, None) => (Exit::Plain, None),
-                (State::Full(_), None) if b.ty != Kind::String => (Exit::Plain, None),
-                _ => bail!("wrong exit destruction"),
-            };
-            let word = Sentence::at(Fact::End(s), Claim::Leaves(b.label.clone(), why), brace);
-            c.columns[s].close(h.events.len(), f.block.last, word, destruction);
+        ensure!(discards.next().is_none(), "missing discard");
+        for end in &h.closes {
+            let brace = end_token(file, end.block, "}")?;
+            for &s in &end.slots {
+                let b = &f.bindings[s];
+                ensure!(b.scope == end.block, "wrong closing brace");
+                let (why, destruction) = match (h.exit[s], exit[s]) {
+                    (State::Moved(id), None) => (Exit::Moved(grid.visible(h.events[id].row)), None),
+                    (State::Full(k), Some((id, value))) if b.ty == Kind::String && k == value => {
+                        (Exit::Dropped, Some(id))
+                    }
+                    (State::Empty, None) => (Exit::Plain, None),
+                    (State::Full(_), None) if b.ty != Kind::String => (Exit::Plain, None),
+                    _ => bail!("wrong exit destruction"),
+                };
+                let word = Sentence::at(Fact::End(s), Claim::Leaves(b.label.clone(), why), brace);
+                c.columns[s].close(end.cut, b.scope.last, word, destruction);
+            }
         }
         for col in &mut c.columns {
             col.changes.sort_by_key(|change| change.order);

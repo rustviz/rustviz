@@ -96,7 +96,20 @@ pub enum Exit {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Hidden {
+    Full,
+    Empty,
+    Moved(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    Shadow {
+        name: String,
+        value: Hidden,
+        spelling: String,
+        by: String,
+    },
     Heading(String, Kind),
     Fixed(String),
     Parameter(String, Kind),
@@ -156,6 +169,19 @@ impl Claim {
                 };
                 format!("{name} moved on L{line}, so you can’t use {name}{end}.")
             }
+            Shadow {
+                name,
+                value,
+                spelling,
+                by,
+            } => {
+                let before = match value {
+                    Hidden::Full => "still has its value, but".to_owned(),
+                    Hidden::Empty => "has no value, and".to_owned(),
+                    Hidden::Moved(line) => format!("moved on L{line}, and"),
+                };
+                format!("{name} {before} here {spelling} means {by}.")
+            }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
@@ -195,6 +221,10 @@ fn suffix(n: usize) -> String {
     if n <= 1 {
         return String::new();
     }
+    number(n)
+}
+
+pub fn number(n: usize) -> String {
     n.to_string()
         .bytes()
         .map(|b| char::from_u32(0x2080 + u32::from(b - b'0')).unwrap())

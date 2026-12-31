@@ -15,18 +15,36 @@ pub(super) type Slot = usize;
 
 #[derive(Serialize)]
 pub(super) struct Function {
-    pub block: Site,
+    #[serde(flatten)]
+    pub body: Scope,
+    #[serde(skip)]
+    pub discards: Vec<Site>,
     /// Row boundaries inside a token are not places for statements.
     #[serde(skip)]
     pub in_comment: BTreeSet<usize>,
     pub result: Kind,
     pub parameters: usize,
     pub bindings: Vec<Binding>,
+    pub busiest: Option<(usize, usize)>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Scope {
+    pub block: Site,
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminal: Option<Site>,
-    pub busiest: Option<(usize, usize)>,
+}
+
+impl Scope {
+    pub fn result(&self) -> Option<&Expr> {
+        let mut e = self.tail.as_ref()?;
+        while let Form::Block(body) = &e.form {
+            e = body.tail.as_ref()?;
+        }
+        Some(e)
+    }
 }
 
 #[derive(Serialize)]
@@ -34,6 +52,12 @@ pub(super) struct Binding {
     pub name: String,
     #[serde(skip)]
     pub label: String,
+    #[serde(skip)]
+    pub spelling: String,
+    #[serde(skip)]
+    pub declared: Site,
+    #[serde(skip)]
+    pub scope: Site,
     pub token: Site,
     pub ty: Kind,
     pub mutable: bool,
@@ -66,6 +90,7 @@ pub(super) struct Place {
 
 #[derive(Serialize)]
 pub(super) enum Form {
+    Block(Box<Scope>),
     Literal(Site),
     Read(Place),
     Assign {
@@ -208,7 +233,8 @@ struct Reader<'a, 'tcx> {
     cx: TyCtxt<'tcx>,
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
-    names: BTreeSet<String>,
+    visible: HashMap<String, Vec<Slot>>,
+    discards: Vec<Site>,
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
@@ -219,19 +245,22 @@ impl<'tcx> Reader<'_, 'tcx> {
         *self.transfers.entry(site.first).or_default() += 1;
     }
 
-    fn bind(&mut self, p: &hir::Pat<'tcx>) -> Check<Slot> {
+    fn bind(&mut self, p: &hir::Pat<'tcx>, declared: Span, scope: Site) -> Check<Slot> {
         source(self.cx, p.hir_id, p.span)?;
         let P::Binding(hir::BindingMode(hir::ByRef::No, mode), id, ident, None) = p.kind else {
             return Err((Pattern, p.span));
         };
         let slot = self.bindings.len();
         let name = ident.name.to_string();
-        if !self.names.insert(name.clone()) || self.locals.insert(id, slot).is_some() {
+        if self.locals.insert(id, slot).is_some() {
             return Err((Name, p.span));
         }
         self.bindings.push(Binding {
             name,
+            declared: self.file.written(declared)?,
+            scope,
             label: ident.to_string(),
+            spelling: ident.to_string(),
             token: self.file.written(ident.span)?,
             ty: kind(self.cx, self.types.pat_ty(p), p.span)?,
             mutable: mode == hir::Mutability::Mut,
@@ -256,12 +285,16 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Projection, e.span));
         };
         let slot = *self.locals.get(&id).ok_or((Projection, e.span))?;
-        let token = path
-            .segments
-            .last()
-            .ok_or((MissingSource, e.span))?
-            .ident
-            .span;
+        let ident = path.segments.last().ok_or((MissingSource, e.span))?.ident;
+        if self
+            .visible
+            .get(ident.name.as_str())
+            .and_then(|stack| stack.last())
+            != Some(&slot)
+        {
+            return Err((Name, e.span));
+        }
+        let token = ident.span;
         Ok(Place {
             slot,
             token: self.file.written(token)?,
@@ -348,6 +381,82 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
+    fn block(&mut self, block: &'tcx hir::Block<'tcx>, outer: bool) -> Check<Scope> {
+        source(self.cx, block.hir_id, block.span)?;
+        if block.targeted_by_break || !matches!(block.rules, hir::BlockCheckMode::DefaultBlock) {
+            return Err((Block, block.span));
+        }
+        let site = self.file.written(block.span)?;
+        let mut statements = Vec::new();
+        let mut terminal = None;
+        let mut tail = block.expr;
+        for (i, stmt) in block.stmts.iter().enumerate() {
+            source(self.cx, stmt.hir_id, stmt.span)?;
+            let action = match stmt.kind {
+                S::Let(l)
+                    if l.els.is_none()
+                        && l.super_.is_none()
+                        && matches!(l.source, hir::LocalSource::Normal) =>
+                {
+                    // Reserve the lexical number now. Only a completed let
+                    // can be found by a subsequent use of this spelling.
+                    let slot = self.bind(l.pat, stmt.span, site)?;
+                    let value = l.init.map(|e| self.expr(e)).transpose()?;
+                    self.activate(slot);
+                    Action::Let { slot, value }
+                }
+                S::Semi(
+                    e @ hir::Expr {
+                        kind: E::Ret(Some(operand)),
+                        ..
+                    },
+                ) if outer && i + 1 == block.stmts.len() && tail.is_none() => {
+                    // The never-typed control node has no value. Preserve
+                    // its own boundary and check the actual operand below.
+                    source(self.cx, e.hir_id, e.span)?;
+                    terminal = Some(self.file.written(stmt.span)?);
+                    tail = Some(*operand);
+                    break;
+                }
+                S::Semi(e) | S::Expr(e) => {
+                    let value = self.expr(e)?;
+                    if value.ty == Kind::String {
+                        self.discards.push(self.file.written(stmt.span)?);
+                    }
+                    Action::Evaluate(value)
+                }
+                _ => return Err((UnsupportedStatement, stmt.span)),
+            };
+            statements.push(Statement {
+                site: self.file.written(stmt.span)?,
+                action,
+            });
+        }
+
+        let tail = tail.map(|e| self.expr(e)).transpose()?;
+        for s in statements.iter().rev() {
+            if let Action::Let { slot, .. } = s.action {
+                self.visible
+                    .get_mut(&self.bindings[slot].name)
+                    .unwrap()
+                    .pop();
+            }
+        }
+        Ok(Scope {
+            block: site,
+            statements,
+            tail,
+            terminal,
+        })
+    }
+
+    fn activate(&mut self, slot: Slot) {
+        self.visible
+            .entry(self.bindings[slot].name.clone())
+            .or_default()
+            .push(slot);
+    }
+
     fn expr(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
         let site = self.plain(e)?;
         let ty = kind(self.cx, self.types.expr_ty(e), e.span)?;
@@ -365,11 +474,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                 // operand in the link, even when it starts later.
                 Form::Literal(self.file.written(self.start(e.span)?.to(arg.span))?)
             }
+            // Replacement of a String after an inner close cannot
+            // share a row with a move made before that close.
+            E::Assign(_, rhs, _) if matches!(rhs.kind, E::Block(..)) => {
+                return Err((Block, rhs.span))
+            }
             E::Assign(left, right, _) => Form::Assign {
                 value: Box::new(self.expr(right)?),
                 target: self.place(left)?,
             },
             E::Call(f, args) => self.call(f, args, ty)?,
+            E::Block(b, None) => Form::Block(Box::new(self.block(b, false)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(..)
             | E::Match(..)
@@ -390,62 +505,24 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         cx: tcx,
         types: tcx.typeck(def),
         file,
-        names: BTreeSet::new(),
+        visible: HashMap::new(),
+        discards: vec![],
         locals: HashMap::new(),
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
     };
-    for param in body.params {
-        let slot = r.bind(param.pat)?;
-        r.charge(r.bindings[slot].token);
-    }
     let e = body.value;
     source(tcx, e.hir_id, e.span)?;
     let E::Block(block, None) = e.kind else {
         return Err((Block, e.span));
     };
-    if block.targeted_by_break || !matches!(block.rules, hir::BlockCheckMode::DefaultBlock) {
-        return Err((Block, block.span));
+    let site = file.written(block.span)?;
+    for param in body.params {
+        let slot = r.bind(param.pat, param.span, site)?;
+        r.activate(slot);
+        r.charge(r.bindings[slot].token);
     }
-    let mut statements = Vec::new();
-    let mut terminal = None;
-    let mut tail = block.expr;
-    for (i, stmt) in block.stmts.iter().enumerate() {
-        source(tcx, stmt.hir_id, stmt.span)?;
-        let action = match stmt.kind {
-            S::Let(l)
-                if l.els.is_none()
-                    && l.super_.is_none()
-                    && matches!(l.source, hir::LocalSource::Normal) =>
-            {
-                // A declaration enters scope after its initializer.
-                let value = l.init.map(|e| r.expr(e)).transpose()?;
-                Action::Let {
-                    slot: r.bind(l.pat)?,
-                    value,
-                }
-            }
-            S::Semi(
-                e @ hir::Expr {
-                    kind: E::Ret(Some(operand)),
-                    ..
-                },
-            ) if i + 1 == block.stmts.len() && tail.is_none() => {
-                // The never-typed control node has no value. Preserve
-                // its own boundary and check the actual operand below.
-                source(tcx, e.hir_id, e.span)?;
-                terminal = Some(file.written(stmt.span)?);
-                tail = Some(*operand);
-                break;
-            }
-            S::Semi(e) | S::Expr(e) => Action::Evaluate(r.expr(e)?),
-            _ => return Err((UnsupportedStatement, stmt.span)),
-        };
-        statements.push(Statement {
-            site: file.written(stmt.span)?,
-            action,
-        });
-    }
+    let scope = r.block(block, true)?;
     use ty::adjustment::{Adjust, Adjustment as Coercion};
     // The function body ending in a return diverges. This adjustment
     // applies only to the block, never to the value being returned.
@@ -454,20 +531,30 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         [Coercion {
             kind: Adjust::NeverToAny,
             target,
-        }] if terminal.is_some()
+        }] if scope.terminal.is_some()
             && r.types.expr_ty(e).is_never()
             && kind(tcx, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),
     }
-    let tail = tail.map(|e| r.expr(e)).transpose()?;
-    if tail.as_ref().is_some_and(|e| e.ty != result) {
+    if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
     let busiest = r
         .transfers
         .into_iter()
         .max_by_key(|&(line, n)| (n, std::cmp::Reverse(line)));
-    let block = file.written(block.span)?;
+    let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, var) in r.bindings.iter().enumerate() {
+        by_name.entry(var.name.clone()).or_default().push(i);
+    }
+    for slots in by_name.into_values().filter(|v| v.len() > 1) {
+        for (rank, i) in slots.into_iter().enumerate() {
+            r.bindings[i]
+                .label
+                .push_str(&super::words::number(rank + 1));
+        }
+    }
+    let block = scope.block;
     let text = file.snippet(block);
     let mut in_comment = BTreeSet::new();
     let mut row = block.first;
@@ -482,14 +569,12 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         offset = end;
     }
     Ok(Function {
-        block,
+        body: scope,
+        discards: r.discards,
         in_comment,
         result,
         parameters: body.params.len(),
         bindings: r.bindings,
-        statements,
-        tail,
-        terminal,
         busiest,
     })
 }

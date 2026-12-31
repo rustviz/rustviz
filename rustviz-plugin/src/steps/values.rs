@@ -2,7 +2,7 @@
 //! lifetimes and the picture cannot contribute an answer here.
 use super::{
     history::{Action::*, *},
-    written::{Action as Statement, Expr, Form, Function, Place, Slot},
+    written::{Action as Statement, Expr, Form, Function, Place, Scope, Slot},
     Kind,
 };
 use serde::Serialize;
@@ -24,16 +24,25 @@ struct Pending {
     row: Option<usize>,
 }
 
+enum Destination {
+    Local(Place),
+    Caller,
+    Operand,
+}
+
 struct Cut {
     first: usize,
     last: usize,
     at: usize,
+    active: Vec<Slot>,
     states: Vec<State>,
 }
 
 struct Frame<'a> {
     f: &'a Function,
     slots: Vec<State>,
+    active: Vec<Slot>,
+    closes: Vec<Close>,
     events: Vec<Event>,
     cuts: Vec<Cut>,
 }
@@ -55,7 +64,8 @@ impl Frame<'_> {
                     first,
                     last,
                     at: self.events.len(),
-                    states: self.slots.clone(),
+                    active: self.active.clone(),
+                    states: self.active.iter().map(|&slot| self.slots[slot]).collect(),
                 });
             }
         };
@@ -118,7 +128,16 @@ impl Frame<'_> {
     }
 
     fn eval(&mut self, e: &Expr) -> Check<Pending> {
+        self.expression(e, None)
+    }
+
+    // Only the immediate expression can supply the anonymous unit
+    // at a closing brace. No operand inherits that date.
+    fn expression(&mut self, e: &Expr, unit_end: Option<usize>) -> Check<Pending> {
         match &e.form {
+            Form::Block(b) => self
+                .scope(b, e.ty, Destination::Operand, false)?
+                .ok_or(Error::MissingResult),
             Form::Literal(_) => Ok(Pending {
                 input: Input::Constant,
                 row: None,
@@ -138,7 +157,7 @@ impl Frame<'_> {
                 args,
                 text,
             } => {
-                let mut row = path.first;
+                let mut row = unit_end.unwrap_or(path.first);
                 let mut inputs = Vec::new();
                 if text.is_some() {
                     inputs.push(Input::Constant);
@@ -146,7 +165,7 @@ impl Frame<'_> {
                 for arg in args {
                     let value = self.eval(arg)?;
                     if let Some(last) = value.row {
-                        row = last;
+                        row = row.max(last);
                     }
                     inputs.push(value.input);
                 }
@@ -171,15 +190,25 @@ impl Frame<'_> {
         match statement {
             Statement::Let { slot, value } => {
                 let slot = *slot;
-                let init = value.as_ref().map(|e| self.eval(e)).transpose()?;
                 let token = self.f.bindings[slot].token;
-                debug_assert_eq!(self.slots.len(), slot);
-                self.slots.push(State::Empty);
-                if let Some(value) = init {
-                    self.install(Place { slot, token }, value);
-                } else {
-                    self.emit(token.first, Empty { slot });
+                let target = Place { slot, token };
+                match value {
+                    Some(Expr {
+                        form: Form::Block(inner),
+                        ty,
+                        ..
+                    }) => {
+                        self.scope(inner, *ty, Destination::Local(target), false)?;
+                    }
+                    Some(e) => {
+                        let value = self.eval(e)?;
+                        self.install(target, value);
+                    }
+                    None => {
+                        self.emit(token.first, Empty { slot });
+                    }
                 }
+                self.active.push(slot);
             }
             Statement::Evaluate(e) => {
                 let result = self.eval(e)?;
@@ -200,58 +229,120 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn tail(&mut self, e: &Expr) -> Check<Option<(usize, Input)>> {
-        let value = self.eval(e)?;
-        let row = match (&e.form, value.row) {
-            // No caller transfer for a bare () or the unit left by a
-            // store. A named unit still has an actual copy occurrence.
-            (Form::Assign { .. } | Form::Literal(_), _) if e.ty == Kind::Unit => return Ok(None),
-            (Form::Literal(token), _) => token.first,
-            (_, Some(row)) => row,
-            (_, None) => return Err(Error::MissingResult),
+    fn scope(
+        &mut self,
+        body: &Scope,
+        ty: Kind,
+        dest: Destination,
+        outer: bool,
+    ) -> Check<Option<Pending>> {
+        let base = if outer { 0 } else { self.active.len() };
+        let mut last = body.block.first;
+        for s in &body.statements {
+            self.gap(last, s.site.first);
+            self.statement(&s.action, s.site.last)?;
+            last = s.site.last;
+        }
+        let end = body.block.last;
+        let after = ty == Kind::Unit && body.terminal.is_none();
+        if let Some(tail) = &body.tail {
+            self.gap(last, body.terminal.unwrap_or(tail.site).first);
+            last = tail.site.last;
+        }
+        // A block in tail position inherits the very same destination.
+        // Its receipt, if any, must precede the inner destructions.
+        let mut pending = if let Some(Expr {
+            form: Form::Block(child),
+            ..
+        }) = &body.tail
+        {
+            let pending = self.scope(child, ty, dest, false)?;
+            if after {
+                self.gap(last, end);
+            }
+            pending
+        } else {
+            let unit_end = (ty == Kind::Unit && !outer).then_some(end);
+            let mut result = match &body.tail {
+                Some(e) => self.expression(e, unit_end)?,
+                None => Pending {
+                    input: Input::Constant,
+                    row: None,
+                },
+            };
+            // For a direct unit tail the edit includes a semicolon. It
+            // evaluates the tail but intercepts its outward delivery.
+            if after {
+                self.gap(last, end);
+            }
+            if unit_end.is_some() && result.input == Input::Constant {
+                result.row = unit_end;
+            } else if let Some(Expr {
+                form: Form::Literal(site),
+                ..
+            }) = &body.tail
+            {
+                result.row = Some(site.first);
+            }
+            match dest {
+                Destination::Operand => Some(result),
+                Destination::Local(target) => {
+                    self.install(target, result);
+                    None
+                }
+                Destination::Caller => {
+                    if ty != Kind::Unit || result.input != Input::Constant {
+                        let row = result.row.ok_or(Error::MissingResult)?;
+                        self.emit(
+                            row,
+                            Return {
+                                input: result.input,
+                            },
+                        );
+                    }
+                    None
+                }
+            }
         };
-        Ok(Some((row, value.input)))
+        let slots = self.active.split_off(base);
+        if !slots.is_empty() {
+            for &slot in slots.iter().rev() {
+                self.destroy(slot, end, Cause::Exit(slot));
+            }
+            self.closes.push(Close {
+                block: body.block,
+                slots,
+                cut: self.events.len(),
+                outer,
+            });
+        }
+        // The supplying occurrence keeps its own date. Its consumer
+        // cannot run until after the block's last effect.
+        if let Some(p) = &mut pending {
+            p.row = Some(end);
+        }
+        Ok(pending)
     }
 }
 
 pub(super) fn evaluate(f: &Function) -> Check<History> {
     let mut frame = Frame {
         f,
-        slots: vec![],
+        slots: vec![State::Empty; f.bindings.len()],
+        active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        closes: vec![],
     };
     for slot in 0..f.parameters {
         let id = frame.emit(f.bindings[slot].token.first, Enter { slot });
-        frame.slots.push(State::Full(id));
+        frame.slots[slot] = State::Full(id);
     }
-    let mut last = f.block.first;
-    for s in &f.statements {
-        frame.gap(last, s.site.first);
-        frame.statement(&s.action, s.site.last)?;
-        last = s.site.last;
-    }
-    let mut result = None;
-    if let Some(tail) = &f.tail {
-        frame.gap(last, f.terminal.unwrap_or(tail.site).first);
-        result = frame.tail(tail)?;
-        last = tail.site.last;
-    }
-    if f.result == Kind::Unit && f.terminal.is_none() {
-        // With a unit tail, the edit includes a semicolon after it.
-        frame.gap(last, f.block.last);
-    }
-    // An inserted statement after a unit tail would still evaluate
-    // that tail, but it would not pass its value to the caller.
-    if let Some((row, input)) = result {
-        frame.emit(row, Return { input });
-    }
-    for slot in (0..frame.slots.len()).rev() {
-        frame.destroy(slot, f.block.last, Cause::Exit(slot));
-    }
+    frame.scope(&f.body, f.result, Destination::Caller, true)?;
     Ok(History {
         gaps: answer(f, &frame.events, frame.cuts),
         exit: frame.slots,
+        closes: frame.closes,
         events: frame.events,
     })
 }
@@ -276,20 +367,28 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
             }
         }
         end = cut.at;
+        let mut meanings = std::collections::BTreeMap::new();
+        for &slot in &cut.active {
+            meanings.insert(&f.bindings[slot].name, slot);
+        }
         let slots = cut
-            .states
-            .into_iter()
-            .enumerate()
-            .map(|(slot, state)| {
+            .active
+            .iter()
+            .zip(cut.states)
+            .map(|(&slot, state)| {
                 let binding = &f.bindings[slot];
-                let read = matches!(state, State::Full(_));
+                let current = meanings[&binding.name];
+                let visible = current == slot;
+                let read = visible && matches!(state, State::Full(_));
                 Answer {
                     state,
+                    hidden_by: (!visible).then_some(current),
                     read,
                     exclusive: read && binding.mutable,
                     take: (binding.ty == Kind::String)
                         .then_some(read && next[slot] != Some(Next::Demand)),
-                    assign: binding.mutable || (state == State::Empty && next[slot].is_none()),
+                    assign: visible
+                        && (binding.mutable || (state == State::Empty && next[slot].is_none())),
                 }
             })
             .collect();
@@ -297,6 +396,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
             first: cut.first,
             last: cut.last,
             cut: cut.at,
+            active: cut.active,
             slots,
         });
     }

@@ -87,6 +87,37 @@ impl File {
         self.site(span).ok_or((Reason::MissingSource, span))
     }
 
+    // Read the actual MIR operand. Its enclosing parentheses have been
+    // kept in the span. For an identifier or a literal we need just the
+    // first meaningful token. For a callee retain the whole path.
+    pub fn token(&self, span: Span, path: bool) -> Check<Site> {
+        let text = self.snippet(self.written(span)?);
+        let mut at = span.lo();
+        let mut range: Option<Span> = None;
+        for t in tokenize(text, FrontmatterAllowed::No) {
+            let here = span.with_lo(at).with_hi(at + BytePos(t.len));
+            at = here.hi();
+            if matches!(
+                t.kind,
+                K::Whitespace
+                    | K::LineComment { .. }
+                    | K::BlockComment { .. }
+                    | K::OpenParen
+                    | K::CloseParen
+            ) {
+                continue;
+            }
+            if t.kind == K::Ident && self.snippet(self.written(here)?) == "mut" {
+                continue;
+            }
+            if !path {
+                return self.written(here);
+            }
+            range = Some(range.map_or(here, |s| s.to(here)));
+        }
+        self.written(range.ok_or((Reason::MissingSource, span))?)
+    }
+
     pub fn snippet(&self, s: Site) -> &str {
         &self.text[s.start..s.end]
     }

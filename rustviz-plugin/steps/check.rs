@@ -318,8 +318,8 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
         [
             ("reference", "Outside"),
             ("branch", "Outside"),
-            ("again", "Outside"),
-            ("block", "Outside"),
+            ("again", "Inside"),
+            ("block", "Inside"),
             ("erased", "Outside"),
             ("forwarded", "Outside"),
             ("named", "Outside"),
@@ -327,9 +327,18 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
         ],
         "{rows:?}"
     );
-    assert_eq!(rows[2]["written"]["Err"]["reason"], "Name");
-    assert_eq!(rows[2]["lowered"]["Err"]["reason"], "Name");
-    assert_eq!(rows[3]["written"]["Err"]["reason"], "Block");
+    assert_eq!(
+        rows[2]["written"]["Ok"]["bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        rows[2]["lowered"]["Ok"]["roots"].as_object().unwrap().len(),
+        2
+    );
+    assert!(rows[3]["written"]["Ok"].is_object());
     assert!(rows[3]["lowered"]["Ok"].is_object());
     for (i, why) in [(4, "Attribute"), (5, "Expansion")] {
         assert_eq!(rows[i]["written"]["Err"]["reason"], why);
@@ -872,4 +881,108 @@ fn an_assignment_contributes_a_date_even_when_the_operand_is_unit() {
             ("Return", 16),
         ]
     );
+}
+
+#[test]
+fn a_pending_declaration_has_a_number_but_does_not_hide_yet() {
+    let p = checked("8/names");
+    let h = &p[1]["values"]["Ok"];
+    let g = |row| {
+        h["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["first"] == row)
+            .unwrap()
+    };
+    assert_eq!(g(18)["active"], json!([0, 2]));
+    assert_eq!(g(18)["slots"][0]["hidden_by"], 2);
+    assert_eq!(g(18)["slots"][1]["state"], json!({"Full":2}));
+    assert_eq!(g(20)["slots"][0]["hidden_by"], 1);
+    assert_eq!(g(22)["active"], json!([0, 1, 3]));
+    assert_eq!(g(22)["slots"][0]["hidden_by"], 3);
+    assert_eq!(g(23)["slots"][1]["read"], true);
+
+    let first = &p[0]["values"]["Ok"];
+    let at = gap(first, 10);
+    for (slot, winner) in [(0, 7), (1, 5), (3, 6), (4, 7)] {
+        assert_eq!(at[slot]["hidden_by"], winner);
+        for question in ["read", "take", "exclusive", "assign"] {
+            assert_eq!(at[slot][question], false);
+        }
+    }
+    assert_eq!(at[0]["state"], json!({"Full":0}));
+    assert_eq!(at[1]["state"], json!({"Moved":4}));
+    assert_eq!(at[3]["state"], "Empty");
+    assert_eq!(gap(first, 11)[0]["exclusive"], true);
+    let events = &first["events"];
+    for (i, slot) in [(11, 7), (12, 5), (13, 4)] {
+        assert_eq!(events[i]["cause"], json!({"Exit":slot}));
+    }
+}
+
+#[test]
+fn a_receipt_precedes_inner_drops_and_a_consumer_waits_for_them() {
+    let p = checked("8/tails");
+    assert_eq!(
+        ledger(&p),
+        [
+            ("send", "Inside"),
+            ("units", "Inside"),
+            ("not_a_store", "Outside"),
+            ("not_an_exit", "Outside")
+        ]
+    );
+    let h = &p[0]["values"]["Ok"];
+    assert_eq!(
+        ops(h)[6..],
+        [
+            ("Read", 8),
+            ("Write", 8),
+            ("Drop", 9),
+            ("Drop", 10),
+            ("Call", 12),
+            ("Write", 12),
+            ("Read", 13),
+            ("Return", 13),
+            ("Drop", 14)
+        ]
+    );
+    assert_eq!(h["events"][7]["target"]["slot"], 2);
+    let u = &p[1]["values"]["Ok"];
+    assert_eq!(
+        ops(u)[3..],
+        [
+            ("Read", 21),
+            ("Write", 21),
+            ("Write", 25),
+            ("Write", 26),
+            ("Write", 27),
+            ("Write", 29)
+        ]
+    );
+    assert_eq!(u["gaps"][4]["cut"], 4);
+    assert_eq!(u["gaps"][5]["cut"], 5);
+
+    let operands = checked("8/operands");
+    let h = &operands[1]["values"]["Ok"];
+    assert_eq!(
+        ops(h)[11..],
+        [
+            ("Read", 12),
+            ("Call", 13),
+            ("Drop", 13),
+            ("Write", 13),
+            ("Call", 15),
+            ("Write", 15),
+            ("Read", 16),
+            ("Drop", 17),
+            ("Drop", 17)
+        ]
+    );
+    assert_eq!(h["events"][12]["args"], json!([{"From":5},{"From":11}]));
+    assert_eq!(h["events"][13]["value"], 10);
+    assert_eq!(h["events"][18]["cause"], json!({"Exit":5}));
+    assert_eq!(h["events"][19]["cause"], "Discard");
+    assert_eq!(h["events"][19]["value"], 17);
 }
