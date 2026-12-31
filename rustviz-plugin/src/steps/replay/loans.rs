@@ -4,6 +4,7 @@
 mod activation;
 mod calls;
 mod format;
+mod invalidations;
 mod relations;
 
 use super::{Check, Error, Machine, Outline};
@@ -328,7 +329,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.arguments(m.tcx, h, input)?;
     walk.activations(h)?;
     walk.intervals(m.tcx, h)?;
-    walk.losses(h)?;
+    walk.losses(h, input)?;
     walk.questions(m, h)?;
     Ok(walk.evidence)
 }
@@ -946,7 +947,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             .ok_or(bad(i, "no carrier at last point"))
     }
 
-    fn losses(&self, h: &mut History) -> Check<()> {
+    fn losses(&self, h: &mut History, input: &PoloniusInput) -> Check<()> {
+        let first = self.first_conflicts(h, input)?;
         let vars = &self.outline.vars;
         let mut closed = vec![h.events.len(); vars.len()];
         for close in &h.closes {
@@ -954,102 +956,42 @@ impl<'tcx> Walk<'_, 'tcx> {
                 closed[slot] = close.cut;
             }
         }
-        // A later copy could lengthen an otherwise finished loan.
-        // Look forward from the issue to the first conflict, even
-        // when rustc has no remaining loan on the original program.
+        // Different names for the same address can close at
+        // different times. Only a still visible name can lose a use.
         for value in h.shared.references.values_mut() {
             let slot = value.slot;
             let Origin::Issue(k) = value.origin else {
                 continue;
             };
-            let owner = h.shared.loans[&k].owner;
-            let a = &vars[owner];
-            let mut loss = None;
-            for j in k + 1..closed[slot].min(closed[owner]) {
-                match h.events[j].action {
-                    Borrow { source, .. } if source.slot == owner => {
-                        let reserve = self.path[self.points[j] - 1];
-                        let data = self
-                            .facts
-                            .borrow_set
-                            .location_map()
-                            .get(&reserve)
-                            .ok_or(bad(j, "missing later issue"))?;
-                        if matches!(
-                            data.kind(),
-                            mir::BorrowKind::Mut {
-                                kind: mir::MutBorrowKind::Default
-                            }
-                        ) {
-                            loss = Some(Loss::Borrow(j));
-                            break;
-                        }
+            let loss = match first[&k] {
+                Loss::Close(owner) if vars[owner].scope.end < vars[slot].scope.end => {
+                    let stop = *self
+                        .dead
+                        .get(&vars[owner].local)
+                        .ok_or(bad(k, "missing storage end"))?;
+                    if stop <= self.points[k]
+                        || stop
+                            >= self
+                                .dead
+                                .get(&vars[slot].local)
+                                .copied()
+                                .unwrap_or(self.path.len() + 1)
+                    {
+                        return Err(bad(k, "storage order"));
                     }
-                    Call { .. } => {
-                        let loc = self.path[self.points[j] - 1];
-                        let set = &self.facts.borrow_set;
-                        if set.activation_map().get(&loc).is_some_and(|activated| {
-                            activated
-                                .iter()
-                                .any(|&l| set[l].borrowed_place().local == a.local)
-                        }) {
-                            loss = Some(Loss::Activation(j));
-                            break;
-                        }
-                    }
-                    Read {
-                        source,
-                        mode: Mode::Move,
-                        ..
-                    } if source.slot == owner => {
-                        loss = Some(Loss::Move(j));
-                        break;
-                    }
-                    Drop {
-                        value: old,
-                        cause: Cause::Replace(s),
-                    } if s == owner => {
-                        let at = self.points[j] - 1;
-                        let loc = self.path[at];
-                        let block = &self.facts.body[loc.block];
-                        if old != h.shared.loans[&k].receipt
-                            || loc.statement_index != block.statements.len()
-                            || !matches!(block.terminator().kind,
-                                mir::TerminatorKind::Drop {place,replace: true, ..}
-                                if place.as_local() == Some(a.local))
-                        {
-                            return Err(bad(at, "missing first conflict at replacing drop"));
-                        }
-                        loss = Some(Loss::Replace(j));
-                        break;
-                    }
-                    Write { target, .. } if target.slot == owner => {
-                        if a.kind.needs_drop() {
-                            return Err(bad(j, "write without replacing live value"));
-                        }
-                        loss = Some(Loss::Replace(j));
-                        break;
-                    }
-                    _ => {}
+                    Some(Loss::Close(owner))
                 }
-            }
-            if loss.is_none() && a.scope.end < vars[slot].scope.end {
-                let stop = *self
-                    .dead
-                    .get(&a.local)
-                    .ok_or(bad(k, "missing storage end"))?;
-                if stop <= self.points[k]
-                    || stop
-                        >= self
-                            .dead
-                            .get(&vars[slot].local)
-                            .copied()
-                            .unwrap_or(self.path.len() + 1)
-                {
-                    return Err(bad(k, "storage order"));
+                Loss::Close(_) => None,
+                cause @ (Loss::Move(at)
+                | Loss::Replace(at)
+                | Loss::Borrow(at)
+                | Loss::Activation(at)) => {
+                    if at >= closed[h.shared.loans[&k].owner] {
+                        return Err(bad(k, "conflict after owner close"));
+                    }
+                    (at < closed[slot]).then_some(cause)
                 }
-                loss = Some(Loss::Close(owner));
-            }
+            };
             value.lost = loss;
         }
         Ok(())
