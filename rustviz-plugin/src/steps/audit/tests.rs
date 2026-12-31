@@ -1165,11 +1165,122 @@ fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
 }
 
 #[test]
-fn reference_call_statements_and_forwarded_results_need_their_own_signs() {
+fn a_copy_and_its_sign_agree_on_the_call_and_the_unused_result() {
+    with_compiler("37/unused_copies", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for (old, new) in [
+            (
+                "p is copied into id. The reference it returns isn’t used.",
+                "p is copied into id.",
+            ),
+            ("p is copied into id.", "p moves into id."),
+            ("The immutable reference that id returns isn’t used.", "id"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(old));
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{old}");
+        }
+
+        // The two calls have identical text. Keep the function and
+        // operand tokens paired, but give the first sign the second
+        // sign's ranges. Also try putting the separate sign back.
+        for extra in [false, true] {
+            let mut p = draft();
+            let xml = &mut p.timeline_panel;
+            let (target, replacement) = {
+                let doc = Document::parse(xml).unwrap();
+                let mut signs = doc.descendants().filter(|n| {
+                    n.attribute("data-rv-kind") == Some("fn")
+                        && n.attribute("data-rv-line") == Some("15")
+                });
+                let sign = signs.next().unwrap();
+                let other = signs.next().unwrap();
+                assert!(signs.next().is_none());
+                assert_eq!(
+                    sign.attribute("data-tooltip-text"),
+                    other.attribute("data-tooltip-text")
+                );
+                if extra {
+                    let at = sign.range().end;
+                    (at..at, xml[sign.range()].to_owned())
+                } else {
+                    let attr = sign.attribute_node("data-rv-details").unwrap();
+                    let mut data: serde_json::Value = serde_json::from_str(attr.value()).unwrap();
+                    let second: serde_json::Value =
+                        serde_json::from_str(other.attribute("data-rv-details").unwrap()).unwrap();
+                    assert_ne!(data["pieces"], second["pieces"]);
+                    data["pieces"] = second["pieces"].clone();
+                    (attr.range_value(), data.to_string().replace('"', "&quot;"))
+                }
+            };
+            xml.replace_range(target, &replacement);
+            Document::parse(xml).unwrap();
+            assert!(publish(&file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn the_sign_on_the_second_argument_cannot_move_to_the_first() {
+    with_compiler("37/unused_ends", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let xml = &mut p.timeline_panel;
+        // Both signs name the same call, have the same Function
+        // fact, and share a height. Exchange only their captions.
+        let mut edits = vec![];
+        {
+            let doc = Document::parse(xml).unwrap();
+            let mut signs = doc.descendants().filter(|n| {
+                n.attribute("data-rv-kind") == Some("fn")
+                    && n.attribute("data-rv-line") == Some("7")
+            });
+            let left = signs.next().unwrap();
+            let right = signs.next().unwrap();
+            assert!(signs.next().is_none());
+            assert_eq!(
+                left.attribute("data-rv-var"),
+                right.attribute("data-rv-var")
+            );
+            for key in ["data-rv-details", "data-tooltip-text"] {
+                let a = left.attribute_node(key).unwrap().range_value();
+                let b = right.attribute_node(key).unwrap().range_value();
+                assert_ne!(xml[a.clone()], xml[b.clone()]);
+                let swap = (xml[b.clone()].to_owned(), xml[a.clone()].to_owned());
+                edits.extend([(a, swap.0), (b, swap.1)]);
+            }
+        }
+        edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        for (r, s) in edits {
+            xml.replace_range(r, &s);
+        }
+        Document::parse(xml).unwrap();
+        assert!(publish(&file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn both_attached_and_separate_function_signs_are_required() {
     for (name, phrase) in [
         (
             "30/last_use",
             "The immutable reference that id returns isn’t used.",
+        ),
+        (
+            "37/unused_signs",
+            "The immutable reference that keep returns isn’t used.",
+        ),
+        (
+            "37/unused_signs",
+            "The immutable reference that pass returns isn’t used.",
         ),
         (
             "30/forward",

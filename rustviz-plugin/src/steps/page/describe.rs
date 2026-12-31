@@ -316,6 +316,8 @@ struct Book<'a> {
     to: Vec<Destination>,
     builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
+    // Which existing arrow can explain an unused reference result?
+    unused: BTreeMap<Id, Fact>,
 }
 
 pub(super) fn body(
@@ -476,6 +478,7 @@ pub(super) fn body(
         h,
         body: b,
         builds: construction::mounts(f, h, &to),
+        unused: results::unused(h, &to),
         to,
         until,
     };
@@ -599,6 +602,14 @@ impl Book<'_> {
             .into_iter()
             .filter_map(|port| {
                 let caption = match port {
+                    Port::Function(id) if self.unused.get(&id) == Some(&word.fact) => {
+                        // This sign still dates its arrow. The sentence
+                        // describes the disposition of the result.
+                        Word {
+                            fact: Fact::Function(id),
+                            ..self.result_word(id)
+                        }
+                    }
                     Port::Function(id) => {
                         let (name, site) = &self.body.calls[&id];
                         Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
@@ -897,6 +908,9 @@ impl Book<'_> {
                     self.body.moments.push(Moment::dots(row, vec![dot]));
                 }
                 Port::Function(i) if ty.is_reference() => {
+                    if self.unused.contains_key(&i) {
+                        return;
+                    }
                     let mut m = Moment::dots(row, vec![]);
                     m.signs.push(Sign {
                         port: from,
@@ -929,6 +943,14 @@ impl Book<'_> {
             let claim = match from {
                 Port::Column(s) => {
                     let name = self.body.columns[s].label.clone();
+                    let to = match dest {
+                        Port::Function(call)
+                            if self.unused.get(&call) == Some(&Fact::Event(id)) =>
+                        {
+                            To::DiscardingCall(self.body.calls[&call].0.clone())
+                        }
+                        _ => to,
+                    };
                     if moved {
                         Claim::Move(name, to)
                     } else if self.h.shared.slices.contains(&id) {
@@ -942,7 +964,7 @@ impl Book<'_> {
                 }
                 Port::Function(_) => match to {
                     To::Caller => Claim::Return(ty.clone()),
-                    To::Named(name) => Claim::Assigned(name, ty.clone()),
+                    To::Named(name) | To::DiscardingCall(name) => Claim::Assigned(name, ty.clone()),
                 },
                 _ => unreachable!("only reads and calls supply a pending result"),
             };

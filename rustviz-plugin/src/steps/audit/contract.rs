@@ -1409,13 +1409,14 @@ impl Contract {
                 Build { .. } => bail!("construction without a consumer"),
                 Call { result, .. } if result.is_reference() => {
                     ensure!(c.unused.contains(&id), "missing recipient");
-                    c.free.insert(id, (e.row, None, c.results[&id].clone()));
+                    // Determine the sign after checking the loan ends.
                 }
                 Call { result, .. } if !scalar(result) => bail!("result without a consumer"),
                 _ => {}
             }
         }
         c.releases(f, h, grid)?;
+        c.unused_signs(h)?;
         c.gaps(file, f, h, grid)?;
         ensure!(discards.next().is_none(), "missing discard");
         for end in &h.closes {

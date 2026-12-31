@@ -385,6 +385,99 @@ impl Question<'_> {
     }
 }
 
+// Recover the chosen input from the public geometry. An unused
+// result gets its own track only if no arrow belongs to the call.
+fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a str> {
+    let mut signs = BTreeMap::new();
+    let mut counts = BTreeMap::new();
+    for sign in group
+        .children()
+        .filter(|m| m.attribute("data-rv-kind") == Some("fn"))
+    {
+        let id = sign.attribute("data-rv-var").unwrap();
+        *counts.entry(id).or_insert(0usize) += 1;
+        let name = sign.attribute("data-rv-label").unwrap();
+        let text = format!("The immutable reference that {name} returns isn’t used.");
+        if sign.attribute("data-tooltip-text") == Some(&text) {
+            assert!(signs.insert(id, sign).is_none());
+        }
+    }
+    let mut endpoints = BTreeMap::new();
+    for arrow in group
+        .children()
+        .filter(|m| m.attribute("data-rv-kind") == Some("arrow"))
+    {
+        for (port, input) in [("data-rv-to", true), ("data-rv-var", false)] {
+            let id = arrow.attribute(port).unwrap();
+            if signs.contains_key(id) {
+                endpoints
+                    .entry(id)
+                    .or_insert_with(Vec::new)
+                    .push((input, arrow));
+            }
+        }
+    }
+    let mut reads = BTreeSet::new();
+    for (id, sign) in signs {
+        let hit = sign.first_element_child().unwrap();
+        let x = number(hit, "x") + 10;
+        let y = number(hit, "y") + 13;
+        let d = caption(sign, source);
+        let mut incoming = BTreeMap::new();
+        let mut ends = BTreeMap::new();
+        for (input, arrow) in endpoints.remove(id).unwrap_or_default() {
+            let mut points = arrow
+                .first_element_child()
+                .unwrap()
+                .attribute("points")
+                .unwrap()
+                .split_whitespace();
+            let pt = if input {
+                points.next_back()
+            } else {
+                points.next()
+            }
+            .unwrap();
+            let (u, v) = pt.split_once(',').unwrap();
+            let at = (u.parse::<usize>().unwrap(), v.parse::<usize>().unwrap());
+            // Disjoint arrows can share a height. Order the
+            // operands by their own facts and check both axes.
+            let fact = &caption(arrow, source).items[0].fact;
+            if input {
+                let k = fact["Event"]
+                    .as_u64()
+                    .or_else(|| fact["Direct"][0].as_u64())
+                    .unwrap();
+                assert!(incoming.insert(k, (at, arrow)).is_none());
+            } else {
+                assert_eq!(arrow.attribute("data-rv-event"), Some("end_borrow"));
+                assert!(ends.insert(fact["Release"].as_u64().unwrap(), at).is_none());
+            }
+        }
+        assert_eq!(counts[id], (incoming.len() + ends.len()).max(1));
+        if let Some((_, &((u, v), arrow))) = incoming.last_key_value() {
+            assert_eq!((x.abs_diff(u), y), (10, v));
+            if arrow.attribute("data-rv-var").unwrap().starts_with('v')
+                && matches!(
+                    arrow.attribute("data-rv-event"),
+                    Some("copy" | "slice" | "move")
+                )
+            {
+                let input = caption(arrow, source);
+                assert_eq!(input.pieces[1], d.pieces[0]);
+                reads.insert(arrow.attribute("data-rv-id").unwrap());
+            }
+        } else if let Some((_, &(u, v))) = ends.first_key_value() {
+            assert_eq!((x.abs_diff(u), y), (10, v));
+        } else {
+            assert!(d.items[0].fact["Event"].is_number());
+            continue;
+        }
+        assert!(d.items[0].fact["Function"].is_number());
+    }
+    reads
+}
+
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
     // The diagram paints lines first. Recover possible issues for
     // the subject of each line independently of the text on it.
@@ -416,17 +509,36 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     let mut results = BTreeMap::new();
     let mut via_string = BTreeSet::new();
-    for mark in group
-        .children()
-        .filter(|n| matches!(n.attribute("data-rv-event"), Some("copy" | "slice")))
-    {
+    let unused = unused_signs(group, source);
+    for mark in group.children().filter(|n| {
+        matches!(
+            n.attribute("data-rv-event"),
+            Some("copy" | "slice" | "move")
+        )
+    }) {
         let d = caption(mark, source);
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
         let slot = mark.attribute("data-rv-to").unwrap();
         let direct = format!("{to} is assigned the immutable reference that {call} returns.");
         let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
-        let text = &d.items[0].text;
+        let mut text = d.items[0].text.as_str();
+        let suffix = " The reference it returns isn’t used.";
+        if unused.contains(mark.attribute("data-rv-id").unwrap()) {
+            text = text
+                .strip_suffix(suffix)
+                .expect("unused result on the argument");
+            match mark.attribute("data-rv-event").unwrap() {
+                "copy" => assert_eq!(text, format!("{call} is copied into {to}.")),
+                "move" => assert_eq!(text, format!("{call} moves into {to}.")),
+                _ => {}
+            }
+        } else {
+            assert!(!text.ends_with(suffix));
+        }
+        if mark.attribute("data-rv-event") == Some("move") {
+            continue;
+        }
         let sliced = mark.attribute("data-rv-event") == Some("slice");
         let returned = format!("{call} returns an immutable reference to a String. The caller receives a slice of that String.");
         let target = if slot == "caller" {
@@ -437,12 +549,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let read = format!("A slice of the String that {call} refers to goes {target}.");
         assert_eq!(
             sliced,
-            text.starts_with(&converted) || text == &read || text == &returned
+            text.starts_with(&converted) || text == read || text == returned
         );
-        if text == &returned {
+        if text == returned {
             assert_eq!(slot, "caller");
         }
-        if text == &read {
+        if text == read {
             let input = mark.attribute("data-rv-var").unwrap();
             assert!(string_inputs.contains(input));
             assert!(slot == "caller" || slot.starts_with('f') || slices.contains(slot));

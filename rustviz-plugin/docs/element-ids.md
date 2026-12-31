@@ -47,6 +47,14 @@ An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-r
 
 The text baseline is 5 below the first track of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. The stroke groups carry data-rv-state and polyline geometry for full_privilege, partial_privilege, hidden or full_privilege_uninit. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, slice, borrow or end_borrow. A slice arrow delivers a string slice taken through a shared reference to a String. A new borrow of a named String still has the borrow arrow when the receiving function takes a slice. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. A construction sign is a numbered diamond. The end carries no value. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
+For a discarded reference the ƒ on the last input arrow carries
+the result description. If there is no input arrow, look on the
+first separate end arrow from this call. The fact is Function
+with the call's identity. Its position dates the arrow. If neither
+arrow exists, the result has a separate ƒ with an Event fact at
+the return. In all cases the pieces identify the callee and each
+required argument. See [unused results](../steps/37-unused.md).
+
 ## Branch marks
 
 On a branching page, `data-rv-ways` on a mark below the headings

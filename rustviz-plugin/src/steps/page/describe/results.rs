@@ -3,6 +3,35 @@
 use super::*;
 use crate::steps::words::{Continuation, Receipt, ResultForm};
 
+// A call owns the signs on arrows into it. Prefer the last of
+// those arrows. If the only named operand was passed through a
+// nested call, the first separate end can still belong to this
+// call. The inner sign always describes the inner result.
+pub(super) fn unused(h: &History, to: &[Destination]) -> BTreeMap<Id, Fact> {
+    let discarded = |i| h.shared.results.contains_key(&i) && matches!(to[i], Destination::Unused);
+    let mut marks = BTreeMap::new();
+    for (id, dest) in to.iter().enumerate() {
+        if let Destination::Argument(call) = *dest {
+            if discarded(call)
+                && matches!(
+                    h.events[id].action,
+                    Read { .. } | Borrow { .. } | Build { .. }
+                )
+            {
+                marks.insert(call, Fact::Event(id));
+            }
+        }
+    }
+    for (id, end) in h.shared.ends.iter().enumerate() {
+        if let Holder::Argument { operand, call } = end.by {
+            if discarded(call) && end.issue != operand {
+                marks.entry(call).or_insert(Fact::Release(id));
+            }
+        }
+    }
+    marks
+}
+
 impl Book<'_> {
     fn receipt_of(&self, call: Id) -> (Receipt, Option<Site>) {
         match self.to[call] {

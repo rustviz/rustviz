@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "unused_copies",
+            include_str!("../../rustviz-plugin/steps/37/unused_copies.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "unused_ends",
+            include_str!("../../rustviz-plugin/steps/37/unused_ends.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "unused_signs",
+            include_str!("../../rustviz-plugin/steps/37/unused_signs.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "unused_inputs",
+            include_str!("../../rustviz-plugin/steps/37/unused_inputs.rs"),
+            (4, 0, 0),
+        ),
+        (
             "two_changes",
             include_str!("../../rustviz-plugin/steps/36/two_changes.rs"),
             (4, 0, 0),

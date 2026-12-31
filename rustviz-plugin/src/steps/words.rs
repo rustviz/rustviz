@@ -204,6 +204,8 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum To {
     Named(String),
+    /// A read directly into a call whose returned reference goes unused.
+    DiscardingCall(String),
     Caller,
 }
 
@@ -211,6 +213,7 @@ impl To {
     fn phrase(&self) -> String {
         match self {
             To::Named(name) => format!("into {name}"),
+            To::DiscardingCall(name) => format!("into {name}. The reference it returns isn’t used"),
             To::Caller => "to the caller".into(),
         }
     }
@@ -939,8 +942,8 @@ impl Claim {
                 format!("The String from {f} moves to the caller.")
             }
             Result(f, ty, to) if ty.moves() => format!("{f} moves {} {}.", ty.noun(), to.phrase()),
-            Result(f, ty, To::Named(x)) => format!("The {} from {f} goes into {x}.", ty.spelling()),
             Result(f, ty, To::Caller) => format!("{f} returns {} to the caller.", ty.noun()),
+            Result(f, ty, to) => format!("The {} from {f} goes {}.", ty.spelling(), to.phrase()),
             Return(ty) => {
                 let mut noun = ty.noun();
                 noun[..1].make_ascii_uppercase();
@@ -1289,6 +1292,9 @@ mod tests {
                 "x moved on L3, so you can’t use x until you assign it a new value.",
             ),
             (Copy(x(), into_y()), "x is copied into y."),
+            (Copy(x(), To::DiscardingCall("id".into())), "x is copied into id. The reference it returns isn’t used."),
+            (Move(x(), To::DiscardingCall("take".into())), "x moves into take. The reference it returns isn’t used."),
+            (SliceRead(x(), To::DiscardingCall("pass".into())), "A slice of the String that x refers to goes into pass. The reference it returns isn’t used."),
             (Copy(x(), To::Caller), "x is copied to the caller."),
             (UnusedCopy(x()), "x is copied, but the copy isn’t used."),
             (Move(x(), into_y()), "x moves into y."),

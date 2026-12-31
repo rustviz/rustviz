@@ -1920,15 +1920,153 @@ fn the_first_loss_names_the_conflicting_owner_and_keeps_both_links() {
 }
 
 #[test]
-fn a_forwarded_and_a_discarded_reference_each_get_a_result_sign() {
-    for (file,phrase) in [
-        ("30/forward","The immutable reference that keep returns is passed to see. Using it keeps x and y borrowed."),
-        ("30/last_use","The immutable reference that id returns isn’t used."),
+fn a_forwarded_result_keeps_its_own_sign() {
+    let page = draw("30/forward");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let phrase = "The immutable reference that keep returns is passed to see. Using it keeps x and y borrowed.";
+    assert_eq!(
+        marks(&doc, "fn")
+            .filter(|m| m.attribute("data-tooltip-text").unwrap().contains(phrase))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_existing_sign_links_the_unused_call_and_its_selected_positions() {
+    let mut pages = std::collections::BTreeMap::new();
+    for (file, row, name, count, expected) in [
+        (
+            "30/last_use",
+            "6",
+            "id",
+            1,
+            json!([[[6, 4, 6]], [[6, 7, 9]]]),
+        ),
+        (
+            "37/unused_copies",
+            "8",
+            "id",
+            1,
+            json!([[[8, 4, 6]], [[8, 7, 8]]]),
+        ),
+        (
+            "37/unused_ends",
+            "7",
+            "both",
+            2,
+            json!([[[7, 4, 8]], [[7, 9, 11]], [[7, 13, 15]]]),
+        ),
+        (
+            "37/unused_ends",
+            "10",
+            "both",
+            1,
+            json!([[[8, 4, 8]], [[9, 8, 10]], [[10, 8, 10]]]),
+        ),
+        (
+            "37/unused_ends",
+            "14",
+            "both",
+            3,
+            json!([[[14, 4, 8]], [[14, 9, 14]], [[14, 16, 21]]]),
+        ),
+        (
+            "37/unused_signs",
+            "11",
+            "as_str",
+            1,
+            json!([[[11, 6, 12]], [[11, 4, 5]]]),
+        ),
+        (
+            "37/unused_signs",
+            "12",
+            "pass",
+            1,
+            json!([[[12, 4, 8]], [[12, 9, 19]]]),
+        ),
+        ("37/unused_inputs", "10", "fixed", 1, json!([[[10, 4, 9]]])),
+        (
+            "37/unused_inputs",
+            "12",
+            "consume",
+            1,
+            json!([[[12, 4, 11]]]),
+        ),
+        (
+            "37/unused_inputs",
+            "13",
+            "choose",
+            2,
+            json!([[[13, 4, 10]], [[13, 11, 12]]]),
+        ),
     ] {
-        let page=draw(file);
-        let doc=Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-        assert_eq!(marks(&doc,"fn").filter(|m| m.attribute("data-tooltip-text").unwrap().contains(phrase)).count(),1);
+        let page = pages.entry(file).or_insert_with(|| draw(file));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut signs: Vec<_> = marks(&doc, "fn").filter(|&m| at(m, row, name)).collect();
+        assert_eq!(signs.len(), count, "{file} line {row}");
+        let phrase = format!("The immutable reference that {name} returns isn’t used.");
+        signs.retain(|m| m.attribute("data-tooltip-text") == Some(&phrase));
+        assert_eq!(signs.len(), 1);
+        let d = details(signs[0]);
+        assert!(d["items"][0]["fact"]["Function"].is_number());
+        assert_eq!(d["pieces"], expected);
     }
+}
+
+#[test]
+fn each_copy_points_to_its_own_call_even_with_two_on_one_line() {
+    let page = draw("37/unused_copies");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for shape in ["arrow", "dot"] {
+        let copies: Vec<_> = marks(&doc, shape).filter(|&m| at(m, "15", "p")).collect();
+        assert_eq!(copies.len(), 2);
+        for (m, start) in copies.into_iter().zip([4, 11]) {
+            assert_eq!(
+                m.attribute("data-tooltip-text"),
+                Some("p is copied into id. The reference it returns isn’t used.")
+            );
+            assert_eq!(
+                details(m)["pieces"],
+                json!([[[15, start + 3, start + 4]], [[15, start, start + 2]]])
+            );
+        }
+    }
+    let kept = marks(&doc, "arrow").find(|&m| at(m, "9", "p")).unwrap();
+    assert_eq!(
+        kept.attribute("data-tooltip-text"),
+        Some("p is copied into id.")
+    );
+    let end = marks(&doc, "arrow").find(|&m| at(m, "10", "id")).unwrap();
+    assert_eq!(end.attribute("data-rv-event"), Some("end_borrow"));
+    assert_eq!(
+        end.attribute("data-tooltip-text"),
+        Some("The result of id isn’t used, so this immutable borrow of x ends here.")
+    );
+}
+
+#[test]
+fn a_literal_or_a_nested_call_alone_still_needs_the_outer_sign() {
+    let page = draw("37/unused_signs");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, name) in [("8", "keep"), ("9", "text"), ("10", "keep")] {
+        let mut signs = marks(&doc, "fn").filter(|&m| at(m, row, name));
+        let d = details(signs.next().unwrap());
+        assert!(signs.next().is_none());
+        assert!(d["items"][0]["fact"]["Event"].is_number());
+        assert_eq!(
+            d["items"][0]["text"],
+            format!("The immutable reference that {name} returns isn’t used.")
+        );
+    }
+    let inner = marks(&doc, "fn").find(|&m| at(m, "10", "text")).unwrap();
+    assert_eq!(
+        inner.attribute("data-tooltip-text"),
+        Some("The immutable reference that text returns is passed to keep.")
+    );
+    let slice = marks(&doc, "arrow").find(|&m| at(m, "14", "p")).unwrap();
+    assert_eq!(slice.attribute("data-rv-event"), Some("slice"));
+    assert_eq!(slice.attribute("data-tooltip-text"), Some("A slice of the String that p refers to goes into pass. The reference it returns isn’t used."));
 }
 
 #[test]

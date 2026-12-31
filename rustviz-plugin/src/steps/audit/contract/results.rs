@@ -217,6 +217,82 @@ impl Contract {
         Ok(())
     }
 
+    // Recover the signs from the checked transfers, independently
+    // of the writer's input classification. Transfer keys increase
+    // in event order, then in the order of separate releases.
+    pub(super) fn unused_signs(&mut self, h: &History) -> Result<()> {
+        if self.unused.is_empty() {
+            return Ok(());
+        }
+        let mut at = BTreeMap::new();
+        for (&id, arrow) in &self.transfers {
+            if let Subject::Call(i) = arrow.to {
+                at.insert(i, id);
+            } else if let (Subject::Call(i), Fact::Release(_)) = (arrow.from, arrow.word.fact) {
+                at.entry(i).or_insert(id);
+            }
+        }
+        let mut reads = BTreeMap::new();
+        for &call in &self.unused {
+            let mut result = self.results[&call].clone();
+            let Some(&id) = at.get(&call) else {
+                ensure!(
+                    self.free
+                        .insert(call, (h.events[call].row, None, result))
+                        .is_none(),
+                    "two free signs for one call"
+                );
+                continue;
+            };
+            let transfer = self
+                .transfers
+                .get_mut(&id)
+                .context("missing argument or end")?;
+            let [sign] = transfer.sign.as_mut_slice() else {
+                bail!("missing single function sign");
+            };
+            ensure!(
+                sign.fact == Fact::Function(call),
+                "different call on the arrow"
+            );
+            result.fact = sign.fact;
+            *sign = result;
+            if transfer.to != Subject::Call(call) {
+                continue;
+            }
+            // use_input already checked the mode and the source.
+            // Expect the extra sentence on exactly this read.
+            if let Action::Read { source, .. } = h.events[id].action {
+                let destination = match &mut transfer.word.claim {
+                    Claim::Copy(_, to) | Claim::Move(_, to) | Claim::SliceRead(_, to) => to,
+                    _ => bail!("missing argument read"),
+                };
+                let name = &self.calls[&call].0;
+                ensure!(
+                    matches!(destination, To::Named(s) if s == name),
+                    "wrong input destination"
+                );
+                *destination = To::DiscardingCall(name.clone());
+                reads.insert((source.slot, id), transfer.word.claim.clone());
+            }
+        }
+        // One pass over the columns even if a single reference
+        // supplies a long sequence of calls.
+        for (slot, column) in self.columns.iter_mut().enumerate() {
+            for change in &mut column.changes {
+                if let Some(claim) = reads.remove(&(slot, change.order)) {
+                    let [word] = change.words.as_mut_slice() else {
+                        bail!("extra statement at an input");
+                    };
+                    ensure!(word.fact == Fact::Event(change.order), "wrong argument dot");
+                    word.claim = claim;
+                }
+            }
+        }
+        ensure!(reads.is_empty(), "missing argument dot");
+        Ok(())
+    }
+
     pub(super) fn via(&self, origin: Origin, links: &mut Vec<Site>) -> Result<Option<String>> {
         if let Origin::Result(id) = origin {
             ensure!(self.results.contains_key(&id), "missing supplier");

@@ -309,10 +309,19 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "wrong possession"
             );
         }
+        Claim::Copy(s, To::DiscardingCall(name)) => ensure!(
+            text == format!("{s} is copied into {name}. The reference it returns isn’t used."),
+            "wrong copy into a call"
+        ),
+        Claim::Move(s, To::DiscardingCall(name)) => ensure!(
+            text == format!("{s} moves into {name}. The reference it returns isn’t used."),
+            "wrong move into a call"
+        ),
         Claim::SliceRead(s, to) => {
             let destination = match to {
                 To::Caller => "to the caller".to_owned(),
                 To::Named(x) => format!("into {x}"),
+                To::DiscardingCall(x) => format!("into {x}. The reference it returns isn’t used"),
             };
             ensure!(
                 text == format!("A slice of the String that {s} refers to goes {destination}."),
