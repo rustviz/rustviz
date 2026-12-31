@@ -322,7 +322,7 @@ jobs:
           target/debug/rustviz svg "$RUNNER_TEMP/smoke.rs" -o "$RUNNER_TEMP/smoke-out" \
             --notes-json > "$RUNNER_TEMP/smoke-notes.json"
           grep -Fq 's moves into t.' "$RUNNER_TEMP/smoke-out/smoke.timeline.svg"
-          grep -Fq 'this version only shows simple moves and copies: `main`.' "$RUNNER_TEMP/smoke-notes.json"
+          grep -Fq 'this version only shows simple moves, copies and immutable borrows: `main`.' "$RUNNER_TEMP/smoke-notes.json"
 
       - name: Build and push by digest
         if: github.event_name == 'push'
