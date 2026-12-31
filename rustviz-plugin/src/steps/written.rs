@@ -30,6 +30,8 @@ pub(super) struct Function {
 #[derive(Serialize)]
 pub(super) struct Binding {
     pub name: String,
+    #[serde(skip)]
+    pub label: String,
     pub token: Site,
     pub ty: Kind,
     pub mutable: bool,
@@ -213,6 +215,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         self.bindings.push(Binding {
             name,
+            label: ident.to_string(),
             token: self.file.written(ident.span)?,
             ty: kind(self.cx, self.types.pat_ty(p), p.span)?,
             mutable: mode == hir::Mutability::Mut,

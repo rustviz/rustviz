@@ -1,0 +1,30 @@
+"""Wrap the local output of cargo rv-plugin --lesson page for review."""
+
+import html
+import json
+from pathlib import Path
+import sys
+
+page = json.load(sys.stdin)
+script = Path(__file__).with_name("lesson.js").read_text(encoding="utf-8")
+print("""<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moves and copies · RustViz</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; margin: 2em; }
+p { max-width: 82ch; overflow-wrap: anywhere; }
+main { display: flex; align-items: start; overflow: auto; }
+main > div { flex: none; }
+svg { display: block; }
+@media (prefers-color-scheme: dark) { body { color: #ddd; background: #151920; } }
+</style>
+<h1>Moves and copies</h1>
+<p>Hover over a name, line, dot, arrow or <i>ƒ</i> on the right to read its explanation.
+Numbers link each statement to its source.</p>""")
+for note in page.get("notes", []):
+    print(f"<p>{html.escape(note)}</p>")
+print("<main>")
+for key, kind in [("code_panel", "code_panel"), ("timeline_panel", "tl_panel")]:
+    print(f'<div class="lesson {kind}">{page[key]}</div>')
+print("</main><script>", script, '\nhelpers("lesson");</script></html>')

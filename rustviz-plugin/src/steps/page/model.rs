@@ -1,0 +1,113 @@
+//! What belongs in a picture, before choosing coordinates. A word
+//! always names its evidence and the exact tokens to underline.
+use super::*;
+use crate::steps::words::Claim;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Fact {
+    Heading(Slot),
+    Fixed(Slot),
+    Event(Id),
+    Function(Id),
+    End(Slot),
+    Gap(usize, Slot),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Word {
+    pub fact: Fact,
+    pub claim: Claim,
+    pub pieces: Vec<Site>,
+}
+
+impl Word {
+    pub fn new(fact: Fact, claim: Claim, token: Site) -> Self {
+        Self {
+            fact,
+            claim,
+            pieces: vec![token],
+        }
+    }
+
+    pub fn also(mut self, token: Site) -> Self {
+        if !self.pieces.contains(&token) {
+            self.pieces.push(token);
+        }
+        self
+    }
+}
+
+pub(super) struct Column {
+    pub label: String,
+    pub heading: Vec<Word>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Brush {
+    Full,
+    Double,
+    Missing,
+}
+
+pub(super) struct Dot {
+    pub slot: Slot,
+    pub words: Vec<Word>,
+    pub drop: Option<Id>,
+    pub after: Option<Brush>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Port {
+    Column(Slot),
+    Function(Id),
+    Caller,
+    Literal,
+}
+
+pub(super) struct Arrow {
+    pub from: Port,
+    pub to: Port,
+    pub moved: bool,
+    pub word: Word,
+}
+
+pub(super) struct Sign {
+    pub call: Id,
+    pub words: Vec<Word>,
+}
+
+pub(super) struct Moment {
+    pub row: usize,
+    pub dots: Vec<Dot>,
+    pub arrow: Option<Arrow>,
+    pub sign: Option<Sign>,
+}
+
+impl Moment {
+    pub fn dots(row: usize, dots: Vec<Dot>) -> Self {
+        Self {
+            row,
+            dots,
+            arrow: None,
+            sign: None,
+        }
+    }
+}
+
+pub(super) struct Interval {
+    pub first: usize,
+    pub last: usize,
+    pub brush: Brush,
+    pub word: Word,
+}
+
+pub(super) struct Body {
+    pub owner: u32,
+    pub top: usize,
+    pub bottom: usize,
+    pub columns: Vec<Column>,
+    pub calls: BTreeMap<Id, (String, Site)>,
+    pub tokens: Vec<(Site, Port)>,
+    pub moments: Vec<Moment>,
+    pub intervals: Vec<Vec<Interval>>,
+}

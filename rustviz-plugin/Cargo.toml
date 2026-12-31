@@ -25,7 +25,6 @@ path = "steps/check.rs"
 roxmltree = "0.20"
 
 [dependencies]
-rustviz-words = { path = "words" }
 unicode-width = "0.2"
 clap = {version = "4.4", features = ["derive"]}
 serde = {version = "1", features = ["derive"]}

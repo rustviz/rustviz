@@ -5,5 +5,9 @@ edition = "2021"
 license = "MIT"
 publish = false
 
+# Test the exact file shipped in the plugin, with no compiler crates.
+[lib]
+path = "../src/steps/words.rs"
+
 [dependencies]
 serde = {version = "1", features = ["derive"]}

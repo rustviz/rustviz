@@ -22,7 +22,16 @@ fn trace(mode: &str, example: &str) -> Vec<Value> {
     trace_path(mode, example, &source)
 }
 
+mod page;
+
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
+    let Value::Array(rows) = output(mode, example, source) else {
+        panic!("expected an array")
+    };
+    rows
+}
+
+fn output(mode: &str, example: &str, source: &Path) -> Value {
     let name = format!(
         "lesson_{}_{}",
         mode,

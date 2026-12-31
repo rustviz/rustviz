@@ -1953,7 +1953,6 @@ dependencies = [
  "roxmltree",
  "rustc_plugin",
  "rustc_utils",
- "rustviz-words",
  "serde",
  "serde_json",
  "simplelog",

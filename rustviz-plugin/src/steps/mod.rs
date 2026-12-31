@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 mod file;
 mod history;
 mod lowered;
+mod page;
 mod replay;
 pub(crate) mod selection;
 mod values;
@@ -22,9 +23,11 @@ pub(crate) enum Trace {
     Membership,
     Values,
     Checked,
+    Page,
 }
 
-use rustviz_words::Kind;
+mod words;
+use words::Kind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Reason {
@@ -158,7 +161,7 @@ fn decide(
     Decision::Inside
 }
 
-fn read(tcx: TyCtxt<'_>, file: &File) -> Vec<Record> {
+fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
     let mut owners: Vec<_> = tcx
         .hir_body_owners()
         .filter(|&d| matches!(tcx.def_kind(d), DefKind::Fn | DefKind::AssocFn))
@@ -204,7 +207,7 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
     if tcx.dcx().has_errors().is_some() {
         return;
     }
-    let Some(file) = File::select(tcx, args.file.as_deref()) else {
+    let Some(mut file) = File::select(tcx, args.file.as_deref()) else {
         if args.stage.is_some() {
             return;
         }
@@ -212,19 +215,23 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
             .err("rustviz: the requested source file is unavailable in this crate");
         return;
     };
-    let mut records = read(tcx, &file);
-    if let Trace::Values | Trace::Checked = trace {
+    let mut records = read(tcx, &mut file);
+    if let Trace::Values | Trace::Checked | Trace::Page = trace {
         for record in &mut records {
             if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
                 let result = values::evaluate(f);
-                if let (Trace::Checked, Ok(proposed)) = (trace, &result) {
+                if let (Trace::Checked | Trace::Page, Ok(proposed)) = (trace, &result) {
                     record.proof = Some(replay::check(tcx, &file, record.def, f, proposed));
                 }
                 record.values = Some(result);
             }
         }
     }
-    match serde_json::to_string(&records) {
+    let json = match trace {
+        Trace::Page => serde_json::to_string(&page::render(&file, &records)),
+        _ => serde_json::to_string(&records),
+    };
+    match json {
         Ok(text) => match &args.stage {
             None => println!("{text}"),
             Some(dir) => {
@@ -260,6 +267,7 @@ mod tests {
             parameters: 1,
             bindings: vec![written::Binding {
                 name: "n".into(),
+                label: "n".into(),
                 token: site,
                 ty: Kind::I32,
                 mutable: false,

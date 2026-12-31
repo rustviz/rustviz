@@ -1,0 +1,361 @@
+//! Place each body once. A row starts with one track. Append one if a
+//! transfer cannot share its height with the previous marks. We never
+//! reconsider a placed body or search among earlier tracks.
+use super::{model::*, *};
+use std::ops::Bound::Excluded;
+use unicode_width::UnicodeWidthStr;
+
+const PITCH: usize = 36;
+const SIDE: usize = 34;
+const MARGIN: usize = 12;
+
+#[derive(Default)]
+pub(super) struct Row {
+    pub first: usize,
+    pub last: usize,
+    header: bool,
+    tracks: usize,
+    right: usize,
+}
+
+pub(super) struct At<T> {
+    pub x: usize,
+    pub y: usize,
+    pub row: usize,
+    pub item: T,
+}
+
+pub(super) struct Stroke {
+    pub slot: Slot,
+    pub start: usize,
+    pub end: usize,
+    pub brush: Brush,
+    pub gap: Option<Interval>,
+}
+
+pub(super) struct Route {
+    pub arrow: Arrow,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub(super) struct Figure {
+    pub body: Body,
+    pub x: Vec<usize>,
+    pub header: usize,
+    pub dots: Vec<At<Dot>>,
+    pub arrows: Vec<At<Route>>,
+    pub signs: Vec<At<Sign>>,
+    pub lines: Vec<Stroke>,
+}
+
+pub(super) struct Scene {
+    pub width: usize,
+    pub height: usize,
+    pub rows: Vec<Row>,
+    pub figures: Vec<Figure>,
+}
+
+struct Plan {
+    body: Body,
+    x: Vec<usize>,
+    rows: BTreeMap<usize, Vec<Track>>,
+}
+
+#[derive(Default)]
+struct Track {
+    spans: BTreeMap<usize, usize>,
+    dots: BTreeMap<usize, Dot>,
+    arrows: Vec<Route>,
+    signs: Vec<(usize, Sign)>,
+}
+
+// Every column has two free arms, one on each side. Use the right
+// to receive a value, the left to send one. A self-loop uses the
+// left arm at two distinct inclinations. Free signs go at the edge
+// of this body, even on a page with a much wider neighbor.
+impl Route {
+    fn new(a: Arrow, x: &[usize], edge: &mut usize) -> Self {
+        use Port::*;
+        let (start, end) = match (a.from, a.to) {
+            (Column(s), Column(t)) => (x[s], x[t]),
+            (Function(_) | Caller, Column(t)) => (x[t] + SIDE, x[t]),
+            (Column(s), Function(_) | Caller) => (x[s], x[s] - SIDE),
+            (Function(_) | Literal, Caller) => {
+                let end = *edge + 10;
+                *edge = end + SIDE + 14;
+                (end + SIDE, end)
+            }
+            _ => unreachable!("transfer endpoints"),
+        };
+        Self {
+            arrow: a,
+            start,
+            end,
+        }
+    }
+
+    fn extent(&self) -> (usize, usize) {
+        match self.start.cmp(&self.end) {
+            std::cmp::Ordering::Less => (self.start, self.end),
+            std::cmp::Ordering::Greater => (self.end, self.start),
+            std::cmp::Ordering::Equal => (self.start - SIDE, self.start),
+        }
+    }
+
+    pub fn points(&self, y: usize) -> Vec<(usize, usize)> {
+        let (a, b) = (self.start, self.end);
+        if a == b {
+            vec![
+                (a - 4, y - 3),
+                (a - 15, y - 10),
+                (a - 29, y - 10),
+                (a - SIDE, y - 5),
+                (a - SIDE, y + 5),
+                (a - 29, y + 10),
+                (a - 16, y + 10),
+                (a - 6, y + 4),
+            ]
+        } else if self.arrow.to == Port::Caller {
+            let cut = if matches!(self.arrow.from, Port::Function(_)) {
+                9
+            } else {
+                5
+            };
+            vec![(a - cut, y), (b, y), (b, y - 14)]
+        } else if self.arrow.from == Port::Caller {
+            vec![(a, y - 9), (a, y), (b + 6, y)]
+        } else {
+            let gap = |p| {
+                if matches!(p, Port::Function(_)) {
+                    10
+                } else {
+                    6
+                }
+            };
+            let (u, v) = (gap(self.arrow.from), gap(self.arrow.to));
+            if a < b {
+                vec![(a + u, y), (b - v, y)]
+            } else {
+                vec![(a - u, y), (b + v, y)]
+            }
+        }
+    }
+}
+
+impl Track {
+    // Span interiors on this track are disjoint. It suffices to
+    // check the last span starting strictly before the right end.
+    fn busy(&self, dots: &[Dot], route: Option<&Route>, x: &[usize]) -> bool {
+        let crosses = |lo, hi| {
+            self.spans
+                .range(..hi)
+                .next_back()
+                .is_some_and(|(_, &b)| b > lo)
+        };
+        if let Some(r) = route {
+            let (lo, hi) = r.extent();
+            if crosses(lo, hi)
+                || self
+                    .dots
+                    .range((Excluded(lo), Excluded(hi)))
+                    .next()
+                    .is_some()
+            {
+                return true;
+            }
+        }
+        dots.iter().any(|d| {
+            let at = x[d.slot];
+            crosses(at, at)
+                || (d.drop.is_some() && self.dots.get(&at).is_some_and(|old| old.drop.is_some()))
+        })
+    }
+
+    fn add(
+        &mut self,
+        dots: Vec<Dot>,
+        route: Option<Route>,
+        sign: Option<Sign>,
+        x: &[usize],
+        edge: &mut usize,
+    ) {
+        for mut d in dots {
+            let at = x[d.slot];
+            if let Some(previous) = self.dots.get_mut(&at) {
+                previous.words.append(&mut d.words);
+                previous.drop = previous.drop.or(d.drop);
+                previous.after = d.after;
+            } else {
+                self.dots.insert(at, d);
+            }
+        }
+        if let Some(sign) = sign {
+            let at = match &route {
+                Some(r) if r.arrow.from == Port::Function(sign.call) => r.start,
+                Some(r) => r.end,
+                None => {
+                    *edge += 30;
+                    *edge - 15
+                }
+            };
+            self.signs.push((at, sign));
+        }
+        if let Some(r) = route {
+            let (lo, hi) = r.extent();
+            self.spans.insert(lo, hi);
+            self.arrows.push(r);
+        }
+    }
+}
+
+impl Plan {
+    fn build(mut body: Body, rows: &mut [Row]) -> (Self, usize) {
+        // Admitted functions cannot nest. Only a shared boundary row
+        // can already be occupied. Reserve its entire horizontal extent.
+        let mut right = rows[body.top].right.max(MARGIN);
+        let mut x = vec![];
+        for col in &body.columns {
+            let half = (5 * col.label.width() + 14).max(52);
+            x.push(right + half);
+            right += 2 * half;
+        }
+        let end = right;
+        rows[body.top].header |= !x.is_empty();
+        let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
+        let mut extras = BTreeMap::new();
+        for m in std::mem::take(&mut body.moments) {
+            let edge = extras.entry(m.row).or_insert(end);
+            let route = m.arrow.map(|a| Route::new(a, &x, edge));
+            let tracks = bands.entry(m.row).or_default();
+            if tracks
+                .last()
+                .is_none_or(|t| t.busy(&m.dots, route.as_ref(), &x))
+            {
+                tracks.push(Track::default());
+            }
+            tracks
+                .last_mut()
+                .unwrap()
+                .add(m.dots, route, m.sign, &x, edge);
+            rows[m.row].tracks = rows[m.row].tracks.max(tracks.len());
+            right = right.max(*edge);
+        }
+        rows[body.bottom].right = right;
+        (
+            Self {
+                body,
+                x,
+                rows: bands,
+            },
+            right,
+        )
+    }
+
+    fn finish(self, rows: &[Row]) -> Figure {
+        let mut fig = Figure {
+            header: rows[self.body.top].first.saturating_sub(PITCH),
+            body: self.body,
+            x: self.x,
+            dots: vec![],
+            arrows: vec![],
+            signs: vec![],
+            lines: vec![],
+        };
+        for (row, tracks) in self.rows {
+            for (index, t) in tracks.into_iter().enumerate() {
+                let y = rows[row].first + index * PITCH;
+                for (x, item) in t.dots {
+                    fig.dots.push(At { x, y, row, item });
+                }
+                for (x, item) in t.signs {
+                    fig.signs.push(At { x, y, row, item });
+                }
+                for item in t.arrows {
+                    fig.arrows.push(At {
+                        x: item.start,
+                        y,
+                        row,
+                        item,
+                    });
+                }
+            }
+        }
+        fig.connect(rows);
+        fig
+    }
+}
+
+impl Figure {
+    // Independently for each column, merge the sorted dots with the
+    // disjoint insertion intervals. Only those intervals have hovers.
+    // A connector starts in the state immediately below its last dot.
+    fn connect(&mut self, rows: &[Row]) {
+        let mut next: Vec<_> = std::mem::take(&mut self.body.intervals)
+            .into_iter()
+            .map(|v| v.into_iter().peekable())
+            .collect();
+        let mut cursor = vec![None; self.x.len()];
+        for dot in &self.dots {
+            let slot = dot.item.slot;
+            if let Some((mut start, mut brush)) = cursor[slot] {
+                let mut stroke = |end, brush, gap| {
+                    if start < end {
+                        self.lines.push(Stroke {
+                            slot,
+                            start,
+                            end,
+                            brush,
+                            gap,
+                        });
+                    }
+                    start = end;
+                };
+                while next[slot]
+                    .peek()
+                    .is_some_and(|g| rows[g.last].first <= dot.y)
+                {
+                    let gap = next[slot].next().unwrap();
+                    let begin = rows[gap.first - 1].last;
+                    let end = rows[gap.last].first;
+                    stroke(begin, brush, None);
+                    brush = gap.brush;
+                    stroke(end, brush, Some(gap));
+                }
+                stroke(dot.y, brush, None);
+            }
+            cursor[slot] = dot.item.after.map(|b| (dot.y, b));
+        }
+        debug_assert!(next.iter_mut().all(|g| g.peek().is_none()));
+    }
+}
+
+pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
+    let mut width = 128;
+    let mut rows: Vec<_> = (0..lines.0.len()).map(|_| Row::default()).collect();
+    let mut plans = Vec::new();
+    for body in bodies {
+        let (plan, right) = Plan::build(body, &mut rows);
+        width = width.max(right + MARGIN);
+        plans.push(plan);
+    }
+    let mut y = 28;
+    for (line, row) in rows.iter_mut().enumerate().skip(1) {
+        if lines.number(line) == 0 {
+            continue;
+        }
+        if row.header {
+            y += PITCH;
+        }
+        row.first = y;
+        row.last = y + row.tracks.saturating_sub(1) * PITCH;
+        y = row.last + PITCH;
+    }
+    let figures = plans.into_iter().map(|p| p.finish(&rows)).collect();
+    Scene {
+        rows,
+        figures,
+        width,
+        height: y.max(56) - 6,
+    }
+}

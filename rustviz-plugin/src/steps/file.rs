@@ -7,12 +7,13 @@ use rustc_hir::{
 };
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::{BytePos, FileName};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct File {
     start: BytePos,
     pub text: String,
-    lines: Vec<usize>,
+    pub lines: Vec<usize>,
+    pub hidden: BTreeSet<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -51,6 +52,7 @@ impl File {
             start: file.start_pos,
             text,
             lines,
+            hidden: BTreeSet::new(),
         })
     }
 
@@ -150,7 +152,7 @@ impl<'v> Visitor<'v> for Declarations<'_> {
 
 impl File {
     pub fn omissions(
-        &self,
+        &mut self,
         tcx: TyCtxt<'_>,
         owners: &[(LocalDefId, Site)],
     ) -> BTreeMap<u32, Omission> {
@@ -241,6 +243,7 @@ impl File {
                 hidden.push((site.first, site));
             }
         }
+        let mut omitted = BTreeSet::new();
         for (line, site) in hidden {
             let before = &self.text[self.lines[site.first - 1]..site.start];
             let after =
@@ -256,12 +259,16 @@ impl File {
             // Preserve shared rows. Suppress the owner, but leave
             // the neighboring code in the eventual source panel.
             let hidden = trivia(before) && trivia(after);
+            if hidden {
+                omitted.extend(site.first..=site.last);
+            }
             for &(id, span) in owners {
                 if site.start <= span.start && span.end <= site.end {
                     out.insert(id.local_def_index.as_u32(), Omission { line, hidden });
                 }
             }
         }
+        self.hidden = omitted;
         out
     }
 }
