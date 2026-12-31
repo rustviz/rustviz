@@ -829,8 +829,8 @@ fn compare<T: PartialEq + std::fmt::Debug>(
 
 fn agree(proposed: &History, observed: &History) -> Check<()> {
     compare("events", &proposed.events, &observed.events)?;
-    compare("gaps", &proposed.gaps, &observed.gaps)?;
     compare("closes", &proposed.closes, &observed.closes)?;
+    compare("gaps", &proposed.gaps, &observed.gaps)?;
     compare(
         "shared",
         std::slice::from_ref(&proposed.shared),

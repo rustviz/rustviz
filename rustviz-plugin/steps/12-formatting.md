@@ -22,7 +22,9 @@ Arguments are whole variables of the preceding steps, including
 references. Allow captures, positional or named arguments and
 `usize` counts. A count through a reference would need a further
 dereference and has a different lifetime argument. It stays outside,
-as do computed operands, forwarded expansions and user formatters.
+as do computed operands and forwarded expansions. At this step all
+formatters come from the library. [Step 15](15-printing.md) also
+admits the program's own implementations for closed whole types.
 The claim assumes the pinned compiler and standard library and
 concerns normal returns. A formatter, count conversion or write
 can fail. The page makes no prediction of the text printed.

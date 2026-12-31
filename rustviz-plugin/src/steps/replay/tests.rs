@@ -519,3 +519,33 @@ fn the_consumer_cannot_reach_past_an_opaque_write() {
         ));
     })
 }
+
+#[test]
+fn a_macro_statement_cannot_end_at_the_invocation() {
+    use crate::steps::{values, written};
+    crate::steps::compiler_test::with_compiler("15/boundaries", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        // In one() the semicolon changes no insertion or event.
+        // In first() a truncation would add a spurious insertion.
+        for name in ["one", "first"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let mut f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let s = &mut f.body.statements[0].site;
+            assert!(file.snippet(*s).ends_with(';'));
+            let end = s.start + file.snippet(*s).find(')').unwrap() + 1;
+            *s = file.range(s.start, end).unwrap();
+            let damaged = values::evaluate(&f).unwrap();
+            assert!(matches!(
+                check(tcx, &file, def, &f, &damaged, &chain),
+                Err(Error::Different {
+                    section: "closes",
+                    ..
+                })
+            ));
+        }
+    });
+}

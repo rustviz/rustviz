@@ -107,7 +107,7 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
-            Decision::Outside => (false, Some(Notice::Outside)),
+            Decision::Outside => (false, Some(r.outside_notice())),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),

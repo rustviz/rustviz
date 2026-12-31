@@ -82,8 +82,15 @@ following three questions are independent inputs to that argument.
 [Source](../src/steps/written.rs) uses rustc's
 `type_is_copy_modulo_regions` and `needs_drop` in the body's
 non-body-analysis environment. The [instruction reader](../src/steps/lowered.rs)
-classifies actual local types independently in the empty environment
-and checks whole locals in the post-analysis environment as well.
+asks the [same classifier](../src/steps/whole.rs) about the actual
+local types in the empty environment and checks whole locals in
+the post-analysis environment as well. The type graph, its closed
+and inhabited fragment, and the spelling of a definition are shared
+premises. Comparing two uses of this code cannot establish those
+premises. They rest on the argument above and the positive and
+negative examples below. For transfers and destruction there is
+further evidence in the actual operands and the retained drops,
+where those operations occur.
 There are no free parameters, projections or region-dependent
 obligations left to change those answers. A declaration correspondence
 checks types including local definition indices, declaration tokens
@@ -156,9 +163,10 @@ consume its projected flag and payload. Its definition, uses, operand
 copies, assertion and absence of other mentions still have to match.
 A public pair travels unprojected. Neither a new whole type nor a
 user-defined trait implementation enlarges the scalar operators or
-String methods. The formatting operand test remains on the preceding
-types in both readers, including through a shared reference. This
-keeps a user formatter out of the contract. Producing a String with
+String methods. At step 13 the formatting operand test remains on
+the preceding types in both readers, including through a shared
+reference. [Step 15](15-printing.md) extends the formatter argument
+to every admitted whole. Producing a String with
 `format!` and passing it to `Box::new` does use both rules. The
 formatting sink consumes its reference arguments before the resulting
 String moves to the box call. Its private tuple and borrow of an

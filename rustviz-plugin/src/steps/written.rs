@@ -888,7 +888,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         if compound {
             if matches!(right.kind, E::Block(..)) {
-                return Err((Block, right.span));
+                return Err((
+                    if right.span.from_expansion() {
+                        Expansion
+                    } else {
+                        BlockAssignment
+                    },
+                    right.span,
+                ));
             }
             let target = self.place(left)?;
             let base = self.pending.len();
@@ -975,7 +982,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Assign(_, rhs, _)
                 if !rhs.span.from_expansion() && matches!(rhs.kind, E::Block(..)) =>
             {
-                return Err((Block, rhs.span))
+                return Err((BlockAssignment, rhs.span))
             }
             E::Assign(left, right, _) => {
                 let value = Box::new(self.expr(right, Use::Finish)?);
@@ -988,12 +995,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::MethodCall(..) => self.method(e, ty.clone())?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
-            E::If(..)
-            | E::Match(..)
-            | E::Loop(..)
-            | E::Break(..)
-            | E::Continue(..)
-            | E::Ret(..) => return Err((Branch, e.span)),
+            E::If(..) => return Err((If, e.span)),
+            E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix) => {
+                return Err((Match, e.span))
+            }
+            E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
+                return Err((Branch, e.span))
+            }
             _ => return Err((Expression, e.span)),
         };
         // An opaque mutable call can have changed an owner even

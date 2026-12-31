@@ -70,7 +70,7 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
     for r in records {
         let notice = match &r.decision {
             Decision::Author { .. } => None,
-            Decision::Outside => Some(Notice::Outside),
+            Decision::Outside => Some(r.outside_notice()),
             Decision::Crowded { .. } => Some(Notice::Crowded),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),

@@ -117,8 +117,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             if elem.span.ctxt() != ctx || !self.types.expr_adjustments(arg).is_empty() {
                 return Err((Adjustment, arg.span));
             }
+            // A formatter takes a shared address, even for a whole
+            // with its own implementation. Counts are checked below.
             let place = self.place(arg)?;
-            if !formatting::operand(&self.bindings[place.slot].ty) {
+            if self.bindings[place.slot].ty.is_mutable_reference() {
                 return Err((Type, arg.span));
             }
             places.push(place);

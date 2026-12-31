@@ -46,6 +46,10 @@ fn outer_only(ends: &[Close]) -> bool {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Close {
     pub block: Site,
+    /// Complete lexical extents in this block, final expression included.
+    /// Already in the source trace. Compare even on a single row.
+    #[serde(skip)]
+    pub statements: Vec<Site>,
     pub slots: Vec<Slot>,
     /// Immediately after any drops, before the enclosing continuation.
     pub cut: usize,

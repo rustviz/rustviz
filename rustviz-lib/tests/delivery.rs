@@ -158,11 +158,33 @@ fn accounting(
             assert!(gap(r, "θ", 18));
             assert!(gap(r, "文字", 18));
         }
+        "notices" => {
+            use rustviz_lib::Notice::{BlockAssignment, If, Match, Outside};
+            let reasons: Vec<_> = rv
+                .inventory()
+                .iter()
+                .filter_map(|f| f.notice.as_ref())
+                .collect();
+            assert_eq!(
+                reasons,
+                [
+                    &If,
+                    &If,
+                    &Match,
+                    &BlockAssignment,
+                    &BlockAssignment,
+                    &Outside,
+                    &Outside
+                ]
+            );
+            assert_eq!(rv.notes().len(), 4);
+        }
         "neighbors" => {
             assert!(gap(r, "s", 12));
             assert!(!gap(r, "s", 14));
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
             assert_eq!(rv.notes().len(), 2);
+            assert!(rv.notes()[0].ends_with("an `if`: `flow`."));
             assert!(!rv.code_panel_string().contains("hidden"));
         }
         "order" => {
@@ -370,6 +392,26 @@ fn moves_and_omissions_reach_the_library() {
             "empty_arguments",
             include_str!("../../rustviz-plugin/steps/15/empty_arguments.rs"),
             (6, 0, 0),
+        ),
+        (
+            "print_whole",
+            include_str!("../../rustviz-plugin/steps/15/print_whole.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "raw_names",
+            include_str!("../../rustviz-plugin/steps/15/raw_names.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "boundaries",
+            include_str!("../../rustviz-plugin/steps/15/boundaries.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "notices",
+            include_str!("../../rustviz-plugin/steps/15/notices.rs"),
+            (2, 0, 7),
         ),
         (
             "which_vec",

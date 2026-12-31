@@ -945,3 +945,24 @@ fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
         }
     });
 }
+
+#[test]
+fn even_matching_notes_and_inventory_need_the_actual_reason() {
+    with_compiler("15/notices", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        // pattern really has an if. The reader stopped at its binding.
+        let e = p
+            .inventory
+            .iter_mut()
+            .find(|e| e.name == "pattern")
+            .unwrap();
+        assert_eq!(e.notice, Some(Notice::Outside));
+        e.notice = Some(Notice::If);
+        p.notes[0] = Notice::Outside.say(&["repeat".into()]);
+        p.notes[1] = Notice::If.say(&["choose".into(), "another".into(), "pattern".into()]);
+        assert!(publish(&file, &records, p).is_err());
+    });
+}

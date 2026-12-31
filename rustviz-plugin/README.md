@@ -29,7 +29,8 @@ local structs and enums, `Option`, `Box` and `Vec`. Follow the inputs of
 [empty vector](steps/15-vectors.md).
 
 The lesson also covers [immutable references and their copies](steps/10-shared.md),
-[borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md)
+[borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),
+[printing whole values](steps/15-printing.md)
 and [mutable borrows in calls](steps/16-exclusive.md). Try
 `change(&mut text)`, `text.push_str("!")` or `values.push(values.len())`.
 A thick dashed arrow shows a mutable borrow. Hover over the line during

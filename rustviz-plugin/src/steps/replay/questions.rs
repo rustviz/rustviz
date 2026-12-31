@@ -225,9 +225,11 @@ pub(super) fn finish(
         }
     }
     let mut by_end = std::collections::BTreeMap::new();
-    for &block in &outline.blocks {
+    for (block, statements) in &outline.blocks {
+        let block = *block;
         let close = Close {
             block,
+            statements: statements.clone(),
             slots: vec![],
             // Closing effects use the byte of '}'. An enclosing
             // calculation such as a + { b } ends one byte later.

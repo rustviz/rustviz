@@ -440,7 +440,10 @@ fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
             let history = values::evaluate(&written).unwrap();
             assert!(matches!(
                 replay::check(tcx, &file, def, &written, &history, &chain),
-                Err(replay::Error::Source)
+                Err(replay::Error::Different {
+                    section: "closes",
+                    ..
+                })
             ));
         }
     });
