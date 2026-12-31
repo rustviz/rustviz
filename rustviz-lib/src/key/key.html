@@ -10,7 +10,7 @@
     <dt><svg role="img" aria-label="Thick line" data-sample="full_privilege" viewBox="40 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="5" points="64,64 64,100"/></g></svg></dt>
     <dd>You can read the variable or <b>borrow it mutably</b>.</dd>
     <dt><svg role="img" aria-label="Double line" data-sample="partial_privilege" viewBox="144 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" points="166,64 166,100"/><polyline stroke-width="1.6" points="170,64 170,100"/></g></svg></dt>
-    <dd>You can read the variable, but <b>not</b> borrow it mutably.</dd>
+    <dd>You can read the variable, but <b>not</b> borrow it mutably. While it's borrowed, you can't move it either.</dd>
     <dt><svg role="img" aria-label="Dotted line" data-sample="hidden" viewBox="40 139 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="64,136 64,172"/></g></svg></dt>
     <dd>The variable has a value, but here its name means <b>another variable</b>.</dd>
     <dt><svg role="img" aria-label="Short dashes" data-sample="full_privilege_uninit" viewBox="248 136 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" stroke-dasharray="4 3" points="270,136 270,172"/><polyline stroke-width="1.6" stroke-dasharray="4 3" points="274,136 274,172"/></g></svg></dt>
@@ -31,7 +31,7 @@
     <dt><svg role="img" aria-label="Thin dashed arrow" data-sample="borrow" data-example="10/expiry" viewBox="222 230 48 28"><g><polyline class="shaft arrow-shaft" points="70,244 266,244" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(266 244) rotate(0.000)"/></g></svg></dt>
     <dd>A variable is <b>borrowed immutably</b>. The arrow leads away from it.</dd>
     <dt><svg role="img" aria-label="Dashed arrow back" data-sample="end_borrow" data-example="10/expiry" viewBox="66 302 48 28"><g><polyline class="shaft arrow-shaft" points="266,316 70,316" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(70 316) rotate(180.000)"/></g></svg></dt>
-    <dd>That borrow <b>ends</b>. The arrow leads back to the variable that was borrowed.</dd>
+    <dd>That borrow <b>ends</b>. The arrow leads back to the variable that was borrowed. A borrow for a single call has no arrow back: it ends when the call returns.</dd>
     <dt><svg role="img" aria-label="Dot with a triangle" data-sample="drop" data-example="15/key" data-label="c" viewBox="248 590 48 28"><g><circle cx="272" cy="604" r="6" fill="var(--ink)"/><polygon class="notch" points="268,602 276,602 272,608"/></g></svg></dt>
     <dd>A value is <b>dropped</b>, for example a <code>String</code>.</dd>
     <dt>
@@ -42,7 +42,7 @@
     <dt><svg role="img" aria-label="Italic f" data-sample="fn" viewBox="594 158 48 28"><g><rect x="608" y="159" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="618" y="178">ƒ</text></g></svg></dt>
     <dd>A function call. One call can have several.</dd>
     <dt><svg role="img" aria-label="Numbered diamond, 1" data-sample="build" data-example="14/fields" data-label="◇1" viewBox="7 912 48 32"><g><rect x="16" y="914" width="30" height="28" fill="transparent"/><polygon points="31,915 44,928 31,941 18,928" fill="var(--rv-bg)" stroke="var(--ink)" stroke-width="2"/><text class="label" style="font-size:12px" text-anchor="middle" x="31" y="932">1</text></g></svg></dt>
-    <dd>A struct, tuple or enum value that's being <b>put together</b>.</dd>
+    <dd>A value that's being <b>put together</b>, for example a struct or a tuple.</dd>
     <dt>
       <svg role="img" aria-label="x subscript 1" data-sample="header" data-label="x₁" viewBox="52 14 24 28"><g><text class="label" x="64" y="33" text-anchor="middle">x₁</text></g></svg>
       <svg role="img" aria-label="x subscript 2" data-sample="header" data-label="x₂" viewBox="468 14 24 28"><g><text class="label" x="480" y="33" text-anchor="middle">x₂</text></g></svg>

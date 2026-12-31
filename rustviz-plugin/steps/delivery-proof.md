@@ -117,7 +117,9 @@ them is settled.
   has its dot on the last row. Beside `);` in `printed`, `&mut price`
   is refused (E0502). A name inside the text is only borrowed after
   the other arguments, so that line can also be faded for longer.
-* A loan can end with the initializer that made it, as in `grouped`.
+* A loan can end with the initializer that made it, as in `grouped`,
+  or with the assignment, as in `later`. A name without `mut` can be
+  read before and after that, so in `lent` its line stays full.
 * A parameter belongs to the body. Nothing above the row of the
   body's `{` settles it.
 * A temporary has no name to use.

@@ -2216,6 +2216,12 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
             (149, "name"),
             // The move and the store share a dot.
             (163, "name"),
+            // The loan ends with the assignment.
+            (171, "name"),
+            (171, "view"),
+            // These end too, but name isn't mut and stays readable.
+            (178, "first"),
+            (182, "view"),
         ]
     );
     // The call has returned at the dot, so the last piece of its row

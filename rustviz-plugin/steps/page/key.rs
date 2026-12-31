@@ -283,7 +283,10 @@ fn each_kind_has_its_own_visible_explanation() {
     let mut rows = section("dl").children().filter(Node::is_element);
     for (samples, words) in [
         ("full_privilege", "You can read the variable or borrow it mutably."),
-        ("partial_privilege", "You can read the variable, but not borrow it mutably."),
+        ("partial_privilege", concat!(
+            "You can read the variable, but not borrow it mutably. ",
+            "While it's borrowed, you can't move it either."
+        )),
         ("hidden", "The variable has a value, but here its name means another variable."),
         ("full_privilege_uninit", concat!(
             "You can't use the variable here: it isn't set yet, its value has moved, ",
@@ -294,11 +297,14 @@ fn each_kind_has_its_own_visible_explanation() {
         ("move", "A value moves, for example a String."),
         ("copy", "A value that can be copied, such as a number, is passed on."),
         ("borrow", "A variable is borrowed immutably. The arrow leads away from it."),
-        ("end_borrow", "That borrow ends. The arrow leads back to the variable that was borrowed."),
+        ("end_borrow", concat!(
+            "That borrow ends. The arrow leads back to the variable that was borrowed. ",
+            "A borrow for a single call has no arrow back: it ends when the call returns."
+        )),
         ("drop", "A value is dropped, for example a String."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
         ("fn", "A function call. One call can have several."),
-        ("build", "A struct, tuple or enum value that's being put together."),
+        ("build", "A value that's being put together, for example a struct or a tuple."),
         ("header header", "Two variables with the same name, numbered in the order of their declarations."),
     ] {
         let term = rows.next().unwrap();
