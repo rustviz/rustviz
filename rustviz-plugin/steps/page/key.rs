@@ -16,7 +16,7 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
             assert!(super::details(mark)["items"][0]["fact"]["Gap"].is_array());
             mark.attribute("data-rv-state").unwrap()
         }
-        // Beside a row of punctuation a join looks like an answer. The
+        // Where its state is settled a join looks like an answer. The
         // page check decides where. The key explains both alike.
         "connector" if !mark.has_attribute("opacity") => mark.attribute("data-rv-state").unwrap(),
         "scope" | "connector" => {

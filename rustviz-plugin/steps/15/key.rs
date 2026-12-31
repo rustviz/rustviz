@@ -21,3 +21,8 @@ fn two_left_arrows() {
     let last = view;
     price = 4;
 }
+
+fn renamed(name: i32) -> i32 {
+    let name = 2;
+    return name;
+}

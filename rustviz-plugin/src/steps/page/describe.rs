@@ -241,8 +241,8 @@ struct Book<'a> {
 // An assignment is dated by its operand but happens at the end of
 // its statement. A loan ending there waits for it too. A macro
 // borrows a name where it's written, but has its dot on the last
-// row. A parameter belongs to the body, so not to the rows of the
-// signature. The borrow checker skips code after a final return.
+// row. A parameter belongs to the body, so nothing above the row of
+// its brace settles it. The borrow checker skips code after a final return.
 fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
     let mut rows = vec![vec![]; f.bindings.len()];
     if let Some(end) = f.body.tail_extent().filter(|_| f.body.ends_in_return()) {
@@ -262,7 +262,7 @@ fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
         match e.action {
             Enter { slot } => {
                 full[slot] = true;
-                rows[slot].push((e.row, f.body.block.first - 1));
+                rows[slot].push((e.row, f.body.block.first));
             }
             Read {
                 source,

@@ -383,9 +383,9 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
-            "punctuation",
-            include_str!("../../rustviz-plugin/steps/15/punctuation.rs"),
-            (15, 0, 0),
+            "joins",
+            include_str!("../../rustviz-plugin/steps/15/joins.rs"),
+            (21, 0, 0),
         ),
         (
             "page_order",
