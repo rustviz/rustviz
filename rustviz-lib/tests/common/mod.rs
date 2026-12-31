@@ -51,6 +51,7 @@ pub fn run<T: Sync>(
     plugin::ensure_installed();
     let oracle = enabled("RV3_ORACLE") || enabled("RV_ORACLE");
     let verbose = enabled("RV_ORACLE_VERBOSE");
+    let report_cases = enabled("RV_REPORT_CASES");
     let jobs = std::env::var(jobs_var)
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
@@ -83,12 +84,18 @@ pub fn run<T: Sync>(
                     t.marks += r.marks;
                     t.probes += r.probes;
                 }));
-                if let Err(e) = result {
-                    let reason = e
-                        .downcast_ref::<String>()
+                let reason = result.as_ref().err().map(|e| {
+                    e.downcast_ref::<String>()
                         .map(String::as_str)
                         .or_else(|| e.downcast_ref::<&str>().copied())
-                        .unwrap_or("plugin check panicked");
+                        .unwrap_or("plugin check panicked")
+                });
+                if report_cases {
+                    // tools/progen needs one answer per input, including
+                    // passes. A panic may contain newlines or other paths.
+                    eprintln!("RV_CASE {}", serde_json::json!([name, oracle, reason]));
+                }
+                if let Some(reason) = reason {
                     failures.lock().unwrap().push(format!("{name}: {reason}"));
                 }
             });

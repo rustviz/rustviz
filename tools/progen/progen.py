@@ -7,13 +7,8 @@ failures by (check, signature). See README.md.
     progen.py gen --count N --seed S --out DIR     (just write programs)
     progen.py check DIR                             (checks on a dir of .rs)
 
-The checks are `corpus_invariants_hold` in rustviz-lib/tests/corpus.rs
-(ownership invariants + geometry), run on our files through
-RV_INVARIANTS_EXTRA / RV_INVARIANTS_ONLY; plugin panics and other plugin
-errors come back as that test's "Snippets the plugin failed on".
-`--oracle` (on `run` and `check`) adds `corpus_oracle_holds`: rustc's
-borrow checker as ground truth for each variable's drawn state
-(rustviz-lib/tests/common/oracle.rs).
+The corpus test in rustviz-lib/tests/corpus.rs verifies the delivered
+page for each file. --oracle also asks rustc about the offered gaps.
 """
 import argparse
 import concurrent.futures as cf
@@ -30,11 +25,10 @@ from collections import Counter, defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gen  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 JOBS = max(2, (os.cpu_count() or 4))
-# `--oracle`: also run the rustc oracle (`corpus_oracle_holds`).
+# --oracle enables compiler edits within the same test.
 ORACLE = False
 
 
@@ -85,147 +79,82 @@ def test_binary():
             continue
         if j.get("executable") and "corpus" in os.path.basename(j["executable"]):
             exe = j["executable"]
-    if not exe:
+    if p.returncode or not exe:
         sys.exit("couldn't build the corpus test binary:\n" + p.stderr[-3000:])
     return exe
 
 
-ID = re.compile(r"(?P<var>[^\s@:]+)@L\d+(?:-\d+)?(?::(?P<kind>[a-z_]+)(?::(?P<detail>[A-Za-z_+]+))?)?(?:#\d+)?(?:/\w+)?")
-
-
-def norm_var(name, types):
-    out = []
-    for part in name.split(">"):
-        base, dot, field = part.partition(".")
-        base = base.rstrip("₀₁₂₃₄₅₆₇₈₉")  # a shadowed name (`s₂`)
-        star = ""
-        while base.startswith("*"):
-            star += "*"
-            base = base[1:]
-        t = types.get(base)
-        out.append(star + (t if t else base) + (("." + field) if dot else ""))
-    return ">".join(out)
-
-
-GEOMETRIC = {"line-starts-nowhere", "line-ends-nowhere", "line-through-fork", "arrows-overlap",
-             "marks-on-one-spot", "arrow-misses-target", "outside-figure", "fork-without-dot",
-             "heads-or-logos-overlap", "shaft-through-mark", "arrows-end-to-end"}
-
-
-def signature(inv, what, types):
-    """A failure's bucket key within its check. Ownership checks: the
-    elements named, with variable names replaced by their types and line
-    numbers dropped (`RS:dot:static_die`). Geometric checks: just the
-    kinds of elements (`branch_line / dot`), since one layout bug shows up
-    on whichever columns happen to be there. Crashes: file:line."""
-    if inv == "crash":
-        m = re.match(r"[^:\s]+:\d+", what)
-        return m.group(0) if m else what
-    if inv in ("plugin-error", "timeout"):
-        return re.sub(r"`[^`]*`|\d+", "_", what)[:100]
-    if inv == "invalid-state":
-        return " ".join(sorted({norm_var(m.group("var"), types) for m in ID.finditer(what)}))
-    if inv.startswith("oracle-"):
-        # `s after L5 `...`: drawn <state> ("<tooltip>"); rustc: error[E0502]: ...` or
-        # `...; rustc reports no borrow conflict or move for ...`. The verdict is after the last "; rustc".
-        m = re.match(r"(\S+) after L\d+ .*?: drawn ([^(]+?) \(", what)
-        if not m:
-            return re.sub(r"`[^`]*`|\d+", "_", what)[:100]
-        verdict = what[what.rfind("; rustc"):]
-        code = re.match(r"; rustc: error\[(E\d+)\]", verdict)
-        return "%s %s / %s" % (norm_var(m.group(1), types), m.group(2), code.group(1) if code else "none")
-    if inv == "outside-figure":
-        m = re.search(r": (\w+) = ", what)
-        return m.group(1) if m else ""
-    ids = []
-    for m in ID.finditer(what):
-        if inv in GEOMETRIC:
-            s = m.group("kind") or ""
-        else:
-            s = norm_var(m.group("var"), types)
-            if m.group("kind"):
-                s += ":" + m.group("kind")
-            if m.group("detail"):
-                s += ":" + m.group("detail")
-        if s not in ids:
-            ids.append(s)
-    return " / ".join(ids[:3])
+def signature(check, message):
+    """Group crashes by source location and other checks by diagnostic."""
+    if check == "crash":
+        m = re.match(r"[^:\s]+:\d+", message)
+        if m:
+            return m.group(0)
+    return re.sub(r"`[^`]*`|\d+", "_", message.split("\n", 1)[0])[:100]
 
 
 def program_keys(fails):
-    """One (check, signature) per check a program fails: the smallest
-    signature, so a program with one bug shows up in one bucket per check
-    rather than one per column it touches."""
+    """One bucket per check, even if several columns were affected."""
     by = defaultdict(set)
     for inv, sig in fails:
         by[inv].add(sig)
     return sorted((inv, min(sigs)) for inv, sigs in by.items())
 
 
-def unescape_debug(s):
-    try:
-        return json.loads('"' + s + '"')
-    except ValueError:
-        return s.replace('\\"', '"').replace("\\n", "\n")
+def finding(name, message):
+    # A rendering failure has the file name as a prefix. Verification
+    # failures come straight from the assertions on the resulting page.
+    prefix = name + ": "
+    if not message.startswith(prefix):
+        return "page", message
+    reason = message[len(prefix):]
+    panic = re.search(r"internal error at (.+?)\)\. Please report", reason, re.S)
+    if panic:
+        return "crash", panic.group(1)
+    if "timed out" in reason.lower():
+        return "timeout", reason
+    return "plugin-error", reason
 
 
-def parse_check_output(out, key=lambda n: n):
-    """{program: [(check, what)]} from `corpus_invariants_hold`'s output:
-    its NEW paragraphs and its list of snippets the plugin failed on (a
-    panic becomes ("crash", "file.rs:line: message"))."""
-    found = defaultdict(list)
-    cur = None
-    for line in out.splitlines():
-        m = re.match(r"^NEW  (.+?): ([a-z-]+) \(", line)
-        if m:
-            cur = (key(m.group(1)), m.group(2))
+def parse_check_output(proc, copies, oracle):
+    """Require exactly one answer for each requested file, in any order."""
+    found = {}
+    seen = set()
+    for line in proc.stderr.split("\n"):
+        if not line.startswith("RV_CASE "):
             continue
-        if cur and line.startswith("       "):
-            found[cur[0]].append((cur[1], line.strip()))
-            continue
-        m = re.match(r'^    "(.*)",$', line)
-        if m:
-            msg = unescape_debug(m.group(1))
-            name, _, err = msg.partition(" failed: ")
-            pm = re.search(r"internal error at (.+?)\)\. Please report", err, re.S)
-            if pm:
-                found[key(name)].append(("crash", pm.group(1)))
-            elif "timed out" in err.lower():
-                found[key(name)].append(("timeout", "timeout"))
-            else:
-                first = [l for l in err.splitlines() if l.strip()]
-                found[key(name)].append(("plugin-error", (first[0] if first else "?")[:160]))
-        cur = None
-    return dict(found)
+        name, probed, error = json.loads(line[len("RV_CASE "):])
+        if name not in copies or name in seen or probed is not oracle:
+            raise RuntimeError("unexpected corpus result: " + line)
+        seen.add(name)
+        if error is not None:
+            found[copies[name]] = [finding(name, error)]
+    # libtest exits 101 if any case failed. Missing input, a stale test
+    # binary, a failed setup or an interrupted run is a runner failure.
+    if seen != copies.keys() or proc.returncode != (101 if found else 0):
+        raise RuntimeError("corpus returned %d/%d results (exit %d, stale PROGEN_TEST_BIN?)\n%s" %
+                           (len(seen), len(copies), proc.returncode, (proc.stdout + proc.stderr)[-3000:]))
+    return found
 
 
 def run_checks(paths, exe, plugin_env, workdir):
-    """Run the corpus checks on `paths` (.rs files in one directory).
-    Returns {stem path: [(inv, what)]}; crashes and plugin errors appear
-    as ("crash", "file.rs:line") / ("plugin-error", first line)."""
-    d = tempfile.mkdtemp(prefix="chk-", dir=workdir)
-    for p in paths:
-        with open(p) as src, open(os.path.join(d, os.path.basename(p)), "w") as dst:
-            dst.write(src.read())
-    d = os.path.realpath(d)
-    env = dict(os.environ, **plugin_env, RV_INVARIANTS_EXTRA=d, RV_INVARIANTS_ONLY=d, RV_RUNNER="local")
-    # the test names a file by its canonical path, without `.rs`
-    copies = {os.path.join(d, os.path.basename(p))[:-3]: p[:-3] for p in paths}
-    found = defaultdict(list)
-    tests = ["corpus_invariants_hold"] + (["corpus_oracle_holds"] if ORACLE else [])
-    for test in tests:
-        p = subprocess.run([exe, test, "--exact", "--nocapture", "--test-threads=1"],
-                           env=dict(env, RV_ORACLE="1"), capture_output=True, text=True, cwd=REPO)
-        out = p.stdout + p.stderr
-        if "running 0 tests" in out:
-            raise RuntimeError("%s isn't in %s (a stale PROGEN_TEST_BIN?)" % (test, exe))
-        got = parse_check_output(out, lambda name: copies.get(name, name))
-        if p.returncode != 0 and not got and "violations differ" not in out and "Snippets the plugin" not in out:
-            raise RuntimeError("check run failed:\n" + out[-3000:])
-        for k, v in got.items():
-            # a crash shows up in both tests' lists
-            found[k].extend(x for x in v if x not in found[k])
-    return dict(found)
+    """Run the installed-plugin collection on just this batch of files."""
+    if not paths:
+        return {}
+    with tempfile.TemporaryDirectory(prefix="chk-", dir=workdir) as tmp:
+        d = os.path.realpath(tmp)
+        copies = {}
+        for path in paths:
+            target = os.path.join(d, os.path.basename(path))
+            with open(path, "rb") as src, open(target, "xb") as dst:
+                dst.write(src.read())
+            copies[target[:-3]] = path[:-3]
+        env = dict(os.environ, **plugin_env, RV_INVARIANTS_EXTRA=d, RV_INVARIANTS_ONLY=d,
+                   RV_RUNNER="local", RV_REPORT_CASES="1", RV_ORACLE="0", RV3_ORACLE=str(int(ORACLE)))
+        proc = subprocess.run([exe, "corpus_all_fixtures_produce_well_formed_svg",
+                               "--exact", "--nocapture", "--test-threads=1"],
+                              env=env, capture_output=True, text=True, cwd=REPO)
+        return parse_check_output(proc, copies, ORACLE)
 
 
 # ─── shrinking ────────────────────────────────────────────────────────
@@ -303,7 +232,7 @@ class Checker:
         self.exe, self.plugin_env, self.workdir = exe, plugin_env, workdir
         self.n = 0
 
-    def evaluate(self, texts, types):
+    def evaluate(self, texts):
         """For each text: None if it doesn't compile, else its failures."""
         d = tempfile.mkdtemp(prefix="cand-", dir=self.workdir)
         with cf.ThreadPoolExecutor(JOBS) as ex:
@@ -321,14 +250,13 @@ class Checker:
                 res.append(None)
             else:
                 stem = os.path.join(d, "c%03d" % k)
-                res.append([(inv, signature(inv, w, types)) for inv, w in found.get(stem, [])])
+                res.append([(inv, signature(inv, w)) for inv, w in found.get(stem, [])])
         return res
 
 
 def shrink(prog, target, checker, deadline):
     """Smallest program (tree edits, then line edits) that still compiles
     and still fails with `target` = (check, signature)."""
-    types = prog.types
     best_tree, best = prog, prog.render()
     rounds = 0
     while time.time() < deadline:
@@ -336,7 +264,7 @@ def shrink(prog, target, checker, deadline):
         if not cands:
             break
         texts = [c.render() for c in cands]
-        res = checker.evaluate(texts, types)
+        res = checker.evaluate(texts)
         good = [(size(t), i) for i, (t, r) in enumerate(zip(texts, res)) if r is not None and target in r]
         rounds += 1
         if not good:
@@ -351,7 +279,7 @@ def shrink(prog, target, checker, deadline):
         cands = sorted(set(cands), key=size)[:120]
         if not cands:
             break
-        res = checker.evaluate(cands, types)
+        res = checker.evaluate(cands)
         good = [t for t, r in zip(cands, res) if r is not None and target in r]
         rounds += 1
         if not good:
@@ -363,19 +291,14 @@ def shrink(prog, target, checker, deadline):
 # ─── the pipeline ─────────────────────────────────────────────────────
 
 def plugin_env():
-    """Environment that makes `cargo rv-plugin` the one we mean: with
-    PROGEN_PLUGIN_ROOT (a `cargo install --root`), that root's bin first
-    on PATH and a CARGO_HOME without a stale plugin in it."""
+    """Use the same explicit installation root as the library tests."""
     root = os.environ.get("PROGEN_PLUGIN_ROOT")
-    if not root:
-        return {}
-    ch = os.path.join(os.path.abspath(root), "progen-cargo-home")
-    os.makedirs(ch, exist_ok=True)
-    return {"PATH": os.path.join(os.path.abspath(root), "bin") + os.pathsep + os.environ.get("PATH", ""),
-            "CARGO_HOME": ch}
+    return {"CARGO_INSTALL_ROOT": os.path.abspath(root)} if root else {}
 
 
 def cmd_gen(a):
+    import gen
+
     os.makedirs(a.out, exist_ok=True)
     for i in range(a.count):
         p = gen.generate(a.seed, i)
@@ -385,13 +308,18 @@ def cmd_gen(a):
 def cmd_check(a):
     exe = test_binary()
     paths = sorted(os.path.join(a.dir, f) for f in os.listdir(a.dir) if f.endswith(".rs"))
-    found = run_checks(paths, exe, plugin_env(), tempfile.mkdtemp())
+    if not paths:
+        sys.exit("no .rs files in " + a.dir)
+    with tempfile.TemporaryDirectory() as work:
+        found = run_checks(paths, exe, plugin_env(), work)
     for stem, fs in sorted(found.items()):
         for inv, w in fs:
             print("%s: %s: %s" % (os.path.basename(stem), inv, w))
 
 
 def cmd_run(a):
+    import gen
+
     t0 = time.time()
     deadline = t0 + a.time_limit if a.time_limit else float("inf")
     gen_deadline = t0 + a.time_limit * 0.55 if a.time_limit else float("inf")
@@ -437,7 +365,7 @@ def cmd_run(a):
             paths.append(path)
         found = run_checks(paths, exe, penv, work)
         for stem, fs in found.items():
-            failures[stem] = [(inv, signature(inv, w, progs[stem].types), w) for inv, w in fs]
+            failures[stem] = [(inv, signature(inv, w), w) for inv, w in fs]
         stats["checked"] += len(paths)
         say("  %d generated, %d compiled, %d failing so far (%.0fs)"
             % (stats["generated"], stats["compiled"], len(failures), time.time() - t0))
@@ -537,7 +465,7 @@ def main():
     c.add_argument("dir")
     for x in (r, c):
         x.add_argument("--oracle", action="store_true",
-                       help="also check each drawn state against rustc (corpus_oracle_holds)")
+                       help="also ask rustc about shared and mutable uses at each offered gap")
     a = ap.parse_args()
     global ORACLE
     ORACLE = getattr(a, "oracle", False)

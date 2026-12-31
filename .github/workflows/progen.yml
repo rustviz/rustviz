@@ -2,10 +2,9 @@ name: progen
 
 # Property-based run (#1218), started by hand ("Run workflow" below;
 # there is no schedule): generate feature-combination
-# programs, keep the ones rustc accepts, run the corpus invariant and
-# geometry checks on them with the plugin built from main, shrink and
-# bucket the failures (tools/progen/README.md). Report only: findings
-# never fail the job; read the run page's summary or the artifact.
+# programs, keep the ones rustc accepts and run the collection test
+# with the plugin from this commit. Report and shrink findings. If the
+# runner itself breaks, fail the job and upload any available results.
 #
 # On pull requests that touch the generator, only its own tests run.
 
@@ -67,8 +66,7 @@ jobs:
       - name: Build the corpus test binary
         run: cargo test -p rustviz-lib --test corpus --locked --no-run
 
-      - name: Generate, check, shrink (20 minutes, report only)
-        continue-on-error: true
+      - name: Generate, check, shrink (20 minutes)
         env:
           PROGEN_PLUGIN_ROOT: ${{ runner.temp }}/rv
           PROGEN_TIME_LIMIT: "1200"

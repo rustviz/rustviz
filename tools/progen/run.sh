@@ -7,7 +7,7 @@
 #
 # Env: PROGEN_TIME_LIMIT (seconds for the whole run; generation stops at
 # ~55% of it, shrinking at the end), PROGEN_PLUGIN_ROOT (a `cargo install
-# --root` holding the plugin to test; default: `cargo rv-plugin` on PATH),
+# --root` holding the plugin to test; default: the library test installation),
 # PROGEN_TEST_BIN (a prebuilt corpus test binary; default: built here).
 set -euo pipefail
 if [ $# -lt 2 ]; then

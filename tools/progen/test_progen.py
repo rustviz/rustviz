@@ -77,7 +77,7 @@ def fake_checker(fails):
     """A Checker that doesn't run the plugin: a candidate "compiles" when
     its braces balance and `fails(text)` says which (check, sig) it has."""
     class C:
-        def evaluate(self, texts, types):
+        def evaluate(self, texts):
             return [fails(t) if t.count("{") == t.count("}") else None for t in texts]
     return C()
 
@@ -118,48 +118,6 @@ class Shrinking(unittest.TestCase):
         a, _ = progen.shrink(p, target, fake_checker(fails), time.time() + 60)
         b, _ = progen.shrink(p, target, fake_checker(fails), time.time() + 60)
         self.assertEqual(a, b)
-
-
-class Reading(unittest.TestCase):
-    OUT = """running 1 test
-invariants: 3 snippets, 22 invariants, 0 known violations
-
-thread 'corpus_invariants_hold' panicked at rustviz-lib/tests/corpus.rs:1:5:
-invariant violations differ from KNOWN_INVARIANT_FAILURES (...).
-
-NEW  /w/p1: event-on-dead-column (a column is lent ...)
-       r@L5:dot:static_die: r's immutable borrow ends
-
-NEW  /w/p1: outside-figure (an element is drawn outside ...)
-       s@L36:dot:owner_go_out_of_scope: y = 1205 outside 0..1175
-       s2@L36:dot:owner_go_out_of_scope: y = 1205 outside 0..1175
-
-Snippets the plugin failed on: [
-    "/w/p2 failed: RustViz can't visualize this program yet (internal error at timeline_panel.rs:5080: no layout column for the timeline of event 116). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
-]
-"""
-
-    def test_parse(self):
-        f = progen.parse_check_output(self.OUT)
-        self.assertEqual(f["/w/p1"][0], ("event-on-dead-column", "r@L5:dot:static_die: r's immutable borrow ends"))
-        self.assertEqual(len(f["/w/p1"]), 3)
-        self.assertEqual(f["/w/p2"], [("crash", "timeline_panel.rs:5080: no layout column for the timeline of event 116")])
-
-    def test_signatures(self):
-        types = {"r": "RS", "s": "S", "s2": "S", "w": "P"}
-        sig = progen.signature
-        self.assertEqual(sig("event-on-dead-column", "r@L5:dot:static_die: r's borrow ends", types), "RS:dot:static_die")
-        self.assertEqual(sig("crash", "timeline_panel.rs:5080: no layout column for event 116", types), "timeline_panel.rs:5080")
-        self.assertEqual(sig("outside-figure", "s@L36:dot:owner_go_out_of_scope: y = 1205 outside 0..1175", types), "y")
-        self.assertEqual(sig("line-through-fork", "s@L4-7:line:full_privilege runs from (1, 2) to (3, 4), through "
-                             "s@L5:dot:branch_join at (1, 3)", types), "line / dot")
-        self.assertEqual(sig("invalid-state", "s@L3 r@L4-5 s2@L9", types), "RS S")
-        self.assertEqual(sig("field-outlives-moved-struct", "w.a@L30-41:line:partial_privilege after w@L31:dot:move: x",
-                             types), "P.a:line:partial_privilege / P:dot:move")
-
-    def test_one_key_per_check(self):
-        keys = progen.program_keys([("outside-figure", "y"), ("outside-figure", "x"), ("crash", "a.rs:1")])
-        self.assertEqual(keys, [("crash", "a.rs:1"), ("outside-figure", "x")])
 
 
 if __name__ == "__main__":
