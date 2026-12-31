@@ -346,6 +346,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "coerced_inputs",
+            include_str!("../../rustviz-plugin/steps/34/coerced_inputs.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "first",
+            include_str!("../../rustviz-plugin/steps/34/first.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "after_call",
+            include_str!("../../rustviz-plugin/steps/34/after_call.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "str_return",
+            include_str!("../../rustviz-plugin/steps/34/str_return.rs"),
+            (5, 0, 0),
+        ),
+        (
             "factory",
             include_str!("../../rustviz-plugin/steps/33/factory.rs"),
             (4, 0, 0),

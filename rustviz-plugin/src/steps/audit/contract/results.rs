@@ -1,7 +1,7 @@
 //! A result arrow has one supplier. Check the lifetime requirements
 //! separately, by the operand at each selected position in replay.
 use super::*;
-use crate::steps::words::{Continuation, Receipt};
+use crate::steps::words::{Continuation, Ground, Receipt, ResultForm};
 
 impl Contract {
     // Recover the disposition by looking for the consumer. The calls
@@ -106,11 +106,13 @@ impl Contract {
                             "discard prolonged a borrow"
                         );
                         let continuation = Continuation {
+                            slice_result: shared.slices.contains(&i),
                             to: to.clone(),
                             until: grid.visible(h.events[end].row),
                             joined: false,
                         };
                         let claim = Claim::CallBorrow {
+                            as_slice: shared.slices.contains(&k),
                             call: call.clone(),
                             owner: f.bindings[source.slot].label.clone(),
                             still: false,
@@ -157,7 +159,7 @@ impl Contract {
             if matches!(to, Receipt::Unused) {
                 self.unused.insert(i);
             }
-            let into = if let Some(slot) = *slice_of {
+            let form = if let Some(slot) = *slice_of {
                 let [Input::From(k)] = args[..] else {
                     bail!("not a direct receiver")
                 };
@@ -175,12 +177,23 @@ impl Contract {
                         && owners.as_slice() == std::slice::from_ref(&owner.label),
                     "not the borrowed String"
                 );
-                matches!(to, Receipt::Binding(_)).then(|| owner.label.clone())
+                ensure!(!shared.slices.contains(&i), "two conversions");
+                if matches!(to, Receipt::Binding(_)) {
+                    ResultForm::Into(owner.label.clone())
+                } else {
+                    ResultForm::Original
+                }
+            } else if shared.slices.contains(&i) {
+                ensure!(
+                    *result == Kind::Shared(Ground::String) && !matches!(to, Receipt::Unused),
+                    "bad slice source"
+                );
+                ResultForm::Converted
             } else {
-                None
+                ResultForm::Original
             };
             let claim = Claim::ReferenceResult {
-                into,
+                form,
                 call: call.clone(),
                 to,
                 owners,

@@ -356,6 +356,14 @@ fn arrows(
                 Claim::Borrow { .. } | Claim::CallBorrow { .. }
             ) {
                 "borrow"
+            } else if matches!(
+                &t.word.claim,
+                Claim::ReferenceResult {
+                    form: crate::steps::words::ResultForm::Converted,
+                    ..
+                } | Claim::SliceRead(..)
+            ) {
+                "slice"
             } else if t.moves {
                 "move"
             } else {

@@ -288,7 +288,7 @@ fn statement<'tcx>(
             place(pair.0, at)?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
-                // operation and every projected payload on this path.
+                // operation and every field projection on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
                 Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
@@ -401,6 +401,34 @@ fn container<'tcx>(
             }
             _ => false,
         }
+}
+
+// Rust uses a call terminator for an overloaded dereference. Admit
+// only the Deref language trait instantiated on the standard String.
+// The result of the method is a reference to Self::Target. Check the
+// actual destination after normalization as well as the receiver.
+fn string_deref<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    id: DefId,
+    params: ty::GenericArgsRef<'tcx>,
+    input: Ty<'tcx>,
+    dest: Ty<'tcx>,
+    at: Span,
+) -> bool {
+    let Some(trait_id) = tcx.lang_items().deref_trait() else {
+        return false;
+    };
+    let [param] = params[..] else { return false };
+    let Some(owner) = param.as_type() else {
+        return false;
+    };
+    !id.is_local()
+        && tcx.def_kind(id) == DefKind::AssocFn
+        && tcx.trait_of_assoc(id) == Some(trait_id)
+        && tcx.item_name(id) == rustc_span::sym::deref
+        && classify(tcx, owner, at) == Ok(Kind::STRING)
+        && matches!(input.kind(),ty::Ref(_,inner,mir::Mutability::Not) if *inner==owner)
+        && classify(tcx, dest, at) == Ok(Kind::STR)
 }
 
 // The resolved MIR callee and its substitution determine which
@@ -525,7 +553,7 @@ fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 T::Call {
                     target: Some(target),
                     unwind,
-                    call_source: mir::CallSource::Normal,
+                    call_source: mir::CallSource::Normal | mir::CallSource::OverloadedOperator,
                     ..
                 } if !cleanup => (*target, *unwind),
                 T::Call { .. } => return Err((Call, at)),
@@ -616,6 +644,7 @@ fn instructions<'tcx>(
             func,
             args,
             destination,
+            call_source,
             ..
         } = &term.kind
         {
@@ -630,7 +659,23 @@ fn instructions<'tcx>(
             {
                 return Err((SecondReference, at));
             }
-            if (params.iter().all(|arg| arg.as_region().is_some())
+            if matches!(call_source, mir::CallSource::OverloadedOperator) {
+                let [arg] = &args[..] else {
+                    return Err((Call, at));
+                };
+                if !matches!(arg.node,Operand::Move(p) if p.projection.is_empty())
+                    || !string_deref(
+                        tcx,
+                        id,
+                        params,
+                        arg.node.ty(&b.local_decls, tcx),
+                        b.local_decls[destination.local].ty,
+                        at,
+                    )
+                {
+                    return Err((Call, at));
+                }
+            } else if (params.iter().all(|arg| arg.as_region().is_some())
                 && signature(tcx, id, at).is_ok())
                 || container(
                     tcx,

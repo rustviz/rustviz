@@ -224,6 +224,8 @@ pub enum Hidden {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Referent {
     Result(String),
+    ResultSlice(String),
+    LocalSlice(String),
     Local(String),
     External(Ground),
     Literal,
@@ -300,7 +302,16 @@ pub enum Receipt {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ResultForm {
+    Original,
+    Into(String),
+    Converted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Continuation {
+    /// The caller converts a returned &String before delivering it.
+    pub slice_result: bool,
     pub to: Receipt,
     pub until: usize,
     pub joined: bool,
@@ -323,6 +334,7 @@ pub enum Claim {
         to: Delivery,
     },
     Borrow {
+        slice: bool,
         name: String,
         owner: String,
     },
@@ -330,9 +342,11 @@ pub enum Claim {
         call: String,
         to: Receipt,
         owners: Vec<String>,
-        into: Option<String>,
+        form: ResultForm,
     },
     CallBorrow {
+        /// The caller passes a string slice of the borrowed owner.
+        as_slice: bool,
         result: Option<Continuation>,
         call: String,
         owner: String,
@@ -385,6 +399,7 @@ pub enum Claim {
     Assigned(String, Kind),
     Move(String, To),
     Copy(String, To),
+    SliceRead(String, To),
     UnusedCopy(String),
     UnusedMove(String),
     UnusedResult(String, Kind),
@@ -472,31 +487,55 @@ impl Claim {
                 let action = if ty.moves() { "moves" } else { "copies" };
                 format!("The caller {action} {} into {x}.", ty.noun())
             }
-            Borrow { name, owner } => format!("{name} borrows {owner} immutably."),
+            Borrow {
+                name,
+                owner,
+                slice: true,
+            } => format!("{name} borrows {owner} immutably as a string slice."),
+            Borrow {
+                name,
+                owner,
+                slice: false,
+            } => format!("{name} borrows {owner} immutably."),
             CallBorrow {
+                as_slice,
                 call,
                 owner,
                 still,
                 result,
             } => {
-                if let Some(Continuation { to, until, joined }) = result {
+                let how = if *as_slice { " as a string slice" } else { "" };
+                if let Some(Continuation {
+                    to,
+                    until,
+                    joined,
+                    slice_result,
+                }) = result
+                {
                     let sent = match to {
                         Receipt::Binding(name) => format!("goes to {name}"),
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
                         Receipt::Unused if *joined => {
                             return format!(
-                                "{call} borrows {owner} immutably. Its result isn’t used, so {}",
+                                "{call} borrows {owner} immutably{how}. Its result isn’t used, so {}",
                                 end_of_borrow(owner, *still)
                             );
                         }
                         Receipt::Unused => {
-                            return format!("{call} borrows {owner} immutably until it returns.")
+                            return format!(
+                                "{call} borrows {owner} immutably{how} until it returns."
+                            )
                         }
                         Receipt::Caller => unreachable!("a local loan cannot escape"),
                     };
-                    return format!("{owner} is borrowed immutably by {call}. Its result {sent}, so this borrow ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.");
+                    let what = if *slice_result {
+                        "Rust takes a slice through the returned reference. That slice"
+                    } else {
+                        "Its result"
+                    };
+                    return format!("{owner} is borrowed immutably{how} by {call}. {what} {sent}, so this borrow ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.");
                 }
-                let mut text = format!("{call} borrows {owner} immutably until it returns.");
+                let mut text = format!("{call} borrows {owner} immutably{how} until it returns.");
                 if *still {
                     text.push_str(&format!(" After that, {owner} is still borrowed."));
                 }
@@ -521,23 +560,43 @@ impl Claim {
                 call,
                 to,
                 owners,
-                into,
+                form,
             } => {
-                if let (Receipt::Binding(name), Some(owner)) = (to, into) {
+                if let (Receipt::Binding(name), ResultForm::Into(owner)) = (to, form) {
                     return format!("{name} is assigned an immutable reference into {owner}.");
                 }
-                let mut text = match to {
-                    Receipt::Binding(name) => {
-                        format!("{name} is assigned the immutable reference that {call} returns.")
-                    }
-                    Receipt::Argument(outer) => {
-                        format!("The immutable reference that {call} returns is passed to {outer}.")
-                    }
-                    Receipt::Caller => {
-                        format!("The immutable reference that {call} returns goes to the caller.")
-                    }
-                    Receipt::Unused => {
-                        format!("The immutable reference that {call} returns isn’t used.")
+                let mut text = if matches!(form, ResultForm::Converted) {
+                    let destination = match to {
+                        Receipt::Binding(name) => {
+                            format!("{name} is assigned a slice of that String.")
+                        }
+                        Receipt::Argument(outer) => {
+                            format!("A slice of that String is passed to {outer}.")
+                        }
+                        Receipt::Caller => "The caller receives a slice of that String.".to_owned(),
+                        Receipt::Unused => unreachable!("unused conversion"),
+                    };
+                    format!("{call} returns an immutable reference to a String. {destination}")
+                } else {
+                    match to {
+                        Receipt::Binding(name) => {
+                            format!(
+                                "{name} is assigned the immutable reference that {call} returns."
+                            )
+                        }
+                        Receipt::Argument(outer) => {
+                            format!(
+                                "The immutable reference that {call} returns is passed to {outer}."
+                            )
+                        }
+                        Receipt::Caller => {
+                            format!(
+                                "The immutable reference that {call} returns goes to the caller."
+                            )
+                        }
+                        Receipt::Unused => {
+                            format!("The immutable reference that {call} returns isn’t used.")
+                        }
                     }
                 };
                 if !owners.is_empty() {
@@ -557,12 +616,20 @@ impl Claim {
             Reference(name, Referent::Result(call)) => {
                 format!("{name} holds the immutable reference returned by {call}.")
             }
+            Reference(name, Referent::ResultSlice(call)) => {
+                format!("{name} holds a slice of the String that {call}’s result refers to.")
+            }
+            Reference(name, Referent::LocalSlice(owner)) => {
+                format!("{name} is an immutable reference into {owner}.")
+            }
             Reference(name, referent) => {
                 let object = match referent {
                     Referent::Local(x) => x.clone(),
                     Referent::External(ty) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
-                    Referent::Result(_) => unreachable!(),
+                    Referent::Result(_) | Referent::ResultSlice(_) | Referent::LocalSlice(_) => {
+                        unreachable!()
+                    }
                 };
                 format!("{name} is an immutable reference to {object}.")
             }
@@ -655,6 +722,10 @@ impl Claim {
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
+            SliceRead(x, to) => format!(
+                "A slice of the String that {x} refers to goes {}.",
+                to.phrase()
+            ),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
             UnusedMove(x) => format!("{x} moves here. Its value isn’t kept."),
             UnusedResult(f, ty) => {
@@ -779,6 +850,7 @@ mod tests {
         );
         assert_eq!(
             Borrow {
+                slice: false,
                 name: r(),
                 owner: x()
             }
@@ -791,6 +863,7 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                as_slice: false,
                 result: None,
                 call: "see".into(),
                 still: false,

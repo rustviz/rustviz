@@ -29,6 +29,10 @@ pub(super) struct Evidence {
     /// Destination -> actual supplier of an implicit shared reborrow.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     reborrows: BTreeMap<usize, Reborrow>,
+    /// Supplier event -> private Deref call. See flows[output]
+    /// for the exact input, method and result region numbers.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    slices: BTreeMap<Id, Slice>,
     /// Public issue -> compiler index and reserve location.
     issues: BTreeMap<Id, Witness>,
     /// Destination local -> path from the supplier region to its region.
@@ -54,7 +58,8 @@ pub(super) struct Evidence {
 
 impl Evidence {
     pub(super) fn empty(&self) -> bool {
-        self.issues.is_empty()
+        self.slices.is_empty()
+            && self.issues.is_empty()
             && self.flows.is_empty()
             && self.promise.is_none()
             && self.assumptions.is_empty()
@@ -164,7 +169,15 @@ impl Carrier {
     }
 }
 
+#[derive(Debug, Serialize)]
+struct Slice {
+    input: usize,
+    output: usize,
+    at: [usize; 2],
+}
+
 struct Walk<'a, 'tcx> {
+    slices: &'a BTreeMap<usize, Id>,
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
     formats: &'a crate::steps::formatting::instructions::Program,
@@ -202,6 +215,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
 
 fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<Evidence> {
     let mut walk = Walk {
+        slices: &m.slices,
         facts: m.facts,
         outline: &m.outline,
         formats: &m.program.formats,
@@ -444,7 +458,17 @@ impl<'tcx> Walk<'_, 'tcx> {
         for (i, &loc) in self.path.iter().enumerate() {
             let point = table.mid_index(loc).as_usize();
             let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
-                if let Some((dest, call, output)) = self.call(tcx, h, &mut edges, i, point)? {
+                if let Some(&supplier) = self.slices.get(&i) {
+                    let (dest, origin, path) =
+                        self.slice(h, &mut edges, &regions, i, point, supplier)?;
+                    if !defs.contains(&(dest, point)) {
+                        return Err(bad(i, "slice definition"));
+                    }
+                    let region = self.region(dest, &regions)?;
+                    self.install(h, i, dest, carrier(dest, i, region, origin), path)?;
+                } else if let Some((dest, call, output)) =
+                    self.call(tcx, h, &mut edges, i, point)?
+                {
                     if !defs.contains(&(dest, point)) {
                         return Err(bad(i, "call definition"));
                     }
@@ -548,7 +572,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             self.install(h, i, dest, carrier(dest, i, region, origin), path)?;
         }
         let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
-        if map.len() != self.issued.len() + hidden
+        if self.evidence.slices.len() != self.slices.len()
+            || map.len() != self.issued.len() + hidden
             || issues.len() != map.len()
             || self.evidence.issues.len() != self.issued.len()
             || h.shared.loans.len() != self.issued.len()
@@ -571,6 +596,70 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
         Ok(())
+    }
+
+    fn slice(
+        &mut self,
+        h: &mut History,
+        edges: &mut calls::Edges,
+        regions: &Regions,
+        i: usize,
+        mid: usize,
+        supplier: Id,
+    ) -> Check<(Local, Origin, Vec<usize>)> {
+        let loc = self.path[i];
+        let b = &self.facts.body;
+        let mir::TerminatorKind::Call {
+            call_source: mir::CallSource::OverloadedOperator,
+            args,
+            destination,
+            ..
+        } = &b[loc.block].terminator().kind
+        else {
+            return Err(bad(i, "missing slice conversion"));
+        };
+        let [arg] = &args[..] else {
+            return Err(bad(i, "slice receiver"));
+        };
+        let Operand::Move(p) = arg.node else {
+            return Err(bad(i, "slice receiver temporary"));
+        };
+        let source = self.carriers.get(&p.local).ok_or(bad(i, "slice input"))?;
+        if self.outline.named(p.local).is_some()
+            || self.outline.named(destination.local).is_some()
+            || !p.projection.is_empty()
+            || !destination.projection.is_empty()
+            || source.last != Some(i)
+            || self.points[supplier] > source.first
+            || !self.events(i).is_empty()
+            || !h.shared.slices.insert(supplier)
+        {
+            return Err(bad(i, "unexpected slice transfer"));
+        }
+        let origin = match h.events[supplier].action {
+            Borrow { .. } => Origin::Issue(supplier),
+            Call { .. } => Origin::Result(supplier),
+            Read {
+                receipt,
+                mode: Mode::Copy,
+                ..
+            } => h.shared.references[&receipt].origin,
+            _ => return Err(bad(i, "unexpected slice source")),
+        };
+        if source.origin != origin {
+            return Err(bad(i, "changed slice source"));
+        }
+        let region = self.region(destination.local, regions)?;
+        let path = edges.conversion(source.region, region, mid, i)?;
+        self.evidence.slices.insert(
+            supplier,
+            Slice {
+                input: p.local.index(),
+                output: destination.local.index(),
+                at: position(loc),
+            },
+        );
+        Ok((destination.local, origin, path))
     }
 
     fn install(
@@ -983,6 +1072,76 @@ fn each_loan_needs_its_own_compiler_evidence() {
                     "{name} damage {i}"
                 );
             }
+        }
+    });
+}
+
+#[test]
+fn taking_a_slice_needs_both_edges_at_the_implicit_call() {
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    with_compiler("34/coerced_inputs", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "compare")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let inspect = |change: &dyn Fn(&mut PoloniusInput)| {
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut input = m.facts.input_facts.as_deref().unwrap().clone();
+            change(&mut input);
+            prove(&m, &input, &mut h)
+        };
+        let proof = inspect(&|_| {}).unwrap();
+        let paths: Vec<_> = proof
+            .slices
+            .values()
+            .map(|a| &proof.flows[&a.output])
+            .collect();
+        assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0][1], paths[1][1]);
+        for path in paths {
+            let [_, formal, _] = path[..] else {
+                panic!("expected one method lifetime")
+            };
+            for edge in path.windows(2) {
+                // Move just this edge to a different instruction. The
+                // undated graph and both owner lists stay the same.
+                let shifted = inspect(&|raw| {
+                    let slot = raw
+                        .subset_base
+                        .iter()
+                        .position(|(a, b, _)| [a.as_usize(), b.as_usize()] == edge)
+                        .unwrap();
+                    let (_, _, at) = raw.subset_base[slot];
+                    let (_, _, other) = *raw.subset_base.iter().find(|(_, _, p)| *p != at).unwrap();
+                    raw.subset_base[slot].2 = other;
+                });
+                let Err(Error::Loan { reason, .. }) = shifted else {
+                    panic!("required dated edge")
+                };
+                assert!(
+                    matches!(reason, "call constraint" | "missing call constraint"),
+                    "{reason}"
+                );
+            }
+            // The method lifetime belongs to this application alone.
+            let extra = inspect(&|raw| {
+                let (a, b, at) = *raw
+                    .subset_base
+                    .iter()
+                    .find(|(r, _, _)| r.as_usize() == formal)
+                    .unwrap();
+                raw.subset_base.push((b, a, at));
+            });
+            assert!(matches!(
+                extra,
+                Err(Error::Loan {
+                    reason: "shared call instance",
+                    ..
+                })
+            ));
         }
     });
 }

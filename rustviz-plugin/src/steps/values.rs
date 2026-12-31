@@ -48,6 +48,7 @@ struct Frame<'a> {
     closes: Vec<Close>,
     events: Vec<Event>,
     cuts: Vec<Cut>,
+    slices: std::collections::BTreeSet<Id>,
 }
 
 impl Frame<'_> {
@@ -281,6 +282,16 @@ impl Frame<'_> {
                 row: None,
             }),
             Form::Read(place) => self.read(*place),
+            Form::Slice(value) => {
+                let p = self.expression(value, unit_end)?;
+                let Input::From(operand) = p.input else {
+                    return Err(Error::Carrier);
+                };
+                if !self.slices.insert(operand) {
+                    return Err(Error::Carrier);
+                }
+                Ok(p)
+            }
             Form::Borrow(place) => {
                 let State::Full(receipt) = self.slots[place.slot] else {
                     return Err(Error::MissingReceipt(place.slot));
@@ -558,6 +569,7 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        slices: Default::default(),
         closes: vec![],
     };
     for slot in 0..f.parameters {
@@ -565,7 +577,8 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
         frame.slots[slot] = State::Full(id);
     }
     frame.scope(&f.body, &f.result, Destination::Caller, true)?;
-    let shared = carriers::predict(f, &frame.events, &frame.closes)?;
+    let mut shared = carriers::predict(f, &frame.events, &frame.closes)?;
+    shared.slices = frame.slices;
     Ok(History {
         gaps: answer(f, &frame.events, frame.cuts, &shared),
         shared,

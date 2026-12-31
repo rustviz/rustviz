@@ -7,7 +7,7 @@ mod results;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
-    words::{temporary, Change as Why, Exit, Hidden, Referent, To},
+    words::{temporary, Change as Why, Exit, Ground, Hidden, Referent, To},
     written,
 };
 use super::captions::{Fact, Sentence};
@@ -243,6 +243,7 @@ impl Contract {
                 (Slot(_), true) => Claim::Move(who, target),
                 (Slot(_), false) if matches!(e.action, Action::Borrow { .. }) => match dest {
                     Slot(_) => Claim::Borrow {
+                        slice: h.shared.slices.contains(&id),
                         owner: who,
                         name: self.name(dest).into(),
                     },
@@ -255,6 +256,7 @@ impl Contract {
                             "misdirected direct borrow"
                         );
                         Claim::CallBorrow {
+                            as_slice: h.shared.slices.contains(&id),
                             result: None,
                             still: false,
                             owner: who,
@@ -263,6 +265,7 @@ impl Contract {
                     }
                     _ => bail!("borrow without receiver"),
                 },
+                (Slot(_), false) if h.shared.slices.contains(&id) => Claim::SliceRead(who, target),
                 (Slot(_), false) => Claim::Copy(who, target),
                 (Call(_), _) => {
                     let Action::Call { result, .. } = &e.action else {
@@ -488,10 +491,27 @@ impl Contract {
                     bail!("not a reference input")
                 };
                 links.push(f.bindings[s].token);
-                Referent::External(base.clone())
+                if b.ty == Kind::STR && *base == Ground::String {
+                    Referent::External(Ground::Str)
+                } else {
+                    ensure!(b.ty == f.bindings[s].ty, "reference changed type");
+                    Referent::External(base.clone())
+                }
             }
-            Origin::Result(_) => {
-                Referent::Result(self.via(r.origin, links)?.context("no result call")?)
+            Origin::Result(k) => {
+                let call = self.via(r.origin, links)?.context("no result call")?;
+                let Action::Call { result, .. } = &h.events[k].action else {
+                    bail!("missing result")
+                };
+                if *result == b.ty {
+                    Referent::Result(call)
+                } else {
+                    ensure!(
+                        *result == Kind::Shared(Ground::String) && b.ty == Kind::STR,
+                        "wrong slice type"
+                    );
+                    Referent::ResultSlice(call)
+                }
             }
             Origin::Literal => Referent::Literal,
             Origin::Issue(k) => {
@@ -500,7 +520,12 @@ impl Contract {
                 };
                 let v = &f.bindings[source.slot];
                 links.push(v.token);
-                Referent::Local(v.label.clone())
+                if b.ty == Kind::STR {
+                    ensure!(v.ty == Kind::STRING, "slice of non-String");
+                    Referent::LocalSlice(v.label.clone())
+                } else {
+                    Referent::Local(v.label.clone())
+                }
             }
         };
         Ok(Claim::Reference(b.label.clone(), target))

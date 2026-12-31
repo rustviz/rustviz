@@ -1,7 +1,7 @@
 //! One return supplies one value, even when several argument
 //! lifetimes reach it. Link each of the selected positions.
 use super::*;
-use crate::steps::words::{Continuation, Receipt};
+use crate::steps::words::{Continuation, Receipt, ResultForm};
 
 impl Book<'_> {
     fn receipt_of(&self, call: Id) -> (Receipt, Option<Site>) {
@@ -45,10 +45,12 @@ impl Book<'_> {
         let (to, target) = self.receipt_of(call);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
-            into: if matches!(to, Receipt::Binding(_)) {
-                slice_of.map(|slot| self.f.bindings[slot].label.clone())
+            form: if self.h.shared.slices.contains(&call) {
+                ResultForm::Converted
+            } else if let (Receipt::Binding(_), Some(slot)) = (&to, *slice_of) {
+                ResultForm::Into(self.f.bindings[slot].label.clone())
             } else {
-                None
+                ResultForm::Original
             },
             to,
             owners: self.result_owners(call),
@@ -78,12 +80,14 @@ impl Book<'_> {
                 links.extend(target);
                 links.push(last_use(self.f, self.h, end));
                 Continuation {
+                    slice_result: self.h.shared.slices.contains(&call),
                     to,
                     until: lines.number(self.h.events[end].row),
                     joined: false,
                 }
             });
         let claim = Claim::CallBorrow {
+            as_slice: self.h.shared.slices.contains(&issue),
             result,
             still: false,
             call: name.clone(),

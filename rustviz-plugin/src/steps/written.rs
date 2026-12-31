@@ -145,6 +145,8 @@ pub(super) enum Form {
     Literal(Site),
     Read(Place),
     Borrow(Place),
+    /// The operand still has its own type &String.
+    Slice(Box<Expr>),
     Assign {
         target: Place,
         value: Box<Expr>,
@@ -378,6 +380,33 @@ impl<'tcx> Reader<'_, 'tcx> {
             mutable: mode == hir::Mutability::Mut,
         });
         Ok(slot)
+    }
+
+    // Coercing &String to &str has one built-in dereference, one
+    // overloaded shared dereference of String itself and a shared
+    // reborrow of str. Reject extra steps or a user-defined owner.
+    fn string_slice(&self, e: &hir::Expr<'tcx>) -> bool {
+        use ty::adjustment::{
+            Adjust, Adjustment as Step, AutoBorrow, AutoBorrowMutability, DerefAdjustKind,
+        };
+        let [Step {
+            kind: Adjust::Deref(DerefAdjustKind::Builtin),
+            target: owner,
+        }, Step {
+            kind: Adjust::Deref(DerefAdjustKind::Overloaded(op)),
+            target: view,
+        }, Step {
+            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+            target,
+        }] = self.types.expr_adjustments(e)
+        else {
+            return false;
+        };
+        op.mutbl == hir::Mutability::Not
+            && matches!(self.types.expr_ty(e).kind(),ty::Ref(_,inner,hir::Mutability::Not) if inner==owner)
+            && matches!(owner.kind(),ty::Adt(def,args) if args.is_empty() && Some(def.did())==self.cx.lang_items().string())
+            && view.is_str()
+            && matches!(target.kind(),ty::Ref(_,inner,hir::Mutability::Not) if inner==view)
     }
 
     fn plain(&self, e: &hir::Expr<'tcx>) -> Check<Site> {
@@ -715,7 +744,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
-                        if matches!(leaf.form, Form::Borrow(_)) {
+                        if matches!(leaf.form, Form::Borrow(_) | Form::Slice(_)) {
                             return Err((Expression, e.span));
                         }
                     }
@@ -868,7 +897,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             return self.format(e);
         }
         let base = self.pending.len();
-        let site = self.plain(e)?;
+        let slice = self.string_slice(e);
+        let site = if slice {
+            source(self.cx, e.hir_id, e.span)?;
+            self.file.written(e.span)?
+        } else {
+            self.plain(e)?
+        };
         let ty = kind(
             self.cx,
             self.types.hir_owner.def_id,
@@ -893,7 +928,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.construction(e)?
             }
             E::Path(_) => {
-                let place = self.place(e)?;
+                let place = self.local(e)?;
                 if usage == Use::Arithmetic {
                     self.pending
                         .push((place.slot, self.changes[place.slot], e.span));
@@ -956,7 +991,22 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             self.finish(base)?;
         }
-        Ok(Expr { site, ty, form })
+        let value = Expr { site, ty, form };
+        if slice {
+            if !matches!(
+                value.form,
+                Form::Borrow(_) | Form::Read(_) | Form::Call { .. }
+            ) {
+                return Err((Adjustment, e.span));
+            }
+            Ok(Expr {
+                site,
+                ty: Kind::STR,
+                form: Form::Slice(Box::new(value)),
+            })
+        } else {
+            Ok(value)
+        }
     }
 }
 

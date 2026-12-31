@@ -389,17 +389,64 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     // Match the origin link on a reference stroke to the arrow
     // that delivered the result, including when a later name is a copy.
-    let mut results = BTreeMap::new();
+    let mut string_inputs = BTreeSet::new();
+    let mut slices = BTreeSet::new();
     for mark in group
         .children()
-        .filter(|n| n.attribute("data-rv-event") == Some("copy"))
+        .filter(|n| n.attribute("data-rv-kind") == Some("header"))
+    {
+        let name = mark.attribute("data-rv-label").unwrap();
+        let slot = mark.attribute("data-rv-var").unwrap();
+        let d = caption(mark, source);
+        if d.items[0].text.starts_with(&format!("{name}: &String,")) {
+            string_inputs.insert(slot);
+        } else if d.items[0].text.starts_with(&format!("{name}: &str,")) {
+            slices.insert(slot);
+        }
+    }
+    let mut results = BTreeMap::new();
+    let mut via_string = BTreeSet::new();
+    for mark in group
+        .children()
+        .filter(|n| matches!(n.attribute("data-rv-event"), Some("copy" | "slice")))
     {
         let d = caption(mark, source);
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
-        if let Some(tail) = d.items[0].text.strip_prefix(&format!(
-            "{to} is assigned the immutable reference that {call} returns."
-        )) {
+        let slot = mark.attribute("data-rv-to").unwrap();
+        let direct = format!("{to} is assigned the immutable reference that {call} returns.");
+        let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
+        let text = &d.items[0].text;
+        let sliced = mark.attribute("data-rv-event") == Some("slice");
+        let returned = format!("{call} returns an immutable reference to a String. The caller receives a slice of that String.");
+        let target = if slot == "caller" {
+            "to the caller".to_owned()
+        } else {
+            format!("into {to}")
+        };
+        let read = format!("A slice of the String that {call} refers to goes {target}.");
+        assert_eq!(
+            sliced,
+            text.starts_with(&converted) || text == &read || text == &returned
+        );
+        if text == &returned {
+            assert_eq!(slot, "caller");
+        }
+        if text == &read {
+            let input = mark.attribute("data-rv-var").unwrap();
+            assert!(string_inputs.contains(input));
+            assert!(slot == "caller" || slot.starts_with('f') || slices.contains(slot));
+        }
+        if let Some(tail) = text
+            .strip_prefix(&direct)
+            .or_else(|| text.strip_prefix(&converted))
+        {
+            if text.starts_with(&converted) {
+                assert!(slices.contains(slot));
+                via_string.insert(d.pieces[0].clone());
+            } else if string_inputs.contains(slot) {
+                via_string.insert(d.pieces[0].clone());
+            }
             let kept = if tail.is_empty() {
                 None
             } else {
@@ -571,16 +618,24 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         lost: source.bytes(shift, loss[0]),
                     });
                 } else if reference
-                    && sentence.contains(" holds the immutable reference returned by ")
+                    && (sentence.contains(" holds the immutable reference returned by ")
+                        || sentence.contains(" holds a slice of the String that "))
                 {
                     let [_, origin] = details.pieces.as_slice() else {
                         panic!("reference without call")
                     };
                     let call = results[origin].0;
-                    assert_eq!(
-                        sentence,
-                        &format!("{name} holds the immutable reference returned by {call}.")
-                    );
+                    let expected = if slices.contains(slot) && via_string.contains(origin) {
+                        format!(
+                            "{name} holds a slice of the String that {call}’s result refers to."
+                        )
+                    } else {
+                        format!("{name} holds the immutable reference returned by {call}.")
+                    };
+                    assert_eq!(sentence, &expected);
+                } else if reference && sentence.contains(" is an immutable reference into ") {
+                    assert!(slices.contains(slot));
+                    assert_eq!(details.pieces.len(), 2);
                 } else if reference && sentence.contains(" is an immutable reference to ") {
                     assert!(matches!(details.pieces.len(), 1 | 2));
                 } else {
