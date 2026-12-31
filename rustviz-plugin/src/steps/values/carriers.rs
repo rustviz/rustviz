@@ -32,7 +32,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 continue;
             }
             Complete { call } => {
-                let Call { args, .. } = &events[*call].action else {
+                let Call { args, format, .. } = &events[*call].action else {
                     return Err(Error::Carrier);
                 };
                 for input in args {
@@ -46,9 +46,27 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         operand,
                         call: *call,
                     };
-                    shared
-                        .arguments
-                        .insert(operand, Waiting { issue, call: *call });
+                    let mut through = None;
+                    if format.is_some() {
+                        let Borrow { source, receipt } = events[operand].action else {
+                            return Err(Error::Carrier);
+                        };
+                        if f.bindings[source.slot].ty.is_reference() {
+                            let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
+                            if let Origin::Issue(inner) = r.origin {
+                                through = Some(inner);
+                                final_use.insert(inner, (id, by));
+                            }
+                        }
+                    }
+                    shared.arguments.insert(
+                        operand,
+                        Waiting {
+                            issue,
+                            call: *call,
+                            through,
+                        },
+                    );
                     final_use.insert(issue, (id, by));
                 }
                 continue;

@@ -64,6 +64,33 @@ fn accounting(
                 assert!(!r.gaps.iter().any(|g| g.row == 9 && g.name == "delivered"));
             }
         }
+        "borrowed" => {
+            let writable = |row| {
+                r.gaps
+                    .iter()
+                    .find(|g| g.name == "x" && g.row == row)
+                    .unwrap()
+                    .exclusive
+            };
+            assert!(!writable(4) && !writable(5) && writable(6));
+            assert!(gap(r, "r", 6) && gap(r, "q", 6));
+            assert!(!gap(r, "r", 7) && !gap(r, "q", 7));
+            assert!(!writable(11) && !writable(12) && writable(13));
+            assert!(!writable(22) && writable(23));
+            assert!(gap(r, "r", 23) && !gap(r, "r", 24));
+        }
+        "formatting" => {
+            assert!(gap(r, "x", 8));
+            assert!(gap(r, "x", 14) && gap(r, "x", 15));
+        }
+        "printing" => {
+            assert!(gap(r, "s", 6) && gap(r, "s", 8));
+            assert!(gap(r, "n", 7));
+        }
+        "templates" => {
+            assert!(gap(r, "width", 10) && gap(r, "digits", 10));
+            assert!(gap(r, "café", 15));
+        }
         "expiry" => {
             assert!(gap(r, "r", 7));
             assert!(!gap(r, "r", 8));
@@ -231,6 +258,26 @@ fn moves_and_omissions_reach_the_library() {
             "returns",
             include_str!("../../rustviz-plugin/steps/11/returns.rs"),
             (8, 0, 0),
+        ),
+        (
+            "printing",
+            include_str!("../../rustviz-plugin/steps/12/printing.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "formatting",
+            include_str!("../../rustviz-plugin/steps/12/formatting.rs"),
+            (4, 0, 2),
+        ),
+        (
+            "templates",
+            include_str!("../../rustviz-plugin/steps/12/templates.rs"),
+            (3, 0, 1),
+        ),
+        (
+            "borrowed",
+            include_str!("../../rustviz-plugin/steps/12/borrowed.rs"),
+            (4, 0, 0),
         ),
         (
             "tokens",

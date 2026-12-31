@@ -131,7 +131,7 @@ pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) 
     let mut reach = vec![Roots::None; graph.num_sccs()];
     for &(r, loan, _) in &raw.loan_issued_at {
         let i = component(r.as_usize())?.as_usize();
-        reach[i].add(Roots::One(w.issued[&loan.as_usize()]));
+        reach[i].add(Roots::One(loan.as_usize()));
     }
     // all_sccs is in dependency order, with successors first.
     for a in graph.all_sccs().collect::<Vec<_>>().into_iter().rev() {
@@ -142,7 +142,7 @@ pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) 
     }
     for c in w.carriers.values() {
         let expected = match c.origin {
-            Origin::Issue(k) => Roots::One(k),
+            Origin::Issue(k) => Roots::One(w.evidence.issues[&k].index),
             Origin::Parameter(_) | Origin::Literal => Roots::None,
         };
         if reach[component(c.region)?.as_usize()] != expected {
@@ -169,7 +169,7 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
                 .find(|&d| tcx.def_path_str(d) == name)
                 .unwrap();
             let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-            let mut m = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             let mut h = m.trace().unwrap();
             let raw = m.facts.input_facts.as_deref().unwrap();
             let mut damaged = raw.clone();
@@ -246,14 +246,14 @@ fn a_literal_and_a_parameter_need_evidence_at_the_first_local() {
                 .find(|&d| tcx.def_path_str(d) == name)
                 .unwrap();
             let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-            let mut m = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             let mut raw = m.facts.input_facts.as_deref().unwrap().clone();
             let mut h = m.trace().unwrap();
             let proof = prove(&m, &raw, &mut h).unwrap();
             let path = &proof.flows[&m.outline.vars[0].local.index()];
             raw.subset_base
                 .retain(|&(a, b, _)| (a.as_usize(), b.as_usize()) != (path[0], path[1]));
-            let mut m = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             let mut h = m.trace().unwrap();
             assert!(matches!(prove(&m, &raw, &mut h), Err(Error::Loan { .. })));
         }

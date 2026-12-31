@@ -7,8 +7,9 @@ mod questions;
 mod runtime;
 
 use super::{
-    arithmetic::{Program, Step},
+    arithmetic::Step,
     file::{File, Site},
+    formatting::instructions::Role,
     history::{Action::*, *},
     lowered,
     written::{Function, Place, Slot},
@@ -79,7 +80,7 @@ struct Machine<'a, 'tcx> {
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
     outline: Outline,
-    program: &'a Program,
+    program: &'a lowered::Chain,
     events: Vec<Event>,
     parts: Vec<usize>,
     /// A named local holds its entry or last installing instruction.
@@ -442,6 +443,87 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    // Materialize only the effects of the direct invocation. Keep
+    // all intervening locations on the path for the loan walk.
+    fn formatting(&mut self, loc: mir::Location, index: usize, role: Role) -> Check<()> {
+        let op = &self.program.formats.calls[index];
+        match role {
+            Role::Private => {}
+            Role::Address(i) => {
+                let input = &op.addresses[i];
+                let slot = self.outline.named(input.source).ok_or(Error::Binding)?;
+                let source = Place {
+                    slot,
+                    token: input.token,
+                };
+                let receipt = self.named[slot].ok_or(Error::Ownership)?;
+                self.record(op.site.end, op.site.last, Borrow { source, receipt });
+            }
+            Role::Consume => {
+                let call = self
+                    .outline
+                    .calls
+                    .remove(&op.path.start)
+                    .ok_or(Error::Operand)?;
+                let first = self
+                    .events
+                    .len()
+                    .checked_sub(op.addresses.len())
+                    .ok_or(Error::Order)?;
+                let mut args = vec![];
+                for (k, input) in (first..self.events.len()).zip(&op.addresses) {
+                    let Borrow { source, .. } = self.events[k].action else {
+                        return Err(Error::Order);
+                    };
+                    if self.outline.named(input.source) != Some(source.slot)
+                        || input.token != source.token
+                    {
+                        return Err(Error::Binding);
+                    }
+                    args.push(Input::From(k));
+                }
+                if !args.is_empty() {
+                    self.record(
+                        call.point,
+                        call.finish,
+                        Complete {
+                            call: self.events.len() + 1,
+                        },
+                    );
+                }
+                self.record(
+                    call.point,
+                    call.wait.max(call.finish),
+                    Call {
+                        path: op.path,
+                        definition: op.definition.clone(),
+                        format: Some(op.format.clone()),
+                        args,
+                        result: op.result,
+                    },
+                );
+            }
+            Role::Deliver => {
+                // must_use forwards the owned String. A printing block
+                // supplies unit after the inner sink returns.
+                let id = self.events.len().checked_sub(1).ok_or(Error::Order)?;
+                let e = &self.events[id];
+                if !matches!(e.action,Call{path,..} if path==op.path) {
+                    return Err(Error::Order);
+                }
+                self.store(
+                    op.to,
+                    Value {
+                        input: Input::From(id),
+                        row: Some(e.row),
+                    },
+                    self.body.source_info(loc).span,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn trace(&mut self) -> Check<History> {
         for slot in 0..self.body.arg_count {
             let row = self.outline.vars[slot].token.first;
@@ -463,7 +545,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     statement_index,
                 };
                 self.path.push(loc);
-                if let Some(&step) = self.program.steps.get(&loc) {
+                if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
+                    self.formatting(loc, index, role)?;
+                } else if let Some(&step) = self.program.arithmetic.steps.get(&loc) {
                     self.arithmetic(loc, step)?;
                 } else {
                     self.statement(s)?;
@@ -471,11 +555,23 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
+            let loc = body.terminator_loc(bb);
+            if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
+                let T::Call {
+                    target: Some(next), ..
+                } = t.kind
+                else {
+                    return Err(Error::Order);
+                };
+                self.formatting(loc, index, role)?;
+                bb = next;
+                continue;
+            }
             bb = match &t.kind {
                 T::Goto { target } => *target,
                 T::Assert { target, .. }
                     if matches!(
-                        self.program.steps.get(&body.terminator_loc(bb)),
+                        self.program.arithmetic.steps.get(&body.terminator_loc(bb)),
                         Some(Step::Diagnostic)
                     ) =>
                 {
@@ -543,6 +639,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         Call {
                             path,
                             definition,
+                            format: None,
                             args: inputs,
                             result,
                         },
@@ -638,7 +735,7 @@ pub(super) fn check(
     def: LocalDefId,
     f: &Function,
     proposed: &History,
-    program: &Program,
+    program: &lowered::Chain,
 ) -> Check<Proof> {
     Machine::load(tcx, file, def, f, program)?.verify(proposed)
 }
@@ -649,7 +746,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         file: &'a File,
         def: LocalDefId,
         f: &Function,
-        program: &'a Program,
+        program: &'a lowered::Chain,
     ) -> Check<Self> {
         let machine = Self::from_compiler(tcx, file, def, program)?;
         let outline = &machine.outline;
@@ -674,11 +771,11 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         tcx: TyCtxt<'tcx>,
         file: &'a File,
         def: LocalDefId,
-        program: &'a Program,
+        program: &'a lowered::Chain,
     ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body)?;
+        let outline = Outline::read(tcx, file, def, body, &program.formats)?;
         let retained = runtime::drops(tcx, body)?;
         Ok(Self {
             tcx,

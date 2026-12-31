@@ -301,7 +301,23 @@ pub(super) fn body(
                 mode: Mode::Update, ..
             } => {}
             Read { source, .. } | Borrow { source, .. } => {
-                b.tokens.push((source.token, Port::Column(source.slot)))
+                // The capture is a tooltip range inside a string.
+                // Its source is one literal, never a styled name.
+                let capture = h.shared.arguments.get(&id).is_some_and(|w| {
+                    let Call {
+                        format: Some(shape),
+                        ..
+                    } = &h.events[w.call].action
+                    else {
+                        return false;
+                    };
+                    shape
+                        .template
+                        .is_some_and(|s| s.start <= source.token.start && source.token.end <= s.end)
+                });
+                if !capture {
+                    b.tokens.push((source.token, Port::Column(source.slot)))
+                }
             }
             Compute { args, .. } => {
                 for arg in args {
@@ -649,7 +665,7 @@ impl Book<'_> {
         .also(source.token);
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {
-                if w.call == call && w.issue == issue {
+                if w.call == call && w.keeps(issue) {
                     word = word.also(argument(self.h, arg));
                 }
             }

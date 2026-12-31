@@ -388,11 +388,26 @@ impl Contract {
             .get(&id)
             .context("missing saved argument")?;
         ensure!(
-            saved.issue == issue && saved.call == call,
+            saved.keeps(issue) && saved.call == call,
             "wrong pending argument"
         );
         Ok(match h.events[id].action {
             Action::Borrow { source, .. } if id == issue => source.token,
+            Action::Borrow { source, receipt }
+                if matches!(
+                    h.events[call].action,
+                    Action::Call {
+                        format: Some(_),
+                        ..
+                    }
+                ) && h
+                    .shared
+                    .references
+                    .get(&receipt)
+                    .is_some_and(|r| r.slot == source.slot && r.origin == Origin::Issue(issue)) =>
+            {
+                source.token
+            }
             Action::Read {
                 source,
                 mode: Mode::Copy,
@@ -717,7 +732,7 @@ impl Contract {
                     let mut final_arg = None;
                     for input in args {
                         if let Input::From(id) = *input {
-                            if h.shared.arguments.get(&id).is_some_and(|w| w.issue == k) {
+                            if h.shared.arguments.get(&id).is_some_and(|w| w.keeps(k)) {
                                 word = word.to(Some(Self::argument(h, id, call, k)?));
                                 final_arg = Some(id);
                             }

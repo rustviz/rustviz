@@ -12,6 +12,7 @@ mod audit;
 #[cfg(test)]
 mod compiler_test;
 mod file;
+mod formatting;
 mod history;
 mod lowered;
 mod page;
@@ -221,14 +222,7 @@ fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) 
                 if let (Trace::Checked | Trace::Page, Ok(proposed), Ok(chain)) =
                     (trace, &result, &record.lowered)
                 {
-                    record.proof = Some(replay::check(
-                        tcx,
-                        file,
-                        record.def,
-                        f,
-                        proposed,
-                        &chain.arithmetic,
-                    ));
+                    record.proof = Some(replay::check(tcx, file, record.def, f, proposed, chain));
                 }
                 record.values = Some(result);
             }
@@ -309,6 +303,7 @@ mod tests {
         let compare = |local, ty, mutable| {
             let chain = lowered::Chain {
                 arithmetic: Default::default(),
+                formats: Default::default(),
                 roots: vec![lowered::Root {
                     name: "n".into(),
                     token: site,

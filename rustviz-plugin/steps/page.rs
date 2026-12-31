@@ -1180,3 +1180,69 @@ fn an_end_names_just_its_own_borrow_and_never_hides_a_block() {
         .iter()
         .all(|(_, text, _)| !text.contains("still borrowed")));
 }
+
+#[test]
+fn captures_are_ranges_in_literals_and_explicit_arguments_are_names() {
+    let page = draw("12/templates");
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrow = |line, word| {
+        details(
+            marks(&doc, "arrow")
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(line)
+                        && n.attribute("data-tooltip-text") == Some(word)
+                })
+                .unwrap(),
+        )
+    };
+    let x = arrow("4", "println! borrows x immutably until it returns.");
+    let y = arrow("4", "println! borrows y immutably until it returns.");
+    assert_eq!(x["pieces"], json!([[[4, 15, 16]], [[4, 4, 12]]]));
+    assert_eq!(y["pieces"], json!([[[4, 33, 34]], [[4, 4, 12]]]));
+    let cafe = arrow("15", "println! borrows café immutably until it returns.");
+    assert_eq!(cafe["pieces"], json!([[[15, 19, 23]], [[15, 4, 12]]]));
+    let template = code
+        .descendants()
+        .find(|el| {
+            el.attribute("class") == Some("string")
+                && el.text().is_some_and(|t| t.contains("{café:?}"))
+        })
+        .unwrap();
+    assert!(template.attribute("data-hash").is_none());
+    assert!(template.children().all(|child| child.is_text()));
+}
+
+#[test]
+fn one_release_arrow_links_both_captures_and_the_original_borrow() {
+    let page = draw("12/borrowed");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let word = "println! has returned, so this immutable borrow of x ends here.";
+    let end = marks(&doc, "arrow")
+        .find(|n| n.attribute("data-tooltip-text") == Some(word))
+        .unwrap();
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[6, 4, 12]], [[4, 13, 14]], [[6, 15, 16]], [[6, 19, 20]]])
+    );
+    assert_eq!(
+        marks(&doc, "arrow")
+            .filter(|n| n.attribute("data-rv-line") == Some("6"))
+            .count(),
+        3
+    );
+    assert!(
+        marks(&doc, "arrow").all(|n| n.attribute("data-rv-line") != Some("12")
+            || n.attribute("data-tooltip-text") != Some(word))
+    );
+    let page = draw("12/printing");
+    assert!(page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("report! borrows x immutably until it returns."));
+    let page = draw("12/formatting");
+    assert!(page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("The String that x owned is dropped here. format! moves a String into x."));
+}

@@ -156,6 +156,37 @@ impl Links {
             for (i, b) in m.f.bindings.iter().enumerate() {
                 add(b.token.start, Subject::Slot(i));
             }
+            // Establish independently which operands are *inside*
+            // the literal. Keep their exact underline ranges, but do
+            // not expect an identifier span in a string token.
+            let mut captures = BTreeSet::new();
+            for e in &m.h.events {
+                let history::Action::Call {
+                    format: Some(shape),
+                    args,
+                    ..
+                } = &e.action
+                else {
+                    continue;
+                };
+                for arg in args {
+                    let history::Input::From(id) = *arg else {
+                        bail!("missing formatting address")
+                    };
+                    let history::Action::Borrow { source, .. } = m.h.events[id].action else {
+                        bail!("format operand")
+                    };
+                    let lit = shape.template.context("missing format string")?;
+                    if source.token.start < lit.end {
+                        ensure!(
+                            source.token.start >= lit.start
+                                && source.token.end <= lit.end
+                                && captures.insert(id),
+                            "capture range"
+                        );
+                    }
+                }
+            }
             for (id, e) in m.h.events.iter().enumerate() {
                 use history::Action::*;
                 match e.action {
@@ -166,6 +197,7 @@ impl Links {
                         mode: history::Mode::Update,
                         ..
                     } => {}
+                    Borrow { .. } if captures.contains(&id) => {}
                     Read { source, .. } | Borrow { source, .. } => {
                         add(source.token.start, Subject::Slot(source.slot))
                     }

@@ -2,6 +2,7 @@
 //! A reaching value tells us which issue a variable holds. A region
 //! path and a real use tell us why rustc still requires that issue.
 mod calls;
+mod format;
 mod relations;
 
 use super::{Check, Error, Machine, Outline};
@@ -37,6 +38,8 @@ pub(super) struct Evidence {
     /// Public argument -> actual operand local used on the return edge.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     arguments: BTreeMap<Id, usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    formatting: Vec<format::Proof>,
 }
 
 impl Evidence {
@@ -44,6 +47,7 @@ impl Evidence {
         self.issues.is_empty()
             && self.flows.is_empty()
             && self.formals.is_empty()
+            && self.formatting.is_empty()
             && self.arguments.is_empty()
             && self.ends.is_empty()
             && self.reborrows.is_empty()
@@ -77,6 +81,7 @@ fn bad(step: usize, reason: &'static str) -> Error {
     Error::Loan { step, reason }
 }
 
+#[derive(Default)]
 struct Regions {
     /// The default checker uses global outlives edges. The same pair
     /// can occur at every point in subset_base. Keep each pair once.
@@ -149,6 +154,8 @@ impl Carrier {
 struct Walk<'a, 'tcx> {
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
+    formats: &'a crate::steps::formatting::instructions::Program,
+    packed: Vec<format::Held>,
     path: &'a [Location],
     points: &'a [usize],
     carriers: BTreeMap<Local, Carrier>,
@@ -168,6 +175,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
     }
     if !m.body.local_decls.iter().any(|d| d.ty.is_ref())
         && m.facts.borrow_set.location_map().is_empty()
+        && m.program.formats.calls.is_empty()
     {
         return Ok(Evidence::default());
     }
@@ -183,6 +191,8 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     let mut walk = Walk {
         facts: m.facts,
         outline: &m.outline,
+        formats: &m.program.formats,
+        packed: vec![],
         path: &m.path,
         points: &m.points,
         carriers: BTreeMap::new(),
@@ -191,7 +201,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
-    walk.suppliers(h, input)?;
+    walk.suppliers(m.tcx, h, input)?;
     walk.arguments(m.tcx, h, input)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h)?;
@@ -223,7 +233,98 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok(index)
     }
 
-    fn suppliers(&mut self, h: &mut History, input: &PoloniusInput) -> Check<()> {
+    // The compiler also reserves a loan of the private array. It
+    // needs the same witnesses as a named borrow, but has no event.
+    fn reserve(
+        &mut self,
+        h: &mut History,
+        i: usize,
+        issues: &BTreeSet<(usize, usize, usize)>,
+    ) -> Check<(usize, usize, Option<Id>)> {
+        let loc = self.path[i];
+        let b = &self.facts.body;
+        let Some(S::Assign(a)) = b[loc.block]
+            .statements
+            .get(loc.statement_index)
+            .map(|s| &s.kind)
+        else {
+            return Err(bad(i, "reserve assignment"));
+        };
+        let Rvalue::Ref(r, mir::BorrowKind::Shared, place) = &a.1 else {
+            return Err(bad(i, "reserve kind"));
+        };
+        let point = self
+            .facts
+            .location_table
+            .as_ref()
+            .ok_or(bad(0, "locations"))?
+            .mid_index(loc)
+            .as_usize();
+        let map = self.facts.borrow_set.location_map();
+        let (index, _, loan) = map.get_full(&loc).ok_or(bad(i, "borrow set"))?;
+        let ty::ReVar(vid) = r.kind() else {
+            return Err(bad(i, "issue region"));
+        };
+        if !a.0.projection.is_empty()
+            || !place.projection.is_empty()
+            || loan.reserve_location() != loc
+            || loan.borrowed_place() != *place
+            || loan.assigned_place() != a.0
+            || loan.region() != vid
+            || !matches!(loan.kind(), mir::BorrowKind::Shared)
+            || !issues.contains(&(vid.as_usize(), index, point))
+        {
+            return Err(bad(i, "issue facts"));
+        }
+        let mut public = self
+            .events(i)
+            .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
+        let Some(k) = public.next() else {
+            if !self.formats.private.contains_key(&place.local) {
+                return Err(bad(i, "unmatched issue"));
+            }
+            return Ok((index, vid.as_usize(), None));
+        };
+        let Borrow { source, receipt } = h.events[k].action else {
+            unreachable!()
+        };
+        if public.next().is_some() || Some(source.slot) != self.outline.named(place.local) {
+            return Err(bad(i, "wrong owner"));
+        }
+        if h.shared
+            .loans
+            .insert(
+                k,
+                Loan {
+                    owner: source.slot,
+                    receipt,
+                },
+            )
+            .is_some()
+            || self.issued.insert(index, k).is_some()
+            || self
+                .evidence
+                .issues
+                .insert(
+                    k,
+                    Witness {
+                        index,
+                        reserve: position(loc),
+                    },
+                )
+                .is_some()
+        {
+            return Err(bad(i, "repeated issue"));
+        }
+        Ok((index, vid.as_usize(), Some(k)))
+    }
+
+    fn suppliers(
+        &mut self,
+        tcx: TyCtxt<'tcx>,
+        h: &mut History,
+        input: &PoloniusInput,
+    ) -> Check<()> {
         let b = &self.facts.body;
         let table = self
             .facts
@@ -315,7 +416,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let S::Assign(a) = &s.kind else { continue };
             let dest = a.0.local;
-            if !b.local_decls[dest].ty.is_ref() {
+            if !b.local_decls[dest].ty.is_ref() || self.formats.private.contains_key(&dest) {
                 continue;
             }
             let point = table.mid_index(loc).as_usize();
@@ -357,48 +458,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     base = Some(source.region);
                     (source.origin, via)
                 }
-                Rvalue::Ref(r, mir::BorrowKind::Shared, place) => {
-                    let (index, _, loan) = map.get_full(&loc).ok_or(bad(i, "borrow set"))?;
-                    let ty::ReVar(vid) = r.kind() else {
-                        return Err(bad(i, "issue region"));
+                Rvalue::Ref(_, mir::BorrowKind::Shared, _) => {
+                    let (_, region, Some(k)) = self.reserve(h, i, &issues)? else {
+                        return Err(bad(i, "missing public issue"));
                     };
-                    if loan.reserve_location() != loc
-                        || loan.borrowed_place() != *place
-                        || loan.assigned_place() != a.0
-                        || loan.region() != vid
-                        || !matches!(loan.kind(), mir::BorrowKind::Shared)
-                        || !issues.contains(&(vid.as_usize(), index, point))
-                    {
-                        return Err(bad(i, "issue facts"));
-                    }
-                    let k = self
-                        .events(i)
-                        .find(|&k| matches!(h.events[k].action, Borrow { .. }))
-                        .ok_or(bad(i, "unmatched issue"))?;
-                    let Borrow { source, receipt } = h.events[k].action else {
-                        unreachable!()
-                    };
-                    if Some(source.slot) != self.outline.named(place.local)
-                        || !place.projection.is_empty()
-                    {
-                        return Err(bad(i, "wrong owner"));
-                    }
-                    h.shared.loans.insert(
-                        k,
-                        Loan {
-                            owner: source.slot,
-                            receipt,
-                        },
-                    );
-                    self.issued.insert(index, k);
-                    self.evidence.issues.insert(
-                        k,
-                        Witness {
-                            index,
-                            reserve: position(loc),
-                        },
-                    );
-                    (Origin::Issue(k), vid.as_usize())
+                    (Origin::Issue(k), region)
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
@@ -467,10 +531,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(i, "second value"));
             }
         }
-        if map.len() != self.issued.len()
+        let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
+        if map.len() != self.issued.len() + hidden
             || issues.len() != map.len()
-            || self.evidence.issues.len() != map.len()
-            || h.shared.loans.len() != map.len()
+            || self.evidence.issues.len() != self.issued.len()
+            || h.shared.loans.len() != self.issued.len()
         {
             return Err(bad(0, "issue inventory"));
         }
@@ -512,25 +577,38 @@ impl<'tcx> Walk<'_, 'tcx> {
             let mut demand = BTreeSet::new();
             for c in self.carriers.values().filter(|c| c.live(i)) {
                 if let Origin::Issue(k) = c.origin {
-                    demand.insert(k);
+                    demand.insert(self.evidence.issues[&k].index);
                 }
             }
+            demand.extend(
+                self.packed
+                    .iter()
+                    .filter(|p| p.start < i && i <= p.until)
+                    .map(|p| p.index),
+            );
             cursor.seek_before_primary_effect(loc);
-            let read = |loan: rustc_borrowck::consumers::BorrowIndex| self.issued[&loan.as_usize()];
+            let read = |loan: rustc_borrowck::consumers::BorrowIndex| loan.as_usize();
             let before: BTreeSet<_> = cursor.get().iter().map(read).collect();
             if before != demand {
                 return Err(bad(i, "live carriers and loans"));
             }
-            for k in self.events(i) {
-                if matches!(h.events[k].action, Borrow { .. }) {
-                    demand.insert(k);
-                }
+            if let Some((index, _, _)) = self.facts.borrow_set.location_map().get_full(&loc) {
+                demand.insert(index);
             }
             cursor.seek_after_primary_effect(loc);
             let after: BTreeSet<_> = cursor.get().iter().map(read).collect();
             if after != demand {
                 return Err(bad(i, "generation or write"));
             }
+            // Both comparisons include the array loan. Only now can
+            // we restrict the transitions to student-visible issues.
+            let visible = |set: BTreeSet<usize>| {
+                set.into_iter()
+                    .filter_map(|index| self.issued.get(&index).copied())
+                    .collect::<BTreeSet<_>>()
+            };
+            let before = visible(before);
+            let after = visible(after);
             // In this fragment only the reserve generates a loan and
             // no primary write may kill a live one. Record departures
             // across each transition before looking at an owner.
@@ -576,7 +654,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .arguments
                             .iter()
                             .rev()
-                            .find(|(_, w)| w.call == call && w.issue == issue)
+                            .find(|(_, w)| w.call == call && w.keeps(issue))
                             .map(|(&operand, _)| LoanEnd {
                                 issue,
                                 after,
@@ -794,7 +872,7 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 .unwrap();
             let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
             let attempt = |change: fn(&mut PoloniusInput)| {
-                let mut m = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+                let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
                 let mut h = m.trace().unwrap();
                 let mut input = m.facts.input_facts.as_deref().unwrap().clone();
                 change(&mut input);
@@ -831,7 +909,7 @@ fn one_carrier_cannot_stand_in_for_both_call_operands() {
             .unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         for id in [4, 5] {
-            let mut m = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             let mut h = m.trace().unwrap();
             let mut input = m.facts.input_facts.as_deref().unwrap().clone();
             let actual = prove(&m, &input, &mut h).unwrap();

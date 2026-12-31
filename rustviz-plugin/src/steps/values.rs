@@ -253,6 +253,45 @@ impl Frame<'_> {
                     row: Some(row),
                 })
             }
+            Form::Format {
+                path,
+                definition,
+                args,
+                format,
+            } => {
+                let finish = e.site.last;
+                let mut inputs = vec![];
+                for &source in args {
+                    let State::Full(receipt) = self.slots[source.slot] else {
+                        return Err(Error::MissingReceipt(source.slot));
+                    };
+                    let k = self.emit(finish, Borrow { source, receipt });
+                    inputs.push(Input::From(k));
+                }
+                if !args.is_empty() {
+                    self.emit(
+                        finish,
+                        Complete {
+                            call: self.events.len() + 1,
+                        },
+                    );
+                }
+                let row = unit_end.unwrap_or(finish);
+                let id = self.emit(
+                    row,
+                    Call {
+                        path: *path,
+                        definition: definition.clone(),
+                        args: inputs,
+                        result: e.ty,
+                        format: Some(format.clone()),
+                    },
+                );
+                Ok(Pending {
+                    input: Input::From(id),
+                    row: Some(row),
+                })
+            }
             Form::Call {
                 path,
                 definition,
@@ -281,6 +320,7 @@ impl Frame<'_> {
                     Call {
                         path: *path,
                         definition: definition.clone(),
+                        format: None,
                         args: inputs,
                         result: e.ty,
                     },
@@ -519,13 +559,23 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
         }
         // A copied operand can outlive the spelling it came from.
         // Count it independently of later reads of the same reference.
-        for (&operand, &Waiting { issue, call }) in &shared.arguments {
+        for (
+            &operand,
+            &Waiting {
+                issue,
+                call,
+                through,
+            },
+        ) in &shared.arguments
+        {
             if operand < cut.at && cut.at < call {
-                let owner = shared.loans[&issue].owner;
-                waiting.entry(owner).or_default().push(Demand {
-                    issue,
-                    by: Holder::Argument { operand, call },
-                });
+                for issue in std::iter::once(issue).chain(through) {
+                    let owner = shared.loans[&issue].owner;
+                    waiting.entry(owner).or_default().push(Demand {
+                        issue,
+                        by: Holder::Argument { operand, call },
+                    });
+                }
             }
         }
         let slots = cut

@@ -130,11 +130,11 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
         let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let mut h = values::evaluate(&f).unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        let proof = check(tcx, &file, def, &f, &h, &chain.arithmetic).unwrap();
+        let proof = check(tcx, &file, def, &f, &h, &chain).unwrap();
         assert_eq!(proof.drops.len(), 3);
         h.events[0].row += 1;
         assert!(matches!(
-            check(tcx, &file, def, &f, &h, &chain.arithmetic),
+            check(tcx, &file, def, &f, &h, &chain),
             Err(Error::Different {
                 section: "events",
                 index: 0,
@@ -142,10 +142,10 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
             })
         ));
         h.events[0].row -= 1;
-        let mut missing = Machine::load(tcx, &file, def, &f, &chain.arithmetic).unwrap();
+        let mut missing = Machine::load(tcx, &file, def, &f, &chain).unwrap();
         missing.retained.pop_front().unwrap();
         assert!(matches!(missing.verify(&h), Err(Error::RuntimeDrop)));
-        let mut swapped = Machine::load(tcx, &file, def, &f, &chain.arithmetic).unwrap();
+        let mut swapped = Machine::load(tcx, &file, def, &f, &chain).unwrap();
         swapped.retained.swap(0, 1);
         assert!(matches!(swapped.verify(&h), Err(Error::RuntimeDrop)));
     });
@@ -161,7 +161,7 @@ fn the_instructions_alone_find_the_intervening_write() {
             .unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         // Enter x, read x, write 5, read x, add, write y.
-        let machine = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+        let machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
         assert!(matches!(
             machine.walk(),
             Err(Error::ChangedOperand { read: 1, at: 5 })
@@ -181,7 +181,7 @@ fn the_instructions_follow_silent_reads_through_scalar_calls() {
                 .find(|&d| tcx.def_path_str(d) == name)
                 .unwrap();
             let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-            let machine = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+            let machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             assert!(
                 matches!(
                     machine.walk(),
@@ -227,8 +227,44 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
         for (i, corrupt) in wrong.into_iter().enumerate() {
             let mut proposal = values::evaluate(&f).unwrap();
             corrupt(&mut proposal);
-            let result = check(tcx, &file, def, &f, &proposal, &chain.arithmetic);
+            let result = check(tcx, &file, def, &f, &proposal, &chain);
             assert!(matches!(result, Err(Error::Different { .. })), "damage {i}");
+        }
+    });
+}
+
+#[test]
+fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("12/borrowed", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "copies")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        for damage in 0..5 {
+            let mut h = values::evaluate(&f).unwrap();
+            let Call {
+                format: Some(shape),
+                args,
+                ..
+            } = &mut h.events[10].action
+            else {
+                panic!()
+            };
+            match damage {
+                0 => shape.records.swap(0, 1),
+                1 => shape.records[1].argument = 0,
+                2 => args.swap(0, 1),
+                3 => h.shared.arguments.get_mut(&7).unwrap().through = None,
+                _ => {
+                    h.shared.ends.remove(0);
+                }
+            }
+            let r = check(tcx, &file, def, &f, &h, &chain);
+            assert!(matches!(r, Err(Error::Different { .. })), "damage {damage}");
         }
     });
 }

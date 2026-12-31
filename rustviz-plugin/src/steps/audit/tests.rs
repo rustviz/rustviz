@@ -541,3 +541,40 @@ fn a_simultaneous_end_is_different_from_a_later_one() {
         assert!(publish(&file, &records, joined).is_err());
     })
 }
+
+#[test]
+fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
+    with_compiler("12/borrowed", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        for (old, new) in [
+            ("[6,15,16]", "[6,19,20]"),
+            ("[6,19,20]", "[6,17,22]"),
+            ("println! borrows r", "println! borrows x"),
+            (
+                "this immutable borrow of x ends here.",
+                "this immutable borrow of r ends here.",
+            ),
+        ] {
+            let mut drawing = page::render(&file, &records);
+            first(&mut drawing.timeline_panel, old, new);
+            Document::parse(&drawing.timeline_panel).unwrap();
+            assert!(publish(&file, &records, drawing).is_err(), "accepted {new}");
+        }
+        // Lose one path behind the first capture. A second operand
+        // still keeps the same loan and the same return arrow.
+        let h = records
+            .iter_mut()
+            .find(|r| r.name == "copies")
+            .unwrap()
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        h.shared.arguments.get_mut(&7).unwrap().through = None;
+        assert!(publish(&file, &records, page::render(&file, &records)).is_err());
+    });
+}
