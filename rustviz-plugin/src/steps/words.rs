@@ -426,8 +426,10 @@ impl Claim {
                 }
             }
             Heading(x, ty) => {
-                let action = if ty.moves() { "moved" } else { "copied" };
-                format!("{x}: {}, which can be {action}.", ty.spelling())
+                // A heading has no program point. State the type
+                // property. The permission belongs to a gap.
+                let verb = if ty.moves() { "isn’t" } else { "is" };
+                format!("{x}: {}. This type {verb} Copy.", ty.spelling())
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             Parameter(x, ty) => {
@@ -662,7 +664,7 @@ mod tests {
         let kind = Kind::Shared(Ground::String);
         assert_eq!(
             Heading(r(), kind.clone()).say(),
-            "r: &String, which can be copied."
+            "r: &String. This type is Copy."
         );
         assert_eq!(
             Parameter(r(), kind).say(),
@@ -790,7 +792,7 @@ mod tests {
                 Kind::Value(Ground::I32),
                 Full(x(), Kind::Value(Ground::I32)),
                 [
-                    "x: i32, which can be copied.",
+                    "x: i32. This type is Copy.",
                     "The caller copies an i32 into x.",
                     "x holds an i32.",
                     "x is assigned an i32.",
@@ -801,7 +803,7 @@ mod tests {
                 Kind::Value(Ground::Bool),
                 Full(x(), Kind::Value(Ground::Bool)),
                 [
-                    "x: bool, which can be copied.",
+                    "x: bool. This type is Copy.",
                     "The caller copies a bool into x.",
                     "x holds a bool.",
                     "x is assigned a bool.",
@@ -812,7 +814,7 @@ mod tests {
                 Kind::UNIT,
                 Full(x(), Kind::UNIT),
                 [
-                    "x: (), which can be copied.",
+                    "x: (). This type is Copy.",
                     "The caller copies a unit value into x.",
                     "x holds a unit value.",
                     "x is assigned a unit value.",
@@ -823,7 +825,7 @@ mod tests {
                 Kind::STRING,
                 Full(x(), Kind::STRING),
                 [
-                    "x: String, which can be moved.",
+                    "x: String. This type isn’t Copy.",
                     "The caller moves a String into x.",
                     "x owns a String.",
                     "x is assigned a String.",
@@ -930,7 +932,7 @@ mod tests {
         assert!(p.moves() && p.needs_drop());
         assert!(!pair.moves() && !pair.needs_drop());
         for (claim, text) in [
-            (Heading(x(), t.clone()), "x: Ticket, which can be moved."),
+            (Heading(x(), t.clone()), "x: Ticket. This type isn’t Copy."),
             (
                 Parameter(x(), pair.clone()),
                 "The caller copies a (i32, bool) into x.",

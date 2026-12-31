@@ -81,6 +81,7 @@ fn members<'a>(
         "incomplete inventory"
     );
     let mut groups = BTreeMap::<Notice, Vec<String>>::new();
+    let names = listing::notices(file, records);
     for (r, entry) in records.iter().zip(&page.inventory) {
         // Only this reader may grant a page limit. Source membership
         // and successful reconstruction remain necessary.
@@ -144,7 +145,10 @@ fn members<'a>(
             r.name
         );
         if let Some(reason) = why {
-            groups.entry(reason).or_default().push(r.name.clone());
+            groups
+                .entry(reason)
+                .or_default()
+                .push(names.get(&r.owner).unwrap_or(&r.name).clone());
         }
     }
     ensure!(groups.len() == page.notes.len(), "omission notices");

@@ -1670,14 +1670,14 @@ fn a_type_path_can_be_ambiguous_even_when_only_one_type_is_used() {
         .collect::<Vec<_>>()
         .join("\n");
     for label in [
-        "a: m::X (L8),",
-        "b: m::X (L4),",
-        "pair: (m::X (L8), Option<m::X (L4)>),",
-        "borrow: &(m::X (L8), Option<m::X (L4)>),",
-        "x: m::X (L8),",
-        "y: &m::X (L4),",
-        "first: n::E (L26, C44),",
-        "second: n::E (L26, C18),",
+        "a: m::X (L8). This type isn’t Copy.",
+        "b: m::X (L4). This type isn’t Copy.",
+        "pair: (m::X (L8), Option<m::X (L4)>). This type isn’t Copy.",
+        "borrow: &(m::X (L8), Option<m::X (L4)>). This type is Copy.",
+        "x: m::X (L8). This type isn’t Copy.",
+        "y: &m::X (L4). This type is Copy.",
+        "first: n::E (L26, C44). This type isn’t Copy.",
+        "second: n::E (L26, C18). This type isn’t Copy.",
     ] {
         assert!(text.contains(label), "missing {label}\n{text}");
     }
@@ -1884,4 +1884,33 @@ fn absent_definitions_must_have_no_alternative_in_the_excerpt() {
             assert!(page["author_warnings"].is_null(),"{name}");
         }
     }
+}
+
+#[test]
+fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
+    let page = draw("15/notice_names");
+    let notes = page["notes"].as_array().unwrap();
+    let find = |why: &str| {
+        notes
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|s| s.contains(why))
+            .unwrap()
+    };
+    let a = find("has an `if`");
+    let b = find("block on the right");
+    for dated in [
+        "f::g (L4)",
+        "same::g (L8, C6)",
+        "either::g (L12)",
+        "masked::g (L16)",
+    ] {
+        assert!(a.contains(dated) && !b.contains(dated), "{notes:?}");
+    }
+    for dated in ["f::g (L5)", "same::g (L8, C29)"] {
+        assert!(b.contains(dated) && !a.contains(dated), "{notes:?}");
+    }
+    assert!(!a.contains("(L11)") && !a.contains("(L15)"));
+    let art = page["timeline_panel"].as_str().unwrap();
+    assert!(art.contains("x: i32. This type is Copy."));
 }

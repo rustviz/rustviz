@@ -58,6 +58,45 @@ impl Lines {
     }
 }
 
+// Disjoint blocks can declare functions with the same printed
+// path. Include the other visible declarations even when their
+// drawings have no notice. A skip leaves its heading in the text.
+struct Headings<'a> {
+    names: BTreeMap<&'a str, usize>,
+    rows: BTreeMap<(&'a str, usize), usize>,
+}
+
+impl<'a> Headings<'a> {
+    fn new(lines: &Lines, records: &'a [Record]) -> Self {
+        let mut titles = Self {
+            names: BTreeMap::new(),
+            rows: BTreeMap::new(),
+        };
+        for r in records {
+            let row = lines.number(r.heading.first);
+            if row > 0 {
+                *titles.names.entry(&r.name).or_default() += 1;
+                *titles.rows.entry((&r.name, row)).or_default() += 1;
+            }
+        }
+        titles
+    }
+
+    fn name(&self, file: &File, lines: &Lines, r: &Record) -> String {
+        let name = r.name.as_str();
+        if self.names[name] == 1 {
+            return name.to_owned();
+        }
+        let row = lines.number(r.heading.first);
+        if self.rows[&(name, row)] == 1 {
+            return format!("{name} (L{row})");
+        }
+        let start = file.lines[r.heading.first - 1];
+        let col = file.text[start..r.heading.start].encode_utf16().count() + 1;
+        format!("{name} (L{row}, C{col})")
+    }
+}
+
 #[cfg(test)]
 pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
     offer(file, records, &BTreeMap::new())
@@ -69,6 +108,7 @@ pub(super) fn offer<'a>(
     limits: &BTreeMap<u32, Decision>,
 ) -> Page<'a> {
     let lines = Lines::new(file);
+    let headings = Headings::new(&lines, records);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
@@ -99,7 +139,10 @@ pub(super) fn offer<'a>(
             },
         };
         if let Some(reason) = notice {
-            groups.entry(reason).or_default().push(r.name.clone());
+            groups
+                .entry(reason)
+                .or_default()
+                .push(headings.name(file, &lines, r));
         }
         inventory.push(Entry {
             owner: r.owner,

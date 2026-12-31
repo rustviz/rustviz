@@ -210,6 +210,11 @@ fn moves_and_omissions_reach_the_library() {
             (8, 0, 0),
         ),
         (
+            "notice_names",
+            include_str!("../../rustviz-plugin/steps/15/notice_names.rs"),
+            (1, 2, 10),
+        ),
+        (
             "neighbors",
             include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
             (2, 1, 3),

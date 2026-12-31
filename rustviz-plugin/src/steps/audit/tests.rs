@@ -980,3 +980,22 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
         assert!(verify(&file).unwrap_err().to_string().contains("directive"));
     });
 }
+
+#[test]
+fn names_alone_cannot_check_a_refusal_when_two_declarations_share_a_path() {
+    with_compiler("15/notice_names", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        let exact = page
+            .notes
+            .iter_mut()
+            .find(|n| n.contains("f::g (L4)"))
+            .unwrap();
+        first(exact, "f::g (L4)", "f::g (L5)");
+        assert!(publish(tcx, &file, &records, page)
+            .unwrap_err()
+            .to_string()
+            .contains("omission notice"));
+    });
+}

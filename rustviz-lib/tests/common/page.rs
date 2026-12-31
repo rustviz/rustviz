@@ -159,6 +159,7 @@ struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
+    numbers: Vec<usize>,
     // One exact excerpt per physical input line, before hiding whole items.
     expected: Vec<String>,
     baselines: Vec<usize>,
@@ -182,7 +183,8 @@ impl<'a> Source<'a> {
                 )
             })
             .collect();
-        let mut original = expected.iter();
+        let mut numbers = vec![0; physical.len()];
+        let mut original = expected.iter().enumerate();
         let mut baselines = vec![];
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
             let i = visible.len() + 1;
@@ -202,20 +204,23 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            if may_hide {
-                assert!(
-                    original.any(|s| s == &line),
-                    "invented visible row {i}: {line:?}"
-                );
+            let (physical, expected) = if may_hide {
+                original
+                    .by_ref()
+                    .find(|(_, s)| *s == &line)
+                    .unwrap_or_else(|| panic!("invented visible row {i}: {line:?}"))
             } else {
-                assert_eq!(original.next(), Some(&line), "source row {i}");
-            }
+                original.next().expect("extra source line")
+            };
+            assert_eq!(&line, expected, "source row {i}");
+            numbers[physical] = i;
             visible.push(line);
         }
         assert!(may_hide || original.next().is_none(), "truncated source");
         Self {
             text,
             physical,
+            numbers,
             expected,
             visible,
             baselines,
@@ -248,6 +253,33 @@ impl<'a> Source<'a> {
             .take(to - from)
             .collect::<Vec<_>>();
         String::from_utf16(&units).unwrap()
+    }
+
+    fn title(&self, f: &Function, all: &[Function]) -> String {
+        let same = || {
+            all.iter().filter(|other| {
+                other.name == f.name
+                    && !matches!(other.decision, Decision::Author { hidden: true, .. })
+            })
+        };
+        let row = self.numbers[f.heading.first - 1];
+        if same().nth(1).is_none() {
+            return f.name.clone();
+        }
+        assert_ne!(row, 0);
+        if same()
+            .filter(|other| other.heading.first == f.heading.first)
+            .nth(1)
+            .is_none()
+        {
+            return format!("{} (L{row})", f.name);
+        }
+        let prefix = &self.text[self.physical[f.heading.first - 1]..f.heading.start];
+        format!(
+            "{} (L{row}, C{})",
+            f.name,
+            1 + prefix.encode_utf16().count()
+        )
     }
 
     fn heading(&self, f: &Function) {
@@ -743,7 +775,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             reasons
                 .entry(reason)
                 .or_default()
-                .push(format!("`{}`", f.name));
+                .push(format!("`{}`", source.title(f, rv.inventory())));
         }
     }
     assert!(groups.next().is_none(), "extra timeline");

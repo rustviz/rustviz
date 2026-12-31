@@ -181,6 +181,41 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
     Ok(())
 }
 
+// The addresses of all homonyms in the excerpt must be recovered
+// before grouping the refusals. Keep the inventory's raw name.
+pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> {
+    let mut groups = BTreeMap::<&str, Vec<&Record>>::new();
+    for r in records {
+        if !matches!(
+            file.author.owners.get(&r.owner),
+            Some(Decision::Author { hidden: true, .. })
+        ) {
+            groups.entry(&r.name).or_default().push(r);
+        }
+    }
+    let mut names = BTreeMap::new();
+    let omitted: Vec<_> = file.author.hidden.iter().copied().collect();
+    for (path, group) in groups.into_iter().filter(|(_, g)| g.len() > 1) {
+        for (i, r) in group.iter().enumerate() {
+            let physical = file.lines.partition_point(|&b| b <= r.heading.start);
+            let n = physical - omitted.partition_point(|&row| row < physical);
+            let previous = i > 0 && group[i - 1].heading.first == physical;
+            let next = group
+                .get(i + 1)
+                .is_some_and(|s| s.heading.first == physical);
+            let title = if previous || next {
+                let prefix = &file.text[file.lines[physical - 1]..r.heading.start];
+                let j = 1 + prefix.chars().map(char::len_utf16).sum::<usize>();
+                format!("{path} (L{n}, C{j})")
+            } else {
+                format!("{path} (L{n})")
+            };
+            names.insert(r.owner, title);
+        }
+    }
+    names
+}
+
 pub(super) fn notice(r: &Record) -> Result<Notice> {
     let excluded = r.written.as_ref().err().context("outside with no reason")?;
     Ok(match excluded.reason {
