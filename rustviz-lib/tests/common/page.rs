@@ -23,6 +23,7 @@ pub struct Gap {
     pub row: usize,
     pub full: bool,
     pub exclusive: bool,
+    pub shared: bool,
 }
 
 fn number(el: Node<'_, '_>, key: &str) -> usize {
@@ -598,6 +599,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         row,
                         full: read,
                         exclusive,
+                        shared: !question.active.is_empty(),
                     });
                     // A numbered heading is a display label. The edit
                     // spells the actual declaration and can test only

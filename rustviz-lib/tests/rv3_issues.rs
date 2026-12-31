@@ -606,7 +606,14 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
                 continue;
             }
             let full = match is.as_str() {
-                "own" => true,
+                "own" => {
+                    assert!(!g.shared, "unexpected borrow: {}", a.what);
+                    true
+                }
+                "shared" => {
+                    assert!(g.shared && !g.exclusive, "missing borrow: {}", a.what);
+                    true
+                }
                 "moved" | "moved*" | "unassigned" | "unassigned*" => false,
                 _ => panic!("unexpected state for a simple binding: {}", a.what),
             };
@@ -657,6 +664,44 @@ fn same_line(case: &Case, rv: &rustviz_lib::Rustviz) {
     assert_eq!(events, order.events);
 }
 
+/// #1542. Both argument borrows go through r. After its copy to r2,
+/// each end needs a separate arrow with a horizontal head.
+fn two_ends(case: &Case, rv: &rustviz_lib::Rustviz) {
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    let arrows: Vec<_> = doc.descendants().filter(|n|
+        n.attribute("data-rv-kind") == Some("arrow")
+    ).collect();
+    let row = |n: &roxmltree::Node<'_, '_>| n.attribute("data-rv-line").unwrap().parse::<u32>().unwrap();
+    let event = |n: &roxmltree::Node<'_, '_>, kind: &str, from: &str, to: &str| {
+        n.attribute("data-rv-event") == Some(kind)
+            && n.attribute("data-rv-label") == Some(from)
+            && n.attribute("data-rv-to-label") == Some(to)
+    };
+    assert_eq!(case.loan.len(), 2);
+    assert_eq!(arrows.iter().filter(|a| a.attribute("data-rv-event") == Some("end_borrow")).count(), 2);
+    assert_eq!(arrows.iter().filter(|a| event(a, "copy", "longest", "r")).count(), 1);
+    let mut heights = std::collections::BTreeSet::new();
+    for loan in &case.loan {
+        let holder = loan.holder.as_deref().unwrap();
+        assert_eq!(holder, "r");
+        assert_eq!(loan.kind.as_deref(), Some("shared"));
+        assert!(arrows.iter().any(|a| row(a) == loan.row && event(a, "borrow", &loan.lender, "longest")));
+        let Some([EndSpec::Row(end)]) = loan.ends.as_deref() else { panic!("expected one end") };
+        assert!(arrows.iter().any(|a| row(a) == *end && event(a, "copy", holder, "r2")));
+        let arrow = arrows.iter().find(|a|
+            row(a) == *end && event(a, "end_borrow", "r2", &loan.lender)
+        ).unwrap();
+        let shaft = arrow.children().find(|n| n.attribute("class") == Some("shaft arrow-shaft")).unwrap();
+        let coords: Vec<i32> = shaft.attribute("points").unwrap()
+            .split([' ', ',']).map(|s| s.parse().unwrap()).collect();
+        let [x0, y0, x1, y1] = coords[..] else { panic!("expected one straight shaft") };
+        assert!(x1 < x0 && y0 == y1 && heights.insert(y1));
+        let head = arrow.children().find(|n| n.has_tag_name("polygon")).unwrap();
+        assert_eq!(head.attribute("transform").unwrap(), format!("translate({x1} {y1}) rotate(180.000)"));
+    }
+}
+
 #[test]
 fn rv3_issue_cases_against_pages() {
     let all = cases();
@@ -667,6 +712,10 @@ fn rv3_issue_cases_against_pages() {
         let case: Case = toml::from_str(text).unwrap();
         let matched = compare_states(&case, report);
         match name {
+            "1542_two_loans_into_one_dot" => {
+                assert_eq!(matched, case.oracle.as_ref().unwrap().states.len());
+                two_ends(&case, rv);
+            }
             "1620_same_var_assign_oneline" => {
                 assert!(matched > 0, "missing evidence for the final value of s");
                 same_line(&case, rv);

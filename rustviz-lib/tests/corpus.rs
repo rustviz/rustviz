@@ -97,10 +97,17 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
                 );
             }
             "return_shared_ref" => {
-                assert!(drawn("make") && !drawn("first_word") && !drawn("pick") && !drawn("main"));
-                assert!(page
-                    .timeline_panel_string()
-                    .contains("t moves to the caller."));
+                // The slicing body needs projections. Its resolved
+                // signature already suffices for its caller.
+                assert!(drawn("make") && !drawn("first_word") && drawn("pick") && drawn("main"));
+                let timeline = page.timeline_panel_string();
+                assert!(timeline.contains("t moves to the caller."));
+                assert!(timeline.contains("r is copied to the caller."));
+                for (name, call) in [("w", "first_word"), ("p", "pick")] {
+                    assert!(timeline.contains(&format!(
+                        "{name} is assigned the immutable reference that {call} returns. It keeps owned borrowed. The signature ties the result to argument 1."
+                    )));
+                }
             }
             "triple_colon_source" => assert!(page.code_panel_string().contains("a:::b")),
             _ => {}
