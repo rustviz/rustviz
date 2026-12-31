@@ -549,9 +549,57 @@ impl Book<'_> {
         }
     }
 
+    // A direct argument already says “until it returns”. It can
+    // discharge its end here only if its transfer is still the last
+    // mark before that return. Other ends at this same return are
+    // simultaneous, even when the page gives them distinct tracks.
+    fn join_return(&mut self, id: Id, end: &history::LoanEnd, owner: Slot, after: Brush) -> bool {
+        let issue = end.issue;
+        let row = self.h.events[end.after].row;
+        if self
+            .h
+            .gaps
+            .iter()
+            .any(|g| issue < g.cut && g.cut <= end.after)
+        {
+            return false;
+        }
+        let moments = &mut self.body.moments;
+        let Some(m) = moments.iter_mut().rev().find(|m| {
+            let fact = m.dots.first().map(|d| d.words[0].fact);
+            !matches!(fact, Some(Fact::Release(i)) if self.h.shared.ends[i].after == end.after)
+        }) else {
+            return false;
+        };
+        let Some(arrow) = &mut m.arrow else {
+            return false;
+        };
+        if m.row != row || arrow.word.fact != Fact::Event(issue) {
+            return false;
+        }
+        let both = Fact::Direct(issue, id);
+        arrow.word.fact = both;
+        m.dots[0].words[0].fact = both;
+        // If two addresses of the same owner went into this call,
+        // keep the column read-only up to the last visible end.
+        let last = moments
+            .iter_mut()
+            .rev()
+            .flat_map(|m| &mut m.dots)
+            .find(|d| d.slot == owner)
+            .unwrap();
+        last.after = Some(after);
+        true
+    }
+
     fn release(&mut self, lines: &Lines, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
+        let after = self.access(owner, (end.after, Some(id)));
+        let direct = matches!(end.by, Holder::Argument { operand, .. } if operand == issue);
+        if direct && self.join_return(id, end, owner, after) {
+            return;
+        }
         let label = self.body.columns[owner].label.clone();
         let (from, claim) = match end.by {
             Holder::Named { slot: s, .. } => (
@@ -586,7 +634,6 @@ impl Book<'_> {
                 }
             }
         }
-        let after = self.access(owner, (end.after, Some(id)));
         let mut dots = vec![self.named(owner, word.clone(), after)];
         let row = self.h.events[end.after].row;
         match end.by {
@@ -595,7 +642,7 @@ impl Book<'_> {
             }
             // In see(&x) the incoming borrow already names its
             // duration. Only a saved copy needs an arrow back.
-            Holder::Argument { operand, .. } if operand == issue => {
+            Holder::Argument { .. } if direct => {
                 self.body.moments.push(Moment::dots(row, dots));
                 return;
             }

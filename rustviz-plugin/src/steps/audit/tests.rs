@@ -448,6 +448,8 @@ fn two_copies_in_one_call_need_both_argument_links() {
         publish(&file, &records, page::render(&file, &records)).unwrap();
         for (old, new) in [
             ("pair has returned", "one has returned"),
+            ("&quot;Direct&quot;:[2,1]", "&quot;Direct&quot;:[2,0]"),
+            ("&quot;Direct&quot;:[2,1]", "&quot;Event&quot;:2"),
             ("[8,12,13]", "[8,9,10]"),
             ("r and pair.", "pair and r."),
         ] {

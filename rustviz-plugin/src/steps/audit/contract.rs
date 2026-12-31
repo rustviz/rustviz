@@ -638,6 +638,24 @@ impl Contract {
     // Separate trace identity for each release, even when the final
     // obligation and several other events share a line.
     fn releases(&mut self, f: &Function, h: &History, grid: &Grid) -> Result<()> {
+        if h.shared.ends.is_empty() {
+            return Ok(());
+        }
+        // Index the effects owed by the compiler trace. An unrelated
+        // transfer, free sign, dot or earlier end blocks a joint mark.
+        let marks: BTreeSet<_> = self
+            .transfers
+            .keys()
+            .chain(self.free.keys())
+            .copied()
+            .chain(
+                self.columns
+                    .iter()
+                    .flat_map(|c| c.changes.iter().map(|d| d.order)),
+            )
+            .chain(h.shared.ends.iter().map(|l| l.after))
+            .collect();
+        let mut joined = BTreeSet::new();
         for (id, l) in h.shared.ends.iter().enumerate() {
             let k = l.issue;
             let owner = h.shared.loans[&k].owner;
@@ -692,6 +710,26 @@ impl Contract {
                     }
                     ensure!(final_arg == Some(operand), "last saved operand");
                     if k == operand {
+                        ensure!(k < l.after, "return before argument");
+                        let between = k + 1..=l.after;
+                        if h.events[k].row == row
+                            && marks.range(k + 1..l.after).next().is_none()
+                            && !h.closes.iter().any(|c| between.contains(&c.cut))
+                            && !h.gaps.iter().any(|g| between.contains(&g.cut))
+                        {
+                            let both = Fact::Direct(k, id);
+                            let tr = self.transfers.get_mut(&k).context("no direct argument")?;
+                            ensure!(tr.to == Subject::Call(call), "wrong direct argument");
+                            tr.word.fact = both;
+                            let dot = self.columns[owner]
+                                .changes
+                                .iter_mut()
+                                .find(|d| d.order == k)
+                                .context("no borrow dot")?;
+                            dot.words[0].fact = both;
+                            joined.insert(id);
+                            continue;
+                        }
                         (word, None)
                     } else {
                         sign.push(Sentence::at(
@@ -719,8 +757,12 @@ impl Contract {
                 );
             }
         }
-        // No dot can restore write access in the middle of another loan.
+        // A joined issue leaves no stroke of its own. Every other
+        // loan of that owner still restricts the outgoing stroke.
         for (id, l) in h.shared.ends.iter().enumerate() {
+            if joined.contains(&id) {
+                continue;
+            }
             let k = l.issue;
             let owner = h.shared.loans[&k].owner;
             for mark in &mut self.columns[owner].changes {

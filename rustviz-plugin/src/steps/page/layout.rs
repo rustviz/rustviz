@@ -206,7 +206,13 @@ impl Track {
         x: &[usize],
         edge: &mut usize,
     ) {
-        self.release = Self::releases(&dots);
+        // A joined return can follow earlier effects on this track,
+        // but a result or replacement must still stand below it.
+        self.release = Self::releases(&dots)
+            || dots
+                .iter()
+                .flat_map(|d| &d.words)
+                .any(|w| matches!(w.fact, Fact::Direct(..)));
         for mut d in dots {
             let at = x[d.slot];
             if let Some(previous) = self.dots.get_mut(&at) {

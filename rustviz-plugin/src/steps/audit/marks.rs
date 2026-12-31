@@ -334,7 +334,7 @@ fn arrows(
     let mut seen = BTreeSet::new();
     for mut mark in arrows {
         let id = match mark.caption()?.items[0].fact {
-            Fact::Event(i) => i,
+            Fact::Event(i) | Fact::Direct(i, _) => i,
             Fact::Release(k) => geo.release(k)?,
             _ => bail!("arrow without event"),
         };

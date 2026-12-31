@@ -26,6 +26,7 @@ pub(super) struct Geometry {
     order: BTreeMap<(Id, usize, usize), Px>,
     count: usize,
     releases: Vec<Id>,
+    joined: BTreeSet<Id>,
     closed: BTreeMap<Slot, Px>,
     closing: BTreeMap<Slot, usize>,
     barriers: BTreeSet<Id>,
@@ -52,6 +53,7 @@ impl Geometry {
             order: BTreeMap::new(),
             count: h.events.len(),
             releases: h.shared.ends.iter().map(|e| e.after).collect(),
+            joined: BTreeSet::new(),
             closed: BTreeMap::new(),
             barriers: h.closes.iter().map(|c| c.cut).collect(),
             closing: h
@@ -126,6 +128,10 @@ impl Geometry {
             for sentence in &effect.words {
                 let id = match sentence.fact {
                     Fact::Event(i) => i,
+                    Fact::Direct(i, _) => {
+                        self.joined.insert(i);
+                        i
+                    }
                     Fact::Release(k) => self.release(k)?,
                     _ => continue,
                 };
@@ -294,12 +300,16 @@ impl Geometry {
         );
         ensure!(self.pending.is_empty(), "missing function sign");
         ensure!(self.order.values().is_sorted(), "effects out of order");
-        let mut previous = None;
-        for (&(_, _, release), &y) in &self.order {
-            if let Some((z, r)) = previous {
-                ensure!(z < y || (release == 0 && r == 0), "release sharing a track");
+        let mut previous: Option<(Px, bool)> = None;
+        for (&(event, close, release), &y) in &self.order {
+            if let Some((z, ended)) = previous {
+                ensure!(
+                    z < y || (release == 0 && !ended),
+                    "effect sharing a return track"
+                );
             }
-            previous = Some((y, release));
+            let joined = close == usize::MAX && self.joined.contains(&event);
+            previous = Some((y, release != 0 || joined));
         }
         for (&y, xs) in &self.signs {
             let mut previous = None;

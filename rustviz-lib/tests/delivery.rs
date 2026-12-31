@@ -58,6 +58,7 @@ fn accounting(
                 assert!(!exclusive("x", 20) && exclusive("y", 20));
             } else {
                 assert!(exclusive("x", 9));
+                assert!(gap(r, "x", 32) && !gap(r, "y", 32));
                 assert!(!r.gaps.iter().any(|g| g.row == 9 && g.name == "delivered"));
             }
         }
@@ -227,7 +228,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "returns",
             include_str!("../../rustviz-plugin/steps/11/returns.rs"),
-            (7, 0, 0),
+            (8, 0, 0),
         ),
         (
             "tokens",

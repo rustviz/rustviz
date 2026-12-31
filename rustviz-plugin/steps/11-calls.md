@@ -57,8 +57,8 @@ that requires the owner to be free.** A call with reference inputs
 has a completion at the end of the expression, followed by delivery.
 In [tail](11/returns.rs) the borrow ends on line 9. The unit value
 arrives in delivered on line 10. A mutable borrow of x is already
-possible at the break. In `s = s.clone()` the end dot precedes the
-destruction and receipt on the same line.
+possible at the break. In `s = s.clone()` the borrowing dot states
+the end. It precedes the destruction and receipt on the same line.
 
 Reference records are keyed by the operation supplying the value.
 A named holder identifies both declaration and receipt. Each end
@@ -75,12 +75,32 @@ each contributing argument. At a break it names the current holders
 and dates the last end among the distinct loans they carry. A copy
 can keep a loan past the original holder’s last use. The end names
 the last reader and dates that last use by its visible line number. A different
-borrow can start later on the same line as an end, as in `renew`. The date promises
-no new permission. An address passed directly earns one
-dashed arrow out and an end dot. A copy passed to the last reader
-earns a copy arrow and a dashed arrow back from the call. An end
-occupies a separate track. Ends at the same return follow issue
-order. Only the last outstanding loan can restore mutable access.
-The [reader](../src/steps/audit/contract.rs) starts from the
-compiler's history, checks the links even for repeated copies and
-distinguishes a function sign on a return arrow from a result.
+borrow can start later on the same line as an end, as in `renew`.
+The date promises no new permission. A copy passed to the last
+reader earns a copy arrow and a dashed arrow back from the call.
+
+**A single dot can account for both a direct address and its end.**
+An outgoing dashed arrow says the call borrows until it returns.
+Use that dot for the end too if the transfer is on the return row
+and no mark or insertion comes between them. In `between`, moving y
+keeps the end of the borrow of x separate. A later argument with a
+statement gap also keeps the end separate. Either way the following
+result or destruction must be lower.
+
+The writer looks back from the return to the last mark. The
+[reader](../src/steps/audit/contract.rs) instead collects the
+required transfers, signs, changes, closes and ends from the
+compiler history. These cover every mark that could intervene.
+A receipt belongs to its supplying transfer or its own write.
+A sign grouped with an input or a result cannot straddle the
+direct borrow, since that grouping requires consecutive events.
+A closing dot is due at its own cut. An earlier end has its own
+date. Both checks exclude intervening insertions.
+
+Ends at the same return are simultaneous. Only the final direct
+argument can have the last mark. Its dot and arrow then identify
+both issue and end. The other ends keep separate tracks in issue
+order. No stroke is owed between the two halves of a joint mark.
+All other live loans still restrict the stroke below it. Thus
+`pair(&x, &x, ())` has two outgoing arrows and one separate end
+dot, and only that last dot can restore write access.

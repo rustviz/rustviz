@@ -27,3 +27,7 @@ fn last(mut x: String) {
     let r = &x;
     inspect(r)
 }
+
+fn between(x: String, y: String) {
+    take(pass(&x, y));
+}

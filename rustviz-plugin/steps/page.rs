@@ -1038,15 +1038,84 @@ fn cloning_for_replacement_ends_the_borrow_before_the_old_string_drops() {
         })
         .collect::<Vec<_>>();
     dots.sort_unstable();
-    assert_eq!(dots.len(), 3);
-    assert!(dots[0].0 < dots[1].0 && dots[1].0 < dots[2].0);
+    assert_eq!(dots.len(), 2);
+    assert!(dots[0].0 < dots[1].0);
     assert_eq!(dots[0].1, "clone borrows s immutably until it returns.");
+    assert!(!dots[0].2 && dots[1].2);
+    assert!(dots[1].1.ends_with("clone moves a String into s."));
+    let borrow = marks(&doc, "arrow").find(|&n| at(n, "15", "s")).unwrap();
+    assert_eq!(details(borrow)["items"][0]["fact"], json!({"Direct":[5,1]}));
+}
+
+#[test]
+fn a_joint_mark_never_crosses_another_transfer() {
+    let page = draw("11/returns");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let short = marks(&doc, "dot")
+        .filter(|&n| at(n, "9", "x"))
+        .collect::<Vec<_>>();
+    assert_eq!(short.len(), 1);
     assert_eq!(
-        dots[1].1,
-        "clone has returned, so the immutable borrow of s ends here."
+        details(short[0])["items"][0]["fact"],
+        json!({"Direct":[1,0]})
     );
-    assert!(!dots[0].2 && !dots[1].2 && dots[2].2);
-    assert!(dots[2].1.ends_with("clone moves a String into s."));
+
+    let y = |who, text| {
+        marks(&doc, "dot")
+            .find(|&n| at(n, "32", who) && n.attribute("data-tooltip-text") == Some(text))
+            .unwrap()
+            .first_element_child()
+            .unwrap()
+            .attribute("cy")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let start = y("x", "pass borrows x immutably until it returns.");
+    let moved = y("y", "y moves into pass.");
+    let end = y(
+        "x",
+        "pass has returned, so the immutable borrow of x ends here.",
+    );
+    let result = marks(&doc, "fn")
+        .find(|n| {
+            n.attribute("data-tooltip-text") == Some("pass moves a String into take.")
+                && n.attribute("data-rv-line") == Some("32")
+        })
+        .unwrap()
+        .last_element_child()
+        .unwrap()
+        .attribute("y")
+        .unwrap()
+        .parse::<usize>()
+        .unwrap()
+        - 6;
+    assert!(start <= moved && moved < end && end < result);
+
+    let pair = draw("11/holders");
+    let doc = Document::parse(pair["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut facts = marks(&doc, "dot")
+        .filter(|&n| at(n, "29", "x"))
+        .map(|n| {
+            let y = n
+                .first_element_child()
+                .unwrap()
+                .attribute("cy")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            (y, details(n)["items"][0]["fact"].clone())
+        })
+        .collect::<Vec<_>>();
+    facts.sort_by_key(|d| d.0);
+    assert_eq!(
+        facts.into_iter().map(|d| d.1).collect::<Vec<_>>(),
+        [
+            json!({"Event":1}),
+            json!({"Direct":[2,1]}),
+            json!({"Release":0})
+        ]
+    );
 }
 
 #[test]
