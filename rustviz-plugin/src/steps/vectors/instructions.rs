@@ -127,7 +127,7 @@ impl Program {
                 site: file.written(inv.span)?,
                 path: tokens.path,
                 to,
-                result: lowered::classify(tcx, decl.ty, at)?,
+                result: lowered::classify(tcx, file, decl.ty, at)?,
                 annotation,
             };
             if program.calls.insert(body.terminator_loc(bb), op).is_some() {

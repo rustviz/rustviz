@@ -860,3 +860,21 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
+
+#[test]
+fn a_common_answer_about_a_definition_needs_an_independent_check() {
+    with_compiler("15/type_names", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let title = file
+            .names
+            .values_mut()
+            .flatten()
+            .find(|n| n.text == "m::X (L4)")
+            .unwrap();
+        title.text = "m::X (L8)".into();
+        // The page and both histories still agree with one another.
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+}

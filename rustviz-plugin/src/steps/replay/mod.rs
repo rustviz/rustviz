@@ -704,7 +704,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         row = row.max(call.finish);
                     }
                     let ty = self.body.local_decls[destination.local].ty;
-                    let result = lowered::classify(self.tcx, ty, t.source_info.span)
+                    let result = lowered::classify(self.tcx, self.file, ty, t.source_info.span)
                         .map_err(|_| Error::Operand)?;
                     let id = self.record(
                         part,

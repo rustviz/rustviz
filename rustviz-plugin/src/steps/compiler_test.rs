@@ -15,7 +15,8 @@ pub(super) fn with_compiler(source: &str, test: impl FnOnce(TyCtxt<'_>, File) + 
             _: &rustc_interface::interface::Compiler,
             tcx: TyCtxt<'tcx>,
         ) -> rustc_driver::Compilation {
-            let file = File::select(tcx, None, &self.1).unwrap();
+            let mut file = File::select(tcx, None, &self.1).unwrap();
+            file.names = super::whole::names(tcx, &file);
             self.0.take().unwrap()(tcx, file);
             rustc_driver::Compilation::Stop
         }

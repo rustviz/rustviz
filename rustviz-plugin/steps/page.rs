@@ -1636,3 +1636,26 @@ fn the_wire_limit_applies_to_whole_checked_pages() {
     write(190, 3);
     receive(4 * 1024 * 1024, ["", "marks", "", ""]);
 }
+
+#[test]
+fn a_type_path_can_be_ambiguous_even_when_only_one_type_is_used() {
+    let page = draw("15/type_names");
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let text = timeline
+        .descendants()
+        .filter_map(|node| node.attribute("data-tooltip-text"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for label in [
+        "a: m::X (L8),",
+        "b: m::X (L4),",
+        "pair: (m::X (L8), Option<m::X (L4)>),",
+        "borrow: &(m::X (L8), Option<m::X (L4)>),",
+        "x: m::X (L8),",
+        "y: &m::X (L4),",
+        "first: n::E (L26, C44),",
+        "second: n::E (L26, C18),",
+    ] {
+        assert!(text.contains(label), "missing {label}\n{text}");
+    }
+}

@@ -167,7 +167,13 @@ pub(super) enum Form {
     },
 }
 
-fn kind<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, t: Ty<'tcx>, span: Span) -> Check<Kind> {
+fn kind<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    owner: LocalDefId,
+    t: Ty<'tcx>,
+    span: Span,
+) -> Check<Kind> {
     match t.kind() {
         ty::Int(ty::IntTy::I8) => Ok(Kind::Value(Ground::I8)),
         ty::Int(ty::IntTy::I16) => Ok(Kind::Value(Ground::I16)),
@@ -189,13 +195,17 @@ fn kind<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, t: Ty<'tcx>, span: Span) -> 
         ty::Adt(a, args) if args.is_empty() && tcx.is_lang_item(a.did(), hir::LangItem::String) => {
             Ok(Kind::STRING)
         }
-        ty::Tuple(_) | ty::Adt(..) => {
-            super::whole::classify(tcx, ty::TypingEnv::non_body_analysis(tcx, owner), t, span)
-        }
+        ty::Tuple(_) | ty::Adt(..) => super::whole::classify(
+            tcx,
+            file,
+            ty::TypingEnv::non_body_analysis(tcx, owner),
+            t,
+            span,
+        ),
         ty::Ref(_, inner, m) if !m.is_mut() => match inner.kind() {
             ty::Str => Ok(Kind::STR),
             ty::Ref(..) => Err((Type, span)),
-            _ => match kind(tcx, owner, *inner, span)? {
+            _ => match kind(tcx, file, owner, *inner, span)? {
                 Kind::Value(ground) => Ok(Kind::Shared(ground)),
                 Kind::Shared(_) => Err((Type, span)),
             },
@@ -382,7 +392,12 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
 
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
-fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>>) -> Check<Kind> {
+fn signature(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    d: LocalDefId,
+    root: Option<&mut BTreeSet<BytePos>>,
+) -> Check<Kind> {
     let span = tcx.def_span(d);
     let hir::Node::Item(item) = tcx.hir_node_by_def_id(d) else {
         return Err((FunctionItem, span));
@@ -436,7 +451,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>
         return Err((Header, sig.span));
     }
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        if kind(tcx, d, t, sig.span)?.is_reference() {
+        if kind(tcx, file, d, t, sig.span)?.is_reference() {
             reference_type(syntax)?;
             let ty::Ref(r, _, _) = *t.kind() else {
                 return Err((Type, syntax.span));
@@ -452,7 +467,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>
     if regions.len() != generics.params.len() {
         return Err((Generic, sig.span));
     }
-    let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
+    let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
     if result.is_reference() {
         return Err((Type, sig.decl.output.span()));
     }
@@ -527,6 +542,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             token: self.file.written(ident.span)?,
             ty: kind(
                 self.cx,
+                self.file,
                 self.types.hir_owner.def_id,
                 self.types.pat_ty(p),
                 p.span,
@@ -640,7 +656,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // A single shared autoref of the owned String itself. In
         // particular no autoderef to str and no method on a reference.
-        if kind(self.cx, self.types.hir_owner.def_id, t, receiver.span)? != Kind::STRING
+        if kind(
+            self.cx,
+            self.file,
+            self.types.hir_owner.def_id,
+            t,
+            receiver.span,
+        )? != Kind::STRING
             || !matches!(target.kind(),ty::Ref(_,inner,hir::Mutability::Not) if *inner==t)
         {
             return Err((Type, receiver.span));
@@ -748,7 +770,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (args, text) = match role {
             DefKind::Fn => {
                 let local = id.as_local().ok_or((Call, f.span))?;
-                signature(self.cx, local, None).map_err(|(reason, _)| match reason {
+                signature(self.cx, self.file, local, None).map_err(|(reason, _)| match reason {
                     TypeLimit(..) => (reason, f.span),
                     _ => (Call, f.span),
                 })?;
@@ -995,6 +1017,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let comparison = matches!(op, O::Eq | O::Ne | O::Lt | O::Le | O::Gt | O::Ge);
         let input = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty(left),
             left.span,
@@ -1048,6 +1071,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let site = self.plain(e)?;
         let ty = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty(e),
             e.span,
@@ -1127,7 +1151,7 @@ impl<'tcx> Reader<'_, 'tcx> {
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
     let mut bangs = BTreeSet::new();
-    let result = signature(tcx, def, Some(&mut bangs))?;
+    let result = signature(tcx, file, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
     if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_body(body) {
         return Err((Type, at));
@@ -1172,7 +1196,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
             target,
         }] if scope.ends_in_return()
             && r.types.expr_ty(e).is_never()
-            && kind(tcx, def, *target, e.span)? == result => {}
+            && kind(tcx, file, def, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),
     }
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {

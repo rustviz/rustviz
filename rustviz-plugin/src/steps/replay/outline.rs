@@ -347,8 +347,8 @@ impl Outline {
         let mut ids = HashMap::new();
         for (index, (token, name, local)) in roots.into_iter().enumerate() {
             let d = &b.local_decls[local];
-            let kind =
-                lowered::classify(tcx, d.ty, d.source_info.span).map_err(|_| Error::Binding)?;
+            let kind = lowered::classify(tcx, file, d.ty, d.source_info.span)
+                .map_err(|_| Error::Binding)?;
             let (pat, declared, scope, init) =
                 declarations.remove(&token.start).ok_or(Error::Binding)?;
             let hir::PatKind::Binding(_, id, ident, None) = pat.kind else {

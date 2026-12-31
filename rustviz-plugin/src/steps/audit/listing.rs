@@ -1,6 +1,7 @@
 //! Recover the editable definitions from rustc, before using the
 //! proposed inventory. Several rustc byte ranges can have one path
 //! and several modules can have one rustc byte range.
+mod names;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
 use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
@@ -52,6 +53,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         let end = (span.hi() - source.start_pos).0 as usize;
         file.range(start, end)
     };
+    names::inspect(tcx, file, locate)?;
     // Enumerate item definitions, including provided methods and
     // nested functions. A merely declared signature has no body.
     let mut entries = usize::from(locate(root).is_some());

@@ -230,6 +230,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
                 && !headings.insert(site.start)
         });
     let omissions = file.omissions(tcx, &owners);
+    file.names = whole::names(tcx, file);
     let explain = |(reason, span): (Reason, Span)| Exclusion {
         reason,
         site: file.site(span.source_callsite()),

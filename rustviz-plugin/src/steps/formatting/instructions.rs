@@ -323,7 +323,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let local = moved(val)?;
             let loc = *self.before.last()?;
             let source = self.address(local)?.as_local()?;
-            lowered::classify(self.tcx, self.ty(source), self.inv.span).ok()?;
+            lowered::classify(self.tcx, self.file, self.ty(source), self.inv.span).ok()?;
             if !self.same(ty, self.ty(local))
                 || !self.same(pointee(self.ty(local))?, self.ty(source))
                 || !self.body.local_decls[source].is_user_variable()
@@ -405,7 +405,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         if self.body.source_info(at).span.ctxt().outer_expn() != self.inv.emitter {
             return None;
         }
-        let kind = lowered::classify(self.tcx, t, self.inv.span).ok()?;
+        let kind = lowered::classify(self.tcx, self.file, t, self.inv.span).ok()?;
         let to = match self.inv.sink {
             Sink::String if kind == Kind::STRING => {
                 let f = function(self.body, at)?;

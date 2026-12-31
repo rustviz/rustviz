@@ -20,6 +20,7 @@ pub(super) struct File {
     pub text: String,
     pub lines: Vec<usize>,
     pub hidden: BTreeSet<usize>,
+    pub names: BTreeMap<u32, Option<whole::Title>>,
     // Last non-trivia token end before each written closing brace.
     before_close: BTreeMap<usize, usize>,
     markers: BTreeMap<usize, Marker>,
@@ -102,6 +103,7 @@ impl File {
             text,
             lines,
             hidden: BTreeSet::new(),
+            names: BTreeMap::new(),
             before_close: BTreeMap::new(),
             markers: BTreeMap::new(),
         };
