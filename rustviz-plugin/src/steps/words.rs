@@ -210,7 +210,7 @@ impl To {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
-    MaybeDropped,
+    MaybeDropped { still: bool },
     Departed { lines: Vec<usize>, possible: bool },
     Dropped,
     Moved(usize),
@@ -378,10 +378,23 @@ pub enum Claim {
     Result(String, Kind, To),
     Return(Kind),
     Replaced(String, Kind),
-    MaybeReplaced(String, Kind),
+    MaybeReplaced {
+        name: String,
+        ty: Kind,
+        still: bool,
+    },
     Leaves(String, Kind, Exit),
     Function(String),
     TemporaryEnd(Kind, usize),
+}
+
+fn conditional_drop(name: &str, ty: &Kind, still: bool, when: &str) -> String {
+    let qualifier = if still { " still" } else { "" };
+    if *ty == Kind::STRING {
+        format!("If {name}{qualifier} owns a String, that String is dropped {when}.")
+    } else {
+        format!("If {name}{qualifier} has a value, that value is dropped {when}.")
+    }
 }
 
 fn end_of_borrow(owner: &str, still: bool) -> String {
@@ -609,23 +622,15 @@ impl Claim {
                 noun[..1].make_ascii_uppercase();
                 format!("{noun} is returned to the caller.")
             }
-            MaybeReplaced(x, Kind::STRING) => {
-                format!("If {x} still owns a String, that String is dropped first.")
-            }
-            MaybeReplaced(x, _) => {
-                format!("If {x} still has a value, that value is dropped first.")
-            }
+            MaybeReplaced { name, ty, still } => conditional_drop(name, ty, *still, "first"),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
             Leaves(x, ty, why) => {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
-                    Exit::MaybeDropped if *ty == Kind::STRING => {
-                        format!("{end} If it still owns a String, that String is dropped here.")
-                    }
-                    Exit::MaybeDropped => {
-                        format!("{end} If it still has a value, that value is dropped here.")
+                    Exit::MaybeDropped { still } => {
+                        format!("{end} {}", conditional_drop("it", ty, *still, "here"))
                     }
                     Exit::Departed { lines, possible } => {
                         let what = if *ty == Kind::STRING {

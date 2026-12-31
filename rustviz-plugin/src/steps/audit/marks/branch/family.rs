@@ -123,7 +123,9 @@ impl Dot {
                 if owed == self.ways {
                     Exit::Dropped
                 } else {
-                    Exit::MaybeDropped
+                    Exit::MaybeDropped {
+                        still: exits.empty == 0,
+                    }
                 }
             } else if exits.moved == 0 {
                 Exit::Plain
@@ -141,7 +143,22 @@ impl Dot {
             if self.destroyed == self.ways {
                 vec![old, word]
             } else {
-                old.claim = Claim::MaybeReplaced(b.label.clone(), b.ty.clone());
+                let still = self.changes.iter().all(|&(v, i)| {
+                    let visit = &visits[v];
+                    let store = visit.c.columns[s].changes[i].order;
+                    visit.history.events[..store]
+                        .iter()
+                        .any(|e| match e.action {
+                            Action::Enter { slot } => slot == s,
+                            Action::Write { target, .. } => target.slot == s,
+                            _ => false,
+                        })
+                });
+                old.claim = Claim::MaybeReplaced {
+                    name: b.label.clone(),
+                    ty: b.ty.clone(),
+                    still,
+                };
                 vec![word, old]
             }
         } else {

@@ -181,6 +181,8 @@ impl States {
 
 #[derive(Default)]
 struct Fold {
+    // Paths on which the column has held a value at least once.
+    supplied: BTreeMap<Slot, Ways>,
     gaps: BTreeMap<(Slot, usize), (Interval, States)>,
     gap_paths: BTreeMap<usize, Ways>,
     drops: BTreeMap<(Slot, Fact), Ways>,
@@ -245,7 +247,14 @@ impl Fold {
                     let Claim::Replaced(name, ty) = old.claim else {
                         unreachable!()
                     };
-                    old.claim = Claim::MaybeReplaced(name, ty);
+                    old.claim = Claim::MaybeReplaced {
+                        name,
+                        ty,
+                        still: self
+                            .supplied
+                            .get(&slot)
+                            .is_some_and(|&seen| seen & ways == ways),
+                    };
                     d.words.push(old);
                 }
             } else if matches!(key, Fact::End(_)) {
@@ -261,7 +270,9 @@ impl Fold {
                 *why = if destroyed == ways {
                     Exit::Dropped
                 } else if destroyed != 0 {
-                    Exit::MaybeDropped
+                    Exit::MaybeDropped {
+                        still: !states.empty,
+                    }
                 } else if states.losses.is_empty() {
                     Exit::Plain
                 } else if !states.empty && !states.full && states.losses.len() == 1 {
@@ -273,6 +284,9 @@ impl Fold {
                     }
                 };
                 word.pieces.extend(states.losses.values().copied());
+            }
+            if matches!(d.after, Some(Brush::Full | Brush::Double)) {
+                *self.supplied.entry(slot).or_default() |= ways;
             }
         }
         first

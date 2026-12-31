@@ -219,7 +219,8 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 .context("wrong loss, certainty or advice")?;
             verify_dates(dates, lines)?;
         }
-        Claim::MaybeReplaced(name, ty) | Claim::Leaves(name, ty, Exit::MaybeDropped) => {
+        Claim::MaybeReplaced { name, ty, still }
+        | Claim::Leaves(name, ty, Exit::MaybeDropped { still }) => {
             let (prefix, when) = match claim {
                 Claim::Leaves(..) => (format!("{name} goes out of scope. If it"), "here"),
                 _ => (format!("If {name}"), "first"),
@@ -229,8 +230,13 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             } else {
                 ("has", "value")
             };
+            let prefix = if *still {
+                format!("{prefix} still")
+            } else {
+                prefix
+            };
             ensure!(
-                text == format!("{prefix} still {verb} a {noun}, that {noun} is dropped {when}."),
+                text == format!("{prefix} {verb} a {noun}, that {noun} is dropped {when}."),
                 "wrong conditional destruction"
             );
         }

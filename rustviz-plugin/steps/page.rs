@@ -1555,6 +1555,15 @@ fn nested_ways_and_moves_from_distinct_arms_survive_the_join() {
     assert_eq!(details(after)["pieces"].as_array().unwrap().len(), 3);
     let page = draw("21/refill");
     let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let dot = |row| marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+    assert_eq!(
+        dot("10").attribute("data-tooltip-text"),
+        Some("s goes out of scope. If it owns a String, that String is dropped here.")
+    );
+    assert_eq!(
+        dot("26").attribute("data-tooltip-text"),
+        Some("x moves into s. If s still owns a String, that String is dropped first.")
+    );
     let line = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
     assert_eq!(
         line("8").attribute("data-tooltip-text"),
@@ -1568,6 +1577,32 @@ fn nested_ways_and_moves_from_distinct_arms_survive_the_join() {
         line("26").attribute("data-rv-state"),
         Some("full_privilege")
     );
+}
+
+#[test]
+fn distinguish_a_first_assignment_from_refilling_a_moved_slot() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("first.rs");
+    std::fs::write(
+        &file,
+        r#"fn fill(c:bool,d:bool,x:String,y:String,z:String) {
+    let mut s: String;
+    if c { s=x; }
+    if d { s=y; }
+    s=z;
+}"#,
+    )
+    .unwrap();
+    let page = output("page", "first", &file);
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, value) in [("4", "y"), ("5", "z")] {
+        let dot = marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+        assert_eq!(dot.attribute("data-rv-drop"), Some("may"));
+        assert_eq!(
+            dot.attribute("data-tooltip-text").unwrap(),
+            format!("{value} moves into s. If s owns a String, that String is dropped first.")
+        );
+    }
 }
 
 #[test]
