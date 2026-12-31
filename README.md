@@ -347,6 +347,11 @@ leaves the Option in place.
 a variable for the call. In [waiting](rustviz-plugin/steps/25/wait_in_arm.rs),
 compare the two arms. Can you read `s` while the next argument
 is being evaluated? Both borrows end above the join.
+[One reference before an `if`](rustviz-plugin/steps/26-ends.md)
+can keep a String borrowed until different points on the two legs.
+In [lesson](rustviz-plugin/steps/26/on_skip.rs) find the dashed arrow
+on the skip. Can you copy `r` below the join? What about after
+`push_str`?
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

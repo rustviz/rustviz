@@ -7,6 +7,7 @@ use super::*;
 pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
     Return(Px),
+    Lost(Px, bool),
     Open(Px, Px, Px, Ways, Option<Px>),
     Close(Px, Px, Px, Ways, Px),
 }
@@ -14,7 +15,11 @@ pub(super) enum Stop {
 impl Stop {
     fn y(&self) -> Px {
         match *self {
-            Stop::Dot(y, ..) | Stop::Return(y) | Stop::Open(y, ..) | Stop::Close(y, ..) => y,
+            Stop::Dot(y, ..)
+            | Stop::Lost(y, _)
+            | Stop::Return(y)
+            | Stop::Open(y, ..)
+            | Stop::Close(y, ..) => y,
         }
     }
 }
@@ -173,6 +178,14 @@ impl Lines {
                     Stop::Dot(_, axis, after) => {
                         ensure!(!plain && x == axis, "dot off its leg");
                         active = after.map(|state| (at, state));
+                    }
+                    Stop::Lost(_, first) => {
+                        let (_, prior) = active.context("loss outside lifetime")?;
+                        ensure!(
+                            first == (prior != Access::None),
+                            "wrong cause of invalidation"
+                        );
+                        active = Some((at, Access::None));
                     }
                     Stop::Return(_) => {
                         ensure!(
@@ -349,7 +362,7 @@ impl Lines {
             if let Some(g) = gap {
                 ensure!(m.kind == "line", "missing edit hover");
                 m.dates(grid, g.first - 1, g.last)?;
-                m.caption()?.verify(grid, [&g.word(grid, f, slot)])?;
+                m.caption()?.verify(grid, [&g.word(grid, f, slot)?])?;
             } else if family.arms.contains_key(&ways) {
                 ensure!(m.kind == "rail", "missing leg hover");
                 m.arm(grid, family, ways)?;

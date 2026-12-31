@@ -506,6 +506,27 @@ pub(super) fn read(
             "overlapping call signs"
         );
     }
+    // Recover each first loss at the owner's observed dot. Split
+    // a shared stroke there on every contributing visit. On other
+    // visits the reference will already have lost its use.
+    let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
+    for (i, v) in family.visits.iter().enumerate() {
+        for r in v.history.shared.references.values() {
+            if let Some(reason) = r.lost {
+                let y = v.geo.invalid(v.history, r.origin, reason)?;
+                *losses.entry((r.slot, y)).or_default() |= 1 << i;
+            }
+        }
+    }
+    for ((s, y), lost) in losses {
+        let &(_, ways) = ink.marks.get(&y).context("missing loss mark")?;
+        ensure!(ways & lost == lost, "loss on another leg");
+        for (i, v) in family.visits.iter_mut().enumerate() {
+            if ways & (1 << i) != 0 {
+                v.stops[s].push(Stop::Lost(y, lost & (1 << i) != 0));
+            }
+        }
+    }
     let mut lines = Lines::default();
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;

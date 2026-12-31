@@ -10,7 +10,7 @@ use rustc_middle::{
     },
     ty,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Accesses = BTreeSet<(Local, Location)>;
 
@@ -41,35 +41,65 @@ pub(super) fn locations(
     w: &Walk<'_, '_>,
     raw: &PoloniusInput,
     table: &PoloniusLocationTable,
-) -> Check<()> {
+) -> Check<Live> {
     let mut accesses = Census::default();
     accesses.visit_body(&w.facts.body);
-    let points = |s: Accesses| {
-        s.into_iter()
+    let points = |s: &Accesses| {
+        s.iter()
+            .copied()
             .map(|(l, p)| (l, table.mid_index(p)))
             .collect::<BTreeSet<_>>()
     };
-    if points(accesses.uses) != raw.var_used_at.iter().copied().collect()
-        || points(accesses.defs) != raw.var_defined_at.iter().copied().collect()
-        || points(accesses.drops) != raw.var_dropped_at.iter().copied().collect()
+    if points(&accesses.uses) != raw.var_used_at.iter().copied().collect()
+        || points(&accesses.defs) != raw.var_defined_at.iter().copied().collect()
+        || points(&accesses.drops) != raw.var_dropped_at.iter().copied().collect()
     {
         return Err(bad(0, "MIR accesses"));
     }
 
     // In the compiler's CFG every location has two points. One step
     // takes Start to Mid. Its normal successor starts at the next Start.
-    let edges: BTreeSet<_> = raw.cfg_edge.iter().copied().collect();
+    // Check the entire relation. A missing imaginary edge could
+    // change liveness at a candidate on an ordinary walk.
+    let body = &w.facts.body;
+    let mut expected = Vec::new();
+    let mut next = BTreeMap::new();
+    let mut back = BTreeMap::<Location, Vec<Location>>::new();
+    for (bb, block) in body.basic_blocks.iter_enumerated() {
+        for statement_index in 0..=block.statements.len() {
+            let loc = Location {
+                block: bb,
+                statement_index,
+            };
+            expected.push((table.start_index(loc), table.mid_index(loc)));
+            let successors: Vec<_> = if statement_index == block.statements.len() {
+                block
+                    .terminator()
+                    .successors()
+                    .map(|b| b.start_location())
+                    .collect()
+            } else {
+                vec![loc.successor_within_block()]
+            };
+            for &p in &successors {
+                expected.push((table.mid_index(loc), table.start_index(p)));
+                back.entry(p).or_default().push(loc);
+            }
+            next.insert(loc, successors);
+        }
+    }
+    let mut actual = raw.cfg_edge.clone();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    if actual != expected {
+        return Err(bad(0, "MIR successors"));
+    }
     if w.path.first() != Some(&Location::START) {
         return Err(bad(0, "path entry"));
     }
     for (i, &loc) in w.path.iter().enumerate() {
-        let mid = table.mid_index(loc);
-        if !edges.contains(&(table.start_index(loc), mid)) {
-            return Err(bad(i, "missing primary effect"));
-        }
-        if let Some(&next) = w.path.get(i + 1) {
-            if !edges.contains(&(mid, table.start_index(next)))
-                || w.facts.body[next.block].is_cleanup
+        if let Some(&to) = w.path.get(i + 1) {
+            if !next.get(&loc).is_some_and(|edges| edges.contains(&to)) || body[to.block].is_cleanup
             {
                 return Err(bad(i, "not a normal edge"));
             }
@@ -82,7 +112,71 @@ pub(super) fn locations(
             return Err(bad(i, "path exit"));
         }
     }
-    Ok(())
+    // Propagate use-live from the actual reads, through *all*
+    // predecessors, stopping before a definition or storage change.
+    let mut needed = Accesses::new();
+    let mut pending: Vec<_> = accesses
+        .uses
+        .iter()
+        .copied()
+        .filter(|&(l, _)| body.local_decls[l].ty.is_ref())
+        .collect();
+    while let Some((l, loc)) = pending.pop() {
+        if accesses.defs.contains(&(l, loc)) {
+            if accesses.uses.contains(&(l, loc)) {
+                return Err(bad(0, "simultaneous definition and use"));
+            }
+        } else if needed.insert((l, loc)) {
+            pending.extend(back.get(&loc).into_iter().flatten().map(|&p| (l, p)));
+        }
+    }
+    Ok(Live {
+        needed,
+        uses: accesses.uses,
+        next,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Live {
+    needed: Accesses,
+    uses: Accesses,
+    next: BTreeMap<Location, Vec<Location>>,
+}
+
+impl Live {
+    // A carrier with one definition has one contiguous interval on
+    // any ordinary walk. It can include a switch, even when there
+    // isn't a single actual use on the rest of *this* walk.
+    pub fn last(&self, path: &[Location], local: Local, first: usize) -> Check<Option<usize>> {
+        let mut end = first;
+        for (i, &p) in path.iter().enumerate() {
+            if self.needed.contains(&(local, p)) {
+                if i != end {
+                    return Err(bad(i, "broken reaching value"));
+                }
+                end += 1;
+            }
+        }
+        Ok((end > first).then(|| end - 1))
+    }
+
+    // Follow only edges along which the current carrier is
+    // demanded. This cannot cross a definition.
+    pub fn from(&self, local: Local, dispatch: Location) -> BTreeSet<Location> {
+        let mut uses = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![dispatch];
+        while let Some(p) = pending.pop() {
+            if seen.insert(p) && self.needed.contains(&(local, p)) {
+                if self.uses.contains(&(local, p)) {
+                    uses.insert(p);
+                }
+                pending.extend(&self.next[&p]);
+            }
+        }
+        uses
+    }
 }
 
 pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) -> Check<()> {
@@ -158,7 +252,7 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
             let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             let mut h = m.trace().unwrap();
             let raw = m.facts.input_facts.as_deref().unwrap();
-            let mut damaged = raw.clone();
+            let mut altered = raw.clone();
             let local = |name| {
                 m.outline
                     .vars
@@ -170,9 +264,9 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
             if name == "siblings" {
                 // Removing q's uses leaves the loan live through s.
                 let q = local("q");
-                damaged.var_used_at.retain(|&(l, _)| l != q);
+                altered.var_used_at.retain(|&(l, _)| l != q);
                 assert!(matches!(
-                    prove(&m, &damaged, &mut h),
+                    prove(&m, &altered, &mut h),
                     Err(Error::Loan {
                         reason: "MIR accesses",
                         ..
@@ -189,9 +283,9 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
                         .1
                 };
                 let point = raw.loan_issued_at[1].2;
-                damaged.subset_base.push((region("s"), region("a"), point));
+                altered.subset_base.push((region("s"), region("a"), point));
                 assert!(matches!(
-                    prove(&m, &damaged, &mut h),
+                    prove(&m, &altered, &mut h),
                     Err(Error::Loan {
                         reason: "foreign constraint",
                         ..

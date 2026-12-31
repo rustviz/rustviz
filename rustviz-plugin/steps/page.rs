@@ -2093,3 +2093,79 @@ fn two_borrows_of_one_owner_after_the_join_still_have_two_sites() {
     assert_eq!(dots.len(), 2);
     read_only_between(&doc, "x", dots[0], dots[1]);
 }
+
+#[test]
+fn two_ends_share_one_issue_and_link_the_actual_use() {
+    let page = draw("26/on_skip");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let before = marks(&doc, "line").find(|&n| at(n, "4", "x")).unwrap();
+    assert_eq!(before.attribute("data-tooltip-text"),Some("x is borrowed immutably by r. This borrow ends on L5 or L6. While it’s borrowed, you can only read x or borrow it immutably."));
+    let mut ids = BTreeSet::new();
+    let mut ends = BTreeSet::new();
+    for n in marks(&doc, "arrow").filter(|n| n.attribute("data-rv-event") == Some("end_borrow")) {
+        let d = details(n);
+        let pair = d["items"][0]["fact"]["ReleaseAt"].as_array().unwrap();
+        assert_eq!(pair.len(), 2);
+        ids.insert(pair[0].as_u64().unwrap());
+        assert!(ends.insert(pair[1].as_u64().unwrap()));
+        assert_eq!(n.attribute("data-rv-to-label"), Some("x"));
+        if n.attribute("data-rv-ways") == Some("2") {
+            assert!(at(n, "5", "r"));
+            assert_eq!(
+                n.attribute("data-tooltip-text"),
+                Some("On this way r isn’t used any more, so the immutable borrow of x ends here.")
+            );
+            assert_eq!(
+                d["pieces"],
+                json!([[[5, 4, 6]], [[4, 13, 14]], [[4, 8, 9]], [[6, 13, 14]]])
+            );
+        } else {
+            assert!(at(n, "6", "show"));
+            assert_eq!(n.attribute("data-rv-ways"), Some("1"));
+        }
+    }
+    assert_eq!((ids.len(), ends.len()), (1, 2));
+}
+
+#[test]
+fn the_actual_cause_of_loss_survives_the_join() {
+    for (file, row, why) in [
+        ("26/left_first", "9", "x may have moved on L6"),
+        (
+            "26/another_borrow",
+            "9",
+            "x may have been borrowed mutably on L8",
+        ),
+        ("26/changed", "8", "x may have been borrowed mutably on L6"),
+        (
+            "26/two_reasons",
+            "9",
+            "x moved on L6 or was borrowed mutably on L8",
+        ),
+    ] {
+        let page = draw(file);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let after = marks(&doc, "line").find(|&n| at(n, row, "r")).unwrap();
+        assert_eq!(
+            after.attribute("data-tooltip-text").unwrap(),
+            format!("{why}, so you can’t use r here.")
+        );
+        assert_eq!(
+            after.attribute("data-rv-state"),
+            Some("full_privilege_uninit")
+        );
+        assert_eq!(after.attribute("data-rv-ways"), Some("3"));
+        let name = after.attribute("data-rv-var").unwrap();
+        let legs = marks(&doc, "leg")
+            .filter(|n| n.attribute("data-rv-var") == Some(name))
+            .collect::<Vec<_>>();
+        assert_eq!(legs.len(), 2);
+        assert!(at(legs[0], "5", "r") && at(legs[1], "7", "r"));
+        assert_eq!(legs[0].attribute("data-rv-ways"), Some("1"));
+        assert_eq!(legs[1].attribute("data-rv-ways"), Some("2"));
+        assert_eq!(
+            details(after)["pieces"].as_array().unwrap().len(),
+            if file == "26/two_reasons" { 5 } else { 4 }
+        );
+    }
+}

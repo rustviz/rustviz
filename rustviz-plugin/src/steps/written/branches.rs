@@ -310,7 +310,7 @@ pub(super) fn check(
     discards: &[Site],
     at: Span,
 ) -> Check<usize> {
-    if !discards.is_empty() || bindings.iter().any(|b| b.ty.is_reference()) {
+    if !discards.is_empty() {
         return Err((Branch, at));
     }
     // A spelling can be reused in disjoint scopes. Keep a single
@@ -323,6 +323,11 @@ pub(super) fn check(
         {
             return Err((Name, at));
         }
+    }
+    if bindings.iter().any(|b| b.ty.is_reference()) {
+        return one_reference(body, bindings)
+            .then_some(2)
+            .ok_or((Branch, at));
     }
     let position =
         if body.ends_in_return() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
@@ -345,4 +350,79 @@ pub(super) fn check(
         }
     }
     Ok(ways)
+}
+
+// The first crossing. Read the checked argument roles, never the
+// spelling of a local function. The only reserved method on String
+// with a unit result and a string slice input here is push_str.
+fn one_reference(body: &Scope, bindings: &[Binding]) -> bool {
+    fn piece(statements: &[Statement]) -> bool {
+        let [s] = statements else {
+            return statements.is_empty();
+        };
+        let Action::Evaluate(e) = &s.action else {
+            return false;
+        };
+        let Form::Call { args, .. } = &e.form else {
+            return false;
+        };
+        if e.ty != Kind::UNIT {
+            return false;
+        }
+        match args.as_slice() {
+            [a] => matches!(a.form, Form::Read(Place { slot: 1 | 2, .. })),
+            [a, b] => {
+                matches!(a.form, Form::Borrow {source: Place{slot:1,..}, access,..} if access.kind == BorrowKind::Reserved)
+                    && b.ty == Kind::STR
+                    && matches!(b.form, Form::Literal(_))
+            }
+            _ => false,
+        }
+    }
+    let [c, x, r] = bindings else { return false };
+    if c.ty != Kind::Value(Ground::Bool)
+        || c.mutable
+        || x.ty != Kind::STRING
+        || !x.mutable
+        || r.ty != Kind::Shared(Ground::String)
+        || r.mutable
+        || body.ends_in_return()
+    {
+        return false;
+    }
+    let [first, rest @ ..] = &body.statements[..] else {
+        return false;
+    };
+    let Action::Let {
+        slot: 2,
+        value: Some(init),
+    } = &first.action
+    else {
+        return false;
+    };
+    if !matches!(init.form,Form::Borrow{source: Place{slot:1,..},access,..} if access.direct_shared())
+    {
+        return false;
+    }
+    let choice = match (rest, &body.tail) {
+        ([], Some(e)) => e,
+        (
+            [Statement {
+                action: Action::Evaluate(e),
+                ..
+            }, suffix @ ..],
+            None,
+        ) if piece(suffix) => e,
+        _ => return false,
+    };
+    let Form::Choose { test, arms } = &choice.form else {
+        return false;
+    };
+    matches!(test.form, Form::Read(Place { slot: 0, .. }))
+        && arms[0].label == Label::Then
+        && arms.iter().all(|a| {
+            a.body.as_ref().is_none_or(
+                |e| matches!(&e.form, Form::Block(b) if b.tail.is_none() && piece(&b.statements)),
+            )
+        })
 }

@@ -439,7 +439,7 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
             .as_mut()
             .unwrap()
             .single_mut();
-        h.shared.ends[0].by = history::Holder::Named {
+        h.shared.ends[0].last_mut().by = history::Holder::Named {
             slot: 1,
             receipt: 2,
         };
@@ -551,7 +551,7 @@ fn simultaneous_ends_keep_their_own_issues() {
             .unwrap()
             .single_mut();
         let ends = &mut h.shared.ends;
-        assert_eq!(ends[0].after, ends[1].after);
+        assert_eq!(ends[0].last().unwrap().after, ends[1].last().unwrap().after);
         assert_ne!(ends[0].issue, ends[1].issue);
         // Same text, same owner, same return. The two distinct
         // arguments still determine the order of the links.
@@ -1292,5 +1292,72 @@ fn every_issue_on_a_leg_has_its_own_return() {
         text.replace_range(mark, "");
         Document::parse(text).unwrap();
         assert!(publish(&file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn the_entrance_is_an_obligation_even_on_a_skip() {
+    with_compiler("26/on_skip", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for (a, b) in [
+            ("ends on L5 or L6", "ends on L6"),
+            ("On this way r isn’t used any more", "r was read here"),
+            (
+                "the immutable borrow of x ends here",
+                "the immutable borrow of r ends here",
+            ),
+        ] {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            assert!(text.contains(a), "{a}");
+            *text = text.replace(a, b);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{a}");
+        }
+        for change in 0..3 {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            let d = Document::parse(text).unwrap();
+            let arrow = d
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-event") == Some("end_borrow")
+                        && n.attribute("data-rv-ways") == Some("2")
+                })
+                .unwrap();
+            let replacement = match change {
+                0 => String::new(),
+                1 => text[arrow.range()].replace("data-rv-ways=\"2\"", "data-rv-ways=\"1\""),
+                _ => text[arrow.range()].replace("5 3", "4 2"),
+            };
+            let at = arrow.range();
+            assert_ne!(text[at.clone()], replacement);
+            text.replace_range(at, &replacement);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn a_change_on_only_one_leg_can_rule_out_using_a_reference() {
+    with_compiler("26/changed", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for replacement in ["moved", "was borrowed mutably", "may have moved"] {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            let before = "may have been borrowed mutably";
+            assert!(text.contains(before));
+            *text = text.replace(before, replacement);
+            assert!(publish(&file, &records, p).is_err(), "{replacement}");
+        }
     });
 }

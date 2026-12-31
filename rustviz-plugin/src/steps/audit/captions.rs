@@ -97,7 +97,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{
         Assembly, BorrowKind, Change, Delivery, Exit, Ground, Product, Referent, Supply, To,
     };
-    let verify_dates = |text: &str, lines: &[usize]| -> Result<()> {
+    let expected_dates = |lines: &[usize]| -> Result<String> {
         ensure!(
             !lines.is_empty() && lines.windows(2).all(|p| p[0] < p[1]),
             "missing or disordered losses"
@@ -108,7 +108,10 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             2 => format!("L{} or L{last}", lines[0]),
             _ => format!("L{last} or earlier"),
         };
-        ensure!(text == expected, "wrong loss dates");
+        Ok(expected)
+    };
+    let verify_dates = |text: &str, lines: &[usize]| -> Result<()> {
+        ensure!(text == expected_dates(lines)?, "wrong loss dates");
         Ok(())
     };
     let ground = |description: &str, ty: &Ground| {
@@ -440,6 +443,47 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             ),
             "release endpoints"
         ),
+        Claim::Away { last, owner, still } => {
+            let tail = if *still {
+                format!("here, but {owner} is still borrowed.")
+            } else {
+                "here.".into()
+            };
+            ensure!(text == format!("On this way {last} isn’t used any more, so the immutable borrow of {owner} ends {tail}"), "wrong alternative end");
+        }
+        Claim::InvalidOnWays {
+            name,
+            owner,
+            causes,
+            possible,
+        } => {
+            ensure!(!causes.is_empty(), "missing cause");
+            let mut tail = text.strip_prefix(owner).context("wrong owner")?;
+            if *possible {
+                tail = tail.strip_prefix(" may have").context("wrong certainty")?;
+            }
+            for (n, (cause, lines)) in causes.iter().enumerate() {
+                if n != 0 {
+                    tail = tail.strip_prefix(" or").context("missing alternative")?;
+                }
+                let expected = match cause {
+                    Change::Move => " moved",
+                    Change::Borrow | Change::Activation if *possible => " been borrowed mutably",
+                    Change::Borrow | Change::Activation => " was borrowed mutably",
+                    Change::End if *possible => " gone out of scope",
+                    Change::End => " went out of scope",
+                    Change::Assignment if *possible => " been reassigned",
+                    Change::Assignment => " was reassigned",
+                };
+                tail = tail
+                    .strip_prefix(&format!("{expected} on {}", expected_dates(lines)?))
+                    .context("wrong cause or line")?;
+            }
+            ensure!(
+                tail == format!(", so you can’t use {name} here."),
+                "wrong lost reference"
+            );
+        }
         Claim::Invalid {
             name,
             owner,
@@ -536,7 +580,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     "This borrow"
                 };
                 rest = rest
-                    .strip_prefix(&format!(" {end} ends on L{until}."))
+                    .strip_prefix(&format!(" {end} ends on {}.", expected_dates(until)?))
                     .context("loan date")?;
                 if restriction.replace {
                     ensure!(restriction.through, "replacement under a direct loan");

@@ -7,7 +7,7 @@ use crate::steps::words::{
     temporary, BorrowKind, Change, Claim, Exit, Hidden, Referent, Restriction, To,
 };
 use crate::steps::written::{Form, Place};
-use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
+use history::{Action::*, Cause, End, Holder, Input, Loss, Mode, Origin, State};
 
 fn path(file: &File, site: Site) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -59,7 +59,7 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
             let owner = h.shared.loans[&issue].owner;
             let release=h.shared.ends.iter().position(|e|
                 h.shared.loans[&e.issue].owner==owner &&
-                matches!(e.by, Holder::Argument{call: c,..} if c==call) &&
+                e.last().is_some_and(|u|matches!(u.by, Holder::Argument{call: c,..} if c==call)) &&
                 matches!(h.events[e.issue].action,Borrow{access,..} if access.kind==BorrowKind::Reserved)
             ).expect("a reservation has one end");
             Fact::Release(release)
@@ -187,8 +187,15 @@ impl Book<'_> {
                     restriction.mutable = Some((label, access.kind));
                 }
             }
+            let end = &h.shared.ends[last];
             if hidden.is_none() {
-                links.push(last_use(f, h, last));
+                links.push(match end.point {
+                    End::Use(u) => last_use(f, h, u.after),
+                    End::Entry { turn, .. } => {
+                        let t = &h.turns[turn];
+                        branch::entrance(self.file, &t.fork, t.arm).1
+                    }
+                });
             }
             Claim::Borrowed {
                 restriction,
@@ -198,7 +205,7 @@ impl Book<'_> {
                     .demands
                     .iter()
                     .any(|d| d.issue != answer.demands[0].issue),
-                until: lines.number(h.events[last].row),
+                until: vec![lines.number(end.row(h))],
                 hidden,
             }
         } else if let Some((spelling, by)) = hidden {
@@ -265,6 +272,7 @@ enum Destination {
 }
 
 struct Book<'a> {
+    file: &'a File,
     f: &'a Function,
     h: &'a History,
     body: Body,
@@ -424,9 +432,11 @@ pub(super) fn body(
         .shared
         .ends
         .iter()
-        .map(|end| (end.issue, end.after))
+        .enumerate()
+        .map(|(k, end)| (end.issue, k))
         .collect();
     let mut book = Book {
+        file,
         f,
         h,
         body: b,
@@ -647,11 +657,14 @@ impl Book<'_> {
     }
 
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
+        let point = at.1.map_or((at.0, usize::MAX), |r| {
+            self.h.shared.ends[r].at(&self.h.turns)
+        });
         let mut brush = held(self.f, s);
         for (id, end) in self.h.shared.ends.iter().enumerate() {
             if self.h.shared.loans[&end.issue].owner == s
-                && end.issue <= at.0
-                && at < (end.after, Some(id))
+                && (end.issue, usize::MAX) <= point
+                && (point, at.1) < (end.at(&self.h.turns), Some(id))
             {
                 let Borrow { access, .. } = self.h.events[end.issue].action else {
                     unreachable!()
@@ -679,6 +692,7 @@ impl Book<'_> {
         let Borrow { access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
+        let Some(end) = end.last() else { return false };
         // Show the reservation as a separate phase whenever any
         // other operand intervenes. Do the same for an exclusive
         // loan so its column is already unavailable at that operand.
@@ -700,7 +714,7 @@ impl Book<'_> {
         // Earlier ends at this same return are simultaneous.
         let Some(last) = moments.iter().rposition(|m| {
             let fact = m.dots.first().map(|d| d.words[0].fact);
-            !matches!(fact, Some(Fact::Release(i)) if self.h.shared.ends[i].after == end.after)
+            !matches!(fact, Some(Fact::Release(i)) if self.h.shared.ends[i].last().is_some_and(|u|u.after==end.after))
         }) else {
             return false;
         };
@@ -753,13 +767,16 @@ impl Book<'_> {
     fn release(&mut self, lines: &Lines, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
-        let after = self.access(owner, (end.after, Some(id)));
-        let direct = matches!(end.by, Holder::Argument { operand, .. } if operand == issue);
+        let point = end.at(&self.h.turns);
+        let after = self.access(owner, (point.0, Some(id)));
+        let direct = end
+            .last()
+            .is_some_and(|u| matches!(u.by, Holder::Argument { operand, .. } if operand == issue));
         // Test the state after the whole operation. Two arrows on
         // separate tracks can end at the very same return.
         let still = self.h.shared.ends.iter().any(|other| {
-            other.issue <= end.after
-                && end.after < other.after
+            (other.issue, usize::MAX) <= point
+                && point < other.at(&self.h.turns)
                 && self.h.shared.loans[&other.issue].owner == owner
         });
         if direct && self.join_return(id, end, owner, after, still) {
@@ -769,6 +786,39 @@ impl Book<'_> {
         let Borrow { source, access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
+        if let End::Entry { turn, departed } = &end.point {
+            let t = &self.h.turns[*turn];
+            let token = branch::entrance(self.file, &t.fork, t.arm).1;
+            let [keeper] = departed.as_slice() else {
+                unreachable!("one incoming name")
+            };
+            let holder = &self.f.bindings[keeper.slot];
+            let claim = Claim::Away {
+                last: holder.label.clone(),
+                owner: label,
+                still,
+            };
+            let mut word = Word::new(Fact::Release(id), claim, token)
+                .also(source.token)
+                .also(holder.token);
+            for &site in &keeper.uses {
+                word = word.also(site);
+            }
+            let dots = vec![
+                self.named(owner, word.clone(), after),
+                self.named(keeper.slot, word.clone(), held(self.f, keeper.slot)),
+            ];
+            self.transfer(
+                end.row(self.h),
+                Port::Column(keeper.slot),
+                Port::Column(owner),
+                false,
+                word,
+                dots,
+            );
+            return;
+        }
+        let end = end.last().unwrap();
         let (from, claim) = match end.by {
             Holder::Named { slot: s, .. } => (
                 Port::Column(s),
@@ -924,7 +974,9 @@ impl Book<'_> {
         let mut constants = construction::constants(h).into_iter().peekable();
         let mut ends = h.shared.ends.iter().enumerate().peekable();
         for id in 0..=h.events.len() {
-            while let Some((release, end)) = ends.next_if(|(_, end)| end.after < id) {
+            while let Some((release, end)) =
+                ends.next_if(|(_, end)| end.at(&h.turns) < (id, usize::MAX))
+            {
                 self.release(lines, release, end);
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {

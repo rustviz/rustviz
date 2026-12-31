@@ -226,9 +226,9 @@ fn the_compiler_history_disagrees_with_an_altered_copy_tree() {
         let wrong: [fn(&mut History); 9] = [
             |h| h.shared.references.get_mut(&8).unwrap().origin = Origin::Issue(4),
             |h| h.shared.references.get_mut(&5).unwrap().lost = None,
-            |h| h.shared.ends[0].after += 1,
+            |h| h.shared.ends[0].last_mut().after += 1,
             |h| {
-                h.shared.ends[1].by = Holder::Named {
+                h.shared.ends[1].last_mut().by = Holder::Named {
                     slot: 1,
                     receipt: 2,
                 }
@@ -241,7 +241,7 @@ fn the_compiler_history_disagrees_with_an_altered_copy_tree() {
             },
             |h| h.gaps[3].slots[0].exclusive = true,
             |h| h.shared.ends[0].issue = 4,
-            |h| h.shared.ends.push(h.shared.ends[0]),
+            |h| h.shared.ends.push(h.shared.ends[0].clone()),
         ];
         for (i, alter) in wrong.into_iter().enumerate() {
             let mut proposal = values::evaluate(&f).unwrap();
@@ -740,7 +740,7 @@ fn only_the_actual_waiting_operand_can_hold_the_owner() {
             2
         );
         let edits: &[fn(&mut History)] = &[
-            |h| h.shared.ends[0].after -= 1,
+            |h| h.shared.ends[0].last_mut().after -= 1,
             |h| h.shared.ends.clear(),
             |h| h.shared.loans.clear(),
             |h| h.shared.arguments.clear(),
@@ -762,6 +762,62 @@ fn only_the_actual_waiting_operand_can_hold_the_owner() {
                     Err(Error::Different { .. })
                 ),
                 "edit {i}"
+            );
+        }
+    });
+}
+
+#[test]
+fn an_entrance_has_a_demand_on_another_visit_and_no_final_read_here() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("26/on_skip", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "lesson")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mir = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let original = values::evaluate(&f).unwrap();
+        assert_eq!(
+            check(tcx, &file, def, &f, &original, &mir).unwrap().len(),
+            2
+        );
+        let changes: &[fn(&mut History)] = &[
+            |h| {
+                h.shared.ends.remove(0);
+            },
+            |h| {
+                h.shared.ends[0].point = End::Use(LastUse {
+                    after: h.turns[0].start - 1,
+                    by: Holder::Named {
+                        slot: 2,
+                        receipt: 0,
+                    },
+                })
+            },
+            |h| {
+                if let End::Entry { departed, .. } = &mut h.shared.ends[0].point {
+                    departed[0].uses[0].end += 1
+                }
+            },
+            |h| {
+                h.gaps.iter_mut().find(|g| g.first == 5).unwrap().slots[1]
+                    .demands
+                    .clear()
+            },
+            |h| h.gaps.iter_mut().find(|g| g.first == 9).unwrap().slots[2].invalid = None,
+            |h| h.shared.references.values_mut().next().unwrap().lost = None,
+        ];
+        for (i, alter) in changes.iter().enumerate() {
+            let mut changed = values::evaluate(&f).unwrap();
+            alter(changed.values_mut().nth(1).unwrap());
+            assert!(
+                matches!(
+                    check(tcx, &file, def, &f, &changed, &mir),
+                    Err(Error::Different { .. })
+                ),
+                "alteration {i}"
             );
         }
     });

@@ -91,10 +91,12 @@ impl Contract {
                 || h.closes
                     .iter()
                     .any(|c| (site.start..site.end).contains(&c.block.start))
-                || h.shared
-                    .ends
-                    .iter()
-                    .any(|end| (first..id).contains(&end.after));
+                || h.shared.ends.iter().any(|end| match end.point {
+                    history::End::Use(last) => (first..id).contains(&last.after),
+                    history::End::Entry { turn, .. } => {
+                        (first + 1..=id).contains(&h.turns[turn].start)
+                    }
+                });
             if direct && cursor == id && !interrupted {
                 if let Some(Action::Write {
                     target,

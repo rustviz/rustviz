@@ -359,9 +359,9 @@ pub(super) struct Through {
     pub write: bool,
 }
 
-/// Receipts, loans and ends have independent identities. The current
-/// language proves one receipt per reference binding and one end per
-/// issue on its single path. Those are checks on the records.
+/// Receipts, loans and ends have independent identities. Require at
+/// most one receipt per reference binding and exactly one end on
+/// every ordinary walk that visits the corresponding issue.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
     /// Keyed by the Enter or Write supplying the reference.
@@ -429,13 +429,84 @@ pub(super) struct Loan {
     pub receipt: Id,
 }
 
-/// The cause is the final demand at `after` (a read, installation,
-/// inspection or call completion) together with its specific holder.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+/// Exactly one end per issue *on this word*. A use on an unchosen
+/// continuation can keep a loan alive through dispatch. On that word
+/// there need not be any operation at the end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct LoanEnd {
     pub issue: Id,
+    #[serde(flatten)]
+    pub point: End,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub(super) enum End {
+    Use(LastUse),
+    Entry {
+        turn: usize,
+        departed: Vec<Departed>,
+    },
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct LastUse {
     pub after: Id,
     pub by: Holder,
+}
+
+/// Every still-needed incoming carrier and the written uses that
+/// were reachable before selection but are absent on entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Departed {
+    pub slot: Slot,
+    pub receipt: Id,
+    pub uses: Vec<Site>,
+}
+
+impl LoanEnd {
+    pub fn used(issue: Id, after: Id, by: Holder) -> Self {
+        Self {
+            issue,
+            point: End::Use(LastUse { after, by }),
+        }
+    }
+
+    pub fn last(&self) -> Option<LastUse> {
+        match self.point {
+            End::Use(u) => Some(u),
+            End::Entry { .. } => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn last_mut(&mut self) -> &mut LastUse {
+        let End::Use(u) = &mut self.point else {
+            panic!("expected a final use")
+        };
+        u
+    }
+
+    /// An entrance with cut k precedes event k, even when the leg
+    /// has no event and its join is at the same cut.
+    pub fn at(&self, turns: &[Turn]) -> (Id, usize) {
+        match self.point {
+            End::Use(u) => (u.after, usize::MAX),
+            End::Entry { turn, .. } => (turns[turn].start, turns[turn].fork.test.end),
+        }
+    }
+
+    pub fn row(&self, h: &History) -> usize {
+        match self.point {
+            End::Use(u) => h.events[u.after].row,
+            End::Entry { turn, .. } => {
+                let t = &h.turns[turn];
+                t.fork.arms[t.arm]
+                    .body
+                    .map_or(t.fork.test.last, |b| b.first)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]

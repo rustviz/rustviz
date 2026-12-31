@@ -99,6 +99,17 @@ offset is the start of the end anchor. The proof under each
 indices for the whole body. Two visits can agree on an occurrence
 and have different local event or end numbers.
 
+In [one reference before a choice](../steps/26-ends.md), the
+same issue can end at different marks. The second offset of
+`ReleaseAt` distinguishes them. In `shared.ends` on one visit,
+either `after` and `by` give a last operation, or `turn` indexes
+the selected entrance in `turns`. Its `departed` array gives the
+names, issuing receipts and still reachable uses before dispatch
+that the selected arm no longer needs. In this case the first
+link at the arrow is the arm token, followed by the issue, holder
+and uses on other visits. The loan evidence records the precise
+pair of MIR locations for either kind of transition.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

@@ -12,6 +12,7 @@ enum Phase {
     Close(usize),
     Literal,
     Split,
+    Entrance(usize),
     Join(std::cmp::Reverse<usize>),
     Event,
     Release(usize),
@@ -56,7 +57,7 @@ pub(super) struct Geometry {
     literals: BTreeMap<Fact, Stamp>,
     reserved: BTreeMap<Stamp, Stamp>,
     count: usize,
-    releases: Vec<Id>,
+    releases: Vec<Stamp>,
     // Last argument -> first direct borrow height on each column.
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
     closed: BTreeMap<Slot, Px>,
@@ -114,7 +115,19 @@ impl Geometry {
             rightmost_lane: None,
             order: BTreeMap::new(),
             count: h.events.len(),
-            releases: h.shared.ends.iter().map(|e| e.after).collect(),
+            releases: h
+                .shared
+                .ends
+                .iter()
+                .enumerate()
+                .map(|(id, e)| match e.point {
+                    history::End::Use(u) => (u.after, usize::MAX, Phase::Release(id)),
+                    history::End::Entry { turn, .. } => {
+                        let t = &h.turns[turn];
+                        (t.start, t.fork.test.end, Phase::Entrance(id))
+                    }
+                })
+                .collect(),
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
             barriers: h.departures().map(|c| c.cut).collect(),
@@ -191,11 +204,7 @@ impl Geometry {
 
     fn stamp(&self, index: Id) -> Result<Stamp> {
         Ok(if let Some(end) = index.checked_sub(self.count) {
-            (
-                *self.releases.get(end).context("unaccounted release")?,
-                usize::MAX,
-                Phase::Release(end),
-            )
+            *self.releases.get(end).context("unaccounted release")?
         } else {
             (index, usize::MAX, Phase::Event)
         })
@@ -267,7 +276,10 @@ impl Geometry {
                 let id = match sentence.fact {
                     Fact::Event(i) => i,
                     Fact::Direct(i, end) => {
-                        let last = self.releases[end] - 1;
+                        let (after, _, Phase::Release(_)) = self.releases[end] else {
+                            bail!("a direct call ending on entry")
+                        };
+                        let last = after.checked_sub(1).context("no call argument")?;
                         self.joined.entry(last).or_default().entry(s).or_insert(y);
                         i
                     }
@@ -377,6 +389,7 @@ impl Geometry {
             Claim::Borrow { .. }
                 | Claim::CallBorrow { .. }
                 | Claim::Release { .. }
+                | Claim::Away { .. }
                 | Claim::Returned { .. }
         ) {
             attrs.push(("stroke-dasharray", "5 3"));
@@ -553,7 +566,7 @@ impl Geometry {
         ensure!(self.order.values().is_sorted(), "effects out of order");
         let mut previous: Option<(Px, bool)> = None;
         for (&(event, _, phase), &y) in &self.order {
-            let ended_here = matches!(phase, Phase::Release(_));
+            let ended_here = matches!(phase, Phase::Release(_) | Phase::Entrance(_));
             if let Some((z, ended)) = previous {
                 ensure!(
                     z < y || (!ended_here && !ended),

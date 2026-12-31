@@ -11,6 +11,7 @@ use super::{
 use serde::Serialize;
 
 mod carriers;
+mod choices;
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
@@ -777,6 +778,7 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
         return Err(Error::Choices);
     }
     let mut family = Paths::try_from(paths).map_err(|()| Error::Choices)?;
+    choices::resolve(&mut family)?;
     meet(&mut family);
     Ok(family)
 }

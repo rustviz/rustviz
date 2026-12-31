@@ -22,6 +22,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Default, Serialize)]
 pub(super) struct Evidence {
+    /// Early and primary sets on each ordinary prefix. Spend these
+    /// in the graph comparison, not in the public trace.
+    #[serde(skip)]
+    at: BTreeMap<Location, Primary>,
     /// Each public end in order, including successor transitions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ends: Vec<Transition>,
@@ -60,6 +64,12 @@ impl Evidence {
             && self.ends.is_empty()
             && self.reborrows.is_empty()
     }
+}
+
+#[derive(Default, Debug)]
+struct Primary {
+    before: BTreeSet<usize>,
+    after: BTreeSet<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -150,7 +160,8 @@ struct Carrier {
     receipt: Option<Id>,
     origin: Origin,
     region: usize,
-    /// The definition itself is excluded. The last use is included.
+    /// From just after definition through the last demanded
+    /// instruction, possibly a dispatch rather than a use.
     first: usize,
     last: Option<usize>,
 }
@@ -162,6 +173,9 @@ impl Carrier {
 }
 
 struct Walk<'a, 'tcx> {
+    file: &'a super::File,
+    visits: &'a [super::control::Visit],
+    live: relations::Live,
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
     formats: &'a crate::steps::formatting::instructions::Program,
@@ -202,14 +216,21 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
 // Every entry of BorrowSet must have a witness on an ordinary
 // visit. Each walk also accounts for its exact subset in suppliers.
 // The branching rule has no private formatting array.
-pub(super) fn coverage(
-    facts: &BodyWithBorrowckFacts<'_>,
+pub(super) fn coverage<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    facts: &BodyWithBorrowckFacts<'tcx>,
     paths: &super::Paths<super::Proof>,
 ) -> Check<()> {
     let map = facts.borrow_set.location_map();
     let mut covered = BTreeSet::new();
+    let mut all = BTreeMap::<Location, Primary>::new();
     for path in paths.iter() {
         let loans = &path.value.loans;
+        for (&loc, sets) in &loans.at {
+            let visit = all.entry(loc).or_default();
+            visit.before.extend(&sets.before);
+            visit.after.extend(&sets.after);
+        }
         for w in loans
             .issues
             .values()
@@ -222,8 +243,35 @@ pub(super) fn coverage(
             covered.insert(w.index);
         }
     }
-    if covered.len() != map.len() {
+    if paths.len() > 1 && covered.len() != map.len() {
         return Err(bad(0, "unvisited issue"));
+    }
+    if all.is_empty() && map.is_empty() {
+        return Ok(());
+    }
+    // Compare the *union* of actual arrivals with the fixed point
+    // on the entire graph. No cursor from after a join has been
+    // used to decide the earlier end on any one incoming edge.
+    let b = &facts.body;
+    let mut cursor = Borrows::new(tcx, b, &facts.region_inference_context, &facts.borrow_set)
+        .iterate_to_fixpoint(tcx, b, None)
+        .into_results_cursor(b);
+    let read = |loan: rustc_borrowck::consumers::BorrowIndex| loan.as_usize();
+    for (loc, joint) in all {
+        cursor.seek_before_primary_effect(loc);
+        if cursor.get().iter().map(read).ne(joint.before) {
+            return Err(bad(
+                loc.statement_index,
+                "joined loans before primary effect",
+            ));
+        }
+        cursor.seek_after_primary_effect(loc);
+        if cursor.get().iter().map(read).ne(joint.after) {
+            return Err(bad(
+                loc.statement_index,
+                "joined loans after primary effect",
+            ));
+        }
     }
     Ok(())
 }
@@ -239,6 +287,9 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         return Err(bad(0, "issue outside the walk"));
     }
     let mut walk = Walk {
+        file: m.file,
+        visits: &m.visits,
+        live: relations::Live::default(),
         facts: m.facts,
         outline: &m.outline,
         formats: &m.program.formats,
@@ -420,7 +471,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .location_table
             .as_ref()
             .ok_or(bad(0, "locations"))?;
-        relations::locations(self, input, table)?;
+        self.live = relations::locations(self, input, table)?;
         let regions = Regions::new(input);
         let map = self.facts.borrow_set.location_map();
         let issues: BTreeSet<_> = input
@@ -433,21 +484,6 @@ impl<'tcx> Walk<'_, 'tcx> {
             .iter()
             .map(|&(l, p)| (l, p.as_usize()))
             .collect();
-        let step_of: BTreeMap<_, _> = self
-            .path
-            .iter()
-            .enumerate()
-            .map(|(i, &loc)| (table.mid_index(loc).as_usize(), i))
-            .collect();
-        let mut uses = BTreeMap::new();
-        for &(l, p) in &input.var_used_at {
-            if let Some(&i) = step_of.get(&p.as_usize()) {
-                let span = uses.entry(l).or_insert((i, i));
-                span.0 = span.0.min(i);
-                span.1 = span.1.max(i);
-            }
-        }
-
         // Only require a point-specific edge for a Ref with a pointer
         // base. Other constraints, including universal ties, can occur
         // at every location. Keep only edges to such borrow regions.
@@ -673,18 +709,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         relations::origins(self, input, &regions)?;
         for (&l, a) in &mut self.carriers {
-            if let Some(&(first, last)) = uses.get(&l) {
-                // No intervening definition is allowed, even a storage
-                // instruction. This makes the live interval exact.
-                if a.first > first
-                    || self.path[a.first..=last]
-                        .iter()
-                        .any(|&loc| defs.contains(&(l, table.mid_index(loc).as_usize())))
-                {
-                    return Err(bad(last, "broken reaching value"));
-                }
-                a.last = Some(last);
-            }
+            a.last = self.live.last(self.path, l, a.first)?;
         }
         Ok(())
     }
@@ -697,9 +722,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             &self.facts.region_inference_context,
             &self.facts.borrow_set,
         );
-        let mut cursor = flow
-            .iterate_to_fixpoint(tcx, b, None)
-            .into_results_cursor(b);
+        let mut state = flow.bottom_value(b);
+        flow.initialize_start_block(b, &mut state);
+        let inputs = self.formal_seeds(tcx, h)?;
         let mut previous: Option<(usize, BTreeSet<Id>)> = None;
         let mut ended = BTreeSet::new();
         for (i, &loc) in self.path.iter().enumerate() {
@@ -710,25 +735,38 @@ impl<'tcx> Walk<'_, 'tcx> {
             for c in self.carriers.values().filter(|c| c.live(i)) {
                 demand.extend(c.trail.iter().copied());
             }
+            // The saved operand and the instantiated input are
+            // distinct reasons. Union only after checking both.
+            for l in inputs.get(&i).into_iter().flatten() {
+                demand.extend(self.carriers[l].trail.iter().copied());
+            }
             demand.extend(
                 self.packed
                     .iter()
                     .filter(|p| p.start < i && i <= p.until)
                     .map(|p| p.index),
             );
-            cursor.seek_before_primary_effect(loc);
+            let block = &b[loc.block];
+            let statement = block.statements.get(loc.statement_index);
+            if let Some(s) = statement {
+                flow.apply_early_statement_effect(&mut state, s, loc);
+            } else {
+                flow.apply_early_terminator_effect(&mut state, block.terminator(), loc);
+            }
             let read = |loan: rustc_borrowck::consumers::BorrowIndex| loan.as_usize();
-            let before: BTreeSet<_> = cursor.get().iter().map(read).collect();
-            // No saved reference, public or private, spans a choice.
-            // Each sibling begins with the very same empty loan set.
-            if loc == b.terminator_loc(loc.block)
+            let before: BTreeSet<_> = state.iter().map(read).collect();
+            // Only installed names can carry demand over dispatch.
+            if statement.is_none()
                 && matches!(
-                    b[loc.block].terminator().kind,
+                    block.terminator().kind,
                     mir::TerminatorKind::SwitchInt { .. }
                 )
-                && !before.is_empty()
+                && self
+                    .carriers
+                    .values()
+                    .any(|c| c.live(i) && c.receipt.is_none())
             {
-                return Err(bad(i, "loan at dispatch"));
+                return Err(bad(i, "waiting operand at dispatch"));
             }
             if before != demand {
                 return Err(bad(i, "live carriers and loans"));
@@ -736,8 +774,27 @@ impl<'tcx> Walk<'_, 'tcx> {
             if let Some((index, _, _)) = self.facts.borrow_set.location_map().get_full(&loc) {
                 demand.insert(index);
             }
-            cursor.seek_after_primary_effect(loc);
-            let after: BTreeSet<_> = cursor.get().iter().map(read).collect();
+            if let Some(s) = statement {
+                flow.apply_primary_statement_effect(&mut state, s, loc);
+            } else {
+                // Borrows has no edge effect on this vocabulary.
+                let _ = flow.apply_primary_terminator_effect(&mut state, block.terminator(), loc);
+            }
+            let after: BTreeSet<_> = state.iter().map(read).collect();
+            if self
+                .evidence
+                .at
+                .insert(
+                    loc,
+                    Primary {
+                        before: before.clone(),
+                        after: after.clone(),
+                    },
+                )
+                .is_some()
+            {
+                return Err(bad(i, "repeated location"));
+            }
             if after != demand {
                 return Err(bad(i, "generation or write"));
             }
@@ -783,6 +840,46 @@ impl<'tcx> Walk<'_, 'tcx> {
     }
 
     fn reason(&self, h: &History, issue: Id, i: usize) -> Check<LoanEnd> {
+        // A decision can remove the remaining use-live reasons.
+        // A real walk can lose the loan at either edge of an empty
+        // candidate. Audit the precise transition above; the common
+        // visible point on this word is the entrance to its body.
+        for (turn, v) in self.visits.iter().enumerate() {
+            if !(v.first..=v.entry).contains(&(i + 1)) {
+                continue;
+            }
+            let switch = v.first.checked_sub(1).ok_or(Error::Choices)?;
+            let mut departed = Vec::new();
+            for (&l, c) in &self.carriers {
+                if c.origin != Origin::Issue(issue) || !c.live(switch) {
+                    continue;
+                }
+                let receipt = c.receipt.ok_or(bad(i, "unnamed carrier at dispatch"))?;
+                let slot = self.outline.named(l).ok_or(Error::Binding)?;
+                let mut uses = Vec::new();
+                for p in self.live.from(l, self.path[switch]) {
+                    let span = self.facts.body.source_info(p).span;
+                    uses.push(super::token(self.file, span, false)?);
+                }
+                if uses.is_empty() || c.live(v.entry) {
+                    return Err(bad(i, "no departing demand"));
+                }
+                uses.sort_by_key(|u| u.start);
+                departed.push(Departed {
+                    slot,
+                    receipt,
+                    uses,
+                });
+            }
+            if departed.is_empty() {
+                return Err(bad(i, "missing entrance witness"));
+            }
+            departed.sort_by_key(|a| (a.slot, a.receipt));
+            return Ok(LoanEnd {
+                issue,
+                point: End::Entry { turn, departed },
+            });
+        }
         // A receiving slot can already witness the loan at the copy
         // or issue. A later ForLet inspection can outlast inner drops.
         self.events(i)
@@ -796,10 +893,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .iter()
                             .rev()
                             .find(|(_, w)| w.call == call && w.keeps(issue))
-                            .map(|(&operand, _)| LoanEnd {
-                                issue,
-                                after,
-                                by: Holder::Argument { operand, call },
+                            .map(|(&operand, _)| {
+                                LoanEnd::used(issue, after, Holder::Argument { operand, call })
                             })
                     }
                     Write { target, .. } => (target.slot, after),
@@ -810,11 +905,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     _ => return None,
                 };
                 let r = h.shared.references.get(&receipt)?;
-                (r.slot == slot && r.origin == Origin::Issue(issue)).then_some(LoanEnd {
+                (r.slot == slot && r.origin == Origin::Issue(issue)).then_some(LoanEnd::used(
                     issue,
                     after,
-                    by: Holder::Named { slot, receipt },
-                })
+                    Holder::Named { slot, receipt },
+                ))
             })
             .ok_or(bad(i, "no carrier at last point"))
     }

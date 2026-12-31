@@ -252,9 +252,9 @@ impl Source<'_> {
 }
 
 struct Conflict {
-    code: &'static str,
+    codes: BTreeSet<&'static str>,
     issued: Bytes,
-    lost: Bytes,
+    lost: Vec<Bytes>,
 }
 
 struct Question<'a> {
@@ -295,7 +295,8 @@ impl Question<'_> {
         let context =
             || format!("after row {row}, {stmt}expected allowed={allowed}, got {errors:?}");
         assert_eq!(errors.is_empty(), allowed, "{}", context());
-        let mut expired = false;
+        let mut expired = BTreeSet::new();
+        let mut reasons = BTreeSet::new();
         let mut loan = false;
         for err in &errors {
             let code = err["code"]["code"].as_str().unwrap_or("");
@@ -325,7 +326,8 @@ impl Question<'_> {
                 // Extending the loan across a move *and* a later
                 // assignment can produce two diagnostics. Every one
                 // must connect this issue to exactly the added use.
-                // At least one must also prove the first conflict.
+                // Require a witness for each different first conflict,
+                // including alternatives on the same physical line.
                 let end = code == "E0597";
                 assert!(
                     later
@@ -337,15 +339,16 @@ impl Question<'_> {
                     "{}",
                     context()
                 );
-                if c.code == code
-                    && if end {
-                        secondary(&c.lost)
-                    } else {
-                        primary(&c.lost)
+                let mut linked = false;
+                for (i, site) in c.lost.iter().enumerate() {
+                    if c.codes.contains(code) && (if end { secondary(site) } else { primary(site) })
+                    {
+                        expired.insert(i);
+                        reasons.insert(code);
+                        linked = true;
                     }
-                {
-                    expired = true;
-                } else {
+                }
+                if !linked {
                     assert!(
                         spans.iter().any(|s| {
                             let start = s["byte_start"].as_u64().unwrap() as usize;
@@ -379,7 +382,10 @@ impl Question<'_> {
                 }
             }
         }
-        assert_eq!(expired, self.invalid.is_some(), "{}", context());
+        if let Some(c) = &self.invalid {
+            assert_eq!(expired.len(), c.lost.len(), "{}", context());
+            assert_eq!(reasons, c.codes, "{}", context());
+        }
         if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
             assert!(loan, "{}", context());
         }
@@ -589,26 +595,47 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         .collect();
                     assert!(!active.is_empty());
                 } else if reference && sentence.contains(", so you can’t use ") {
-                    let code = if sentence.contains(" moved on L") {
-                        "E0505"
-                    } else if sentence.contains(" was reassigned on L") {
-                        "E0506"
-                    } else if sentence.contains(" was borrowed mutably on L")
-                        || sentence.contains(" was borrowed exclusively on L")
-                    {
-                        "E0502"
-                    } else {
-                        assert!(sentence.contains(" went out of scope on L"));
-                        "E0597"
-                    };
-                    let [.., issue, loss] = details.pieces.as_slice() else {
-                        panic!("no conflict")
-                    };
-                    assert_eq!(details.pieces.len(), 4 + usize::from(other.is_some()));
+                    let mut codes = BTreeSet::new();
+                    let branching = mark.has_attribute("data-rv-ways");
+                    let possible = branching && sentence.contains(" may have ");
+                    for (certain, alternative, code) in [
+                        (" moved on L", " moved on L", "E0505"),
+                        (" was reassigned on L", " been reassigned on L", "E0506"),
+                        (
+                            " was borrowed mutably on L",
+                            " been borrowed mutably on L",
+                            "E0502",
+                        ),
+                        (
+                            " was borrowed exclusively on L",
+                            " been borrowed exclusively on L",
+                            "E0502",
+                        ),
+                        (
+                            " went out of scope on L",
+                            " gone out of scope on L",
+                            "E0597",
+                        ),
+                    ] {
+                        if sentence.contains(if possible { alternative } else { certain }) {
+                            codes.insert(code);
+                        }
+                    }
+                    assert!(!codes.is_empty());
+                    let i = 2 + usize::from(other.is_some());
+                    let issue = &details.pieces[i];
+                    let lost = &details.pieces[i + 1..];
+                    assert!(!lost.is_empty());
+                    if !branching {
+                        assert_eq!((lost.len(), codes.len()), (1, 1));
+                    }
                     invalid = Some(Conflict {
-                        code,
+                        codes,
                         issued: source.bytes(shift, issue[0]),
-                        lost: source.bytes(shift, loss[0]),
+                        lost: lost
+                            .iter()
+                            .map(|piece| source.bytes(shift, piece[0]))
+                            .collect(),
                     });
                 } else if pointer && sentence.contains(" is a mutable reference to ") {
                     assert_eq!(details.pieces.len(), 1); // a parameter links to itself

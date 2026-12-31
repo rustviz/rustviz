@@ -130,6 +130,7 @@ struct Drawing<'a> {
     x: Vec<usize>,
     pitch: Vec<usize>,
     pen: Vec<Option<Pen>>,
+    lost: BTreeMap<Fact, std::collections::BTreeSet<Slot>>,
     no_variable: usize,
     edge: usize,
     right: usize,
@@ -206,6 +207,20 @@ impl Drawing<'_> {
                         ..pen
                     });
                 }
+            }
+        }
+        // This reference is still initialized. The conflicting
+        // action on its owner closes the usable part of the stem.
+        for w in m.dots.iter().flat_map(|d| &d.words) {
+            for s in self.lost.remove(&w.fact).into_iter().flatten() {
+                let pen = self.pen[s].expect("loss within lifetime");
+                self.edge(s, pen, when, 0);
+                self.pen[s] = Some(Pen {
+                    when,
+                    shoulder: 0,
+                    brush: Brush::Missing,
+                    ..pen
+                });
             }
         }
         for d in &m.dots {
@@ -392,6 +407,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         x: x.clone(),
         pitch,
         pen: vec![None; x.len()],
+        lost: std::mem::take(&mut branches.lost),
         no_variable,
         edge: right,
         right,
@@ -401,7 +417,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     let root = std::mem::take(&mut branches.root);
     branches.root.ways = ways;
     d.trail(root);
-    debug_assert!(d.pen.iter().all(Option::is_none));
+    debug_assert!(d.pen.iter().all(Option::is_none) && d.lost.is_empty());
     (
         Plan {
             body,

@@ -84,7 +84,10 @@ impl Cut {
 
 pub(super) struct Visit {
     /// Path indices just after the test and on entry to the join.
-    first: usize,
+    pub(super) first: usize,
+    /// Instruction on the real edge into the arm, beyond any
+    /// empty pre-binding block with an imaginary successor.
+    pub(super) entry: usize,
     after: usize,
     join: BasicBlock,
 }
@@ -125,8 +128,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.operand(discr, span)?.input
         };
         self.open.push(self.turns.len());
+        let candidate = self.body[next].statements.is_empty()
+            && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
         self.visits.push(Visit {
             first: self.path.len(),
+            entry: self.path.len() + usize::from(candidate),
             after: 0,
             join: switch.join,
         });
@@ -212,7 +218,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 .body
                 .is_some_and(|arm| arm.first < g.first && g.last <= arm.last)
             {
-                first = first.max(visit.first);
+                first = first.max(visit.entry);
                 last = last.min(visit.after);
                 join = Some(join.map_or(visit.after, |j: usize| j.min(visit.after)));
             }
@@ -318,35 +324,90 @@ struct Witnesses {
     seen: bool,
     used: bool,
     installed: bool,
-    // Direct arguments can wait through other arguments, never a
-    // choice. Require the same sites on every visit to that break.
-    arguments: Option<Vec<(Site, Site, BorrowKind)>>,
+    invalid: bool,
+    // Through a join one demanded name still has a single static
+    // supplier in this class. Its event numbers can differ.
+    holders: Option<Vec<Held>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Held {
+    issue: Site,
+    access: Access,
+    by: Keeping,
+}
+
+#[derive(PartialEq, Eq)]
+enum Keeping {
+    Named(Slot),
+    Waiting { argument: Site, call: Site },
 }
 
 impl Witnesses {
     fn holds(&mut self, h: &History, a: &Answer) -> Check<()> {
-        let mut saved = Vec::new();
+        self.invalid |= a.invalid.is_some();
+        let mut all = Vec::new();
         for d in &a.demands {
-            let Holder::Argument { operand, call } = d.by else {
-                return Err(Error::Binding);
-            };
-            let Borrow { source, access, .. } = h.events[d.issue].action else {
+            let Borrow {
+                source,
+                access,
+                receipt,
+            } = h.events[d.issue].action
+            else {
                 return Err(Error::Operand);
             };
-            let Call { path, .. } = h.events[call].action else {
-                return Err(Error::Operand);
+            let by = match d.by {
+                Holder::Named { slot, receipt } => {
+                    if !matches!(h.shared.references.get(&receipt),
+                        Some(r) if r.slot==slot && r.origin == Origin::Issue(d.issue))
+                    {
+                        return Err(Error::Ownership);
+                    }
+                    Keeping::Named(slot)
+                }
+                Holder::Argument { operand, call } => {
+                    let Call { path, .. } = h.events[call].action else {
+                        return Err(Error::Operand);
+                    };
+                    let argument = match h.events[operand].action {
+                        Borrow { source, .. } if operand == d.issue => source.token,
+                        Read {
+                            source, receipt, ..
+                        } if h.shared.references.get(&receipt).is_some_and(|r| {
+                            r.slot == source.slot && r.origin == Origin::Issue(d.issue)
+                        }) =>
+                        {
+                            source.token
+                        }
+                        _ => return Err(Error::Operand),
+                    };
+                    Keeping::Waiting {
+                        argument,
+                        call: path,
+                    }
+                }
             };
-            if operand != d.issue || access.through || !matches!(a.state, State::Full(_)) {
+            if a.state != State::Full(receipt)
+                || !h
+                    .shared
+                    .loans
+                    .get(&d.issue)
+                    .is_some_and(|loan| loan.owner == source.slot && loan.receipt == receipt)
+            {
                 return Err(Error::Ownership);
             }
-            saved.push((source.token, path, access.kind));
+            all.push(Held {
+                issue: source.token,
+                access,
+                by,
+            });
         }
-        if let Some(expected) = &self.arguments {
-            if *expected != saved {
+        if let Some(expected) = &self.holders {
+            if *expected != all {
                 return Err(Error::Choices);
             }
         } else {
-            self.arguments = Some(saved);
+            self.holders = Some(all);
         }
         Ok(())
     }
@@ -434,19 +495,21 @@ pub(super) fn join(
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let w = &slots[&slot];
                 let binding = &program.roots[slot];
-                let saved = w.arguments.as_ref().ok_or(Error::Scope)?;
-                let locked = saved
-                    .iter()
-                    .any(|&(_, _, kind)| kind == BorrowKind::Mutable);
-                a.read = a.hidden_by.is_none() && !w.missing && !locked;
-                a.exclusive = a.read && binding.mutable && saved.is_empty();
+                let held = w.holders.as_ref().ok_or(Error::Scope)?;
+                let locked = held.iter().any(|x| x.access.kind == BorrowKind::Mutable);
+                a.read = a.hidden_by.is_none() && !w.missing && !locked && !w.invalid;
+                a.exclusive = a.read && binding.mutable && held.is_empty();
                 a.take = binding
                     .ty
                     .moves()
-                    .then_some(a.read && saved.is_empty() && !w.used);
+                    .then_some(a.read && held.is_empty() && !w.used);
                 a.assign = a.hidden_by.is_none()
-                    && saved.is_empty()
+                    && held.iter().all(|x| x.access.through)
                     && (binding.mutable || (!w.seen && !w.installed));
+                if let Some(t) = &mut a.through {
+                    t.read = a.read;
+                    t.write = a.read && held.is_empty();
+                }
             }
         }
     }

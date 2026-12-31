@@ -192,6 +192,50 @@ fn accounting(
             assert_eq!(rv.notes().len(), 3);
             assert!(rv.code_panel_string().contains("choose"));
         }
+        "on_skip" => {
+            assert!(gap(r, "r", 7) && !gap(r, "r", 8));
+            let x = |row| {
+                r.gaps
+                    .iter()
+                    .find(|g| g.name == "x" && g.row == row)
+                    .unwrap()
+                    .exclusive
+            };
+            assert!(!x(4) && !x(5) && x(6) && x(7) && x(8));
+        }
+        "same_reader" => {
+            let free = |row| {
+                r.gaps
+                    .iter()
+                    .find(|g| g.name == "x" && g.row == row)
+                    .unwrap()
+                    .exclusive
+            };
+            assert!(free(6) && free(8) && free(9) && free(19));
+            assert!(!free(15) && !free(17) && !free(18));
+        }
+        "left_first" => {
+            assert!(gap(r, "r", 5) && !gap(r, "r", 6) && gap(r, "r", 8) && !gap(r, "r", 9));
+            assert!(!gap(r, "x", 9));
+        }
+        "another_borrow" => {
+            assert!(gap(r, "r", 7) && !gap(r, "r", 8) && !gap(r, "r", 9));
+            assert!(gap(r, "x", 9));
+        }
+        "changed" => {
+            assert!(gap(r, "r", 7) && !gap(r, "r", 8) && gap(r, "x", 8));
+            assert!(!gap(r, "r", 13) && !gap(r, "r", 14));
+        }
+        "two_reasons" => {
+            assert!(!gap(r, "r", 9) && !gap(r, "r", 14));
+            assert!(!gap(r, "x", 9) && !gap(r, "x", 14));
+        }
+        "different_lines" => {
+            assert!(gap(r, "title", 14) && gap(r, "title", 16) && gap(r, "r", 21));
+        }
+        "supply_limits" => {
+            assert!(gap(r, "r", 5) && r.gaps.iter().all(|g| g.row < 8));
+        }
         "call_on_one" => {
             assert!(gap(r, "s", 8) && !gap(r, "s", 9));
             assert!(gap(r, "s", 14) && !gap(r, "s", 17));
@@ -471,6 +515,46 @@ fn moves_and_omissions_reach_the_library() {
             "parallel_calls",
             include_str!("../../rustviz-plugin/steps/21/parallel_calls.rs"),
             (2, 0, 0),
+        ),
+        (
+            "on_skip",
+            include_str!("../../rustviz-plugin/steps/26/on_skip.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_reader",
+            include_str!("../../rustviz-plugin/steps/26/same_reader.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "left_first",
+            include_str!("../../rustviz-plugin/steps/26/left_first.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "another_borrow",
+            include_str!("../../rustviz-plugin/steps/26/another_borrow.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "changed",
+            include_str!("../../rustviz-plugin/steps/26/changed.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_reasons",
+            include_str!("../../rustviz-plugin/steps/26/two_reasons.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "different_lines",
+            include_str!("../../rustviz-plugin/steps/26/different_lines.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "supply_limits",
+            include_str!("../../rustviz-plugin/steps/26/supply_limits.rs"),
+            (2, 0, 2),
         ),
         (
             "call_on_one",

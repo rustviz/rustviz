@@ -100,7 +100,9 @@ impl Arrow {
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
             Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
-            Claim::Borrow { .. } | Claim::Release { .. } => Some(Borrowing::SHARED),
+            Claim::Borrow { .. } | Claim::Release { .. } | Claim::Away { .. } => {
+                Some(Borrowing::SHARED)
+            }
             _ => None,
         }
     }

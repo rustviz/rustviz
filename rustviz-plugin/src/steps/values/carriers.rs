@@ -181,9 +181,9 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     }
     shared.ends = final_use
         .into_iter()
-        .map(|(issue, (after, by))| LoanEnd { issue, after, by })
+        .map(|(issue, (after, by))| LoanEnd::used(issue, after, by))
         .collect();
-    shared.ends.sort_by_key(|end| (end.after, end.issue));
+    shared.ends.sort_by_key(|end| (end.at(&[]), end.issue));
     // Only invalidations before this reference's own close affect
     // its column. A move wins even if the slot is later refilled.
     let mut ends = vec![events.len(); latest.len()];

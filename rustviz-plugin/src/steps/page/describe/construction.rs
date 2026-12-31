@@ -46,11 +46,10 @@ pub(super) fn mounts(f: &Function, h: &History, to: &[Destination]) -> BTreeMap<
                     .iter()
                     .any(|c| site.start <= c.block.start && c.block.end <= site.end)
                 && !h.gaps.iter().any(|g| next < g.cut && g.cut <= write)
-                && !h
-                    .shared
-                    .ends
-                    .iter()
-                    .any(|end| next <= end.after && end.after < i)
+                && !h.shared.ends.iter().any(|end| {
+                    let at = end.at(&h.turns);
+                    (next, usize::MAX) <= at && at < (i, usize::MAX)
+                })
             {
                 out.insert(i, Mount::Fresh(write, p));
                 continue;

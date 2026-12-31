@@ -380,8 +380,19 @@ pub enum Claim {
         owner: String,
         holders: Vec<String>,
         several: bool,
-        until: usize,
+        until: Vec<usize>,
         hidden: Option<(String, String)>,
+    },
+    Away {
+        last: String,
+        owner: String,
+        still: bool,
+    },
+    InvalidOnWays {
+        name: String,
+        owner: String,
+        causes: Vec<(Change, Vec<usize>)>,
+        possible: bool,
     },
     Release {
         still: bool,
@@ -463,11 +474,14 @@ fn end_of_borrow(owner: &str, still: bool) -> String {
     end
 }
 
-fn moved_on(lines: &[usize]) -> String {
+fn dates(lines: &[usize]) -> String {
     match lines {
         [a] => format!("on L{a}"),
         [a, b] => format!("on L{a} or L{b}"),
-        _ => format!("on L{} or earlier", lines.last().expect("a move")),
+        _ => format!(
+            "on L{} or earlier",
+            lines.last().expect("at least one date")
+        ),
     }
 }
 
@@ -639,7 +653,7 @@ impl Claim {
                 } else {
                     "This borrow"
                 };
-                loan.push(format!("{end} ends on L{until}."));
+                loan.push(format!("{end} ends {}.", dates(until)));
                 if through {
                     if restriction.replace {
                         loan.push(format!("You can replace {owner}."));
@@ -671,6 +685,39 @@ impl Claim {
                 "{last} isn’t used after L{line}, so {}",
                 end_of_borrow(owner, *still)
             ),
+            Away { last, owner, still } => {
+                let rest = if *still {
+                    format!(", but {owner} is still borrowed")
+                } else {
+                    String::new()
+                };
+                format!("On this way {last} isn’t used any more, so the immutable borrow of {owner} ends here{rest}.")
+            }
+            InvalidOnWays {
+                name,
+                owner,
+                causes,
+                possible,
+            } => {
+                let changes = causes
+                    .iter()
+                    .map(|(cause, lines)| {
+                        let verb = match (cause, possible) {
+                            (Change::Move, _) => "moved",
+                            (Change::Assignment, false) => "was reassigned",
+                            (Change::Assignment, true) => "been reassigned",
+                            (Change::End, false) => "went out of scope",
+                            (Change::End, true) => "gone out of scope",
+                            (Change::Borrow | Change::Activation, false) => "was borrowed mutably",
+                            (Change::Borrow | Change::Activation, true) => "been borrowed mutably",
+                        };
+                        format!("{verb} {}", dates(lines))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+                let may = if *possible { "may have " } else { "" };
+                format!("{owner} {may}{changes}, so you can’t use {name} here.")
+            }
             Invalid {
                 name,
                 owner,
@@ -720,7 +767,7 @@ impl Claim {
                 };
                 format!(
                     "{name} {start} {}, so you can’t use {name}{end}.",
-                    moved_on(lines)
+                    dates(lines)
                 )
             }
             Full(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
@@ -788,7 +835,7 @@ impl Claim {
                             "value"
                         };
                         let how = if *possible { "may have moved" } else { "moved" };
-                        format!("{end} Its {what} {how} {}.", moved_on(lines))
+                        format!("{end} Its {what} {how} {}.", dates(lines))
                     }
                     Exit::Dropped if *ty == Kind::STRING => {
                         format!("{end} The String it owns is dropped here.")
@@ -944,7 +991,7 @@ mod tests {
                 },
                 owner: x(),
                 holders: vec![],
-                until: 9,
+                until: vec![9],
                 several: false,
                 hidden: None,
             }
@@ -956,7 +1003,7 @@ mod tests {
                 restriction: Restriction::default(),
                 owner: x(),
                 holders,
-                until: 7,
+                until: vec![7],
                 several,
                 hidden: None,
             }
@@ -973,7 +1020,7 @@ mod tests {
                 restriction: Restriction::default(),
                 owner: "x₁".into(),
                 holders: vec![r()],
-                until: 7,
+                until: vec![7],
                 several: false,
                 hidden: Some((x(), "x₂".into()))
             }
