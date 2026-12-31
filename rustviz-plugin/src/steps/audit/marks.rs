@@ -244,6 +244,32 @@ fn strokes(
         );
         boundaries.extend([a, b]);
     }
+    // Beside a row of punctuation the line keeps its ink if each
+    // change shown above has happened there and no other has. Below
+    // a change on that very row, ask at the end of the row instead.
+    let mut settled = BTreeSet::new();
+    let cuts: Vec<_> = boundaries.iter().copied().collect();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if starts.contains_key(&a) || scope.is_some_and(|(end, _, _)| a < end) {
+            continue;
+        }
+        for (row, from, to) in grid.beside_punctuation(a, b) {
+            let inside = row > 1 && from > grid.last(row - 1);
+            let known = !col.unsettled.iter().any(|&(mark, change)| {
+                if inside {
+                    (mark..change).contains(&row)
+                } else {
+                    (mark + 1..=change).contains(&row)
+                }
+            });
+            let more = states.range(from + 1..=grid.last(row)).next().is_some();
+            if known && !(inside && more) {
+                boundaries.extend([from, to]);
+                settled.insert(from);
+            }
+        }
+    }
     let mut lines = strokes.into_iter();
     for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
         let state = states
@@ -258,6 +284,7 @@ fn strokes(
         };
         let mut mark = lines.next().context("missing stroke")?;
         let pending = scope.filter(|&(end, _, _)| a < end);
+        let full = starts.contains_key(&a) || settled.contains(&a);
         if let Some((end, g)) = starts.remove(&a) {
             ensure!(
                 mark.kind == "line" && pending.is_none(),
@@ -266,6 +293,9 @@ fn strokes(
             ensure!(end == b && state == g.state, "gap crosses a change");
             mark.dates(g.first - 1, g.last)?;
             mark.caption()?.verify(grid, [&g.word])?;
+        } else if settled.contains(&a) {
+            ensure!(mark.kind == "connector", "unexpected hover");
+            mark.tag.expect("pointer-events", "none")?;
         } else {
             mark.tag.expect("opacity", "0.32")?;
             if let Some((end, decl, word)) = pending {
@@ -280,7 +310,7 @@ fn strokes(
                 mark.tag.expect("pointer-events", "none")?;
             }
         }
-        stroke(mark, x, a, b, state)?;
+        stroke(mark, x, a, b, state, full)?;
     }
     ensure!(
         lines.next().is_none() && starts.is_empty(),
@@ -288,14 +318,14 @@ fn strokes(
     );
     Ok(())
 }
-fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access) -> Result<()> {
+fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access, full: bool) -> Result<()> {
     let class = match state {
         Access::ReadWrite => "full_privilege",
         Access::Read => "partial_privilege",
         Access::Hidden => "hidden",
         Access::None => "full_privilege_uninit",
     };
-    if m.kind == "line" {
+    if full {
         m.tag.expect("data-rv-state", class)?;
     }
     m.tag.expect("stroke", "var(--ink)")?;

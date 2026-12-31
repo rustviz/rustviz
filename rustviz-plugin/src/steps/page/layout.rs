@@ -33,6 +33,7 @@ pub(super) struct Row {
     pub first: usize,
     pub last: usize,
     header: bool,
+    punctuation: bool,
     tracks: usize,
 }
 
@@ -52,6 +53,7 @@ pub(super) struct At<T> {
 pub(super) enum Purpose {
     Answer(Interval),
     Scope,
+    Punctuation,
     Join,
 }
 
@@ -376,9 +378,11 @@ impl Plan {
 
 impl Figure {
     // Independently for each column, merge the sorted dots with the
-    // disjoint insertion intervals. Only those intervals have full
-    // ink. A receipt may precede the end of its let, in which case
-    // stop the scope explanation at the first track of the last row.
+    // disjoint insertion intervals. Those intervals have full ink. So
+    // does a join beside a row of punctuation, if the changes drawn
+    // above it are just those that have happened there. A receipt may
+    // precede the end of its let, in which case stop the scope
+    // explanation at the first track of the last row.
     fn connect(&mut self, rows: &[Row]) {
         let mut next: Vec<_> = std::mem::take(&mut self.body.intervals)
             .into_iter()
@@ -446,6 +450,16 @@ impl Figure {
                     .scope
                     .as_ref()
                     .map_or(0, |(decl, _)| rows[decl.last].first);
+                // Below a change on the same row, ask about its end.
+                let settled = |row: usize, below: bool| {
+                    let at = row + usize::from(below);
+                    rows[row].punctuation
+                        && !(below && dot.y <= rows[row].last)
+                        && !self.body.columns[slot]
+                            .unsettled
+                            .iter()
+                            .any(|&(mark, change)| mark < at && at <= change)
+                };
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
@@ -475,7 +489,19 @@ impl Figure {
                             bottom = bottom.min(scope_end);
                             Purpose::Scope
                         } else {
-                            Purpose::Join
+                            let row = rows.partition_point(|r| r.last <= start);
+                            if settled(row, start > rows[row - 1].last) {
+                                bottom = bottom.min(rows[row].last);
+                                Purpose::Punctuation
+                            } else {
+                                if let Some(next) = (row + 1..rows.len())
+                                    .take_while(|&r| rows[r - 1].last < bottom)
+                                    .find(|&r| settled(r, false))
+                                {
+                                    bottom = rows[next - 1].last;
+                                }
+                                Purpose::Join
+                            }
                         };
                         self.lines.push(Stroke {
                             slot,
@@ -505,9 +531,14 @@ impl Figure {
     }
 }
 
-pub(super) fn place(line_count: usize, bodies: Vec<Body>) -> Scene {
+pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
     let mut width = 128;
-    let mut rows: Vec<_> = (0..=line_count).map(|_| Row::default()).collect();
+    let mut rows: Vec<_> = (0..=file.lines.len())
+        .map(|row| Row {
+            punctuation: file.punctuation.contains(&row),
+            ..Default::default()
+        })
+        .collect();
     let mut plans = Vec::new();
     // Start rows are ordered. Put each body beyond all earlier
     // ranges that still cover that row. Right edges on this stack

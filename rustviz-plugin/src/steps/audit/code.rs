@@ -29,7 +29,37 @@ impl Row {
 
 pub(super) struct Grid {
     rows: Vec<Row>,
+    punctuation: BTreeSet<usize>,
     pub call_colors: BTreeMap<usize, usize>,
+}
+
+// Blank out the comments and cross out every token except separate
+// brackets, commas and semicolons. A bracket in a string or comment
+// can't be mistaken for code, even on a row of its own.
+fn punctuation(text: &str) -> BTreeSet<usize> {
+    let mut at = rustc_lexer::strip_shebang(text).unwrap_or(0);
+    let cover = |raw: &str, ink: char| -> String {
+        raw.chars()
+            .map(|c| if c == '\n' { c } else { ink })
+            .collect()
+    };
+    let mut bare = cover(&text[..at], 'x');
+    for t in tokenize(&text[at..], FrontmatterAllowed::Yes) {
+        let raw = &text[at..at + t.len as usize];
+        at += raw.len();
+        match (t.kind, raw) {
+            (K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }, _) => {
+                bare += &cover(raw, ' ')
+            }
+            (_, "{" | "}" | "(" | ")" | "[" | "]" | "," | ";") => bare += raw,
+            _ => bare += &cover(raw, 'x'),
+        }
+    }
+    bare.split('\n')
+        .enumerate()
+        .filter(|(_, row)| !row.contains('x') && !row.trim().is_empty())
+        .map(|(i, _)| i + 1)
+        .collect()
 }
 
 impl Grid {
@@ -59,6 +89,7 @@ impl Grid {
             .collect();
         Self {
             rows,
+            punctuation: punctuation(&file.text),
             call_colors: BTreeMap::new(),
         }
     }
@@ -68,6 +99,20 @@ impl Grid {
     }
     pub fn last(&self, row: usize) -> Px {
         self.rows[row - 1].last
+    }
+
+    // The part of a vertical interval beside each row of punctuation,
+    // from the last track of the row above to its own last track.
+    pub fn beside_punctuation(&self, a: Px, b: Px) -> Vec<(usize, Px, Px)> {
+        let from = self.rows.partition_point(|r| r.last <= a) + 1;
+        let to = self.rows.partition_point(|r| r.last < b) + 1;
+        self.punctuation
+            .range(from..=to)
+            .map(|&row| {
+                let above = if row == 1 { 0 } else { self.last(row - 1) };
+                (row, above.max(a), self.last(row).min(b))
+            })
+            .collect()
     }
 
     pub fn use_track(&mut self, row: usize, y: Px) -> Result<()> {

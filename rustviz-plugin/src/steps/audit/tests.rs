@@ -1067,8 +1067,16 @@ fn the_field_and_the_entire_input_have_independent_source_witnesses() {
 }
 
 #[test]
-fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
-    with_compiler("15/lines", |tcx, mut file| {
+fn full_ink_requires_a_known_state_and_every_known_state_requires_full_ink() {
+    // Both examples have each kind of line. The second one adds the
+    // rows of punctuation, with the exceptions among them.
+    for name in ["15/lines", "15/punctuation"] {
+        ink(name);
+    }
+}
+
+fn ink(name: &'static str) {
+    with_compiler(name, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -1081,7 +1089,8 @@ fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
             let Some(kind @ ("line" | "scope" | "connector")) = el.attribute("data-rv-kind") else {
                 continue;
             };
-            kinds.insert(kind);
+            let faded = el.has_attribute("opacity");
+            kinds.insert((kind, faded));
             // The failure must be on the stroke itself. The separate
             // group size check would catch some changes as well.
             let reject = |replacement: String| {
@@ -1094,7 +1103,7 @@ fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
             };
             let group = &xml[el.range()];
             let fade = r#" opacity="0.32""#;
-            if kind == "line" {
+            if !faded {
                 reject(group.replacen("<g", &format!("<g{fade}"), 1));
             } else {
                 reject(group.replace(fade, ""));
@@ -1109,7 +1118,15 @@ fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
                 }
             }
         }
-        assert_eq!(kinds, BTreeSet::from(["connector", "scope", "line"]));
+        assert_eq!(
+            kinds,
+            BTreeSet::from([
+                ("connector", false),
+                ("connector", true),
+                ("line", false),
+                ("scope", true)
+            ])
+        );
         publish(tcx, &file, &records, good).unwrap();
     });
 }

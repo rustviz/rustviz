@@ -4,7 +4,7 @@ use super::{inputs::Identity, *};
 use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::{BytePos, FileName, RelativeBytePos, SourceFile};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(super) struct File {
@@ -18,6 +18,8 @@ pub(super) struct File {
     pub lines: Vec<usize>,
     pub author: author::Plan,
     pub names: BTreeMap<u32, Option<whole::Title>>,
+    // Rows whose only tokens are delimiters, commas or semicolons.
+    pub punctuation: BTreeSet<usize>,
     // Last non-trivia token end before each written closing brace.
     before_close: BTreeMap<usize, usize>,
 }
@@ -112,6 +114,7 @@ impl File {
             lines,
             author: Default::default(),
             names: BTreeMap::new(),
+            punctuation: BTreeSet::new(),
             before_close: BTreeMap::new(),
         };
         selected.index();
@@ -123,6 +126,7 @@ impl File {
     fn index(&mut self) {
         let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
         let mut last = offset;
+        let mut words = BTreeSet::new();
         for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
             let end = offset + token.len as usize;
             if token.kind == K::CloseBrace {
@@ -130,10 +134,25 @@ impl File {
             }
             match token.kind {
                 K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
-                _ => last = end,
+                K::OpenBrace
+                | K::CloseBrace
+                | K::OpenParen
+                | K::CloseParen
+                | K::OpenBracket
+                | K::CloseBracket
+                | K::Comma
+                | K::Semi => {
+                    self.punctuation.insert(self.line(offset));
+                    last = end;
+                }
+                _ => {
+                    words.extend(self.line(offset)..=self.line(end - 1));
+                    last = end;
+                }
             }
             offset = end;
         }
+        self.punctuation.retain(|row| !words.contains(row));
     }
 
     fn line(&self, byte: usize) -> usize {
