@@ -177,7 +177,13 @@ impl Geometry {
             ("points", path),
             ("stroke-width", if t.moves { "4" } else { "2" }),
         ];
-        if matches!(t.word.claim, Claim::Borrow { .. } | Claim::Release { .. }) {
+        if matches!(
+            t.word.claim,
+            Claim::Borrow { .. }
+                | Claim::CallBorrow { .. }
+                | Claim::Release { .. }
+                | Claim::Returned { .. }
+        ) {
             attrs.push(("stroke-dasharray", "5 3"));
         }
         leaf(shaft, "polyline", &attrs)?;
@@ -273,7 +279,9 @@ impl Geometry {
         self.spans.entry(y).or_default().push((lo, hi));
         if let Call(call) = t.from {
             self.anchor(call, id, a, y)?;
-            self.results.insert((call, t.row), (a, y));
+            if !matches!(t.word.fact, Fact::Release(_)) {
+                self.results.insert((call, t.row), (a, y));
+            }
         }
         if let Call(call) = t.to {
             self.anchor(call, id, b, y)?;

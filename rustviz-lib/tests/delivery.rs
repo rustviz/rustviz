@@ -35,6 +35,29 @@ fn accounting(
             assert!(gap(r, "ready", 15));
             assert!(!gap(r, "t", 15));
         }
+        "arguments" | "holders" | "returns" => {
+            let exclusive = |name: &str, row| {
+                r.gaps
+                    .iter()
+                    .find(|g| g.name == name && g.row == row)
+                    .unwrap()
+                    .exclusive
+            };
+            if name == "arguments" {
+                for (pending, done) in [(7, 9), (17, 19), (24, 26)] {
+                    assert!(gap(r, "x", pending) && !exclusive("x", pending));
+                    assert!(exclusive("x", done));
+                }
+                assert!(!r.gaps.iter().any(|g| g.row == 17 && g.name == "q"));
+            } else if name == "holders" {
+                assert!(!exclusive("x", 8));
+                assert!(exclusive("x", 10));
+                assert!(!exclusive("x", 20) && exclusive("y", 20));
+            } else {
+                assert!(exclusive("x", 9));
+                assert!(!r.gaps.iter().any(|g| g.row == 9 && g.name == "delivered"));
+            }
+        }
         "expiry" => {
             assert!(gap(r, "r", 7));
             assert!(!gap(r, "r", 8));
@@ -182,6 +205,26 @@ fn moves_and_omissions_reach_the_library() {
             "hidden",
             include_str!("../../rustviz-plugin/steps/10/hidden.rs"),
             (2, 0, 0),
+        ),
+        (
+            "arguments",
+            include_str!("../../rustviz-plugin/steps/11/arguments.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "holders",
+            include_str!("../../rustviz-plugin/steps/11/holders.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "methods",
+            include_str!("../../rustviz-plugin/steps/11/methods.rs"),
+            (5, 0, 2),
+        ),
+        (
+            "returns",
+            include_str!("../../rustviz-plugin/steps/11/returns.rs"),
+            (7, 0, 0),
         ),
         (
             "tokens",

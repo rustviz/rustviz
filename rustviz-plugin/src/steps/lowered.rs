@@ -205,7 +205,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
     Err((Type, at))
 }
 
-fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span, root: bool) -> Check<()> {
+fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
     if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
         return Err((FunctionItem, at));
     }
@@ -229,7 +229,7 @@ fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span, root: bool) -> Check<()> {
             let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
                 return Err((Generic, at));
             };
-            if !root || !lifetimes.insert(arg.var) {
+            if !lifetimes.insert(arg.var) {
                 return Err((Call, at));
             }
         }
@@ -328,11 +328,45 @@ fn construction<'tcx>(
     shared(kind) && generics[1].as_type().is_some_and(shared)
 }
 
+// The resolved MIR callee and its substitution determine which
+// method this is. The receiver must be a fresh direct shared borrow.
+fn string_method<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    id: DefId,
+    params: ty::GenericArgsRef<'tcx>,
+    dest: Ty<'tcx>,
+    at: Span,
+) -> bool {
+    let owned = |t: Ty<'tcx>| matches!(t.kind(),ty::Adt(a,p) if p.is_empty() && Some(a.did())==tcx.lang_items().string());
+    let recognized = if Some(id) == tcx.lang_items().clone_fn() {
+        params.len() == 1 && params[0].as_type() == Some(dest) && owned(dest)
+    } else {
+        tcx.def_kind(id) == DefKind::AssocFn
+            && params.is_empty()
+            && tcx.item_name(id) == rustc_span::sym::len
+            && dest == tcx.types.usize
+            && tcx
+                .inherent_impl_of_assoc(id)
+                .is_some_and(|imp| owned(tcx.type_of(imp).instantiate_identity().skip_norm_wip()))
+    };
+    if !recognized {
+        return false;
+    }
+    let sig = tcx
+        .fn_sig(id)
+        .instantiate(tcx, params)
+        .skip_norm_wip()
+        .skip_binder();
+    sig.output() == dest
+        && matches!(sig.inputs(),[r] if classify(tcx,*r,at)==Ok(Kind::Shared(Ground::String)))
+}
+
 /// A normal drop, assertion or call can have an unwind edge without introducing
 /// a second ordinary path. Every such edge must lead into cleanup.
 /// There is no forgotten suffix after return and no unwritten loop.
 fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
     let mut installed: BTreeSet<_> = b.args_iter().collect();
+    let mut string_borrows = BTreeSet::new();
     let mut normal = Vec::new();
     let mut unwind_blocks = BTreeSet::new();
     let mut visited = BTreeSet::new();
@@ -378,6 +412,10 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                                 || (1..=b.arg_count).contains(&p.local.index()))
                         {
                             return Err((UnsupportedValue, s.source_info.span));
+                        } else if classify(tcx, decl.ty, s.source_info.span) == Ok(Kind::STRING)
+                            && !b.local_decls[dst].is_user_variable()
+                        {
+                            string_borrows.insert(dst);
                         }
                     }
                 }
@@ -425,9 +463,20 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                         return Err((Call, at));
                     };
                     place(*destination, at)?;
-                    if params.is_empty() && signature(tcx, id, at, false).is_ok() {
+                    if params.is_empty() && signature(tcx, id, at).is_ok() {
                         for arg in args.iter() {
                             operand(tcx, &arg.node, arg.span)?;
+                        }
+                    } else if string_method(
+                        tcx,
+                        id,
+                        params,
+                        b.local_decls[destination.local].ty,
+                        at,
+                    ) {
+                        if !matches!(&args[..],[arg] if matches!(arg.node,Operand::Move(p) if p.projection.is_empty() && string_borrows.remove(&p.local)))
+                        {
+                            return Err((Call, at));
                         }
                     } else if args.len() != 1
                         || !construction(
@@ -465,7 +514,7 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
-    signature(tcx, id.to_def_id(), tcx.def_span(id), true)?;
+    signature(tcx, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {

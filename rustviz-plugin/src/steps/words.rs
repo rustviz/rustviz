@@ -157,6 +157,14 @@ pub enum Claim {
         name: String,
         owner: String,
     },
+    CallBorrow {
+        call: String,
+        owner: String,
+    },
+    Returned {
+        call: String,
+        owner: String,
+    },
     Reference(String, Referent),
     Borrowed {
         owner: String,
@@ -226,6 +234,12 @@ impl Claim {
                 format!("The caller {action} {} into {x}.", ty.noun())
             }
             Borrow { name, owner } => format!("{name} borrows {owner} immutably."),
+            CallBorrow { call, owner } => {
+                format!("{call} borrows {owner} immutably until it returns.")
+            }
+            Returned { call, owner } => {
+                format!("{call} has returned, so the immutable borrow of {owner} ends here.")
+            }
             Reference(name, referent) => {
                 let object = match referent {
                     Referent::Local(x) => x,
@@ -423,6 +437,22 @@ mod tests {
         assert_eq!(
             Reference(r(), Referent::Local(x())).say(),
             "r is an immutable reference to x."
+        );
+        assert_eq!(
+            CallBorrow {
+                call: "see".into(),
+                owner: x()
+            }
+            .say(),
+            "see borrows x immutably until it returns."
+        );
+        assert_eq!(
+            Returned {
+                call: "see".into(),
+                owner: x()
+            }
+            .say(),
+            "see has returned, so the immutable borrow of x ends here."
         );
         let active = |holders, hidden| {
             Borrowed {

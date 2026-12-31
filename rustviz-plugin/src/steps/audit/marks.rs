@@ -351,7 +351,10 @@ fn arrows(
                 "init_ref_param"
             } else if matches!(t.word.fact, Fact::Release(_)) {
                 "end_borrow"
-            } else if matches!(t.word.claim, Claim::Borrow { .. }) {
+            } else if matches!(
+                t.word.claim,
+                Claim::Borrow { .. } | Claim::CallBorrow { .. }
+            ) {
                 "borrow"
             } else if t.moves {
                 "move"

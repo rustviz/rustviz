@@ -365,7 +365,13 @@ impl Artist<'_> {
         let attrs = self.attributes("arrow", a.row, a.row, std::slice::from_ref(&arrow.word));
         use crate::steps::words::Claim;
         let event = match arrow.from {
-            _ if matches!(arrow.word.claim, Claim::Borrow { .. }) => "borrow",
+            _ if matches!(
+                arrow.word.claim,
+                Claim::Borrow { .. } | Claim::CallBorrow { .. }
+            ) =>
+            {
+                "borrow"
+            }
             _ if matches!(arrow.word.fact, Fact::Release(_)) => "end_borrow",
             Port::Caller => "init_ref_param",
             _ if arrow.moved => "move",

@@ -977,3 +977,70 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
         assert_eq!(line.attribute("data-tooltip-text"), Some(sentence));
     }
 }
+
+#[test]
+fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
+    let page = draw("11/arguments");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let end = "see has returned, so the immutable borrow of x ends here.";
+    for row in ["9", "19"] {
+        let ret = marks(&doc, "arrow").find(|&n| at(n, row, "see")).unwrap();
+        assert_eq!(ret.attribute("data-tooltip-text"), Some(end));
+        assert_eq!(ret.attribute("data-rv-to-label"), Some("x"));
+        assert_eq!(ret.attribute("data-rv-event"), Some("end_borrow"));
+        assert_eq!(details(ret)["pieces"].as_array().unwrap().len(), 3);
+    }
+    let start = marks(&doc, "arrow").find(|&n| at(n, "24", "x")).unwrap();
+    assert_eq!(
+        start.attribute("data-tooltip-text"),
+        Some("see borrows x immutably until it returns.")
+    );
+    assert_eq!(start.attribute("data-rv-event"), Some("borrow"));
+    assert!(!marks(&doc, "arrow").any(|n| at(n, "26", "see")));
+    assert!(marks(&doc, "dot")
+        .any(|n| at(n, "26", "x") && n.attribute("data-tooltip-text") == Some(end)));
+    let page = draw("11/holders");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let shared = marks(&doc, "line").find(|&n| at(n, "8", "x")).unwrap();
+    assert_eq!(shared.attribute("data-tooltip-text"),Some("x is borrowed immutably by pair. Until L10, you can only read x or borrow it immutably."));
+    // Both occurrences of r and the path of the one waiting call.
+    assert_eq!(
+        details(shared)["pieces"],
+        json!([[[6, 16, 17]], [[8, 9, 10]], [[8, 4, 8]], [[8, 12, 13]]])
+    );
+    let both = marks(&doc, "line").find(|&n| at(n, "18", "x")).unwrap();
+    assert_eq!(both.attribute("data-tooltip-text"),Some("x is borrowed immutably by r and pair. Until L23, you can only read x or borrow it immutably."));
+}
+
+#[test]
+fn cloning_for_replacement_ends_the_borrow_before_the_old_string_drops() {
+    let page = draw("11/methods");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut dots = marks(&doc, "dot")
+        .filter(|&n| at(n, "15", "s"))
+        .map(|n| {
+            let y = n
+                .first_element_child()
+                .unwrap()
+                .attribute("cy")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            (
+                y,
+                n.attribute("data-tooltip-text").unwrap(),
+                n.has_attribute("data-rv-drop"),
+            )
+        })
+        .collect::<Vec<_>>();
+    dots.sort_unstable();
+    assert_eq!(dots.len(), 3);
+    assert!(dots[0].0 < dots[1].0 && dots[1].0 < dots[2].0);
+    assert_eq!(dots[0].1, "clone borrows s immutably until it returns.");
+    assert_eq!(
+        dots[1].1,
+        "clone has returned, so the immutable borrow of s ends here."
+    );
+    assert!(!dots[0].2 && !dots[1].2 && dots[2].2);
+    assert!(dots[2].1.ends_with("clone moves a String into s."));
+}

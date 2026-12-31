@@ -7,13 +7,61 @@ use std::collections::BTreeMap;
 
 pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<Shared> {
     let mut shared = Shared::default();
-    if !f.bindings.iter().any(|b| b.ty.is_reference()) {
+    if !f.bindings.iter().any(|b| b.ty.is_reference())
+        && !events.iter().any(|e| matches!(e.action, Borrow { .. }))
+    {
         return Ok(shared);
     }
     let mut latest = vec![None; f.bindings.len()];
     let mut losses = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
         let next = match &e.action {
+            Complete { call } => {
+                let Call { args, .. } = &events[*call].action else {
+                    return Err(Error::Carrier);
+                };
+                for arg in args {
+                    let Input::From(operand) = *arg else {
+                        continue;
+                    };
+                    let by = Holder::Argument {
+                        operand,
+                        call: *call,
+                    };
+                    let issue = match events[operand].action {
+                        Borrow { source, receipt } => {
+                            shared.loans.insert(
+                                operand,
+                                Loan {
+                                    owner: source.slot,
+                                    receipt,
+                                    end: id,
+                                    by,
+                                },
+                            );
+                            operand
+                        }
+                        Read { source, .. } => {
+                            let Some(Reference {
+                                origin: Origin::Issue(k),
+                                ..
+                            }) = shared.references.get(&source.slot)
+                            else {
+                                continue;
+                            };
+                            let loan = shared.loans.get_mut(k).ok_or(Error::Carrier)?;
+                            loan.end = id;
+                            loan.by = by;
+                            *k
+                        }
+                        _ => continue,
+                    };
+                    shared
+                        .arguments
+                        .insert(operand, Waiting { issue, call: *call });
+                }
+                None
+            }
             Enter { slot } => Some((*slot, Origin::Parameter(*slot))),
             Write { target, input } => {
                 let slot = target.slot;

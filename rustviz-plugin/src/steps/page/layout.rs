@@ -66,6 +66,7 @@ struct Plan {
 
 #[derive(Default)]
 struct Track {
+    release: bool,
     spans: BTreeMap<usize, usize>,
     dots: BTreeMap<usize, Dot>,
     arrows: Vec<Route>,
@@ -146,14 +147,19 @@ impl Route {
 }
 
 impl Track {
+    fn releases(dots: &[Dot]) -> bool {
+        dots.iter()
+            .flat_map(|d| &d.words)
+            .any(|w| matches!(w.fact, Fact::Release(_)))
+    }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
     fn busy(&self, dots: &[Dot], route: Option<&Route>, x: &[usize]) -> bool {
         // A release can follow the inspection of a completed let.
         // Even an unrelated drop inside the initializer must stand
         // above it. Do not coalesce the next effect into it either.
-        let release = |r: &Route| matches!(r.arrow.word.fact, Fact::Release(_));
-        if route.is_some_and(release) || self.arrows.last().is_some_and(release) {
+        // A direct call borrow ends with just a dot on the owner.
+        if Self::releases(dots) || self.release {
             return true;
         }
         let crosses = |lo, hi| {
@@ -194,6 +200,7 @@ impl Track {
         x: &[usize],
         edge: &mut usize,
     ) {
+        self.release = Self::releases(&dots);
         for mut d in dots {
             let at = x[d.slot];
             if let Some(previous) = self.dots.get_mut(&at) {

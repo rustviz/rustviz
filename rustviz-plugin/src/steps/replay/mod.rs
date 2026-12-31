@@ -504,6 +504,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         return Err(Error::Operand);
                     };
                     let definition = self.tcx.def_path_str(id);
+                    let reference_call = self
+                        .tcx
+                        .get_diagnostic_item(rustc_span::Symbol::intern("from_fn"))
+                        != Some(id)
+                        && args
+                            .iter()
+                            .any(|arg| arg.node.ty(&self.body.local_decls, self.tcx).is_ref());
                     // fn_span can cover the arguments too. The function
                     // operand carries the path itself, possibly grouped.
                     let path = token(self.file, c.span, true)?;
@@ -521,6 +528,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                             row = row.max(at);
                         }
                         inputs.push(v.input);
+                    }
+                    if reference_call {
+                        let next = self.events.len() + 1;
+                        self.record(part, call.finish, Complete { call: next });
+                        row = row.max(call.finish);
                     }
                     let ty = self.body.local_decls[destination.local].ty;
                     let result = lowered::classify(self.tcx, ty, t.source_info.span)

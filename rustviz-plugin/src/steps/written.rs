@@ -112,8 +112,8 @@ pub(super) enum Form {
         path: Site,
         definition: String,
         args: Vec<Expr>,
-        // The only accepted input of type &str is an immediate
-        // literal for the resolved standard constructor.
+        // Only the standard String constructor receives an immediate
+        // literal directly here. Other references are ordinary args.
         text: Option<Site>,
     },
 }
@@ -263,9 +263,6 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
     }
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
         if kind(tcx, t, sig.span)?.is_reference() {
-            if !root {
-                return Err((Call, syntax.span));
-            }
             reference_type(syntax)?;
             let ty::Ref(r, _, _) = *t.kind() else {
                 return Err((Type, syntax.span));
@@ -384,6 +381,10 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     fn place(&self, e: &hir::Expr<'tcx>) -> Check<Place> {
         self.plain(e)?;
+        self.local(e)
+    }
+
+    fn local(&self, e: &hir::Expr<'tcx>) -> Check<Place> {
         let E::Path(hir::QPath::Resolved(_, path)) = e.kind else {
             return Err((Projection, e.span));
         };
@@ -423,6 +424,60 @@ impl<'tcx> Reader<'_, 'tcx> {
             at = end;
         }
         Err((MissingSource, span))
+    }
+
+    fn method(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
+        use ty::adjustment::{Adjust, Adjustment as Step, AutoBorrow, AutoBorrowMutability};
+        let E::MethodCall(segment, receiver, [], _) = e.kind else {
+            return Err((Call, e.span));
+        };
+        let id = self
+            .types
+            .type_dependent_def_id(e.hir_id)
+            .ok_or((Call, e.span))?;
+        let t = self.types.expr_ty(receiver);
+        let [Step {
+            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+            target,
+        }] = self.types.expr_adjustments(receiver)
+        else {
+            return Err((Adjustment, receiver.span));
+        };
+        // A single shared autoref of the owned String itself. In
+        // particular no autoderef to str and no method on a reference.
+        if kind(self.cx, t, receiver.span)? != Kind::STRING
+            || !matches!(target.kind(),ty::Ref(_,inner,hir::Mutability::Not) if *inner==t)
+        {
+            return Err((Type, receiver.span));
+        }
+        if self.cx.lang_items().clone_fn() == Some(id) {
+            if ty != Kind::STRING {
+                return Err((Type, e.span));
+            }
+        } else if self.cx.item_name(id) != rustc_span::sym::len
+            || ty != Kind::Value(Ground::Usize)
+            || !self
+                .cx
+                .inherent_impl_of_assoc(id)
+                .is_some_and(|imp| self.cx.type_of(imp).instantiate_identity().skip_norm_wip() == t)
+        {
+            return Err((Call, e.span));
+        }
+        source(self.cx, receiver.hir_id, receiver.span)?;
+        let place = self.local(receiver)?;
+        let path = self.file.written(segment.ident.span)?;
+        self.charge(place.token);
+        self.charge(path);
+        Ok(Form::Call {
+            path,
+            definition: self.cx.def_path_str(id),
+            text: None,
+            args: vec![Expr {
+                site: self.file.written(receiver.span)?,
+                ty: Kind::Shared(Ground::String),
+                form: Form::Borrow(place),
+            }],
+        })
     }
 
     fn call(&mut self, f: &hir::Expr<'tcx>, args: &[hir::Expr<'tcx>], ty: Kind) -> Check<Form> {
@@ -544,7 +599,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         while let Form::Block(frame) = &leaf.form {
                             leaf = frame.tail.as_ref().ok_or((Type, e.span))?;
                         }
-                        // A written loan must supply a variable. A discarded
+                        // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
                         if matches!(leaf.form, Form::Borrow(_)) {
                             return Err((Expression, e.span));
@@ -728,6 +783,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Form::Assign { value, target }
             }
             E::Call(f, args) => self.call(f, args, ty)?,
+            E::MethodCall(..) => self.method(e, ty)?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(..)

@@ -67,6 +67,14 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             text == format!("{name} borrows {owner} immutably."),
             "borrow endpoints"
         ),
+        Claim::CallBorrow { call, owner } => ensure!(
+            text == format!("{call} borrows {owner} immutably until it returns."),
+            "call borrow endpoints"
+        ),
+        Claim::Returned { call, owner } => ensure!(
+            text == format!("{call} has returned, so the immutable borrow of {owner} ends here."),
+            "wrong return"
+        ),
         Claim::Reference(name, Referent::Local(owner)) => ensure!(
             text == format!("{name} is an immutable reference to {owner}."),
             "wrong referent"

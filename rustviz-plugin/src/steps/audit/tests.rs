@@ -426,3 +426,38 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
         assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
 }
+
+#[test]
+fn two_copies_in_one_call_need_both_argument_links() {
+    with_compiler("11/holders", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        for (old, new) in [
+            ("pair has returned", "one has returned"),
+            ("[8,12,13]", "[8,9,10]"),
+            ("r and pair.", "pair and r."),
+        ] {
+            let mut p = page::render(&file, &records);
+            first(&mut p.timeline_panel, old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "accepted {new}");
+        }
+        // Keep the name, date and access identical. Hide just one
+        // saved operand from the drawing after a successful replay.
+        let h = records
+            .iter_mut()
+            .find(|r| r.name == "repeated")
+            .unwrap()
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        h.gaps[2].slots[0].demands.pop().unwrap();
+        let p = page::render(&file, &records);
+        let err = publish(&file, &records, p).unwrap_err();
+        assert!(format!("{err:#}").contains("link count"), "{err:#}");
+    });
+}

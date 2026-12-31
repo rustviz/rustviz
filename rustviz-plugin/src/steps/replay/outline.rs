@@ -52,6 +52,7 @@ pub(super) struct Store {
 }
 
 pub(super) struct Call {
+    pub finish: usize,
     pub point: usize,
     pub wait: usize,
 }
@@ -107,6 +108,10 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             }
             E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
             E::Unary(_, arg) if !matches!(arg.kind, E::Lit(_)) => self.calculations.push((e, arg)),
+            E::MethodCall(_, receiver, [], _) => {
+                self.addresses.push(receiver);
+                self.calls.push(e);
+            }
             E::Call(..) => self.calls.push(e),
             _ => {}
         }
@@ -346,8 +351,10 @@ impl Outline {
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
         for e in syntax.calls {
-            let E::Call(f, args) = e.kind else {
-                return Err(Error::Operand);
+            let (callee, args) = match e.kind {
+                E::Call(f, args) => (f.span, args),
+                E::MethodCall(s, _, args, _) => (s.ident.span, args),
+                _ => return Err(Error::Operand),
             };
             let mut wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
             for arg in args {
@@ -355,9 +362,20 @@ impl Outline {
                     wait = wait.max(site(file, b.span)?.last);
                 }
             }
-            let path = token(file, f.span, true)?;
-            let point = site(file, e.span)?.end;
-            if calls.insert(path.start, Call { point, wait }).is_some() {
+            let path = token(file, callee, true)?;
+            let outer = site(file, e.span)?;
+            let (point, finish) = (outer.end, outer.last);
+            if calls
+                .insert(
+                    path.start,
+                    Call {
+                        point,
+                        wait,
+                        finish,
+                    },
+                )
+                .is_some()
+            {
                 return Err(Error::Operand);
             }
         }

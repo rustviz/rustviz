@@ -1422,3 +1422,104 @@ fn take_and_assignment_have_their_own_questions() {
         }
     }
 }
+
+#[test]
+fn a_saved_argument_counts_even_after_its_supplier_leaves_scope() {
+    let records = checked("11/arguments");
+    assert_eq!(
+        ledger(&records),
+        [
+            ("see", "Inside"),
+            ("send", "Inside"),
+            ("through", "Inside"),
+            ("direct", "Inside")
+        ]
+    );
+    for (pos, at, operand, call) in [(1, 8, 4, 7), (2, 18, 4, 7), (3, 25, 1, 4)] {
+        let h = &records[pos]["values"]["Ok"];
+        let arg = json!({"Argument":{"operand":operand,"call":call}});
+        let before = gap(h, at);
+        assert_eq!(before[0]["demands"], json!([{"issue":1,"by":arg}]));
+        assert_eq!(before[0]["assign"], false);
+        let end = &h["shared"]["loans"]["1"];
+        assert_eq!(end["by"], arg);
+        assert_eq!(end["end"], call - 1);
+        assert_eq!(ops(h)[call - 1], ("Complete", at + 1));
+        assert_eq!(gap(h, at + 2)[0]["exclusive"], true);
+        assert!(records[pos]["proof"]["Ok"]["loans"]["arguments"][operand.to_string()].is_number());
+    }
+    let thru = &records[2]["values"]["Ok"];
+    assert_eq!(gap(thru, 18).as_array().unwrap().len(), 1);
+    assert_eq!(gap(thru, 20)[0]["take"], true);
+}
+
+#[test]
+fn waiting_for_one_call_can_keep_multiple_copies_or_separate_loans() {
+    let records = checked("11/holders");
+    let repeated = &records[2]["values"]["Ok"];
+    assert_eq!(
+        gap(repeated, 9)[0]["demands"],
+        json!([
+            {"issue":1,"by":{"Argument":{"operand":4,"call":8}}},
+            {"issue":1,"by":{"Argument":{"operand":5,"call":8}}}
+        ])
+    );
+    let compiler = &records[2]["proof"]["Ok"]["loans"]["arguments"];
+    assert_ne!(compiler["4"], compiler["5"]);
+    let nested = &records[3]["values"]["Ok"];
+    assert_eq!(
+        gap(nested, 19)[0]["demands"],
+        json!([
+            {"issue":2,"by":{"Named":2}},
+            {"issue":2,"by":{"Argument":{"operand":8,"call":16}}},
+            {"issue":9,"by":{"Argument":{"operand":9,"call":16}}}
+        ])
+    );
+    assert_eq!(gap(nested, 21)[1]["exclusive"], true);
+    assert_eq!(
+        gap(nested, 23)[0]["demands"],
+        json!([{"issue":2,"by":{"Named":2}}])
+    );
+    let loans = &records[4]["values"]["Ok"]["shared"]["loans"];
+    assert_eq!(loans.as_object().unwrap().len(), 2);
+    assert_eq!(loans["1"]["end"], loans["2"]["end"]);
+    assert_eq!(records[6]["values"]["Ok"]["shared"]["loans"], json!({}));
+}
+
+#[test]
+fn the_return_edge_can_precede_an_installation_or_replacement() {
+    let calls = checked("11/returns");
+    let tail = &calls[3]["values"]["Ok"];
+    assert_eq!(
+        ops(tail)[1..5],
+        [("Borrow", 9), ("Complete", 9), ("Call", 10), ("Write", 10)]
+    );
+    assert_eq!(tail["shared"]["loans"]["1"]["end"], 2);
+    assert_eq!(gap(tail, 10)[0]["exclusive"], true);
+    let methods = checked("11/methods");
+    assert_eq!(
+        ledger(&methods),
+        [
+            ("count", "Inside"),
+            ("duplicate", "Inside"),
+            ("take", "Inside"),
+            ("replace", "Inside"),
+            ("compare", "Inside"),
+            ("reference", "Outside"),
+            ("number", "Outside")
+        ]
+    );
+    let replace = &methods[3]["values"]["Ok"];
+    assert_eq!(
+        ops(replace)[5..10],
+        [
+            ("Borrow", 15),
+            ("Complete", 15),
+            ("Call", 15),
+            ("Drop", 15),
+            ("Write", 15)
+        ]
+    );
+    assert_eq!(replace["shared"]["loans"]["5"]["end"], 6);
+    assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
+}

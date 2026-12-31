@@ -22,6 +22,7 @@ pub struct Gap {
     // Physical row after which an edit is offered.
     pub row: usize,
     pub full: bool,
+    pub exclusive: bool,
 }
 
 fn number(el: Node<'_, '_>, key: &str) -> usize {
@@ -524,6 +525,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         name: name.to_owned(),
                         row,
                         full: read,
+                        exclusive,
                     });
                     // A numbered heading is a display label. The edit
                     // spells the actual declaration and can test only

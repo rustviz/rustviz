@@ -1,0 +1,29 @@
+#![allow(unused)]
+
+fn inspect(r: &String) {}
+fn pass(r: &String, s: String) -> String { s }
+fn take(s: String) {}
+
+fn tail(mut x: String) {
+    let delivered = {
+        inspect(&x)
+    };
+    let other = x;
+}
+
+fn forwarded(x: String, y: String) {
+    let r = &x;
+    take(pass(r, y));
+}
+
+fn earlier(mut x: String, other: String) {
+    x = pass(
+        &x,
+        other
+    );
+}
+
+fn last(mut x: String) {
+    let r = &x;
+    inspect(r)
+}

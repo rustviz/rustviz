@@ -298,8 +298,11 @@ treated like the function's last expression. [Arithmetic and comparisons](rustvi
 show where the result goes. A read used only in a calculation or
 comparison has no mark. A compile error gives rustc's diagnostic.
 
-[Shared references](rustviz-plugin/steps/10-shared.md) can be copied.
-A dashed arrow shows a borrow and the arrow back shows where it ends.
+[Shared references](rustviz-plugin/steps/10-shared.md) can be copied
+and [passed to a function](rustviz-plugin/steps/11-calls.md).
+A dashed arrow starts a borrow. The arrow back shows where it ends.
+For a direct argument like `see(&x)`, the borrow ends at a dot on x
+when the call returns. String's `len` and `clone` work this way too.
 The reference can remain usable until its source moves, changes or goes
 out of scope. References receive at most one value in this lesson.
 

@@ -271,6 +271,11 @@ impl Frame<'_> {
                     }
                     inputs.push(value.input);
                 }
+                if args.iter().any(|a| a.ty.is_reference()) {
+                    let call = self.events.len() + 1;
+                    self.emit(e.site.last, Complete { call });
+                    row = row.max(e.site.last);
+                }
                 let id = self.emit(
                     row,
                     Call {
@@ -485,6 +490,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 Enter { .. }
                 | Empty { .. }
                 | Compute { .. }
+                | Complete { .. }
                 | Call { .. }
                 | Return { .. }
                 | Drop { .. } => {}
@@ -510,6 +516,17 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                         });
                     }
                 }
+            }
+        }
+        // A copied operand can outlive the spelling it came from.
+        // Count it independently of later reads of the same reference.
+        for (&operand, &Waiting { issue, call }) in &shared.arguments {
+            if operand < cut.at && cut.at < call {
+                let owner = shared.loans[&issue].owner;
+                waiting.entry(owner).or_default().push(Demand {
+                    issue,
+                    by: Holder::Argument { operand, call },
+                });
             }
         }
         let slots =

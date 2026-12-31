@@ -91,6 +91,11 @@ pub(super) enum Action {
         args: Vec<Input>,
         result: Kind,
     },
+    /// Completion of a call with reference inputs. A unit result
+    /// can still be due to a receiver at a later closing brace.
+    Complete {
+        call: Id,
+    },
     Call {
         path: Site,
         definition: String,
@@ -185,6 +190,9 @@ pub(super) struct Shared {
     pub references: std::collections::BTreeMap<Slot, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
+    /// Each pending operand can keep a local loan through to a call.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub arguments: std::collections::BTreeMap<Id, Waiting>,
 }
 
 impl Shared {
@@ -226,6 +234,13 @@ pub(super) struct Loan {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Holder {
     Named(Slot),
+    Argument { operand: Id, call: Id },
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Waiting {
+    pub issue: Id,
+    pub call: Id,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]

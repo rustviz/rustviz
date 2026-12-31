@@ -1,0 +1,70 @@
+# Shared references in calls
+
+Start in [arguments](11/arguments.rs). In `send`, try to borrow x
+mutably just before `let k`. The last written r is already behind us.
+Rust still refuses the edit. After the call the same edit works.
+In `through`, even the name q has gone by the time we reach k.
+
+## Which calls?
+
+**Each reference argument has its own input lifetime and no result
+can carry a borrow.** The [source reader](../src/steps/written.rs)
+checks the signature of the local function. Only elided input
+lifetimes are allowed. The [instruction reader](../src/steps/lowered.rs)
+checks the lowered signature for distinct late-bound regions. There
+is no reference result, bound between the inputs or type parameter.
+One argument therefore cannot transmit demand to another one.
+The claim concerns ordinary returns. A call may fail to return.
+
+**A method here takes one shared address of a whole String.**
+In [methods](11/methods.rs), inspect `count` and `duplicate`.
+Require the compiler's Clone method instantiated on String or the
+inherent `len` of String. Check the receiver's one shared autoref,
+the MIR address passed to that function and the ground result,
+String or usize respectively. A method on a reference, a dereference
+to str and a same-named method on another type are outside.
+The existing String constructor still requires a literal.
+
+## What keeps the original value borrowed?
+
+**At a statement insertion, a local loan is live exactly when a
+named reference holding it is read later or an argument holding it
+is waiting for its call.** Add the following case to the
+[one-supplier argument](10-shared.md). Rust evaluates each argument
+before starting the next one. A shared operand carries the same
+origin through any block tail, copy and implicit shared reborrow.
+Its definition needs its supplier. Its use by the call keeps that
+operand alive up to the terminator. The result cannot extend that
+interval. A later use of the original reference or a sibling can
+still require the same loan independently.
+
+[Evaluation](../src/steps/values/carriers.rs) pairs each saved
+occurrence with its consumer. [Replay](../src/steps/replay/loans.rs)
+finds the actual MIR local at that argument position. Check its
+definition, the region path into it and the last compiler use at
+the call. The private forwarding of an address into that local
+finishes before a gap in a later argument. At every instruction
+require agreement with the whole compiler loan set. At every gap
+also compare the individual carriers. In [holders](11/holders.rs),
+`pair(r, r, …)` needs two operands for one loan. `pair(&x, &x, …)`
+needs two loans. Both can end on one return.
+
+## Which mark records the end?
+
+**Each loan ends after its last obligation and before any effect
+that requires the owner to be free.** A call with reference inputs
+has a completion at the end of the expression, followed by delivery.
+In [tail](11/returns.rs) the borrow ends on line 9. The unit value
+arrives in delivered on line 10. A mutable borrow of x is already
+possible at the break. In `s = s.clone()` the end dot precedes the
+destruction and receipt on the same line.
+
+The [page](../src/steps/page/describe.rs) links a waiting call to
+each contributing argument. An address passed directly earns one
+dashed arrow out and an end dot. A copy passed to the last reader
+earns a copy arrow and a dashed arrow back from the call. An end
+occupies a separate track. Ends at the same return follow issue
+order. Only the last outstanding loan can restore mutable access.
+The [reader](../src/steps/audit/contract.rs) starts from the
+compiler's history, checks the links even for repeated copies and
+distinguishes a function sign on a return arrow from a result.
