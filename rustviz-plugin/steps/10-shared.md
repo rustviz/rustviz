@@ -22,8 +22,12 @@ also counts definitions, including definitions of temporary references.
 See [inputs](10/inputs.rs). Only the distinct implicit lifetimes of
 reference parameters are allowed. Check their HIR parameters and
 bound signature regions. A written reference type shows its outer
-`&` directly or uses inference. Aliases of the ground types still
-work. Exclude written lifetimes, bounds, written dereferences,
+`&` directly or uses inference. Plain aliases of ground types still
+work. Check the signature, annotations and paths before normalizing
+their types. A lifetime or a constant argument can disappear from
+the normalized type. In [nested](5/nested.rs) both enclosing functions
+contain a constant argument. Each nested function is still considered
+on its own. Exclude written lifetimes, constant arguments, bounds, written dereferences,
 mutable or nested references, addresses of temporaries, changing
 `&String` to `&str`, passing references to ordinary calls and returning
 references. This step uses the pinned compiler's default borrow checker.
@@ -71,8 +75,28 @@ A later first assignment has no such inspection.
 **The compiler independently identifies each issue and its final
 obligation.** [Replay](../src/steps/replay/loans.rs) follows MIR
 definitions and operands. Match each whole-place issue to its borrow
-set index, region, location and input fact. Check the reaching
-definition, uses and outlives path of every carrier. On each normal
+set index, region, location and input fact. A parameter region is
+tied both ways to its own universal region. A literal starts at
+the region in the constant's type. Check each path to a local.
+
+**An unrelated loan cannot be waiting for a later use of this
+reference.** [Check the full outlives graph](../src/steps/replay/loans/relations.rs),
+including edges outside those paths. Regions in one strongly
+connected component outlive each other. Start at each issuing region.
+Propagate through the components with predecessors first. At each
+step the incoming sets have already arrived. It suffices to remember
+zero, a single issue, or several since union never loses a member.
+Require exactly the reference's own local issue at every carrier,
+or none for a parameter or literal. No local issue may reach a
+universal region. A path in the recorded facts must also follow
+the compiler's graph, allowing equality within a component.
+
+**The last uses are individual, even when they overlap.** Compare the
+definitions, uses and drops in the input facts with a visit of the
+actual instructions, including inspections and type ascriptions.
+Each use must have a reaching definition. Check both points of
+each instruction and each step to the next one against rustc's
+control-flow edges from entry through return. On each normal
 instruction compare the set carried through it with rustc's
 `Borrows` dataflow before the primary effect and again after generation.
 Reject a hole in a loan. Bound each insertion by the surrounding

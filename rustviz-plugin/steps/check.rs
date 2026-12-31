@@ -1372,6 +1372,39 @@ fn unused(x:i32){&x;}
 }
 
 #[test]
+fn a_normalized_alias_cannot_hide_written_lifetimes_or_another_body() {
+    let rows = membership(
+        "alias_arguments",
+        r#"
+#![allow(unused)]
+type Number = i32;
+type N<'a> = Number;
+type Id<T> = T;
+type C<const I: usize> = Number;
+type Text<'a> = String;
+fn plain(x: &Number) { let y: Id<Number> = 0; }
+fn parameter(x: &N<'static>) {}
+fn result() -> Id<N<'static>> { 1 }
+fn annotated(x: i32) { let r: &N<'_> = &x; }
+fn ground(x: N<'static>) {}
+fn address(x: &C<{ let mut y = 0; let q = &mut y; 0 }>) {}
+fn value(x: C<{ let mut y = 0; let q = &mut y; 0 }>) {}
+fn inner(x: i32) { let y: C<{ let q = 3; q }> = x; }
+fn path() -> String { Text::<'static>::from("ok") }
+fn caller() { ground(1); }
+"#,
+    );
+    assert_eq!(rows.len(), 10);
+    assert_eq!(rows[0]["decision"], "Inside");
+    for row in &rows[1..9] {
+        assert_eq!(row["decision"], "Outside", "{row}");
+        assert_eq!(row["written"]["Err"]["reason"], "Type", "{row}");
+        assert!(row["written"]["Err"]["site"].is_object(), "{row}");
+    }
+    assert_eq!(rows[9]["written"]["Err"]["reason"], "Call");
+}
+
+#[test]
 fn take_and_assignment_have_their_own_questions() {
     // In changed an inserted move can fail because of a future issue
     // or a *current* loan. Once q has been inspected, it can succeed.
