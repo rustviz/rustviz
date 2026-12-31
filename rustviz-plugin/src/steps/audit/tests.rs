@@ -341,7 +341,7 @@ fn an_omission_requires_a_distinct_operand() {
             args.as_slice(),
             &[history::Input::From(2), history::Input::From(3)]
         );
-        // Independently alter both histories. Both inputs name the
+        // Alter both histories independently. Both inputs name the
         // first read and leave the second one unaccounted for.
         args[1] = history::Input::From(2);
         let checked = &mut records
@@ -798,6 +798,54 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
             }
             Document::parse(xml).unwrap();
             assert!(publish(&file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn taking_a_slice_and_copying_a_reference_have_different_claims() {
+    with_compiler("34/after_call", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        for (before, after) in [
+            (r#"data-rv-event="slice""#, r#"data-rv-event="copy""#),
+            (
+                "z is assigned a slice of that String.",
+                "z is assigned the immutable reference that id returns.",
+            ),
+            (
+                "z holds a slice of the String that id’s result refers to.",
+                "z holds the immutable reference returned by id.",
+            ),
+            (
+                "A slice of the String that p refers to goes into z.",
+                "p is copied into z.",
+            ),
+            (
+                "Rust takes a slice through the returned reference. That slice goes to z",
+                "Its result goes to z",
+            ),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(before));
+            p.timeline_panel = p.timeline_panel.replace(before, after);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{before}");
+        }
+
+        // Move the conversion in the drawing input. Both calls have
+        // the same signature and keep the same owner borrowed.
+        for (index, expected, wrong) in [(1, 3, 6), (2, 6, 3)] {
+            let replace = |row: &mut Record, old, new| {
+                let h = row.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+                assert!(h.shared.slices.remove(&old));
+                assert!(h.shared.slices.insert(new));
+            };
+            replace(&mut records[index], expected, wrong);
+            assert!(publish(&file, &records, page::render(&file, &records)).is_err());
+            replace(&mut records[index], wrong, expected);
         }
     });
 }

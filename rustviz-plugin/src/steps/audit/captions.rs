@@ -110,7 +110,8 @@ fn owners_on_page(mut text: &str, expected: &[String]) -> Result<()> {
 
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{
-        Assembly, BorrowKind, Change, Delivery, Exit, Ground, Product, Receipt, Referent, Supply,
+        Assembly, BorrowKind, Change, Delivery, Exit, Ground, Product, Receipt, Referent,
+        ResultForm, Supply, To,
     };
     let verify_dates = |text: &str, lines: &[usize]| -> Result<()> {
         ensure!(
@@ -308,11 +309,34 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "wrong possession"
             );
         }
-        Claim::Borrow { name, owner } => ensure!(
+        Claim::SliceRead(s, to) => {
+            let destination = match to {
+                To::Caller => "to the caller".to_owned(),
+                To::Named(x) => format!("into {x}"),
+            };
+            ensure!(
+                text == format!("A slice of the String that {s} refers to goes {destination}."),
+                "wrong slice transfer"
+            )
+        }
+        Claim::Borrow {
+            name,
+            owner,
+            slice: true,
+        } => ensure!(
+            text == format!("{name} borrows {owner} immutably as a string slice."),
+            "wrong slice borrow"
+        ),
+        Claim::Borrow {
+            name,
+            owner,
+            slice: false,
+        } => ensure!(
             text == format!("{name} borrows {owner} immutably."),
             "borrow endpoints"
         ),
         Claim::CallBorrow {
+            as_slice,
             call,
             owner,
             result,
@@ -320,6 +344,11 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             joined,
             still,
         } => {
+            ensure!(
+                !*as_slice || access.direct_shared(),
+                "unexpected slice receiver"
+            );
+            let how = if *as_slice { " as a string slice" } else { "" };
             if let Some(c) = result {
                 ensure!(access.direct_shared(), "unexpected result loan");
                 match &c.to {
@@ -330,13 +359,18 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                             "is passed to"
                         };
                         let date = c.until;
-                        ensure!(!*joined && !*still && text == format!("{owner} is borrowed immutably by {call}. Its result {sent} {name}, so this borrow ends on L{date}. While it’s borrowed, you can only read {owner} or borrow it immutably."), "result borrow date");
+                        let subject = if c.slice_result {
+                            "Rust takes a slice through the returned reference. That slice"
+                        } else {
+                            "Its result"
+                        };
+                        ensure!(!*joined && !*still && text == format!("{owner} is borrowed immutably{how} by {call}. {subject} {sent} {name}, so this borrow ends on L{date}. While it’s borrowed, you can only read {owner} or borrow it immutably."), "result borrow date");
                         return Ok(());
                     }
                     Receipt::Unused if *joined => {
                         ensure!(
                             text == format!(
-                                "{call} borrows {owner} immutably. Its result isn’t used, so {}",
+                                "{call} borrows {owner} immutably{how}. Its result isn’t used, so {}",
                                 ending(owner, *still)
                             ),
                             "discarded result borrow end"
@@ -361,7 +395,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 } else {
                     " borrows "
                 };
-                let how = match access.kind {
+                let mode = match access.kind {
                     BorrowKind::Shared => "immutably",
                     _ => "mutably",
                 };
@@ -370,7 +404,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     .and_then(|s| s.strip_prefix(&target))
                     .context("wrong borrow target")?;
                 let rest = rest
-                    .strip_prefix(&format!(" {how} until it returns."))
+                    .strip_prefix(&format!(" {mode}{how} until it returns."))
                     .context("wrong duration")?;
                 if *still {
                     ensure!(
@@ -419,7 +453,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             call,
             to,
             owners,
-            into: Some(owner),
+            form: ResultForm::Into(owner),
         } => {
             let Receipt::Binding(name) = to else {
                 bail!("no receiver of the slice")
@@ -435,20 +469,36 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             call,
             to,
             owners,
-            into: None,
+            form,
         } => {
-            let head = match to {
-                Receipt::Binding(x) => {
-                    format!("{x} is assigned the immutable reference that {call} returns.")
+            let head = if matches!(form, ResultForm::Converted) {
+                let before = format!("{call} returns an immutable reference to a String.");
+                match to {
+                    Receipt::Binding(x) => {
+                        format!("{before} {x} is assigned a slice of that String.")
+                    }
+                    Receipt::Argument(f) => {
+                        format!("{before} A slice of that String is passed to {f}.")
+                    }
+                    Receipt::Caller => {
+                        format!("{before} The caller receives a slice of that String.")
+                    }
+                    Receipt::Unused => bail!("unused conversion"),
                 }
-                Receipt::Argument(f) => {
-                    format!("The immutable reference that {call} returns is passed to {f}.")
-                }
-                Receipt::Caller => {
-                    format!("The immutable reference that {call} returns goes to the caller.")
-                }
-                Receipt::Unused => {
-                    format!("The immutable reference that {call} returns isn’t used.")
+            } else {
+                match to {
+                    Receipt::Binding(x) => {
+                        format!("{x} is assigned the immutable reference that {call} returns.")
+                    }
+                    Receipt::Argument(f) => {
+                        format!("The immutable reference that {call} returns is passed to {f}.")
+                    }
+                    Receipt::Caller => {
+                        format!("The immutable reference that {call} returns goes to the caller.")
+                    }
+                    Receipt::Unused => {
+                        format!("The immutable reference that {call} returns isn’t used.")
+                    }
                 }
             };
             let tail = text
@@ -481,7 +531,10 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             match referent {
                 Referent::Local(owner) => ensure!(obj == owner, "wrong referent"),
                 Referent::External(ty) => ensure!(ground(obj, ty), "wrong pointee type"),
-                Referent::Literal | Referent::Result(_) => bail!("wrong mutable origin"),
+                Referent::Literal
+                | Referent::Result(_)
+                | Referent::ResultSlice(_)
+                | Referent::LocalSlice(_) => bail!("wrong mutable origin"),
             }
         }
         Claim::Heading(x, Kind::Mutable(ty)) => ensure!(
@@ -500,6 +553,14 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
             ),
             "wrong fixed pointer"
+        ),
+        Claim::Reference(name, Referent::ResultSlice(call)) => ensure!(
+            text == format!("{name} holds a slice of the String that {call}’s result refers to."),
+            "wrong slice supplier"
+        ),
+        Claim::Reference(name, Referent::LocalSlice(owner)) => ensure!(
+            text == format!("{name} is an immutable reference into {owner}."),
+            "wrong String owner"
         ),
         Claim::Reference(name, Referent::Local(owner)) => ensure!(
             text == format!("{name} is an immutable reference to {owner}."),

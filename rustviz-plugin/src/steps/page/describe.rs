@@ -247,7 +247,11 @@ impl Book<'_> {
                         Origin::Issue(id) => {
                             let owner = &f.bindings[h.shared.loans[&id].owner];
                             links.push(owner.token);
-                            Referent::Local(owner.label.clone())
+                            if var.ty == Kind::STR {
+                                Referent::LocalSlice(owner.label.clone())
+                            } else {
+                                Referent::Local(owner.label.clone())
+                            }
                         }
                         Origin::Parameter(s) => {
                             links.push(f.bindings[s].token);
@@ -257,8 +261,15 @@ impl Book<'_> {
                             Referent::External(kind.clone())
                         }
                         Origin::Literal => Referent::Literal,
-                        origin @ Origin::Result(_) => {
-                            Referent::Result(self.via(origin, &mut links).unwrap())
+                        origin @ Origin::Result(k) => {
+                            let call = self.via(origin, &mut links).unwrap();
+                            if var.ty == Kind::STR
+                                && matches!(h.events[k].action,Call{ref result,..} if *result!=Kind::STR)
+                            {
+                                Referent::ResultSlice(call)
+                            } else {
+                                Referent::Result(call)
+                            }
                         }
                     };
                     if var.ty.is_mutable_reference() {
@@ -916,6 +927,8 @@ impl Book<'_> {
                     let name = self.body.columns[s].label.clone();
                     if moved {
                         Claim::Move(name, to)
+                    } else if self.h.shared.slices.contains(&id) {
+                        Claim::SliceRead(name, to)
                     } else {
                         Claim::Copy(name, to)
                     }
@@ -1056,6 +1069,7 @@ impl Book<'_> {
                         unreachable!("borrow without a destination")
                     };
                     let claim = Claim::Borrow {
+                        slice: h.shared.slices.contains(&id),
                         name: f.bindings[p.slot].label.clone(),
                         owner: f.bindings[source.slot].label.clone(),
                     };

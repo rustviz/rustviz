@@ -95,6 +95,29 @@ impl Edges {
         edges
     }
 
+    /// A String dereference instantiates one fresh lifetime for
+    /// both its receiver and its result. Attribute both edges to
+    /// this instruction, including the one to the actual result.
+    pub(super) fn conversion(
+        &mut self,
+        input: usize,
+        output: usize,
+        mid: usize,
+        i: usize,
+    ) -> Check<Vec<usize>> {
+        let formal = self.target(input, mid, i)?;
+        self.verify(
+            &Requirements {
+                here: vec![[input, formal], [formal, output]],
+                ..Default::default()
+            },
+            &BTreeSet::from([formal]),
+            mid,
+            i,
+        )?;
+        Ok(vec![input, formal, output])
+    }
+
     // The operand has a fresh slot. Even in k(p, p), each saved
     // operand has exactly one outgoing constraint at this terminator.
     fn target(&self, actual: usize, mid: usize, i: usize) -> Check<usize> {

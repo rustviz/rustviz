@@ -1372,7 +1372,7 @@ fn unused(x:i32){&x;}
             ("change", "Inside"),
             ("read", "Outside"),
             ("reborrow", "Outside"),
-            ("converted", "Outside"),
+            ("converted", "Inside"),
             ("temporary", "Outside"),
             ("result", "Inside"),
             ("unused", "Outside"),
@@ -2020,6 +2020,7 @@ fn after(x:i32) -> i32 { x }
 
 mod associated;
 mod bounds;
+mod coercions;
 mod construction;
 mod exclusive;
 mod results;

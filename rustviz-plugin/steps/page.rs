@@ -1498,6 +1498,84 @@ fn a_qualified_call_links_the_whole_path_and_labels_its_result() {
 }
 
 #[test]
+fn a_slice_through_a_reference_is_neither_an_owner_copy_nor_a_new_loan() {
+    let p = draw("34/after_call");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut slices = marks(&doc, "arrow").filter(|n| n.attribute("data-rv-event") == Some("slice"));
+    let from_call = slices.next().unwrap();
+    assert_eq!(from_call.attribute("data-tooltip-text"),Some("id returns an immutable reference to a String. z is assigned a slice of that String. By id’s signature, using z keeps s borrowed."));
+    assert_eq!(
+        details(from_call)["pieces"],
+        json!([[[6, 18, 20]], [[6, 8, 9]], [[6, 21, 23]]])
+    );
+    let later = slices.next().unwrap();
+    assert_eq!(
+        later.attribute("data-tooltip-text"),
+        Some("A slice of the String that p refers to goes into z.")
+    );
+    assert_eq!(
+        details(later)["pieces"],
+        json!([[[13, 18, 19]], [[13, 8, 9]]])
+    );
+    assert!(slices.next().is_none());
+    assert_eq!(
+        marks(&doc, "arrow")
+            .filter(|a| a.attribute("data-rv-event") == Some("borrow")
+                && a.attribute("data-rv-label") == Some("s"))
+            .count(),
+        2
+    );
+    let text = p["timeline_panel"].as_str().unwrap();
+    assert!(text.contains("q holds a slice of the String that id’s result refers to."));
+    assert!(!text.contains("z holds the immutable reference returned by id."));
+    assert!(text.contains("By id’s signature, using z would keep s borrowed."));
+}
+
+#[test]
+fn a_converted_argument_highlights_both_calls_and_the_original_borrow() {
+    let p = draw("34/str_return");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut signs = marks(&doc, "fn").filter(|&n| at(n, "9", "id"));
+    let name = signs.next().unwrap();
+    let sign = signs.next().unwrap();
+    assert!(signs.next().is_none());
+    assert_eq!(name.attribute("data-rv-var"), sign.attribute("data-rv-var"));
+    assert_eq!(details(name)["items"][0]["fact"], json!({"Function":3}));
+    assert_eq!(details(sign)["items"][0]["fact"], json!({"Event":3}));
+    assert_eq!(sign.attribute("data-tooltip-text"),Some("id returns an immutable reference to a String. A slice of that String is passed to first. Using it keeps s borrowed."));
+    assert_eq!(
+        details(sign)["pieces"],
+        json!([[[9, 18, 20]], [[9, 12, 17]], [[9, 21, 23]]])
+    );
+    let returned = marks(&doc, "arrow").find(|&n| at(n, "4", "s")).unwrap();
+    assert_eq!(returned.attribute("data-rv-event"), Some("slice"));
+    assert_eq!(
+        returned.attribute("data-tooltip-text"),
+        Some("A slice of the String that s refers to goes to the caller.")
+    );
+
+    let p = draw("34/coerced_inputs");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for name in ["x", "y"] {
+        let borrow = marks(&doc, "arrow").find(|&n| at(n, "8", name)).unwrap();
+        assert_eq!(borrow.attribute("data-rv-event"), Some("borrow"));
+        let expected=format!("{name} is borrowed immutably as a string slice by longest. Its result goes to r, so this borrow ends on L10.");
+        assert!(borrow
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(&expected));
+    }
+    let result = marks(&doc, "arrow")
+        .find(|&n| at(n, "8", "longest"))
+        .unwrap();
+    assert_eq!(result.attribute("data-rv-event"), Some("copy"));
+    assert_eq!(
+        details(result)["pieces"],
+        json!([[[8, 12, 19]], [[8, 8, 9]], [[8, 20, 22]], [[8, 24, 26]]])
+    );
+}
+
+#[test]
 fn only_the_method_arrow_names_the_storage() {
     let p = draw("32/namesake");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();

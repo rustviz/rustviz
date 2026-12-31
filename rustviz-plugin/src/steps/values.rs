@@ -55,6 +55,7 @@ struct Frame<'a> {
     events: Vec<Event>,
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
+    slices: std::collections::BTreeSet<Id>,
 }
 
 impl Frame<'_> {
@@ -291,6 +292,16 @@ impl Frame<'_> {
             }),
             Form::Read(place) => {
                 self.read(*place, if e.ty.moves() { Mode::Move } else { Mode::Copy })
+            }
+            Form::Slice(value) => {
+                let p = self.expression(value, unit_end)?;
+                let Input::From(operand) = p.input else {
+                    return Err(Error::Carrier);
+                };
+                if !self.slices.insert(operand) {
+                    return Err(Error::Carrier);
+                }
+                Ok(p)
             }
             Form::Borrow {
                 source: place,
@@ -678,6 +689,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<History> {
         events: vec![],
         cuts: vec![],
         forwarded: Default::default(),
+        slices: Default::default(),
         closes: vec![],
     };
     for slot in 0..f.parameters {
@@ -687,6 +699,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<History> {
     frame.scope(&f.body, &f.result, Destination::Caller, true)?;
     let mut shared = carriers::predict(f, &frame.events, &frame.closes)?;
     shared.forwarded = frame.forwarded;
+    shared.slices = frame.slices;
     Ok(History {
         turns: frame.turns,
         gaps: answer(f, &frame.events, frame.cuts, &shared),

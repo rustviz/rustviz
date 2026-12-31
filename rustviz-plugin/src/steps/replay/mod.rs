@@ -115,6 +115,7 @@ struct Machine<'a, 'tcx> {
     turns: Vec<Turn>,
     visits: Vec<control::Visit>,
     open: Vec<usize>,
+    slices: std::collections::BTreeMap<usize, Id>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
     outline: Outline,
@@ -734,6 +735,27 @@ impl<'tcx> Machine<'_, 'tcx> {
                     self.destruction(bb, place.local, *replace)?;
                     *target
                 }
+                // The compiler did not call a written function here.
+                // Consume one scratch and forward its exact supplier.
+                // The loan replay will verify the private call edges.
+                T::Call {
+                    call_source: mir::CallSource::OverloadedOperator,
+                    args,
+                    destination,
+                    target: Some(target),
+                    ..
+                } => {
+                    let [arg] = &args[..] else {
+                        return Err(Error::Operand);
+                    };
+                    let value = self.operand(&arg.node, arg.span)?;
+                    let Input::From(supplier) = value.input else {
+                        return Err(Error::Operand);
+                    };
+                    self.slices.insert(self.path.len() - 1, supplier);
+                    self.store(destination.local, value, t.source_info.span)?;
+                    *target
+                }
                 T::Call {
                     func,
                     args,
@@ -1001,6 +1023,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             turns: vec![],
             visits: vec![],
             open: vec![],
+            slices: Default::default(),
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,

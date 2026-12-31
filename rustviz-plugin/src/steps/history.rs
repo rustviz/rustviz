@@ -373,6 +373,9 @@ pub(super) struct Through {
 /// issue on its single path. Those are checks on the records.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
+    /// Supplier events whose &String operand is used as a slice.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub slices: std::collections::BTreeSet<Id>,
     /// Keyed by the Enter or Write supplying the reference.
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
@@ -396,7 +399,8 @@ pub(super) struct Shared {
 
 impl Shared {
     fn empty(&self) -> bool {
-        self.references.is_empty()
+        self.slices.is_empty()
+            && self.references.is_empty()
             && self.loans.is_empty()
             && self.results.is_empty()
             && self.forwarded.is_empty()

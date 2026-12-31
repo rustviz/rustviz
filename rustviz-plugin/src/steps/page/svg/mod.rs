@@ -1,6 +1,7 @@
 //! One constructor for text, source references and their SVG marks.
 //! The caller supplies every word before this module assigns any ink.
 use super::{layout::*, model::*, *};
+use crate::steps::words::Claim;
 use std::fmt::Write;
 
 mod code;
@@ -485,6 +486,17 @@ impl Artist<'_> {
             _ if matches!(arrow.word.fact, Fact::Release(_)) => "end_borrow",
             _ if loan.is_some() => "borrow",
             Port::Caller => "init_ref_param",
+            _ if matches!(
+                arrow.word.claim,
+                Claim::SliceRead(..)
+                    | Claim::ReferenceResult {
+                        form: crate::steps::words::ResultForm::Converted,
+                        ..
+                    }
+            ) =>
+            {
+                "slice"
+            }
             _ if arrow.moved => "move",
             _ => "copy",
         };

@@ -68,7 +68,7 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
             } if !cold => target,
             T::Call {
                 target: Some(target),
-                call_source: mir::CallSource::Normal,
+                call_source: mir::CallSource::Normal | mir::CallSource::OverloadedOperator,
                 ..
             } if !cold => target,
             T::Call { .. } => return Err((Call, at)),
