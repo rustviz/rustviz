@@ -798,3 +798,42 @@ fn a_result_cannot_lose_one_input_or_certify_a_target() {
         assert!(publish(&file, &records, page::render(&file, &records)).is_err());
     });
 }
+
+#[test]
+fn reference_call_statements_and_forwarded_results_need_their_own_signs() {
+    for (name, phrase) in [
+        (
+            "30/last_use",
+            "The immutable reference that id returns isn’t used.",
+        ),
+        (
+            "30/forward",
+            "The immutable reference that keep returns is passed to see.",
+        ),
+    ] {
+        with_compiler(name, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let mut p = page::render(&file, &records);
+            let range = {
+                let doc = Document::parse(&p.timeline_panel).unwrap();
+                doc.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some("fn")
+                            && n.attribute("data-tooltip-text")
+                                .is_some_and(|s| s.contains(phrase))
+                    })
+                    .unwrap()
+                    .range()
+            };
+            p.timeline_panel.replace_range(range, "");
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(
+                publish(&file, &records, p).is_err(),
+                "missing sign for {name}"
+            );
+        });
+    }
+}

@@ -412,3 +412,24 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
         }
     });
 }
+
+#[test]
+fn a_correct_first_loss_does_not_excuse_an_omitted_second_conflict() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("30/longest", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "replace")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut h = values::evaluate(&f).unwrap();
+        let run = |h: &History| check(tcx, &file, def, &f, h, &chain);
+        run(&h).unwrap();
+        let z = h.shared.references.values_mut().next().unwrap();
+        assert!(matches!(z.lost, Some(Loss::Move(_))));
+        assert!(matches!(z.conflicts.remove(0), (2, Loss::Replace(_))));
+        assert!(matches!(run(&h), Err(Error::Different { .. })));
+    });
+}

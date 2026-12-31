@@ -418,6 +418,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     slot,
                     origin,
                     lost: None,
+                    conflicts: vec![],
                 },
             );
         }
@@ -582,6 +583,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     slot,
                     origin,
                     lost: None,
+                    conflicts: vec![],
                 },
             );
             Some(id)
@@ -793,6 +795,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     loss = Some(Loss::Close(owner));
                 }
                 if let Some(cause) = loss {
+                    value.conflicts.push((k, cause));
                     // Compare by the instruction that spoils this use.
                     // Several storage ends can share a written brace.
                     let at = match cause {

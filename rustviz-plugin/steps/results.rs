@@ -82,7 +82,11 @@ fn an_opaque_body_does_not_hide_the_return_rule() {
     let rows = checked("30/longest");
     assert_eq!(
         ledger(&rows),
-        [("longest", "Outside"), ("caller", "Inside")]
+        [
+            ("longest", "Outside"),
+            ("caller", "Inside"),
+            ("replace", "Inside")
+        ]
     );
     assert_eq!(rows[0]["written"]["Err"]["reason"], "Branch");
     let h = &rows[1]["values"]["Ok"];
@@ -166,5 +170,27 @@ fn rustc_checks_each_link_and_each_release_at_the_original_gap() {
         "read",
         "let probe = r;",
         &[("E0597", 20, 22)],
+    );
+}
+
+#[test]
+fn the_move_of_y_precedes_the_drop_of_x_on_the_same_line() {
+    let rows = checked("30/longest");
+    let h = &rows[2]["values"]["Ok"];
+    let z = &h["shared"]["references"]["6"];
+    assert_eq!(&ops(h)[8..11], &[("Read", 17), ("Drop", 17), ("Write", 17)]);
+    assert_eq!(z["conflicts"], json!([[2,{"Replace":9}],[3,{"Move":8}]]));
+    assert_eq!(z["lost"], json!({"Move":8}));
+    assert_eq!(gap(h, 18)[2]["invalid"], z["lost"]);
+    let src = include_str!("30/longest.rs");
+    check_edit(src, h, 17, 2, "read", "z;", &[]);
+    check_edit(
+        src,
+        h,
+        18,
+        2,
+        "read",
+        "z;",
+        &[("E0506", 17, 16), ("E0505", 17, 16)],
     );
 }

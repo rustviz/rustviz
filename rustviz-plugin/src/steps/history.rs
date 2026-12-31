@@ -347,6 +347,11 @@ pub(super) enum Loss {
 pub(super) struct Reference {
     pub slot: Slot,
     pub origin: Origin,
+    /// The first conflicting operation per issue before this slot
+    /// closes, in issue order. A single later read may cross several.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<(Id, Loss)>,
+    /// Earliest in execution order. This is where the stroke changes.
     pub lost: Option<Loss>,
 }
 

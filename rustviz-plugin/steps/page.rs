@@ -1483,7 +1483,13 @@ fn a_reference_result_has_one_arrow_and_a_range_for_each_requirement() {
     let mut input = 0;
     let mut output = 0;
     let mut released = 0;
-    for a in arrows {
+    for a in arrows.filter(|m| {
+        m.attribute("data-rv-line")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            <= 13
+    }) {
         let text = a.attribute("data-tooltip-text").unwrap();
         let d = details(a);
         let role = a.attribute("data-rv-event").unwrap();
@@ -1512,6 +1518,32 @@ fn a_reference_result_has_one_arrow_and_a_range_for_each_requirement() {
         .as_str()
         .unwrap()
         .contains("points to"));
+}
+
+#[test]
+fn the_expired_result_names_the_move_and_links_both_issues() {
+    let page = draw("30/longest");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let marks: Vec<_> = marks(&doc, "line")
+        .filter(|m| {
+            m.attribute("data-rv-label") == Some("z") && m.attribute("data-rv-line") == Some("17")
+        })
+        .collect();
+    let [z] = marks[..] else {
+        panic!("expected the break after x = y")
+    };
+    assert_eq!(z.attribute("data-tooltip-text"), Some("y moved on L17, so you can’t use z. The result of longest requires the old value of y."));
+    assert_eq!(
+        details(z)["pieces"],
+        json!([
+            [[16, 8, 9]],
+            [[16, 12, 19]],
+            [[16, 21, 22]],
+            [[15, 26, 27]],
+            [[16, 25, 26]],
+            [[17, 8, 9]]
+        ])
+    );
 }
 
 #[test]

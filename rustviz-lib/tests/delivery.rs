@@ -348,7 +348,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "longest",
             include_str!("../../rustviz-plugin/steps/30/longest.rs"),
-            (1, 0, 1),
+            (2, 0, 1),
         ),
         (
             "positions",

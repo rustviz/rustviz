@@ -131,6 +131,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         slot,
                         origin,
                         lost: None,
+                        conflicts: vec![],
                     },
                 );
                 (slot, id)
@@ -184,27 +185,25 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         let slot = r.slot;
         // Compare in event order. A close at cut k precedes event k.
         // For simultaneous storage ends take the last declared owner.
-        r.lost = r
-            .origin
-            .issues(&shared.results)
-            .iter()
-            .filter_map(|issue| {
-                let loan = &shared.loans[issue];
-                match losses.get(&loan.receipt) {
-                    Some(&cause @ (Loss::Move(k) | Loss::Replace(k))) if k < ends[slot] => {
-                        Some(((k, usize::MAX), cause))
-                    }
-                    None if f.bindings[loan.owner].scope.end < f.bindings[slot].scope.end => {
-                        Some((
-                            (ends[loan.owner], usize::MAX - loan.owner),
-                            Loss::Close(loan.owner),
-                        ))
-                    }
-                    _ => None,
+        let mut first = None;
+        for &issue in r.origin.issues(&shared.results) {
+            let loan = &shared.loans[&issue];
+            let (order, cause) = match losses.get(&loan.receipt) {
+                Some(&cause @ (Loss::Move(k) | Loss::Replace(k))) if k < ends[slot] => {
+                    ((k, usize::MAX), cause)
                 }
-            })
-            .min_by_key(|(key, _)| *key)
-            .map(|(_, loss)| loss);
+                None if f.bindings[loan.owner].scope.end < f.bindings[slot].scope.end => (
+                    (ends[loan.owner], usize::MAX - loan.owner),
+                    Loss::Close(loan.owner),
+                ),
+                _ => continue,
+            };
+            r.conflicts.push((issue, cause));
+            if first.is_none_or(|(old, _)| order < old) {
+                first = Some((order, cause));
+            }
+        }
+        r.lost = first.map(|(_, loss)| loss);
     }
     Ok(shared)
 }

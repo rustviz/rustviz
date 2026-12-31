@@ -100,7 +100,12 @@ in issue order for ties. A later incompatible move, replacement or
 storage end of *any* required owner rules out a new use. Such a use
 would extend every contributing route back across that conflict.
 Before the first conflict the extra demand crosses only compatible
-operations. A new occupant cannot restore the old one.
+operations. A new occupant cannot restore the old one. Retain the first conflict
+for **each** issue through the lifetime of the receiving slot, then
+take the earliest in instruction order for the stroke. In
+[replace](30/longest.rs), a later use of z conflicts with both the
+assignment to x and the move of y. The move happens first, even though
+the diagnostic for the assignment can come first.
 
 ## What survives on the page?
 

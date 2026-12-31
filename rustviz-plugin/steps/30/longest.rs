@@ -11,3 +11,8 @@ fn caller(mut x: String, mut y: String) {
     y = String::from("another");
     let end = x;
 }
+
+fn replace(mut x: String, y: String) {
+    let z = longest(&x, &y);
+    x = y;
+}
