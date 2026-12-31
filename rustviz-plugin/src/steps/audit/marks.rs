@@ -381,7 +381,8 @@ fn diamond(
     free: &mut BTreeSet<Fact>,
 ) -> Result<()> {
     let id = mark.index('d', owner)?;
-    let number = c.builds.get(&id).context("unassigned diamond")?.0;
+    let descriptor = c.builds.get(&id).context("unassigned diamond")?;
+    let number = descriptor.number;
     let port = Subject::Build(id, number);
     mark.subject(grid, owner, c, port)?;
     let [hit, outline, label] = children(mark.el)?;
@@ -424,7 +425,9 @@ fn diamond(
     )?;
     let row = if let Some(event) = geo.sign(port, x, y)? {
         let t = &c.transfers[&event];
-        mark.caption()?.verify(grid, [&t.word])?;
+        let identity = (t.from == port).then_some(&descriptor.identity);
+        mark.caption()?
+            .verify(grid, std::iter::once(&t.word).chain(identity))?;
         t.row
     } else {
         let key = mark.caption()?.items[0].fact;
@@ -433,7 +436,9 @@ fn diamond(
             port == *which && free.insert(key),
             "wrong or repeated standalone diamond"
         );
-        mark.caption()?.verify(grid, [sentence])?;
+        let identity = (key == Fact::Event(id)).then_some(&descriptor.identity);
+        mark.caption()?
+            .verify(grid, std::iter::once(sentence).chain(identity))?;
         geo.payment(key, y)?;
         *row
     };

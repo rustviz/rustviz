@@ -133,6 +133,18 @@ pub(super) struct Contribution {
     pub element: Element,
 }
 
+impl Contribution {
+    // The complete expression is the literal, even when grouped.
+    // Keep its operand, cut and bits in the history. An assignment
+    // producing () or a block ending in a literal is a delivery.
+    pub fn written_constant(&self) -> bool {
+        matches!(&self.element, Element::Constant {
+            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } },
+            ..
+        } if *site == self.field.expression)
+    }
+}
+
 /// Each read is its own occurrence, even in pair(x, x). A receipt
 /// names an Enter or Write event. An operand names a Read, Call, Build or Compute.
 #[derive(Debug, PartialEq, Eq, Serialize)]

@@ -68,6 +68,9 @@ impl Geometry {
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
                 for (i, f) in fields.iter().enumerate() {
+                    if f.written_constant() {
+                        continue;
+                    }
                     if let history::Element::Constant { cut, .. } = f.element {
                         literals.insert(Fact::Element(id, i), (cut, f.field.expression.end, 1));
                     }

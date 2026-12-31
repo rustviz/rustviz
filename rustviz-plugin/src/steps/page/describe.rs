@@ -485,12 +485,22 @@ impl Book<'_> {
         let mut dot = self.named(slot, word, held(self.f, slot));
         dot.installs = true;
         if let Some(prev) = self.replaced(write) {
-            let old = Claim::Replaced(
-                self.body.columns[slot].label.clone(),
-                self.f.bindings[slot].ty.clone(),
-            );
-            dot.words
-                .insert(0, Word::new(Fact::Event(prev), old, target.token));
+            // The construction arrow already names both the old
+            // drop and the incoming result, in that public order.
+            if !matches!(
+                dot.words[0].claim,
+                Claim::Finish {
+                    to: crate::steps::words::Delivery::Replace(_),
+                    ..
+                }
+            ) {
+                let old = Claim::Replaced(
+                    self.body.columns[slot].label.clone(),
+                    self.f.bindings[slot].ty.clone(),
+                );
+                dot.words
+                    .insert(0, Word::new(Fact::Event(prev), old, target.token));
+            }
             dot.drop = Some(prev);
         }
         dot
@@ -513,7 +523,7 @@ impl Book<'_> {
                         let (name, site) = &self.body.calls[&id];
                         Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
                     }
-                    Port::Build(..) => word.clone(),
+                    Port::Build(..) => return Some(self.build_sign(port, word.clone())),
                     _ => return None,
                 };
                 Some(Sign {

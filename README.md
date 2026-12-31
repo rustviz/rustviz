@@ -319,6 +319,12 @@ a value, pass it to a function, return it or borrow it as a whole.
 that Rust keeps. Moving a value and dropping it are separate questions.
 Try the [Ticket example](rustviz-plugin/steps/13/tickets.rs).
 
+When [constructing a whole](rustviz-plugin/steps/14-construction.md),
+give every field once. In `let p = Pair(a, b);` both arrows go to p.
+A numbered diamond keeps the inputs and result together when another
+action comes between them or the result has no new binding. Hover over
+the [examples](rustviz-plugin/steps/14/fields.rs) to follow each input.
+
 Functions using mutable borrows, projections, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function

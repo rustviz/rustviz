@@ -8,6 +8,7 @@ pub(super) enum Fact {
     Fixed(Slot),
     Event(Id),
     Element(Id, usize),
+    ResultType(Id),
     /// Issue and loan end, both checked against the observed call.
     Direct(Id, Id),
     /// Index in the observed sequence of loan ends.
@@ -88,34 +89,36 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             product: p,
             assembly,
         } => {
-            let mut field = format!("{position} of {}", p.ty.spelling());
-            if let Some(name) = &p.variant {
-                field.push_str(&format!("::{name}"));
-            }
             let origin = match from {
-                Supply::Move(x) => format!("{x} moves "),
-                Supply::Copy(x) => format!("{x} is copied "),
-                Supply::Call(f) => format!("{f} supplies "),
-                Supply::Calculation => "This calculation supplies ".into(),
-                Supply::Literal => "This literal supplies ".into(),
-                Supply::Unit => "This expression supplies () as ".into(),
-                Supply::Built(n, other) => {
-                    ensure!(
-                        text.contains(&format!(" {}. It supplies ", product(other))),
-                        "missing inner variant"
-                    );
-                    format!("◇{n} makes ")
-                }
+                Supply::Move(x) => format!("{x} moves"),
+                Supply::Copy(x) => format!("{x} is copied"),
+                Supply::Call(f, ty) => format!(
+                    "The result of {f} {}",
+                    if ty.moves() { "moves" } else { "goes" }
+                ),
+                Supply::Calculation => "The result of this calculation goes".into(),
+                Supply::Block => "The result of this block goes".into(),
+                Supply::Unit => "The unit value () goes".into(),
+                Supply::Built(n, ty) => format!(
+                    "◇{n} is complete. It {}",
+                    if ty.moves() { "moves" } else { "goes" }
+                ),
             };
-            ensure!(text.starts_with(&origin), "field supplier");
-            let end = match assembly {
-                Assembly::Binding(x) => format!("{field} for {x}."),
-                Assembly::Number(n) if matches!(from, Supply::Move(_) | Supply::Copy(_)) => {
-                    format!("to ◇{n} for {field}.")
-                }
-                Assembly::Number(n) => format!("{field} at ◇{n}."),
+            let destination = text.strip_prefix(&origin).context("field supplier")?;
+            let (target, annotation) = match assembly {
+                Assembly::Binding(x) => (
+                    x.clone(),
+                    p.variant
+                        .as_ref()
+                        .map(|v| format!(" of {v}"))
+                        .unwrap_or_default(),
+                ),
+                Assembly::Number(n) => (format!("◇{n}, a new {}", p.ty.spelling()), String::new()),
             };
-            ensure!(text.ends_with(&end), "field recipient")
+            ensure!(
+                destination == format!(" into {target} ({position}{annotation})."),
+                "field recipient"
+            )
         }
         Claim::Fresh(name, p) => {
             let verb = if p.ty.needs_drop() { "owns" } else { "holds" };
@@ -125,37 +128,40 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "wrong construction receipt"
             )
         }
-        Claim::Made(n, p) => ensure!(
-            text.starts_with(&format!("◇{n} makes "))
-                && text.ends_with(&format!(" {}.", product(p))),
-            "wrong construction"
+        Claim::ResultType(n, p) => ensure!(
+            text.starts_with(&format!("◇{n} is ")) && text.ends_with(&format!(" {}.", product(p))),
+            "wrong construction type or variant"
         ),
-        Claim::Receives(x, n) => ensure!(
-            text == format!("{x} receives the result of ◇{n}."),
-            "wrong installation"
-        ),
-        Claim::Finish {
-            number: n,
-            product: p,
-            to,
-        } => {
-            let start = match to {
-                Delivery::AfterDrop(x) => format!("After the old value of {x} drops, ◇{n} makes "),
-                _ => format!("◇{n} makes "),
-            };
-            let end = match to {
-                Delivery::Named(x) | Delivery::AfterDrop(x) => format!(" for {x}."),
-                Delivery::BeforeDrop(x) => {
-                    format!(" before the old value of {x} drops. Then {x} receives it.")
+        Claim::Finish { number: n, ty, to } => {
+            let first = format!("◇{n}");
+            let rest = text
+                .strip_prefix(&first)
+                .context("wrong completed product")?;
+            match to {
+                Delivery::Replace(x) => ensure!(
+                    ty.needs_drop()
+                        && rest
+                            == format!(" moves into {x}. The old value of {x} is dropped first."),
+                    "wrong arrival or old drop"
+                ),
+                Delivery::Unused => ensure!(
+                    !ty.needs_drop() && rest == " is complete and isn’t kept.",
+                    "wrong discard"
+                ),
+                to => {
+                    let target = match to {
+                        Delivery::Named(x) => format!("into {x}"),
+                        Delivery::Caller => "to the caller".into(),
+                        Delivery::Call(f) => format!("to {f}"),
+                        _ => bail!("unknown delivery"),
+                    };
+                    let verb = if ty.moves() { "moves" } else { "goes" };
+                    ensure!(
+                        rest == format!(" is complete. It {verb} {target}."),
+                        "wrong delivery"
+                    )
                 }
-                Delivery::Caller => " for the caller.".into(),
-                Delivery::Call(f) => format!(" and passes it to {f}."),
-                Delivery::Unused => ". Its value isn’t kept.".into(),
-            };
-            ensure!(
-                text.starts_with(&start) && text.ends_with(&format!(" {}{end}", product(p))),
-                "result, target or order"
-            )
+            }
         }
         Claim::Full(name, ty) => {
             let verb = if ty.needs_drop() { "owns" } else { "holds" };

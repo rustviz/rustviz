@@ -321,6 +321,11 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 12),
         ),
         (
+            "constants",
+            include_str!("../../rustviz-plugin/steps/14/constants.rs"),
+            (5, 0, 0),
+        ),
+        (
             "fields",
             include_str!("../../rustviz-plugin/steps/14/fields.rs"),
             (5, 0, 0),

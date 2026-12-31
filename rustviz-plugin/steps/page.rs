@@ -1394,10 +1394,11 @@ fn a_fresh_pair_has_two_direct_arrows_and_one_final_receipt() {
         assert_eq!(arrow.attribute("data-rv-to-label"), Some("p"));
         assert_eq!(arrow.attribute("data-rv-label"), Some(["a", "b"][i]));
         assert_eq!(arrow.attribute("data-rv-event"), Some("move"));
-        assert!(arrow
-            .attribute("data-tooltip-text")
-            .unwrap()
-            .contains(&format!("field {i} of Pair")));
+        let who = ["a", "b"][i];
+        assert_eq!(
+            arrow.attribute("data-tooltip-text").unwrap(),
+            format!("{who} moves into p (field {i}).")
+        );
     }
     let receipts: Vec<_> = marks(&doc, "dot")
         .filter(here)
@@ -1427,50 +1428,91 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
         && n.attribute("data-tooltip-text")
             .unwrap()
             .contains("Message (Label)")));
-    assert!(marks(&doc, "arrow")
-        .any(|n| at(n, "17", "◇2") && n.attribute("data-rv-to-label") == Some("◇1")));
+    assert!(marks(&doc, "arrow").any(|n| at(n, "12", "text")
+        && n.attribute("data-tooltip-text") == Some("text moves into tag (field 0 of Label).")));
+    assert!(marks(&doc, "arrow").any(|n| at(n, "17", "name")
+        && n.attribute("data-tooltip-text")
+            == Some("name moves into ◇2, a new Message (field name).")));
+    assert!(marks(&doc, "arrow").any(|n| at(n, "17", "◇2")
+        && n.attribute("data-rv-to-label") == Some("◇1")
+        && n.attribute("data-tooltip-text")
+            == Some("◇2 is complete. It moves into ◇1, a new Option<Message> (field 0).")));
+    // Only the named field and the completed result touch ◇2.
+    let signs: Vec<_> = marks(&doc, "build")
+        .filter(|&n| at(n, "17", "◇2"))
+        .collect();
+    assert_eq!(signs.len(), 2);
+    assert!(signs.iter().any(|n| n
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .contains("Message (Order)")));
+
     let page = draw("14/replace_whole");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    for (line, start, order) in [
-        (
-            "7",
-            "The old value of p is dropped here. ◇1 makes a (String, String).",
-            "After the old value",
-        ),
-        (
-            "12",
-            "◇1 makes a Pair. The old value of p is dropped here.",
-            "before the old value",
-        ),
-    ] {
+    let text = "◇1 moves into p. The old value of p is dropped first.";
+    for line in ["7", "12"] {
         let receipt = marks(&doc, "dot").find(|&n| at(n, line, "p")).unwrap();
         assert_eq!(receipt.attribute("data-rv-drop"), Some("true"));
-        let expected = format!("{start} p receives the result of ◇1.");
-        assert_eq!(
-            receipt.attribute("data-tooltip-text"),
-            Some(expected.as_str())
-        );
-        let items = details(receipt);
-        let ids: Vec<_> = items["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["fact"]["Event"].as_u64().unwrap())
-            .collect();
-        assert_eq!(ids, [ids[0], ids[0] + 1, ids[0] + 2]);
         let arrow = marks(&doc, "arrow").find(|&n| at(n, line, "◇1")).unwrap();
-        assert!(arrow
-            .attribute("data-tooltip-text")
+        for mark in [receipt, arrow] {
+            assert_eq!(mark.attribute("data-tooltip-text"), Some(text));
+        }
+        // The arrow names the exact assembly that reaches this
+        // receipt. Its private order with the drop still differs.
+        assert_eq!(details(arrow), details(receipt));
+        let items = details(receipt);
+        assert_eq!(items["items"].as_array().unwrap().len(), 1);
+        let build = items["items"][0]["fact"]["Event"].as_i64().unwrap();
+        let drop = receipt
+            .attribute("data-rv-destruction")
             .unwrap()
-            .contains(order));
+            .parse::<i64>()
+            .unwrap();
+        assert_eq!(build - drop, if line == "7" { 1 } else { -1 });
     }
     let page = draw("14/ingredients");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let mark = marks(&doc, "build").find(|&n| at(n, "4", "◇1")).unwrap();
-    assert!(mark
-        .attribute("data-tooltip-text")
-        .unwrap()
-        .contains("literal"));
-    assert_eq!(details(mark)["pieces"][0][0], json!([4, 16, 17]));
+    assert!(!marks(&doc, "build").any(|n| at(n, "4", "◇1")));
+    assert!(marks(&doc, "build").any(|n| at(n, "5", "◇1")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("calculation")));
+    assert!(marks(&doc, "build").any(|n| at(n, "23", "◇1")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("unit value")));
     draw("14/waiting");
+}
+
+#[test]
+fn literal_fields_have_no_track_of_their_own() {
+    let page = draw("14/constants");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let count = |kind, line| {
+        marks(&doc, kind)
+            .filter(|n| n.attribute("data-rv-line") == Some(line))
+            .count()
+    };
+    for line in ["9", "13"] {
+        assert_eq!(count("dot", line), 1);
+        assert_eq!(count("arrow", line), 0);
+        assert_eq!(count("build", line), 0);
+    }
+    for line in ["17", "18", "19"] {
+        assert_eq!(count("dot", line), 2);
+        assert_eq!(count("arrow", line), 1);
+        assert_eq!(count("build", line), 0);
+    }
+    let arrow = marks(&doc, "arrow").find(|&n| at(n, "18", "n")).unwrap();
+    assert_eq!(
+        arrow.attribute("data-tooltip-text"),
+        Some("n is copied into other (element 1).")
+    );
+    assert!(marks(&doc, "arrow").any(|n| at(n, "23", "◇2")
+        && n.attribute("data-tooltip-text")
+            == Some("◇2 is complete. It goes into ◇1, a new Option<((), i32)> (field 0).")));
+    assert!(marks(&doc, "build").any(|n| at(n, "30", "◇1")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("◇1 is a Reply (No).")));
 }

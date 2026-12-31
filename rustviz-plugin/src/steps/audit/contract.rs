@@ -130,13 +130,19 @@ pub(super) struct Transfer {
     pub sign: Vec<Sentence>,
 }
 
+pub(super) struct Diamond {
+    pub number: usize,
+    pub label: String,
+    pub identity: Sentence,
+}
+
 #[derive(Default)]
 pub(super) struct Contract {
     pub columns: Vec<Column>,
     pub transfers: BTreeMap<Id, Transfer>,
     pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
     pub calls: BTreeMap<Id, (String, Site)>,
-    pub builds: BTreeMap<Id, (usize, String)>,
+    pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
     fresh: BTreeMap<Id, (Id, written::Place)>,
@@ -190,7 +196,7 @@ impl Contract {
         match p {
             Subject::Slot(s) => &self.columns[s].label,
             Subject::Call(i) => &self.calls[&i].0,
-            Subject::Build(i, _) => &self.builds[&i].1,
+            Subject::Build(i, _) => &self.builds[&i].label,
             Subject::Caller => "caller",
             Subject::Literal => "literal",
         }

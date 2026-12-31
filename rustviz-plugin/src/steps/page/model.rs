@@ -9,6 +9,7 @@ pub(super) enum Fact {
     Fixed(Slot),
     Event(Id),
     Element(Id, usize),
+    ResultType(Id),
     /// Direct argument and its end at the same mark.
     Direct(Id, Id),
     /// Index in Shared::ends.

@@ -125,8 +125,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             (None, None)
         };
-        // The input will be marked at its own delivery. A silent read
-        // need not last through a different field evaluated later.
+        // Each input costs a position even if a direct literal needs
+        // no mark. A calculation is delivered before the next field.
         let value = self.expr(arg, Use::Finish)?;
         self.charge(value.site);
         let field = Field {

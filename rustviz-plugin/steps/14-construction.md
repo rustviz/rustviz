@@ -75,14 +75,13 @@ failed division could seem to precede both inputs.
 
 Record the constant at the cut following evaluation of its field,
 before evaluation of the next. A direct literal uses its token row.
-If the expression runs statements or supplies unit by an assignment
-or a block, the mark uses its completion row. The mark for a block
-result of this kind denotes delivery out of the block. Preserve the
-inner witness as well. Order constants at a common cut by the ends
-of the field expressions, interleaving block closures by their ends
-and putting the closure first on equality. In particular a statement
-supplying implicit unit can have an effect to its left at the very
-same line.
+It remains in both histories even when drawn only in the source.
+A block or assignment delivering such a result uses its completion
+row. Preserve the inner witness as well. Order constants at a common
+cut by the ends of the field expressions, interleaving block closures
+by their ends and putting the closure first on equality. In particular
+an assignment delivering implicit unit can have an effect to its left
+on the very same line.
 
 **Finish.** With every position filled, consume the saved inputs by
 the bijection and produce one result. The only new named state can
@@ -230,9 +229,14 @@ interior.
 Compare the two complete histories first. The consumer of each
 producer determines the mark owed. A read, call result, calculated
 result or child product that supplies a field has one contribution
-there. A literal has its own obligation indexed by construction and
-written ordinal. No event is needed for a fresh lookup at finish.
-There is none.
+there. **A field that is a written constant has no mark of its own,
+since the source shows it.** This includes grouped literals, folded
+negative literals and `()`. The literal's span covers the complete
+field expression. Its delivery moves no owner and cannot end a loan.
+An assignment or block can produce the same constant. Its delivery
+out of that expression still has an obligation indexed by construction
+and written ordinal. See `units` in [ingredients](14/ingredients.rs).
+No event is needed for a fresh lookup at finish. There is none.
 
 The [page writer](../src/steps/page/describe/construction.rs) can
 use the column of a new binding directly when its completion writes
@@ -241,31 +245,48 @@ through completion, there is no inner block, and no gap or loan
 end separates them. Check backwards from the write. An immediate
 takes no event but must have exactly the current cut. For
 `let p = Pair(a, b)` both arrows go to `p`. Only the final receipt
-turns on its full stroke. It can share the last input dot on the
-same row. Earlier short dashes give no right to use `p`. With no
-inputs a single receipt suffices.
+turns on its full stroke. It can share the last visible input dot
+on the same row. The only possible remaining inputs then are
+written constants. Earlier short dashes give no right to use `p`.
+With no visible inputs a single receipt suffices. Both `point` and
+`units` in [constants](14/constants.rs) have one receipt.
 
 Otherwise assign a numbered diamond in order of constructor heads
-within the function. Each input goes to that number when supplied.
-The finished value goes from the same number to its consumer.
-With two numbered endpoints one arrow serves both roles. A literal
-or calculation has no source column. Give it a dot on the new
-column or its own diamond. An unkept result without glue has just
-a completion sign. The ordinary temporary and triangle remain due
-when the discarded product needs destruction.
+within the function. Each visible input goes to that number when
+delivered. The finished value goes from the same number to its
+consumer. With two numbered endpoints one arrow serves both roles.
+A calculation or block ending in a constant has no source column.
+Give that result a dot on a fresh column or its own diamond. An
+unkept result without glue has just a completion sign. The ordinary
+temporary and triangle remain due when the discarded product needs
+destruction. Require the type and resolved variant at the outgoing
+diamond, even when no inputs arrive. A fresh column has them on the
+receipt. A fresh Copy result has no previous binding to lose. The
+thin arrow to its consumer says where it goes.
 
 The [page reader](../src/steps/audit/contract/construction.rs)
 starts at the first contribution and checks forward, deriving
 positions, intervening effects, destination and numbering from the
 compiler history and declarations. It requires the exact words and
-links for each contribution and completion. A replacing receipt
-gives three sentences with three consecutive event identities in
-the order above. Each names the actual participant. The triangle
-belongs to the old receipt, the outgoing stroke to the new one.
+links for each contribution and completion.
+
+For a replacement the reader still requires the three consecutive
+actions in the order above. Project the two rows of the table onto
+public accesses. Packing the saved inputs touches no named place,
+performs no call, introduces no loan and admits no edit. There is
+no intervening field evaluation or block end. Under the ordinary
+continuation premise both orders therefore have the same public
+effect, dropping the old receipt and then installing the new one.
+An extension of an old reference encounters that same drop first.
+Check one caption on the arrow and receiving dot saying exactly
+that. Require the exact destruction identity on the triangle and
+the actual product as the source. The outgoing stroke belongs to
+the new receipt.
+
 The [geometry check](../src/steps/audit/tracks.rs) requires each
-payment at its ordered height, including constants between closures.
-Only the indicated final input and installation, or the specified
-replacement actions, can share the completion height. Check each
+payment at its ordered height, including block results between closures.
+Only the indicated final visible input and installation, or the
+specified replacement actions, can share the completion height. Check each
 arrow at its actual endpoints, each drawn numeral and hit area,
 and discharge unattached signs separately. Neither a later field
 of the same type nor another occurrence of the same call or sign
@@ -281,9 +302,13 @@ hover. Follow its links to the supplier, any written field label,
 the constructor head and, when present, the binding. Shorthand
 can put two roles on one token. The two roles still have different
 places in the sentence. Even if `None` is an alias for `Some` the
-hover names Some. The completion names the result's destination
-or its role in the enclosing construction. Follow the full stroke
-only from the receipt. Read the joint replacement in sentence order.
+hover names Some. For `Answer` in [constants](14/constants.rs)
+read the outgoing sign to recover No. Read literal fields directly
+in the linked source in their written positions. The completion
+names the result's destination or its role in the enclosing
+construction. Follow the full stroke only from the receipt. The
+old drop at a joint replacement comes first. Its order relative
+to private packing is outside the displayed flow.
 
 These instructions determine the ordered inputs, the position map
 and the unique result of every visible construction by induction

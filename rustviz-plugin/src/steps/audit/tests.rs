@@ -669,12 +669,12 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
         publish(&file, &records, good).unwrap();
         for (old, new) in [
             ("Message (Label)", "Message (Order)"),
-            ("Message::Order", "Message::Label"),
+            ("Message (Order)", "Message (Label)"),
             ("◇2", "◇1"),
-            ("field copies", "field name"),
+            ("field name", "field copies"),
             ("field 0", "field 1"),
             ("data-rv-to-label=\"◇1\"", "data-rv-to-label=\"◇2\""),
-            ("&quot;Element&quot;:[", "&quot;Element&quot;:[1,"),
+            ("&quot;ResultType&quot;:", "&quot;ResultType&quot;:1"),
             ("font-size:12px", "font-size:9px"),
         ] {
             let mut p = draft();
@@ -693,7 +693,7 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
                     n.attribute("data-rv-kind") == Some("build")
                         && n.attribute("data-rv-label") == Some("◇2")
                         && n.attribute("data-tooltip-text")
-                            .is_some_and(|s| s.contains("Some"))
+                            .is_some_and(|s| s.contains("Message (Order)"))
                 })
                 .unwrap();
             let numeral = endpoint.last_element_child().unwrap();
@@ -723,14 +723,17 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
 }
 
 #[test]
-fn the_three_actions_on_an_installation_dot_are_ordered() {
+fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
     with_compiler("14/replace_whole", |tcx| {
         let mut file = File::select(tcx, None).unwrap();
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         publish(&file, &records, draft()).unwrap();
-        for row in ["7", "12"] {
+        for (row, damage) in ["7", "12"]
+            .into_iter()
+            .flat_map(|row| ["destruction", "caption", "build", "link"].map(|kind| (row, kind)))
+        {
             let mut p = draft();
             let xml = &mut p.timeline_panel;
             let doc = Document::parse(xml).unwrap();
@@ -743,8 +746,26 @@ fn the_three_actions_on_an_installation_dot_are_ordered() {
             let attr = dot.attribute_node("data-rv-details").unwrap();
             let mut data: serde_json::Value = serde_json::from_str(attr.value()).unwrap();
             let items = data["items"].as_array_mut().unwrap();
-            assert_eq!(items.len(), 3);
-            items.swap(0, 1);
+            assert_eq!(items.len(), 1);
+            let drop = dot.attribute_node("data-rv-destruction").unwrap();
+            let old = drop.value().parse::<u64>().unwrap();
+            let build = items[0]["fact"]["Event"].as_u64().unwrap();
+            assert_ne!(old, build);
+            if damage == "destruction" {
+                xml.replace_range(drop.range_value(), &build.to_string());
+                Document::parse(xml).unwrap();
+                assert!(publish(&file, &records, p).is_err());
+                continue;
+            }
+            match damage {
+                "caption" => {
+                    items[0]["text"] =
+                        "◇1 moves into p. The old value of p is dropped afterwards.".into()
+                }
+                "build" => items[0]["fact"]["Event"] = old.into(),
+                "link" => items[0]["pieces"].as_array_mut().unwrap().reverse(),
+                _ => unreachable!(),
+            }
             let title = items
                 .iter()
                 .map(|v| v["text"].as_str().unwrap())
@@ -765,6 +786,43 @@ fn the_three_actions_on_an_installation_dot_are_ordered() {
             }
             Document::parse(xml).unwrap();
             assert!(publish(&file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
+    with_compiler("14/ingredients", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        // In `((), n = 1, ...)` the assignment owes a unit result
+        // even though the literal in position zero does not.
+        for damage in ["exchange", "omit", "repeat"] {
+            let mut p = draft();
+            let xml = &mut p.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let sign = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some("23")
+                        && n.attribute("data-tooltip-text")
+                            .is_some_and(|s| s.contains("unit value"))
+                })
+                .unwrap();
+            let r = sign.range();
+            let extra = match damage {
+                "exchange" => xml[r.clone()].replace("element 1", "element 0"),
+                "omit" => String::new(),
+                "repeat" => xml[r.clone()].repeat(2),
+                _ => unreachable!(),
+            };
+            assert_ne!(&xml[r.clone()], extra);
+            xml.replace_range(r, &extra);
+            Document::parse(xml).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "published {damage}");
         }
     });
 }

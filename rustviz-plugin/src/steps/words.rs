@@ -251,25 +251,17 @@ impl Product {
         }
         noun
     }
-
-    fn name(&self) -> String {
-        let mut name = self.ty.spelling();
-        if let Some(variant) = &self.variant {
-            name.push_str(&format!("::{variant}"));
-        }
-        name
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Supply {
     Move(String),
     Copy(String),
-    Call(String),
+    Call(String, Kind),
     Calculation,
-    Literal,
+    Block,
     Unit,
-    Built(usize, Product),
+    Built(usize, Kind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -281,8 +273,7 @@ pub enum Assembly {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Delivery {
     Named(String),
-    BeforeDrop(String),
-    AfterDrop(String),
+    Replace(String),
     Call(String),
     Caller,
     Unused,
@@ -297,11 +288,10 @@ pub enum Claim {
         assembly: Assembly,
     },
     Fresh(String, Product),
-    Made(usize, Product),
-    Receives(String, usize),
+    ResultType(usize, Product),
     Finish {
         number: usize,
-        product: Product,
+        ty: Kind,
         to: Delivery,
     },
     Borrow {
@@ -388,43 +378,40 @@ impl Claim {
                 product,
                 assembly,
             } => {
-                let field = format!("{position} of {}", product.name());
-                let (target, part) = match assembly {
-                    Assembly::Binding(name) => (
-                        format!("into {field} for {name}"),
-                        format!("{field} for {name}"),
-                    ),
+                let recipient = match assembly {
+                    Assembly::Binding(name) => match &product.variant {
+                        Some(v) => format!("{name} ({position} of {v})"),
+                        None => format!("{name} ({position})"),
+                    },
                     Assembly::Number(n) => {
-                        (format!("to ◇{n} for {field}"), format!("{field} at ◇{n}"))
+                        format!("◇{n}, a new {} ({position})", product.ty.spelling())
                     }
                 };
-                match from {
-                    Supply::Move(x) => format!("{x} moves {target}."),
-                    Supply::Copy(x) => format!("{x} is copied {target}."),
-                    Supply::Call(f) => format!("{f} supplies {part}."),
-                    Supply::Calculation => format!("This calculation supplies {part}."),
-                    Supply::Literal => format!("This literal supplies {part}."),
-                    Supply::Unit => format!("This expression supplies () as {part}."),
-                    Supply::Built(n, p) => format!("◇{n} makes {}. It supplies {part}.", p.noun()),
-                }
+                let verb = |ty: &Kind| if ty.moves() { "moves" } else { "goes" };
+                let action = match from {
+                    Supply::Move(x) => format!("{x} moves"),
+                    Supply::Copy(x) => format!("{x} is copied"),
+                    Supply::Call(f, ty) => format!("The result of {f} {}", verb(ty)),
+                    Supply::Calculation => "The result of this calculation goes".into(),
+                    Supply::Block => "The result of this block goes".into(),
+                    Supply::Unit => "The unit value () goes".into(),
+                    Supply::Built(n, ty) => format!("◇{n} is complete. It {}", verb(ty)),
+                };
+                format!("{action} into {recipient}.")
             }
             Fresh(x, p) => format!("{x} now {} {}.", p.ty.possession(), p.noun()),
-            Made(n, p) => format!("◇{n} makes {}.", p.noun()),
-            Receives(x, n) => format!("{x} receives the result of ◇{n}."),
-            Finish {
-                number,
-                product,
-                to,
-            } => {
-                let noun = product.noun();
-                let mark = format!("◇{number}");
+            ResultType(n, p) => format!("◇{n} is {}.", p.noun()),
+            Finish { number, ty, to } => {
+                let complete = format!("◇{number} is complete.");
+                let verb = if ty.moves() { "moves" } else { "goes" };
                 match to {
-                    Delivery::Named(x) => format!("{mark} makes {noun} for {x}."),
-                    Delivery::BeforeDrop(x) => format!("{mark} makes {noun} before the old value of {x} drops. Then {x} receives it."),
-                    Delivery::AfterDrop(x) => format!("After the old value of {x} drops, {mark} makes {noun} for {x}."),
-                    Delivery::Call(f) => format!("{mark} makes {noun} and passes it to {f}."),
-                    Delivery::Caller => format!("{mark} makes {noun} for the caller."),
-                    Delivery::Unused => format!("{mark} makes {noun}. Its value isn’t kept."),
+                    Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
+                    Delivery::Replace(x) => {
+                        format!("◇{number} moves into {x}. The old value of {x} is dropped first.")
+                    }
+                    Delivery::Call(f) => format!("{complete} It {verb} to {f}."),
+                    Delivery::Caller => format!("{complete} It {verb} to the caller."),
+                    Delivery::Unused => format!("◇{number} is complete and isn’t kept."),
                 }
             }
             Heading(x, ty) => {
@@ -993,18 +980,54 @@ mod tests {
         };
         let finish = |to| Finish {
             number: 3,
-            product: some.clone(),
+            ty: some.ty.clone(),
             to,
         };
         for (claim, text) in [
-            (part(Supply::Move("s".into()), Assembly::Binding("x".into())), "s moves into field 0 of Option<String>::Some for x."),
-            (part(Supply::Move("s".into()), Assembly::Number(3)), "s moves to ◇3 for field 0 of Option<String>::Some."),
-            (part(Supply::Call("get".into()), Assembly::Number(3)), "get supplies field 0 of Option<String>::Some at ◇3."),
-            (Fresh("x".into(), some.clone()), "x now owns an Option<String> (Some)."),
-            (Made(3, some.clone()), "◇3 makes an Option<String> (Some)."),
-            (Receives("x".into(), 3), "x receives the result of ◇3."),
-            (finish(Delivery::BeforeDrop("x".into())), "◇3 makes an Option<String> (Some) before the old value of x drops. Then x receives it."),
-            (finish(Delivery::Caller), "◇3 makes an Option<String> (Some) for the caller."),
+            (
+                part(Supply::Move("s".into()), Assembly::Binding("x".into())),
+                "s moves into x (field 0 of Some).",
+            ),
+            (
+                part(Supply::Move("s".into()), Assembly::Number(3)),
+                "s moves into ◇3, a new Option<String> (field 0).",
+            ),
+            (
+                part(
+                    Supply::Call("get".into(), Kind::STRING),
+                    Assembly::Number(3),
+                ),
+                "The result of get moves into ◇3, a new Option<String> (field 0).",
+            ),
+            (
+                part(Supply::Built(4, some.ty.clone()), Assembly::Number(3)),
+                "◇4 is complete. It moves into ◇3, a new Option<String> (field 0).",
+            ),
+            (
+                Fresh("x".into(), some.clone()),
+                "x now owns an Option<String> (Some).",
+            ),
+            (
+                ResultType(3, some.clone()),
+                "◇3 is an Option<String> (Some).",
+            ),
+            (
+                finish(Delivery::Replace("x".into())),
+                "◇3 moves into x. The old value of x is dropped first.",
+            ),
+            (
+                finish(Delivery::Named("x".into())),
+                "◇3 is complete. It moves into x.",
+            ),
+            (
+                finish(Delivery::Caller),
+                "◇3 is complete. It moves to the caller.",
+            ),
+            (
+                finish(Delivery::Call("send".into())),
+                "◇3 is complete. It moves to send.",
+            ),
+            (finish(Delivery::Unused), "◇3 is complete and isn’t kept."),
         ] {
             assert_eq!(claim.say(), text);
         }

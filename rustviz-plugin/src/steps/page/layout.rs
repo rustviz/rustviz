@@ -408,6 +408,11 @@ impl Figure {
             .collect();
         let mut dates = BTreeMap::new();
         for dot in &self.dots {
+            // The triangle dates the drop even when the single
+            // receipt caption also describes the arriving value.
+            if let Some(id) = dot.item.drop {
+                dates.insert(Fact::Event(id), dot.y);
+            }
             for word in &dot.item.words {
                 dates.insert(word.fact, dot.y);
             }
