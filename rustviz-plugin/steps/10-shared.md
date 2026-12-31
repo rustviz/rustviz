@@ -25,7 +25,10 @@ bound signature regions. A written reference type shows its outer
 `&` directly or uses inference. Plain aliases of ground types still
 work. Check the signature, annotations and paths before normalizing
 their types. A lifetime or a constant argument can disappear from
-the normalized type. In [nested](5/nested.rs) both enclosing functions
+the normalized type. Check lifetime declarations as well as uses.
+For instance, `for<'a> fn(i32)` declares an unused lifetime that
+can vanish when resolving an associated type.
+In [nested](5/nested.rs) both enclosing functions
 contain a constant argument. Each nested function is still considered
 on its own. Exclude written lifetimes, constant arguments, bounds, written dereferences,
 mutable or nested references, addresses of temporaries, changing

@@ -1405,6 +1405,26 @@ fn caller() { ground(1); }
 }
 
 #[test]
+fn an_unused_lifetime_binder_is_still_written() {
+    let code = r#"
+trait Out { type O; }
+impl<T> Out for T { type O = i32; }
+fn written(x: i32) { let r: &<for<'a> fn(i32) as Out>::O = &x; }
+fn elided(x: i32) { let r: &<fn(&i32) as Out>::O = &x; }
+"#;
+    let rows = membership("unused_binder", code);
+    assert_eq!(
+        ledger(&rows),
+        [("written", "Outside"), ("elided", "Inside")]
+    );
+    let error = &rows[0]["written"]["Err"];
+    assert_eq!(error["reason"], "Type");
+    let start = error["site"]["start"].as_u64().unwrap() as usize;
+    let end = error["site"]["end"].as_u64().unwrap() as usize;
+    assert_eq!(&code[start..end], "'a");
+}
+
+#[test]
 fn take_and_assignment_have_their_own_questions() {
     // In changed an inserted move can fail because of a future issue
     // or a *current* loan. Once q has been inspected, it can succeed.
