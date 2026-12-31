@@ -30,10 +30,23 @@ impl Row {
 
 pub(super) struct Grid {
     rows: Vec<Row>,
+    // Full visible tokens recovered from the code SVG and file.
+    controls: BTreeMap<usize, Site>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
 impl Grid {
+    pub fn control(&self, file: &File, start: usize, end: usize, word: &str) -> Result<Site> {
+        ensure!(start < end, "missing {word} interval");
+        let mut tokens = self.controls.range(start..end);
+        let (_, &site) = tokens.next().context("missing control token")?;
+        ensure!(
+            site.end <= end && tokens.next().is_none() && file.snippet(site) == word,
+            "expected one complete {word} token"
+        );
+        Ok(site)
+    }
+
     pub fn visible(&self, row: usize) -> usize {
         self.rows[row - 1].visible
     }
@@ -147,11 +160,10 @@ impl Links {
         let mut links = Self::default();
         for m in bodies {
             let mut add = |at: usize, subject: Subject| {
-                links
-                    .by_start
-                    .entry(at)
-                    .or_default()
-                    .push((m.owner, subject));
+                let list = links.by_start.entry(at).or_default();
+                if m.visits.len() == 1 || list.last() != Some(&(m.owner, subject)) {
+                    list.push((m.owner, subject));
+                }
             };
             for (i, b) in m.f.bindings.iter().enumerate() {
                 add(b.token.start, Subject::Slot(i));
@@ -159,64 +171,67 @@ impl Links {
             // Establish independently which operands are *inside*
             // the literal. Keep their exact underline ranges, but do
             // not expect an identifier span in a string token.
-            let mut captures = BTreeSet::new();
-            for e in &m.h.events {
-                let history::Action::Call {
-                    format: Some(shape),
-                    args,
-                    ..
-                } = &e.action
-                else {
-                    continue;
-                };
-                for arg in args {
-                    let history::Input::From(id) = *arg else {
-                        bail!("missing formatting address")
+            for h in &m.visits {
+                let mut captures = BTreeSet::new();
+                for e in &h.events {
+                    let history::Action::Call {
+                        format: Some(shape),
+                        args,
+                        ..
+                    } = &e.action
+                    else {
+                        continue;
                     };
-                    let history::Action::Borrow { source, .. } = m.h.events[id].action else {
-                        bail!("format operand")
-                    };
-                    let lit = shape.template.context("missing format string")?;
-                    if source.token.start < lit.end {
-                        ensure!(
-                            source.token.start >= lit.start
-                                && source.token.end <= lit.end
-                                && captures.insert(id),
-                            "capture range"
-                        );
+                    for arg in args {
+                        let history::Input::From(id) = *arg else {
+                            bail!("missing formatting address")
+                        };
+                        let history::Action::Borrow { source, .. } = h.events[id].action else {
+                            bail!("format operand")
+                        };
+                        let lit = shape.template.context("missing format string")?;
+                        if source.token.start < lit.end {
+                            ensure!(
+                                source.token.start >= lit.start
+                                    && source.token.end <= lit.end
+                                    && captures.insert(id),
+                                "capture range"
+                            );
+                        }
                     }
                 }
-            }
-            for (id, e) in m.h.events.iter().enumerate() {
-                use history::Action::*;
-                match e.action {
-                    Write { target, .. } if target.token != m.f.bindings[target.slot].token => {
-                        add(target.token.start, Subject::Slot(target.slot))
-                    }
-                    Read {
-                        mode: history::Mode::Update,
-                        ..
-                    } => {}
-                    Borrow { .. } if captures.contains(&id) => {}
-                    Read { source, .. } | Borrow { source, .. } => {
-                        add(source.token.start, Subject::Slot(source.slot))
-                    }
-                    Call { path, .. } => {
-                        grid.call_colors
-                            .entry(path.start)
-                            .or_insert(Subject::Call(id).color());
-                        let mut at = path.start;
-                        let mut count = 0;
-                        for token in tokenize(file.snippet(path), FrontmatterAllowed::No) {
-                            if matches!(token.kind, K::Ident | K::RawIdent) {
-                                add(at, Subject::Call(id));
-                                count += 1;
-                            }
-                            at += token.len as usize;
+                for (id, e) in h.events.iter().enumerate() {
+                    use history::Action::*;
+                    match e.action {
+                        Write { target, .. } if target.token != m.f.bindings[target.slot].token => {
+                            add(target.token.start, Subject::Slot(target.slot))
                         }
-                        ensure!(count > 0, "no callable identifier");
+                        Read {
+                            mode: history::Mode::Update,
+                            ..
+                        } => {}
+                        Borrow { .. } if captures.contains(&id) => {}
+                        Read { source, .. } | Borrow { source, .. } => {
+                            add(source.token.start, Subject::Slot(source.slot))
+                        }
+                        Call { path, .. } => {
+                            let id = if m.visits.len() == 1 { id } else { path.start };
+                            grid.call_colors
+                                .entry(path.start)
+                                .or_insert(Subject::Call(id).color());
+                            let mut at = path.start;
+                            let mut count = 0;
+                            for token in tokenize(file.snippet(path), FrontmatterAllowed::No) {
+                                if matches!(token.kind, K::Ident | K::RawIdent) {
+                                    add(at, Subject::Call(id));
+                                    count += 1;
+                                }
+                                at += token.len as usize;
+                            }
+                            ensure!(count > 0, "no callable identifier");
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
         }
@@ -247,6 +262,17 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
             subjects.is_none() || matches!(class, "var" | "fn"),
             "link on a non-name"
         );
+        if class == "kw" && matches!(raw, "if" | "else") && grid.rows[row].visible != 0 {
+            grid.controls.insert(
+                offset,
+                Site {
+                    start: offset,
+                    end,
+                    first: row + 1,
+                    last: row + 1,
+                },
+            );
+        }
         for (part, piece) in raw.split('\n').enumerate() {
             if part > 0 {
                 row += 1;
@@ -312,6 +338,12 @@ pub(super) fn inspect(
         .filter(|m| m.has_columns())
         .map(|m| m.top)
         .collect();
+    let ends: BTreeSet<_> = bodies
+        .iter()
+        .flat_map(|m| &m.visits)
+        .flat_map(|h| &h.turns)
+        .flat_map(|t| [t.fork.test.last, t.fork.extent.last])
+        .collect();
     let mut spans = Spans::new();
     let mut rows: Vec<Row> = vec![];
     let digits = (file.lines.len() - file.hidden.len()).to_string().len();
@@ -353,9 +385,14 @@ pub(super) fn inspect(
                     "ambiguous source row"
                 );
                 let room = row.first - above.last;
-                ensure!(room >= 36 + header, "overlapping rows");
+                let pitch = if ends.contains(&(p + 1)) || ends.contains(&(i + 1)) {
+                    54
+                } else {
+                    36
+                };
+                ensure!(room >= pitch + header, "overlapping rows");
                 ensure!(
-                    room == 36 + header
+                    room == pitch + header
                         || mid + center == 2 * above.last + 18
                         || mid + center == 2 * row.first - 18,
                     "unused space between rows"
@@ -391,6 +428,7 @@ pub(super) fn inspect(
     );
     let mut grid = Grid {
         rows,
+        controls: BTreeMap::new(),
         call_colors: BTreeMap::new(),
     };
     let links = Links::gather(file, bodies, &mut grid)?;

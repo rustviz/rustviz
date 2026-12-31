@@ -10,9 +10,30 @@ An array in file order, one record per function body. `name` is a qualified Rust
 
 The decision tag is one of Inside, Outside, Author, Unchecked, Crowded and TooLarge. Extra fields provide Author's line and hidden flag or the failed size comparison. `written` and `lowered` are tagged Result values. For Inside records, `written.Ok` gives block Site, result Kind, count of parameters, bindings in slot order, typed statements and optional tail. A binding has compiler name, token Site, ty and mutable. The printed identifier is rustc's display spelling, e.g. r#type retains its required prefix but r#ordinary is ordinary. `lowered` records admission evidence. An Inside record also has `values`, and if evaluation succeeded, `proof`. A positive proof has event, gap and answer counts plus the MIR blocks of retained drops in order. An Err records a failed check.
 
-`values.Ok` is History. See [history.rs](../src/steps/history.rs) for every field. Id and Slot are zero-based usize indices. Place is {slot,token}. Kind is I8, I16, I32, I64, I128, Isize, U8, U16, U32, U64, U128, Usize, F32, F64, Char, Bool, String or Unit. The row is physical. Each event has an op tag plus the fields of its variant at top level. Other enums follow default Serde JSON, a string for a unit variant (e.g. "Constant"), a single-key object otherwise (e.g. {"From":3}). An input From references the Read, Borrow or Call supplying the operand. A state Full references the Enter or Write receipt, Moved the consuming read. A gap cut is the number of events performed. Slot answers are in scope order, starting at slot 0. A cut covers insertion immediately before any physical row from first through last. Exit is the state before ordinary scope destruction. Slot labels for discarded temporaries occur only on the page, following the bindings.
+On a straight path, `values.Ok` is History. See [history.rs](../src/steps/history.rs) for every field. Id and Slot are zero-based usize indices. Place is {slot,token}. Kind is I8, I16, I32, I64, I128, Isize, U8, U16, U32, U64, U128, Usize, F32, F64, Char, Bool, String or Unit. The row is physical. Each event has an op tag plus the fields of its variant at top level. Other enums follow default Serde JSON, a string for a unit variant (e.g. "Constant"), a single-key object otherwise (e.g. {"From":3}). An input From references the Read, Borrow, Build or Call supplying the operand. Computed references a calculation. A nonempty tuple or supported ADT other than String has a Whole object giving its name, definition indices and transfer (Copy, Move or MoveWithDrop). A Build lists contributions in source order with their field positions, including constants. A state Full references the Enter or Write receipt, Moved the consuming read. A gap cut is the number of events performed. Slot answers are in scope order, starting at slot 0. A cut covers insertion immediately before any physical row from first through last. Exit is the state before ordinary scope destruction. Slot labels for discarded temporaries occur only on the page, following the bindings.
 
 A shared reference kind wraps the referent, for example `{"Shared":"String"}` or `{"Shared":"Str"}`. Borrow records a place and its receipt. Inspect follows completion of a reference initializer. The optional shared object maps each reference slot to its installation, origin and first loss, and each loan to its owner, receipt, final obligation and last holder. An outstanding demand names the issue and its holder. An invalid reference carries the earlier move, write or scope end. The checked proof records the borrow set indices, first and last MIR locations and region paths in loans. See [the shared reference rules](../steps/10-shared.md).
+
+A mutable reference has a kind such as `{"Mutable":"String"}`. A Borrow can have an access record giving the kind Shared, Mutable or Reserved and whether it borrows through a pointer. Omitted access means a shared borrow of the slot. A mutable pointer's gap answer adds `through` with separate read and write decisions. Assignment affects the pointer itself. A reference can also become unusable at an immediate mutable Borrow or at the Activation of a reservation. In `proof.Ok.loans`, `forwarded` gives the compiler's additional issues on temporary pointers and `activations` pairs a compiler loan index with its actual call location. The [rules for calls](../steps/16-exclusive.md) explain which phases share a mark.
+
+## Families of histories
+
+[Choices](../steps/21-if.md) introduce parallel arrays under
+`lowered.Ok.normal`, `values.Ok` and `proof.Ok`. Each entry has a
+`via` key and a `value`. A key lists the test Site, arity and
+zero-based arm at each choice in evaluation order. Entries follow
+source order at each split, including a possible unwritten skip.
+A value is respectively a list of ordinary block numbers, a History
+or a proof. Interpret event ids within that entry only. The declaration
+table belongs to the function. A gap lists the active slots in order.
+An absent `active` field means consecutive indices from zero.
+
+`turns` in a History give the written region, test, arms, test input,
+selected index and half-open interval of arm events. A skipped scope
+has no close. Its locals have no exit on this path. The proof gives
+one `cuts` entry for each gap, omitting the field for no gaps. `Before`
+names a block and statement index. `Edge` names a from and to block,
+after the successful edge effect and before joining the other arm.
 
 ## Delivered output
 
@@ -20,11 +41,40 @@ One object with inventory, optional notes, integer height, code_panel and timeli
 
 The roots carry width and height in px, viewBox, xml:space and data-rv-panel. The embedded stylesheet includes the palette. The source layer has id code. Each visible row has one text element, a leading space and a tspan with class line-number followed by the code itself. Hidden rows have no text element. Row numbers on **both panels** count only visible lines. Classes var and fn mark linked identifiers. For var, data-hash is the list of stable subject keys, space-separated. For fn, hash is that list and data-hash starts at 0 before hover. A repeated module uses the same source spelling for several subjects. Classes kw, comment and string style static tokens. Unstyled non-ASCII tokens have a plain tspan for direction isolation. Browser offsets exclude the entire gutter. Forbidden XML controls are rendered as control pictures, U+FFFE and U+FFFF as U+FFFD.
 
-The timeline has one group per drawn owner, including an empty body. `data-rv-owner` gives its number. The instance text, when present, qualifies a repeated definition. The children with data-rv-kind are groups. Read the actual shapes inside them. The subject key in data-rv-var and data-hash is v{owner}-{slot}, f{owner}-{call event}, caller or literal. The name is data-rv-label. Marks carry a style setting the ink. data-rv-kind is header, temporary, line, connector, dot, arrow or fn. The noninteractive temporary and connector have no tooltip.
+The timeline has one group per drawn owner, including an empty body. `data-rv-owner` gives its number. The instance text, when present, qualifies a repeated definition. The children with data-rv-kind are groups. Read the actual shapes inside them. The subject key in data-rv-var and data-hash is v{owner}-{slot}, f{owner}-{call event}, d{owner}-{build event}, caller or literal. The name is data-rv-label. Marks carry a style setting the ink. data-rv-kind is header, temporary, line, connector, dot, arrow, build or fn. The noninteractive temporary and connector have no tooltip.
 
-An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A fact is an externally tagged variant Heading(slot), Fixed(slot), End(slot), Gap([gap index,slot]), Event(event index), Release(issue index) or Function(call index). The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
+An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A fact is an externally tagged variant Heading(slot), Fixed(slot), End(slot), Gap([gap index,slot]), Event(event index), Direct([issue event,end index]), Element([build event,source ordinal]), ResultType(build event), Release(end index) or Function(call index). The end index refers to shared.ends. The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
 
-The text baseline is 5 below the first track of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. The stroke groups carry data-rv-state and polyline geometry for full_privilege, partial_privilege, hidden or full_privilege_uninit. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. The end carries no value. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
+The text baseline is 5 below the first track of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. The stroke groups carry data-rv-state and polyline geometry for full_privilege, partial_privilege, hidden or full_privilege_uninit. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. A construction sign is a numbered diamond. The end carries no value. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
+
+## Branch marks
+
+On a branching page, `data-rv-ways` on a mark below the headings
+is a nonzero hexadecimal mask. Bit zero belongs to the first complete
+key. `data-rv-choice` is the byte offset of the test. A `fork` has
+two circles, a `leg` has the two slants of one alternative and a
+`rail` continues a leg without offering an edit. The leg hover has a
+`Way([test offset, arm])` fact. `data-rv-control` identifies a fork
+without a variable. A `line` still gives one actual insertion interval,
+even inside an arm. Its mask selects visits to the break.
+
+`At(offset)` and `Prior(offset)` distinguish a marked occurrence
+and a prior destruction. `Function` and the call subject key use
+the start byte of the path. `Gap` uses the first physical row for
+insertion and the slot. These keys locate obligations in each selected
+entry. `data-rv-drop-ways` gives the exact subset owing a destruction
+there, in place of one event id. `data-rv-drop` is `true` for the full
+set or `may` for a proper subset. Neither attribute occurs on a dot
+with no destruction.
+
+In a [match](../steps/22-match.md), each arm has a `Case` label.
+Its `pattern` is the original site, including a wildcard if present.
+Its `selector` is `Bits` (hexadecimal string at the operand width,
+without leading zeroes), `Variant` (zero-based declaration index)
+or `Rest`. The corresponding `Way` links the pattern. Its spoken
+arm number counts from one in **source** order. A `Discriminant`
+read leaves the named receipt in place. Imaginary edges are absent
+from the ordinary block lists.
 
 ## Reading an id
 

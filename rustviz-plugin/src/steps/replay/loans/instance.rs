@@ -8,8 +8,8 @@ const STATIC: usize = 0;
 
 fn reference(t: ty::Ty<'_>, i: usize) -> Check<ty::Region<'_>> {
     match *t.kind() {
-        ty::Ref(r, _, mir::Mutability::Not) => Ok(r),
-        _ => Err(bad(i, "shared formal")),
+        ty::Ref(r, _, _) => Ok(r),
+        _ => Err(bad(i, "reference formal")),
     }
 }
 

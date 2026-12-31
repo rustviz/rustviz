@@ -2,7 +2,6 @@
 //! generated super lets and the records made from the tuple in HIR.
 use super::*;
 use crate::steps::formatting::{self, Format, Invocation, Sink, Tokens};
-use rustc_hir::def_id::DefId;
 
 type H<'a> = &'a hir::Expr<'a>;
 
@@ -23,22 +22,6 @@ fn generated<'tcx>(stmt: &hir::Stmt<'tcx>) -> Check<(hir::HirId, H<'tcx>)> {
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
-    fn generated_call(
-        &self,
-        e: &hir::Expr<'tcx>,
-    ) -> Check<(DefId, H<'tcx>, &'tcx [hir::Expr<'tcx>])> {
-        let E::Call(f, args) = e.kind else {
-            return Err((Call, e.span));
-        };
-        let E::Path(ref path) = f.kind else {
-            return Err((Call, f.span));
-        };
-        let Res::Def(_, id) = self.types.qpath_res(path, f.hir_id) else {
-            return Err((Call, f.span));
-        };
-        Ok((id, f, args))
-    }
-
     fn sink(&self, e: &hir::Expr<'tcx>, inv: Invocation) -> Check<H<'tcx>> {
         let call = if inv.sink == Sink::String {
             let (d, f, args) = self.generated_call(e)?;
@@ -134,8 +117,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             if elem.span.ctxt() != ctx || !self.types.expr_adjustments(arg).is_empty() {
                 return Err((Adjustment, arg.span));
             }
+            // A formatter takes a shared address, even for a whole
+            // with its own implementation. Counts are checked below.
             let place = self.place(arg)?;
-            if !formatting::operand(&self.bindings[place.slot].ty) {
+            if self.bindings[place.slot].ty.is_mutable_reference() {
                 return Err((Type, arg.span));
             }
             places.push(place);
@@ -213,8 +198,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((places, form))
     }
 
-    pub(super) fn format(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
-        let inv = Invocation::read(self.cx, e.span)?;
+    pub(super) fn format(&mut self, e: &hir::Expr<'tcx>, inv: Invocation) -> Check<Expr> {
         let site = self.file.written(inv.span)?;
         let tokens = Tokens::read(self.file, inv)?;
         if !self.bangs.remove(&tokens.bang) || !self.types.expr_adjustments(e).is_empty() {

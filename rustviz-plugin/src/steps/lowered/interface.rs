@@ -106,6 +106,25 @@ pub(in crate::steps) fn signature<'tcx>(
         .iter()
         .map(|&t| lifetime(t))
         .collect::<Check<Vec<_>>>()?;
+    if matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
+        return Err((Type, at));
+    }
+    if sig
+        .inputs()
+        .iter()
+        .any(|t| matches!(t.kind(), ty::Ref(_, _, mir::Mutability::Mut)))
+    {
+        let mut seen = BTreeSet::new();
+        if sig.output().is_ref()
+            || !incoming.is_empty()
+            || inputs
+                .iter()
+                .flatten()
+                .any(|&r| !matches!(r, Formal::Late(_)) || !seen.insert(r))
+        {
+            return Err((Generic, at));
+        }
+    }
     let Some(output) = lifetime(sig.output())? else {
         return Ok(vec![]);
     };

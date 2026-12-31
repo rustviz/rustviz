@@ -1,14 +1,20 @@
 //! What belongs in a picture, before choosing coordinates. A word
 //! always names its evidence and the exact tokens to underline.
 use super::*;
-use crate::steps::words::Claim;
+use crate::steps::words::{Borrowing, Claim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// A branching page identifies the marked occurrence in each
+    /// participating visit, never a receipt taken from another visit.
+    At(usize),
+    Prior(usize),
+    Way(usize, usize),
     Element(Id, usize),
+    ResultType(Id),
     /// Direct argument and its end at the same mark.
     Direct(Id, Id),
     /// Index in Shared::ends.
@@ -55,6 +61,8 @@ pub(super) enum Brush {
     Double,
     Hidden,
     Missing,
+    /// Only the ways, with no associated binding or permission.
+    Control,
 }
 
 pub(super) struct Dot {
@@ -82,6 +90,16 @@ pub(super) struct Arrow {
     // The final input dates these direct returns, even when it is a copy.
     pub returns: Vec<Slot>,
     pub word: Word,
+}
+
+impl Arrow {
+    pub fn loan(&self) -> Option<Borrowing> {
+        match self.word.claim {
+            Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
+            Claim::Borrow { .. } | Claim::Release { .. } => Some(Borrowing::SHARED),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct Sign {
@@ -139,4 +157,5 @@ pub(super) struct Body {
     pub tokens: Vec<(Site, Port)>,
     pub moments: Vec<Moment>,
     pub intervals: Vec<Vec<Interval>>,
+    pub branches: Option<branch::Branches>,
 }

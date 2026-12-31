@@ -63,6 +63,23 @@ fn ordinary_cargo_emits_only_the_verified_page_and_writes_after_success() {
         fs::read_to_string(&timeline).unwrap(),
         page["timeline_panel"]
     );
+    // The command uses a normal incremental workspace. Local region
+    // indices must never reach a stable hash, even inside a reborrow.
+    fs::write(src.join("inner/mod.rs"), include_str!("16/reservations.rs")).unwrap();
+    let updated = success(run(root, &selected));
+    assert_eq!(updated.stdout, success(run(root, &selected)).stdout);
+    let newer: Value = serde_json::from_slice(&updated.stdout).unwrap();
+    assert!(newer["notes"].is_null());
+    assert_eq!(newer["inventory"].as_array().unwrap().len(), 7);
+    assert!(newer["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("format! borrows words immutably"));
+    assert!(newer["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("has reserved a mutable borrow"));
+
     fs::write(&code, "previous code").unwrap();
     fs::write(&timeline, "previous timeline").unwrap();
     fs::write(src.join("main.rs"), "fn main() { does_not_compile(); }").unwrap();

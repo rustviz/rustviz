@@ -83,17 +83,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             };
             let ty = self.types.expr_ty(e);
             let owner = self.types.hir_owner.def_id;
-            let env = ty::TypingEnv::non_body_analysis(self.cx, owner);
-            let bits = self
-                .cx
-                .at(e.span)
-                .lit_to_const(ty::LitToConstInput {
-                    lit,
-                    ty: Some(ty),
-                    neg,
-                })
-                .and_then(|n| n.try_to_bits(self.cx, env))
-                .ok_or((Expression, e.span))?;
+            let bits = self.bits(lit, ty, neg, e.span)?;
             let ty = kind(self.cx, owner, ty, e.span)?;
             break (
                 site,
@@ -118,15 +108,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let (name, label) = if let Some(w) = written {
             source(self.cx, w.hir_id, w.span)?;
-            (
-                Some(w.ident.name.to_string()),
-                Some(self.file.written(w.ident.span)?),
-            )
+            let label = self.file.written(w.ident.span)?;
+            (Some(self.file.snippet(label).to_owned()), Some(label))
         } else {
             (None, None)
         };
-        // The input will be marked at its own delivery. A silent read
-        // need not last through a different field evaluated later.
+        // Each input costs a position even if a direct literal needs
+        // no mark. A calculation is delivered before the next field.
         let value = self.expr(arg, Use::Field)?;
         self.charge(value.site);
         let field = Field {
@@ -239,7 +227,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let constructor = if d.is_enum() {
             Constructor::Variant {
                 index: variant.index(),
-                name: def.name.to_string(),
+                name: crate::steps::whole::spelling(self.cx, def.def_id, def.name),
             }
         } else {
             Constructor::Struct

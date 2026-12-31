@@ -5,7 +5,18 @@ use super::captions::Fact;
 use super::*;
 
 type Point = (Px, Px);
-type Stamp = (Id, usize, usize);
+// At a common byte and cut, an entire close precedes the fork.
+// Ranks within it cannot double as another kind of boundary.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Close(usize),
+    Literal,
+    Split,
+    Join(std::cmp::Reverse<usize>),
+    Event,
+    Release(usize),
+}
+type Stamp = (Id, usize, Phase);
 
 fn cut(p: Subject) -> Px {
     match p {
@@ -15,11 +26,11 @@ fn cut(p: Subject) -> Px {
     }
 }
 
-fn arm(port: Subject) -> Px {
-    if matches!(port, Subject::Build(..)) {
-        cut(port) + 26
-    } else {
-        34
+fn arm(port: Subject, word: &Claim) -> Px {
+    match port {
+        Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
+        Subject::Build(..) => cut(port) + 26,
+        _ => 34,
     }
 }
 
@@ -38,6 +49,7 @@ impl Bounds {
 pub(super) struct Geometry {
     pub bounds: Bounds,
     pub columns: Vec<Px>,
+    pub rightmost_lane: Option<Px>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<Stamp, Px>,
@@ -48,9 +60,9 @@ pub(super) struct Geometry {
     // Last argument -> first direct borrow height on each column.
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
     closed: BTreeMap<Slot, Px>,
-    closing: BTreeMap<Slot, usize>,
+    closing: BTreeMap<Slot, (usize, usize)>,
     barriers: BTreeSet<Id>,
-    events: BTreeMap<(Slot, Id), Px>,
+    events: BTreeMap<(Slot, Id), Point>,
     dots: BTreeMap<Px, BTreeSet<Px>>,
     // Open horizontal spans. Only a common endpoint can be shared.
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
@@ -68,14 +80,20 @@ impl Geometry {
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
                 for (i, f) in fields.iter().enumerate() {
+                    if f.written_constant() {
+                        continue;
+                    }
                     if let history::Element::Constant { cut, .. } = f.element {
-                        literals.insert(Fact::Element(id, i), (cut, f.field.expression.end, 1));
+                        literals.insert(
+                            Fact::Element(id, i),
+                            (cut, f.field.expression.end, Phase::Literal),
+                        );
                     }
                 }
             }
         }
         let at = |fact| match fact {
-            Fact::Event(i) => Ok((i, usize::MAX, 0)),
+            Fact::Event(i) => Ok((i, usize::MAX, Phase::Event)),
             _ => literals.get(&fact).copied().context("unknown input time"),
         };
         let mut reserved = BTreeMap::new();
@@ -93,6 +111,7 @@ impl Geometry {
                 right: 0,
             },
             columns: vec![],
+            rightmost_lane: None,
             order: BTreeMap::new(),
             count: h.events.len(),
             releases: h.shared.ends.iter().map(|e| e.after).collect(),
@@ -102,7 +121,11 @@ impl Geometry {
             closing: h
                 .closes
                 .iter()
-                .flat_map(|c| c.slots.iter().map(|&s| (s, c.block.end)))
+                .flat_map(|c| {
+                    c.slots.iter().rev().enumerate().map(|(rank, &s)| {
+                        (s, (c.block.end, if h.turns.is_empty() { 0 } else { rank }))
+                    })
+                })
                 .collect(),
             events: BTreeMap::new(),
             dots: BTreeMap::new(),
@@ -134,10 +157,32 @@ impl Geometry {
         Ok(self.count + end)
     }
 
-    pub fn invalid(&self, loss: history::Loss) -> Result<Px> {
+    pub fn invalid(&self, h: &History, origin: history::Origin, loss: history::Loss) -> Result<Px> {
         use history::Loss::*;
         match loss {
-            Move(k) | Replace(k) => self.order.get(&(k, usize::MAX, 0)),
+            Move(k) | Replace(k) | Borrow(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
+            Activation(call) => {
+                let history::Origin::Issue(k) = origin else {
+                    bail!("no local supplier")
+                };
+                let owner = h.shared.loans[&k].owner;
+                // Read either a distinct end dot or the unique direct
+                // arrow on this column. Never use the call result date.
+                let (&id,_)=h.shared.arguments.iter().find(|&(id,w)|w.call==call &&
+                    matches!(h.events[*id].action,history::Action::Borrow {source,access,..}
+                        if source.slot==owner && access.kind==history::BorrowKind::Reserved))
+                    .context("no activating argument")?;
+                let end = h
+                    .shared
+                    .ends
+                    .iter()
+                    .position(|e| e.issue == id)
+                    .context("no return")?;
+                self.events
+                    .get(&(owner, self.release(end)?))
+                    .or_else(|| self.events.get(&(owner, id)))
+                    .map(|(_, y)| y)
+            }
             Close(s) => self.closed.get(&s),
         }
         .copied()
@@ -149,10 +194,10 @@ impl Geometry {
             (
                 *self.releases.get(end).context("unaccounted release")?,
                 usize::MAX,
-                end + 1,
+                Phase::Release(end),
             )
         } else {
-            (index, usize::MAX, 0)
+            (index, usize::MAX, Phase::Event)
         };
         ensure!(
             self.order.insert(key, y).is_none_or(|old| old == y),
@@ -161,21 +206,42 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn dot(&mut self, s: Slot, y: Px, changes: &[Change]) -> Result<()> {
-        ensure!(
-            self.dots.entry(y).or_default().insert(self.columns[s]),
-            "overlaid dots"
+    pub fn boundaries(
+        &mut self,
+        index: usize,
+        t: &history::Turn,
+        top: Px,
+        bottom: Px,
+    ) -> Result<()> {
+        let split = (t.start, t.fork.test.end, Phase::Split);
+        let join = (
+            t.end,
+            t.fork.extent.end,
+            Phase::Join(std::cmp::Reverse(index)),
         );
+        ensure!(
+            self.order.insert(split, top).is_none() && self.order.insert(join, bottom).is_none(),
+            "repeated choice boundary"
+        );
+        Ok(())
+    }
+
+    pub fn event_height(&self, id: Id) -> Result<Px> {
+        self.order
+            .get(&(id, usize::MAX, Phase::Event))
+            .copied()
+            .context("undated transfer")
+    }
+
+    pub fn dot(&mut self, s: Slot, x: Px, y: Px, changes: &[Change]) -> Result<()> {
+        ensure!(self.dots.entry(y).or_default().insert(x), "overlaid dots");
         for effect in changes {
             if let Fact::Release(end) = effect.words[0].fact {
                 self.date(self.release(end)?, y)?;
             } else if matches!(effect.words[0].fact, Fact::End(_)) {
                 self.closed.insert(s, y);
-                let key = (
-                    effect.order,
-                    *self.closing.get(&s).context("missing scope")?,
-                    0,
-                );
+                let &(end, rank) = self.closing.get(&s).context("missing scope")?;
+                let key = (effect.order, end, Phase::Close(rank));
                 ensure!(
                     self.order.insert(key, y).is_none_or(|at| at == y),
                     "split closure"
@@ -205,7 +271,7 @@ impl Geometry {
                     _ => continue,
                 };
                 ensure!(
-                    self.events.insert((s, id), y).is_none(),
+                    self.events.insert((s, id), (x, y)).is_none(),
                     "repeated event at dot"
                 );
             }
@@ -224,10 +290,7 @@ impl Geometry {
             let Some(&a) = starts.get(&slot) else {
                 continue;
             };
-            let &b = self
-                .order
-                .get(&(last, usize::MAX, 0))
-                .context("missing last argument")?;
+            let b = self.event_height(last)?;
             ensure!(a <= b, "argument before its borrow");
             if matches!(
                 states.range(a..b).next_back(),
@@ -259,7 +322,10 @@ impl Geometry {
         } else {
             if matches!(port, Subject::Build(..)) {
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < x - half),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|&c| c + 52 < x - half),
                     "floating construction among columns"
                 );
             }
@@ -281,8 +347,10 @@ impl Geometry {
     }
 
     fn axis(&self, s: Slot, id: Id) -> Result<Point> {
-        let y = *self.events.get(&(s, id)).context("arrow without its dot")?;
-        Ok((self.columns[s], y))
+        self.events
+            .get(&(s, id))
+            .copied()
+            .context("arrow without its dot")
     }
 
     // The polyline, its hit area and its polygon must agree. Check
@@ -292,10 +360,13 @@ impl Geometry {
         use Subject::*;
         let [hit, shaft, head] = children(el)?;
         let path = shaft.attribute("points").context("no shaft")?;
+        let thick = t.moves
+            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..}
+            if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
             ("points", path),
-            ("stroke-width", if t.moves { "4" } else { "2" }),
+            ("stroke-width", if thick { "4" } else { "2" }),
         ];
         if matches!(
             t.word.claim,
@@ -319,6 +390,15 @@ impl Geometry {
                 Ok((number(x)?, number(y)?))
             })
             .collect::<Result<Vec<Point>>>()?;
+        if matches!(
+            t.word.claim,
+            Claim::CallBorrow { .. } | Claim::Returned { .. }
+        ) {
+            ensure!(
+                matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
+                "three visible dashes"
+            );
+        }
         let ((a, y), b) = match (t.from, t.to) {
             (Slot(s), Slot(d)) => {
                 let from = self.axis(s, id)?;
@@ -328,18 +408,21 @@ impl Geometry {
             }
             (Slot(s), Call(_) | Caller | Build(..)) => {
                 let from = self.axis(s, id)?;
-                (from, from.0 - arm(t.to))
+                (from, from.0 - arm(t.to, &t.word.claim))
             }
             (Call(_) | Caller | Build(..), Slot(d)) => {
                 let (x, y) = self.axis(d, id)?;
-                ((x + arm(t.from), y), x)
+                ((x + arm(t.from, &t.word.claim), y), x)
             }
             (Build(..), Call(_) | Build(..)) | (Call(_), Build(..)) => {
                 let &(x, y) = points.first().context("empty sign transfer")?;
                 let a = x + cut(t.from);
                 let b = x - 24 - cut(t.to);
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < b - cut(t.to)),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|&c| c + 52 < b - cut(t.to)),
                     "signs among columns"
                 );
                 ((a, y), b)
@@ -351,9 +434,12 @@ impl Geometry {
                     Call(_) => 9,
                     _ => cut(t.from),
                 };
-                let b = a - arm(t.from);
+                let b = a - arm(t.from, &t.word.claim);
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < b),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|&c| c + 52 < b),
                     "return among unrelated columns"
                 );
                 ((a, y), b)
@@ -462,15 +548,15 @@ impl Geometry {
         }
         ensure!(self.order.values().is_sorted(), "effects out of order");
         let mut previous: Option<(Px, bool)> = None;
-        for (&(event, close, release), &y) in &self.order {
-            let ended_here = close == usize::MAX && release != 0;
+        for (&(event, _, phase), &y) in &self.order {
+            let ended_here = matches!(phase, Phase::Release(_));
             if let Some((z, ended)) = previous {
                 ensure!(
                     z < y || (!ended_here && !ended),
                     "effect sharing a return track"
                 );
             }
-            let joined = close == usize::MAX && self.joined.contains_key(&event);
+            let joined = (phase == Phase::Event || ended_here) && self.joined.contains_key(&event);
             previous = Some((y, ended_here || joined));
         }
         for (&y, xs) in &self.signs {
@@ -501,7 +587,10 @@ impl Geometry {
                 );
             } else {
                 ensure!(
-                    self.columns.last().is_none_or(|c| x > *c + 52),
+                    self.rightmost_lane
+                        .as_ref()
+                        .or_else(|| self.columns.last())
+                        .is_none_or(|c| x > *c + 52),
                     "unpaired sign among columns"
                 );
             }

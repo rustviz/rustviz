@@ -101,6 +101,10 @@ impl File {
         }
         let start = span.lo().0.checked_sub(self.start.0)? as usize;
         let end = span.hi().0.checked_sub(self.start.0)? as usize;
+        self.range(start, end)
+    }
+
+    pub fn range(&self, start: usize, end: usize) -> Option<Site> {
         self.text.get(start..end)?;
         Some(Site {
             first: self.line(start),
@@ -156,6 +160,25 @@ impl File {
             range = Some(range.map_or(here, |s| s.to(here)));
         }
         self.written(range.ok_or((Reason::MissingSource, span))?)
+    }
+
+    // Parentheses belong to an expression span. Locate the keyword
+    // itself in the small interval left by its two neighbours.
+    pub fn keyword(&self, mut start: usize, end: usize, name: &str) -> Option<Site> {
+        for t in tokenize(self.text.get(start..end)?, FrontmatterAllowed::No) {
+            let next = start + t.len as usize;
+            if t.kind == K::Ident && &self.text[start..next] == name {
+                let line = self.line(start);
+                return Some(Site {
+                    start,
+                    end: next,
+                    first: line,
+                    last: line,
+                });
+            }
+            start = next;
+        }
+        None
     }
 
     pub fn snippet(&self, s: Site) -> &str {
@@ -222,12 +245,7 @@ impl Statements<'_> {
         if start >= end {
             return Err(error);
         }
-        Ok(Site {
-            start,
-            end,
-            first: self.file.line(start),
-            last: self.file.line(end - 1),
-        })
+        self.file.range(start, end).ok_or(error)
     }
 }
 
@@ -418,5 +436,75 @@ impl File {
         }
         self.hidden = omitted;
         out
+    }
+}
+
+#[test]
+fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
+    compiler_test::with_compiler("12/formatting", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        // The cursor now includes the newline and indentation up to
+        // each brace. For the unit tail this loses a valid insertion.
+        // For the String result no line changes. Both extents are wrong.
+        for (&brace, end) in &mut file.before_close {
+            *end = brace;
+        }
+        for name in ["label", "together"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let written = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let history = values::evaluate(&written).unwrap();
+            assert!(matches!(
+                replay::check(tcx, &file, def, &written, &history, &chain),
+                Err(replay::Error::Different {
+                    section: "closes",
+                    ..
+                })
+            ));
+        }
+    });
+}
+
+#[test]
+fn each_statement_must_end_at_its_own_last_token() {
+    use written::{Action, Form};
+    for (source, name) in [("21/braces", "ready"), ("21/positions", "after")] {
+        compiler_test::with_compiler(source, move |tcx| {
+            let file = File::select(tcx, None).unwrap();
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let mut f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let Action::Evaluate(e) = &mut f.body.statements[0].action else {
+                panic!()
+            };
+            let Form::Choose { arms, .. } = &mut e.form else {
+                panic!()
+            };
+            let Form::Block(inner) = &mut arms[0].body.as_mut().unwrap().form else {
+                panic!()
+            };
+            // Count the space all the way to the right brace as part
+            // of the statement. Only the first version loses a break.
+            let s = &mut inner.statements[0];
+            assert!(s.site.end < inner.block.end - 1);
+            assert_eq!(s.complete < inner.block.last, name == "ready");
+            s.site.end = inner.block.end - 1;
+            s.site.last = inner.block.last;
+            s.complete = s.site.last;
+            let history = values::evaluate(&f).unwrap();
+            assert!(matches!(
+                replay::check(tcx, &file, def, &f, &history, &program),
+                Err(replay::Error::Different {
+                    section: "closes",
+                    ..
+                })
+            ));
+        });
     }
 }

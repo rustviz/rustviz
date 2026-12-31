@@ -1,0 +1,475 @@
+//! Factor a family of linear descriptions. Inside an arm a cursor
+//! advances only in the histories visiting that arm. At its join those
+//! cursors wait for the others. In particular the first mark after a
+//! fork is shared even when different numbers of instructions preceded
+//! it. A source span is never a substitute for an operand identity.
+use super::{model::*, *};
+use crate::steps::{
+    paths::Paths,
+    words::{Claim, Exit},
+};
+use history::{Action, Fork, Label, State};
+use std::collections::{BTreeSet, VecDeque};
+
+pub(super) type Ways = u64;
+
+pub(super) struct Branches {
+    pub root: Trail,
+    pub gaps: BTreeMap<usize, Ways>,
+    pub drops: BTreeMap<(Slot, Fact), Ways>,
+    pub legs: BTreeMap<Ways, Word>,
+}
+
+#[derive(Default)]
+pub(super) struct Trail {
+    pub ways: Ways,
+    pub stages: Vec<Stage>,
+    // Widths in lanes. Parallel widths add, successive ones take max.
+    pub widths: BTreeMap<Slot, usize>,
+}
+
+pub(super) enum Stage {
+    Point(Moment),
+    Split {
+        fork: Fork,
+        slots: Vec<Slot>,
+        arms: Vec<Trail>,
+    },
+}
+
+enum Next {
+    Mark(Moment),
+    Open(Fork, usize),
+    Join,
+}
+
+struct Visit<'a> {
+    bit: Ways,
+    h: &'a History,
+    steps: VecDeque<Next>,
+}
+
+// End of a block precedes the next instruction. Several empty
+// scopes and choices can all share the same instruction cut.
+fn steps(h: &History, f: &Function, moments: Vec<Moment>) -> VecDeque<Next> {
+    let mut sequence = vec![];
+    for turn in &h.turns {
+        sequence.push((
+            (turn.start, turn.fork.test.end, 1),
+            Next::Open(turn.fork.clone(), turn.arm),
+        ));
+    }
+    for turn in h.turns.iter().rev() {
+        sequence.push(((turn.end, turn.fork.extent.end, 2), Next::Join));
+    }
+    let mut closes = h.departures();
+    for mut m in moments {
+        let fact = if let Some(a) = &m.arrow {
+            a.word.fact
+        } else if let Some(d) = m.dots.first() {
+            d.words.last().unwrap().fact
+        } else {
+            m.signs[0].words[0].fact
+        };
+        let index = match fact {
+            Fact::End(_) => {
+                let c = closes.next().unwrap();
+                (c.cut, c.block.end, 0)
+            }
+            Fact::Event(k) => (k, usize::MAX, 0),
+            _ => unreachable!("no other producers in a branch"),
+        };
+        let mut word = |w: &mut Word| {
+            let at = w.pieces[0].start;
+            w.fact = match w.fact {
+                Fact::Event(_) if matches!(w.claim, Claim::Replaced(..)) => Fact::Prior(at),
+                Fact::Event(_) => Fact::At(at),
+                Fact::Function(_) => Fact::Function(at),
+                other => other,
+            };
+        };
+        if let Some(a) = &mut m.arrow {
+            word(&mut a.word);
+            a.from = port(h, a.from);
+            a.to = port(h, a.to);
+        }
+        for d in &mut m.dots {
+            d.words.iter_mut().for_each(&mut word);
+        }
+        for s in &mut m.signs {
+            s.words.iter_mut().for_each(&mut word);
+            s.port = port(h, s.port);
+        }
+        sequence.push((index, Next::Mark(m)));
+    }
+    debug_assert!(closes.next().is_none());
+    debug_assert_eq!(f.discards.len(), 0);
+    sequence.sort_by_key(|(at, _)| *at);
+    sequence.into_iter().map(|(_, e)| e).collect()
+}
+
+fn port(h: &History, port: Port) -> Port {
+    if let Port::Function(i) = port {
+        let Action::Call { path, .. } = h.events[i].action else {
+            unreachable!()
+        };
+        Port::Function(path.start)
+    } else {
+        port
+    }
+}
+
+// Explanations are about the last unsupplied loss on each visit.
+// An earlier move followed by a refill has no place in this set.
+#[derive(Default)]
+struct States {
+    full: bool,
+    empty: bool,
+    losses: BTreeMap<usize, Site>,
+}
+
+impl States {
+    fn add(&mut self, h: &History, state: State) {
+        match state {
+            State::Full(_) => self.full = true,
+            State::Empty => self.empty = true,
+            State::Moved(k) => {
+                let Action::Read { source, .. } = h.events[k].action else {
+                    unreachable!()
+                };
+                self.losses.insert(source.token.start, source.token);
+            }
+        }
+    }
+
+    fn dates(&self, lines: &Lines) -> Vec<usize> {
+        let mut dates: Vec<_> = self
+            .losses
+            .values()
+            .map(|s| lines.number(s.first))
+            .collect();
+        dates.dedup();
+        dates
+    }
+
+    fn link(&self, mut word: Word) -> Word {
+        word.pieces.extend(self.losses.values().copied());
+        word
+    }
+
+    fn answer(&self, lines: &Lines, s: Slot, f: &Function, interval: &mut Interval) {
+        let b = &f.bindings[s];
+        let name = b.label.clone();
+        let claim = if !self.losses.is_empty() {
+            Claim::Unavailable {
+                name,
+                lines: self.dates(lines),
+                mutable: b.mutable,
+                possible: self.full,
+                empty: self.empty,
+            }
+        } else if self.full && self.empty {
+            Claim::MaybeEmpty(name)
+        } else if self.empty {
+            Claim::Empty(name)
+        } else {
+            Claim::Full(name, b.ty.clone())
+        };
+        interval.word = self.link(Word::new(Fact::Gap(interval.first, s), claim, b.token));
+    }
+}
+
+#[derive(Default)]
+struct Fold {
+    // Paths on which the column has held a value at least once.
+    supplied: BTreeMap<Slot, Ways>,
+    gaps: BTreeMap<(Slot, usize), (Interval, States)>,
+    gap_paths: BTreeMap<usize, Ways>,
+    drops: BTreeMap<(Slot, Fact), Ways>,
+    legs: BTreeMap<Ways, Word>,
+}
+
+impl Fold {
+    fn intervals(&mut self, h: &History, bit: Ways, columns: Vec<Vec<Interval>>) {
+        for (slot, intervals) in columns.into_iter().enumerate() {
+            for i in intervals {
+                let Fact::Gap(k, _) = i.word.fact else {
+                    unreachable!()
+                };
+                let g = &h.gaps[k];
+                let answer = &g.slots[g.active.binary_search(&slot).unwrap()];
+                *self.gap_paths.entry(i.first).or_default() |= bit;
+                self.gaps
+                    .entry((slot, i.first))
+                    .or_insert_with(|| (i, States::default()))
+                    .1
+                    .add(h, answer.state);
+            }
+        }
+    }
+
+    fn common(&mut self, visits: &mut [&mut Visit<'_>], lines: &Lines, ways: Ways) -> Moment {
+        let mut points = visits
+            .iter_mut()
+            .map(|v| {
+                let Some(Next::Mark(m)) = v.steps.pop_front() else {
+                    unreachable!("different continuations")
+                };
+                (v.bit, v.h, m)
+            })
+            .collect::<Vec<_>>();
+        let (bit, history, mut first) = points.swap_remove(0);
+        for (i, d) in first.dots.iter_mut().enumerate() {
+            let slot = d.slot;
+            let key = d.words.last().unwrap().fact;
+            let mut destroyed = if d.drop.is_some() { bit } else { 0 };
+            let mut older = d
+                .drop
+                .take()
+                .and_then(|_| d.installs.then(|| d.words.remove(0)));
+            for (bit, _, m) in &points {
+                let other = &m.dots[i];
+                debug_assert_eq!((slot, key), (other.slot, other.words.last().unwrap().fact));
+                if other.drop.is_some() {
+                    destroyed |= *bit;
+                    if other.installs && older.is_none() {
+                        older = Some(other.words[0].clone());
+                    }
+                }
+            }
+            if destroyed != 0 {
+                self.drops.insert((slot, key), destroyed);
+            }
+            if let Some(mut old) = older {
+                if destroyed == ways {
+                    d.words.insert(0, old);
+                } else {
+                    let Claim::Replaced(name, ty) = old.claim else {
+                        unreachable!()
+                    };
+                    old.claim = Claim::MaybeReplaced {
+                        name,
+                        ty,
+                        still: self
+                            .supplied
+                            .get(&slot)
+                            .is_some_and(|&seen| seen & ways == ways),
+                    };
+                    d.words.push(old);
+                }
+            } else if matches!(key, Fact::End(_)) {
+                let mut states = States::default();
+                states.add(history, history.exit[slot]);
+                for (_, h, _) in &points {
+                    states.add(h, h.exit[slot]);
+                }
+                let word = &mut d.words[0];
+                let Claim::Leaves(_, _, why) = &mut word.claim else {
+                    unreachable!()
+                };
+                *why = if destroyed == ways {
+                    Exit::Dropped
+                } else if destroyed != 0 {
+                    Exit::MaybeDropped {
+                        still: !states.empty,
+                    }
+                } else if states.losses.is_empty() {
+                    Exit::Plain
+                } else if !states.empty && !states.full && states.losses.len() == 1 {
+                    Exit::Moved(states.dates(lines)[0])
+                } else {
+                    Exit::Departed {
+                        lines: states.dates(lines),
+                        possible: states.full || states.empty,
+                    }
+                };
+                word.pieces.extend(states.losses.values().copied());
+            }
+            if matches!(d.after, Some(Brush::Full | Brush::Double)) {
+                *self.supplied.entry(slot).or_default() |= ways;
+            }
+        }
+        first
+    }
+
+    fn trail(
+        &mut self,
+        visits: &mut [&mut Visit<'_>],
+        f: &Function,
+        lines: &Lines,
+        file: &File,
+    ) -> Trail {
+        let ways = visits.iter().fold(0, |n, v| n | v.bit);
+        let mut out = Trail {
+            ways,
+            ..Trail::default()
+        };
+        loop {
+            match visits[0].steps.front() {
+                None => break,
+                Some(Next::Join) => {
+                    for v in &mut *visits {
+                        let Some(Next::Join) = v.steps.pop_front() else {
+                            unreachable!("unbalanced choice")
+                        };
+                    }
+                    break;
+                }
+                Some(Next::Mark(_)) => {
+                    let m = self.common(visits, lines, ways);
+                    for d in &m.dots {
+                        out.widths.entry(d.slot).or_insert(1);
+                    }
+                    // Show possible destructions at a common brace
+                    // in their prescribed reverse declaration order.
+                    if m.dots.first().is_some_and(|d| d.after.is_none()) {
+                        let mut track = vec![];
+                        let mut paid = false;
+                        for d in m.dots.into_iter().rev() {
+                            if self.drops.contains_key(&(d.slot, Fact::End(d.slot))) {
+                                if paid {
+                                    out.stages.push(Stage::Point(Moment::dots(
+                                        m.row,
+                                        std::mem::take(&mut track),
+                                    )));
+                                }
+                                paid = true;
+                            }
+                            track.push(d);
+                        }
+                        out.stages.push(Stage::Point(Moment::dots(m.row, track)));
+                    } else {
+                        out.stages.push(Stage::Point(m));
+                    }
+                }
+                Some(Next::Open(fork, _)) => {
+                    let fork = fork.clone();
+                    let mut branches: Vec<Vec<&mut Visit<'_>>> =
+                        (0..fork.arms.len()).map(|_| Vec::new()).collect();
+                    for v in &mut *visits {
+                        let Some(Next::Open(_, arm)) = v.steps.pop_front() else {
+                            unreachable!("choice missing")
+                        };
+                        branches[arm].push(v);
+                    }
+                    let mut arms = vec![];
+                    let mut split = BTreeSet::new();
+                    for (i, (a, group)) in fork.arms.iter().zip(&mut branches).enumerate() {
+                        let arm = self.trail(group, f, lines, file);
+                        let (claim, token) = match a.label {
+                            Label::Case { pattern, .. } => (Claim::Arm(i + 1), pattern),
+                            Label::Then => {
+                                let s = a.body.unwrap();
+                                (
+                                    Claim::Then,
+                                    Site {
+                                        end: s.start + 1,
+                                        last: s.first,
+                                        ..s
+                                    },
+                                )
+                            }
+                            Label::Else => (
+                                Claim::Else,
+                                file.keyword(
+                                    fork.arms[0].body.unwrap().end,
+                                    a.body.unwrap().start,
+                                    "else",
+                                )
+                                .expect("else before alternative"),
+                            ),
+                            Label::Skip => (
+                                Claim::Skip,
+                                file.keyword(fork.extent.start, fork.test.start, "if")
+                                    .expect("if before test"),
+                            ),
+                        };
+                        self.legs.insert(
+                            arm.ways,
+                            Word::new(Fact::Way(fork.test.start, i), claim, token),
+                        );
+                        for (&s, &width) in &arm.widths {
+                            if f.bindings
+                                .get(s)
+                                .is_none_or(|b| b.token.start < fork.extent.start)
+                            {
+                                split.insert(s);
+                            } else {
+                                out.widths.insert(s, width);
+                            }
+                        }
+                        arms.push(arm);
+                    }
+                    // Even a test with no visible effects has every way.
+                    if split.is_empty() {
+                        split.insert(f.bindings.len());
+                    }
+                    for &slot in &split {
+                        let sum = arms
+                            .iter()
+                            .map(|a| a.widths.get(&slot).copied().unwrap_or(1))
+                            .sum();
+                        let width = out.widths.entry(slot).or_default();
+                        *width = (*width).max(sum);
+                    }
+                    out.stages.push(Stage::Split {
+                        fork,
+                        slots: split.into_iter().collect(),
+                        arms,
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+pub(super) fn describe(
+    file: &File,
+    lines: &Lines,
+    owner: u32,
+    heading: Site,
+    f: &Function,
+    paths: &Paths<History>,
+) -> Body {
+    let mut common = None;
+    let mut tokens = BTreeMap::new();
+    let mut calls = BTreeMap::new();
+    let mut fold = Fold::default();
+    let mut visits = vec![];
+    for (i, path) in paths.iter().enumerate() {
+        let bit = 1 << i;
+        let h = &path.value;
+        let mut b = describe::body(file, lines, owner, heading, f, h);
+        for (site, p) in b.tokens.drain(..) {
+            tokens.insert((site.start, site.end), (site, port(h, p)));
+        }
+        for (_, pair) in std::mem::take(&mut b.calls) {
+            calls.insert(pair.1.start, pair);
+        }
+        fold.intervals(h, bit, std::mem::take(&mut b.intervals));
+        visits.push(Visit {
+            bit,
+            h,
+            steps: steps(h, f, std::mem::take(&mut b.moments)),
+        });
+        common.get_or_insert(b);
+    }
+    let mut b = common.unwrap();
+    let root = fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, lines, file);
+    debug_assert!(visits.iter().all(|v| v.steps.is_empty()));
+    b.tokens = tokens.into_values().collect();
+    b.calls = calls;
+    b.intervals.resize_with(b.columns.len(), Vec::new);
+    for ((slot, _), (mut interval, states)) in fold.gaps {
+        states.answer(lines, slot, f, &mut interval);
+        b.intervals[slot].push(interval);
+    }
+    b.branches = Some(Branches {
+        root,
+        drops: fold.drops,
+        gaps: fold.gap_paths,
+        legs: fold.legs,
+    });
+    b
+}

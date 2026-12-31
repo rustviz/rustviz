@@ -9,16 +9,25 @@ use crate::steps::{
 };
 
 fn product(h: &History, id: Id) -> Result<Product> {
-    let Action::Build { shape, result, .. } = &h.events[id].action else {
+    let Action::Build {
+        shape,
+        fields,
+        result,
+        ..
+    } = &h.events[id].action
+    else {
         bail!("no product")
     };
-    let variant = match &shape.constructor {
-        Constructor::Variant { name, .. } => Some(name.clone()),
-        Constructor::Tuple | Constructor::Struct => None,
-    };
-    Ok(Product {
-        ty: result.clone(),
-        variant,
+    Ok(match &shape.constructor {
+        Constructor::Variant { name, .. } => Product::Variant(result.clone(), name.clone()),
+        Constructor::EmptyVector => {
+            ensure!(
+                fields.is_empty() && result.needs_drop(),
+                "invalid empty vector"
+            );
+            Product::EmptyVector(result.clone())
+        }
+        Constructor::Tuple | Constructor::Struct => Product::Plain(result.clone()),
     })
 }
 
@@ -37,8 +46,7 @@ impl Contract {
             };
             ensure!(
                 event.row == site.last
-                    && !result.is_reference()
-                    && result.marked_result()
+                    && matches!(result, Kind::Value(Ground::Whole(_)))
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
                 "wrong completion"
@@ -110,14 +118,30 @@ impl Contract {
             );
         }
         for (i, id) in positions.into_values().enumerate() {
-            self.builds.insert(id, (i + 1, format!("◇{}", i + 1)));
+            let Action::Build { shape, .. } = &h.events[id].action else {
+                bail!("missing constructor")
+            };
+            let number = i + 1;
+            let identity = Sentence::at(
+                Fact::ResultType(id),
+                Claim::ResultType(number, product(h, id)?),
+                shape.head,
+            );
+            self.builds.insert(
+                id,
+                Diamond {
+                    number,
+                    label: format!("◇{number}"),
+                    identity,
+                },
+            );
         }
         Ok(())
     }
 
     fn subject(&self, id: Id) -> Result<Subject> {
-        let (number, _) = self.builds.get(&id).context("no independent result")?;
-        Ok(Subject::Build(id, *number))
+        let sign = self.builds.get(&id).context("no independent result")?;
+        Ok(Subject::Build(id, sign.number))
     }
 
     fn bare_call(&self, port: Subject) -> Vec<Sentence> {
@@ -141,6 +165,7 @@ impl Contract {
             Some((_, p)) => (Subject::Slot(p.slot), Some(p.token)),
             None => (self.subject(id)?, None),
         };
+        let last = fields.iter().rposition(|a| !a.written_constant());
         for (n, a) in fields.iter().enumerate() {
             let field = &a.field;
             let position = match (&shape.constructor, &field.name) {
@@ -156,8 +181,11 @@ impl Contract {
                             && (field.expression.first..=field.expression.last).contains(row),
                         "literal outside field"
                     );
+                    if a.written_constant() {
+                        continue;
+                    }
                     let supply = if matches!(value.value, Literal::Scalar { .. }) {
-                        Supply::Literal
+                        Supply::Block
                     } else {
                         Supply::Unit
                     };
@@ -201,7 +229,7 @@ impl Contract {
                             let port = Subject::Call(*k);
                             (
                                 *path,
-                                Supply::Call(self.name(port).to_owned()),
+                                Supply::Call(self.name(port).to_owned(), result.clone()),
                                 Some(port),
                                 result.moves(),
                             )
@@ -209,10 +237,10 @@ impl Contract {
                         Action::Compute { site, .. } => (*site, Supply::Calculation, None, false),
                         Action::Build { shape, result, .. } => {
                             let port = self.subject(*k)?;
-                            let (number, _) = self.builds[k];
+                            let number = self.builds[k].number;
                             (
                                 shape.head,
-                                Supply::Built(number, product(h, *k)?),
+                                Supply::Built(number, result.clone()),
                                 Some(port),
                                 result.moves(),
                             )
@@ -241,9 +269,9 @@ impl Contract {
                 .to(field.label)
                 .to(Some(shape.head))
                 .to(binding);
-            // The only shareable payment is the last contribution
-            // at the height of an uninterrupted fresh receipt.
-            let join = binding.is_some() && n + 1 == fields.len() && row == h.events[id].row;
+            // Only the final visible delivery can share a height with
+            // an uninterrupted fresh receipt. Literals have no track.
+            let join = binding.is_some() && Some(n) == last && row == h.events[id].row;
             self.groups
                 .insert(fact, if join { Fact::Event(id) } else { fact });
             if let Subject::Slot(s) = to {
@@ -289,12 +317,12 @@ impl Contract {
     pub(super) fn unused(&mut self, h: &History, id: Id) -> Result<()> {
         let port = self.subject(id)?;
         let e = &h.events[id];
-        let Action::Build { shape, .. } = &e.action else {
+        let Action::Build { shape, result, .. } = &e.action else {
             bail!("not a construction")
         };
         let claim = Claim::Finish {
-            number: self.builds[&id].0,
-            product: product(h, id)?,
+            number: self.builds[&id].number,
+            ty: result.clone(),
             to: Delivery::Unused,
         };
         let word = Sentence::event(id, claim, shape.head);
@@ -344,7 +372,7 @@ impl Contract {
                 let claim = Claim::Fresh(col.label.clone(), product);
                 let word = Sentence::event(id, claim, shape.head).to(Some(p.token));
                 ensure!(
-                    col.changes.len() == fields.len(),
+                    col.changes.len() == fields.iter().filter(|a| !a.written_constant()).count(),
                     "extra effect among contributions"
                 );
                 if let Some(last) = col.changes.last_mut().filter(|c| c.row == row) {
@@ -376,46 +404,30 @@ impl Contract {
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
                 let d = match old {
-                    Some(k) if k < id => Delivery::AfterDrop(name),
-                    Some(_) => Delivery::BeforeDrop(name),
+                    Some(_) => Delivery::Replace(name),
                     None => Delivery::Named(name),
                 };
                 (Subject::Slot(p.slot), Some(p.token), d)
             }
         };
         let claim = Claim::Finish {
-            number: self.builds[&id].0,
-            product: product.clone(),
+            number: self.builds[&id].number,
+            ty: result.clone(),
             to: delivery,
         };
         let word = Sentence::event(id, claim, shape.head).to(target);
         match dest {
-            Destination::Binding(write, p, Some(k)) => {
-                let n = self.builds[&id].0;
+            Destination::Binding(write, p, drop) => {
+                // The one public transfer says whether anything had
+                // to drop first. Require that exact drop on this dot.
                 let col = &mut self.columns[p.slot];
-                let made = Sentence::event(id, Claim::Made(n, product), shape.head);
-                let drop = Sentence::event(
-                    k,
-                    Claim::Replaced(col.label.clone(), col.kind.clone()),
-                    p.token,
-                );
-                let fill = Sentence::event(write, Claim::Receives(col.label.clone(), n), p.token)
-                    .to(Some(shape.head));
-                let words = if shape.constructor == Constructor::Tuple {
-                    vec![drop, made, fill]
-                } else {
-                    vec![made, drop, fill]
-                };
                 col.changes.push(Change {
                     order: write,
                     row,
-                    words,
-                    destruction: Some(k),
+                    words: vec![word.clone()],
+                    destruction: drop,
                     after: Some(col.full),
                 });
-            }
-            Destination::Binding(write, p, None) => {
-                self.columns[p.slot].install(write, row, word.clone(), None)
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             _ => {}

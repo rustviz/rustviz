@@ -116,22 +116,27 @@ pub(super) fn signature(
             (sig, generics, item.span, item.hir_id())
         }
         hir::Node::ImplItem(item) => {
+            let unsupported = if root.is_some() {
+                ImplItem
+            } else {
+                FunctionItem
+            };
             let hir::ImplItemKind::Fn(sig, body) = item.kind else {
-                return Err((FunctionItem, span));
+                return Err((unsupported, span));
             };
             let parent = tcx.local_parent(d);
             let hir::Node::Item(owner) = tcx.hir_node_by_def_id(parent) else {
-                return Err((FunctionItem, span));
+                return Err((unsupported, span));
             };
             let hir::ItemKind::Impl(imp) = owner.kind else {
-                return Err((FunctionItem, span));
+                return Err((unsupported, span));
             };
             // An explicitly typed self: &Self is a receiver too.
             let receiver = tcx.hir_body(body).params.first().is_some_and(|p| {
                 matches!(p.pat.kind, P::Binding(_, _, name, _) if name.name == rustc_span::kw::SelfLower)
             });
             if imp.of_trait.is_some() || receiver || sig.decl.implicit_self().has_implicit_self() {
-                return Err((FunctionItem, span));
+                return Err((unsupported, span));
             }
             source(tcx, owner.hir_id(), owner.span)?;
             if !imp.generics.params.is_empty() || !imp.generics.predicates.is_empty() {
@@ -177,6 +182,33 @@ pub(super) fn signature(
         inputs.push(lifetimes.outer(syntax, &kind(tcx, d, t, syntax.span)?)?);
     }
     let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
+    if result.is_mutable_reference() {
+        return Err((Type, sig.decl.output.span()));
+    }
+    // Mutable inputs retain their independent elided lifetimes.
+    if signature
+        .inputs()
+        .iter()
+        .any(|t| matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)))
+    {
+        if result.is_reference() {
+            return Err((Type, sig.decl.output.span()));
+        }
+        if !generics.predicates.is_empty()
+            || generics.params.iter().any(|p| {
+                !matches!(
+                    p.kind,
+                    hir::GenericParamKind::Lifetime {
+                        kind: hir::LifetimeParamKind::Elided(hir::MissingLifetimeKind::Ampersand)
+                    }
+                )
+            })
+            || inputs.iter().flatten().any(|&n| n == Name::Static)
+            || inputs.iter().flatten().count() != generics.params.len()
+        {
+            return Err((Generic, sig.span));
+        }
+    }
     let mut selected = vec![];
     if let hir::FnRetTy::Return(syntax) = sig.decl.output {
         if let Some(output) = lifetimes.outer(syntax, &result)? {

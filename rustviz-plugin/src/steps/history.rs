@@ -1,6 +1,6 @@
 //! The common vocabulary of the lesson. No compiler objects or layout
-//! decisions. Slots index the accepted bindings, events index this
-//! function's list. Both indices start at zero.
+//! decisions. Slots index the function's accepted bindings. Event IDs
+//! index only this path's list. Both indices start at zero.
 use super::{
     written::{Place, Slot},
     Kind, Site,
@@ -11,14 +11,63 @@ pub(super) type Id = usize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<Turn>,
     pub events: Vec<Event>,
     #[serde(skip_serializing_if = "Shared::empty")]
     pub shared: Shared,
     pub gaps: Vec<Gap>,
     #[serde(skip_serializing_if = "outer_only")]
     pub closes: Vec<Close>,
-    /// Each slot just before destruction in its own frame.
+    /// Each departing slot just before destruction in its own frame.
+    /// Slots without a close on this path are inactive, padded by Empty.
     pub exit: Vec<State>,
+}
+
+/// The subject is the actual tested operand. The extent includes the
+/// whole expression. Each alternative is identified even when empty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Fork {
+    pub extent: Site,
+    pub test: Site,
+    pub arms: Vec<Arm>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Arm {
+    pub label: Label,
+    pub body: Option<Site>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Label {
+    Then,
+    Else,
+    Skip,
+    Case { pattern: Site, selector: Selector },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+pub(super) enum Selector {
+    Bits(#[serde(serialize_with = "exact")] u128),
+    Variant(usize),
+    Rest,
+}
+
+// As with scalar construction inputs, keep even a u128 exact in JSON.
+fn exact<S: serde::Serializer>(value: &u128, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&format!("{value:x}"))
+}
+
+/// The selected arm owns events [start, end). Two empty arms can
+/// have identical cuts. It is the choice that identifies the visit.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Turn {
+    pub fork: Fork,
+    pub arm: usize,
+    pub input: Input,
+    pub start: usize,
+    pub end: usize,
 }
 
 impl History {
@@ -46,6 +95,10 @@ fn outer_only(ends: &[Close]) -> bool {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Close {
     pub block: Site,
+    /// Complete lexical extents in this block, final expression included.
+    /// Already in the source trace. Compare even on a single row.
+    #[serde(skip)]
+    pub statements: Vec<Site>,
     pub slots: Vec<Slot>,
     /// Immediately after any drops, before the enclosing continuation.
     pub cut: usize,
@@ -86,6 +139,7 @@ pub(super) struct Shape {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Constructor {
+    EmptyVector,
     Tuple,
     Struct,
     Variant { index: usize, name: String },
@@ -141,6 +195,20 @@ pub(super) struct Requirement {
     pub site: Site,
 }
 
+impl Contribution {
+    // The complete expression is the literal, even when grouped.
+    // Keep its operand, cut and bits in the history. An assignment
+    // producing () or a block ending in a literal is a delivery.
+    pub fn written_constant(&self) -> bool {
+        matches!(&self.element, Element::Constant {
+            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } },
+            ..
+        } if *site == self.field.expression)
+    }
+}
+
+pub(super) use super::words::{BorrowKind, Borrowing as Access};
+
 /// Each read is its own occurrence, even in pair(x, x). A receipt
 /// names an Enter or Write event. An operand names a Read, Call, Build or Compute.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -160,6 +228,8 @@ pub(super) enum Action {
     Borrow {
         source: Place,
         receipt: Id,
+        #[serde(skip_serializing_if = "Access::direct_shared")]
+        access: Access,
     },
     /// The inspection of a completed reference initializer follows
     /// any inner destructions, even without another written use.
@@ -226,6 +296,8 @@ pub(super) enum Action {
 pub(super) enum Mode {
     /// The implicit copy after the right operand of a compound store.
     Update,
+    /// Testing a variant reads the tag even for a non-Copy enum.
+    Discriminant,
     Copy,
     Move,
 }
@@ -284,6 +356,16 @@ pub(super) struct Answer {
     /// Copy types use the read question instead.
     pub take: Option<bool>,
     pub assign: bool,
+    /// Access to the pointee is independent of binding mutability
+    /// and of the permission to replace the reference in the slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through: Option<Through>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct Through {
+    pub read: bool,
+    pub write: bool,
 }
 
 /// Receipts, loans and ends have independent identities. The current
@@ -299,6 +381,10 @@ pub(super) struct Shared {
     /// edges, so following one route never requires unfolding a tree.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub results: Results,
+    /// Reborrows through private temporaries in derivation order.
+    /// Keyed by the public operand they forward.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     /// In delivery order, with simultaneous ends in issue order.
     /// The index is the identity used on the page.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -313,6 +399,7 @@ impl Shared {
         self.references.is_empty()
             && self.loans.is_empty()
             && self.results.is_empty()
+            && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.arguments.is_empty()
     }
@@ -345,6 +432,9 @@ pub(super) enum Loss {
     /// present, otherwise the write itself. Both use the same dot.
     Replace(Id),
     Close(Slot),
+    Borrow(Id),
+    /// Activation of a reservation at this call.
+    Activation(Id),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -357,6 +447,12 @@ pub(super) struct Reference {
     pub conflicts: Vec<(Id, Loss)>,
     /// Earliest in execution order. This is where the stroke changes.
     pub lost: Option<Loss>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct Forward {
+    pub kind: BorrowKind,
+    pub cut: usize,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

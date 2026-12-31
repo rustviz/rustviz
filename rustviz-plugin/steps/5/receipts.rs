@@ -14,3 +14,4 @@ fn receipts(mut x: String, y: String) {
 
 fn borrow(s: &mut String) {}
 fn empty() {}
+fn nested(s: &mut &String) {}

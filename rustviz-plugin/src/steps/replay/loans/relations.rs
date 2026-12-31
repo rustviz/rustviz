@@ -128,13 +128,12 @@ pub(super) fn origins(
         }
     }
     for c in w.carriers.values() {
-        let expected = c
-            .origin
-            .issues(results)
-            .iter()
-            .map(|k| w.evidence.issues[k].index)
-            .collect::<BTreeSet<_>>();
-        if reach[component(c.region)?.as_usize()] != expected {
+        let actual = &reach[component(c.region)?.as_usize()];
+        let public = c.trail.iter().filter_map(|k| w.issued.get(k));
+        if public.ne(c.origin.issues(results))
+            || actual.len() != c.trail.len()
+            || actual != &c.trail.iter().copied().collect::<BTreeSet<_>>()
+        {
             return Err(bad(c.first, "unrelated loan"));
         }
     }
@@ -161,7 +160,7 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
             let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             let mut h = m.trace().unwrap();
             let raw = m.facts.input_facts.as_deref().unwrap();
-            let mut damaged = raw.clone();
+            let mut altered = raw.clone();
             let local = |name| {
                 m.outline
                     .vars
@@ -173,9 +172,9 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
             if name == "siblings" {
                 // Removing q's uses leaves the loan live through s.
                 let q = local("q");
-                damaged.var_used_at.retain(|&(l, _)| l != q);
+                altered.var_used_at.retain(|&(l, _)| l != q);
                 assert!(matches!(
-                    prove(&m, &damaged, &mut h),
+                    prove(&m, &altered, &mut h),
                     Err(Error::Loan {
                         reason: "MIR accesses",
                         ..
@@ -192,9 +191,9 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
                         .1
                 };
                 let point = raw.loan_issued_at[1].2;
-                damaged.subset_base.push((region("s"), region("a"), point));
+                altered.subset_base.push((region("s"), region("a"), point));
                 assert!(matches!(
-                    prove(&m, &damaged, &mut h),
+                    prove(&m, &altered, &mut h),
                     Err(Error::Loan {
                         reason: "foreign constraint",
                         ..

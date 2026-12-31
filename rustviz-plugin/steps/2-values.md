@@ -30,14 +30,46 @@ the first remaining token after trivia and empty statements, and the
 last non-trivia token before this block's closing brace. Those are
 the two limits of the tail. Lexing the file once gives the latter
 token for each brace. A brace in a string or comment is never a
-boundary. No expression kind chooses a place for an insertion.
+boundary. The boundary belongs to the complete written statement.
 
-The [instruction reader](../src/steps/replay/outline.rs) additionally
-checks that this whole extent surrounds the compiled tail anchor
-with at most balanced grouping and trivia. It refuses a proposed gap
-containing any token except trivia and empty statements. This checks
-both directions. No part of the expression can become a gap and no
-line outside its written delimiters can be swallowed by the tail.
+The [instruction reader](../src/steps/replay/outline.rs) starts from
+the compiled expression or local declaration for **every** statement.
+On its left it reads from the preceding end or opening brace. Apart
+from trivia and initial empty statements, only opening parentheses
+can remain. Read exactly as many closing parentheses on the right,
+skipping trivia. A local declaration already includes its semicolon.
+For an expression statement marked `Semi` require the next real token
+to be a semicolon and include it. For an unterminated statement stop
+at the expression. For a tail check all the way to the brace.
+
+**A statement can already be complete at a brace.** In the
+extensions for [blocks](8-scopes.md) and [choices](21-if.md), a
+plain block, `if` or `match` of type `()` can stand on its own.
+When it is the entire expression statement, without grouping, count
+the break following its right brace even if a semicolon follows
+on a later line. That semicolon can be an empty statement or finish
+the insertion. This changes no expression, delivery or destruction.
+Keep checking the original statement including the semicolon.
+Source identifies the complete expression at the two outer tokens.
+Replay uses the compiled kind, type and absence of outer parentheses
+in the reconstructed enclosure. In both accounts the next interval
+can now contain an empty statement. In [after](21/positions.rs)
+the read just above the semicolon would fail. The same extension
+does not apply to [grouped](21/braces.rs), a let initializer,
+a call or a discarded value with a destructor.
+
+These rules recover a unique sequence by induction from the opening
+brace. Each step fixes the starting point of the next. Neither a
+semicolon in a comment nor the extent of an inner producer can supply
+a terminator. Compare the complete lists at each block close, even
+within one line. This matters for a [comment after a tail](check.rs)
+and for the [separate terminators](15/boundaries.rs). Merely allowing
+trivia beside the anchor would let either boundary swallow a line of
+comment. A truncated statement could otherwise put a gap before a required semicolon.
+The instruction reader counts all whitespace newlines in the residual
+intervals and rejects any token there except trivia and empty statements.
+Consequently no part of an expression becomes a gap, and every eligible
+break outside the expression appears in a gap.
 A call or a move still has the date of the supplying operation.
 See the [grouped invocation](12-formatting.md) for the distinction.
 

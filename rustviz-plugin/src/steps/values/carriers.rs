@@ -9,13 +9,32 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<Shared> {
     let mut shared = Shared::default();
     let mut latest = vec![None; f.bindings.len()];
+    // An exclusive use need not replace a slot. A later loan of the
+    // very same receipt can still be extended across a gap. Record the
+    // first obstacle for each issue, never just one for a receipt.
+    let mut pending = vec![Vec::<Id>::new(); f.bindings.len()];
     let mut losses = BTreeMap::new();
+    let mut conflict = |watch: &mut Vec<Id>, cause| {
+        for issue in watch.drain(..) {
+            losses.insert(issue, cause);
+        }
+    };
     let mut operands = BTreeMap::<Id, Origin>::new();
     // On this chain the last demand for each issue is unique.
     let mut final_use = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
         let (slot, receipt) = match &e.action {
-            Borrow { source, receipt } => {
+            Borrow {
+                source,
+                receipt,
+                access,
+            } => {
+                let watching = &mut pending[source.slot];
+                match access.kind {
+                    BorrowKind::Shared => watching.push(id),
+                    BorrowKind::Mutable => conflict(watching, Loss::Borrow(id)),
+                    BorrowKind::Reserved => (),
+                }
                 shared.loans.insert(
                     id,
                     Loan {
@@ -37,9 +56,17 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     let Some(value) = operands.get(&operand) else {
                         continue;
                     };
+                    if let Borrow { source, access, .. } = events[operand].action {
+                        if access.kind == BorrowKind::Reserved {
+                            conflict(&mut pending[source.slot], Loss::Activation(*call));
+                        }
+                    }
                     let mut issues = value.issues(&shared.results).to_vec();
                     if format.is_some() {
-                        let Borrow { source, receipt } = events[operand].action else {
+                        let Borrow {
+                            source, receipt, ..
+                        } = events[operand].action
+                        else {
                             return Err(Error::Carrier);
                         };
                         if f.bindings[source.slot].ty.is_reference() {
@@ -95,7 +122,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 if latest[*slot].take() != Some(*value) {
                     return Err(Error::Carrier);
                 }
-                losses.insert(*value, Loss::Replace(id));
+                conflict(&mut pending[*slot], Loss::Replace(id));
                 continue;
             }
             Enter { slot }
@@ -104,11 +131,11 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 ..
             } => {
                 let slot = *slot;
-                if let Some(old) = latest[slot].replace(id) {
+                if latest[slot].replace(id).is_some() {
                     if f.bindings[slot].ty.is_reference() || f.bindings[slot].ty.needs_drop() {
                         return Err(Error::Carrier);
                     }
-                    losses.insert(old, Loss::Replace(id));
+                    conflict(&mut pending[slot], Loss::Replace(id));
                 }
                 if !f.bindings[slot].ty.is_reference() {
                     continue;
@@ -141,8 +168,10 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 mode: Mode::Move,
                 receipt,
             } => {
-                latest[source.slot] = None;
-                losses.insert(*receipt, Loss::Move(id));
+                if latest[source.slot].take() != Some(*receipt) {
+                    return Err(Error::Carrier);
+                }
+                conflict(&mut pending[source.slot], Loss::Move(id));
                 continue;
             }
             Read {
@@ -188,10 +217,13 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         let mut first = None;
         for &issue in r.origin.issues(&shared.results) {
             let loan = &shared.loans[&issue];
-            let (order, cause) = match losses.get(&loan.receipt) {
-                Some(&cause @ (Loss::Move(k) | Loss::Replace(k))) if k < ends[slot] => {
-                    ((k, usize::MAX), cause)
-                }
+            let (order, cause) = match losses.get(&issue) {
+                Some(
+                    &cause @ (Loss::Move(k)
+                    | Loss::Replace(k)
+                    | Loss::Borrow(k)
+                    | Loss::Activation(k)),
+                ) if k < ends[slot] => ((k, usize::MAX), cause),
                 None if f.bindings[loan.owner].scope.end < f.bindings[slot].scope.end => (
                     (ends[loan.owner], usize::MAX - loan.owner),
                     Loss::Close(loan.owner),

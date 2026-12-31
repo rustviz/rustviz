@@ -72,6 +72,9 @@ pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
     for (id, e) in h.events.iter().enumerate() {
         if let Build { fields, .. } = &e.action {
             for (n, part) in fields.iter().enumerate() {
+                if part.written_constant() {
+                    continue;
+                }
                 if let Element::Constant { cut, .. } = part.element {
                     out.push((cut, part.field.expression.end, id, n));
                 }
@@ -83,22 +86,37 @@ pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
 }
 
 fn product(shape: &Shape, ty: &Kind) -> Product {
-    Product {
-        ty: ty.clone(),
-        variant: match &shape.constructor {
-            Constructor::Variant { name, .. } => Some(name.clone()),
-            _ => None,
-        },
+    match &shape.constructor {
+        Constructor::Variant { name, .. } => Product::Variant(ty.clone(), name.clone()),
+        Constructor::EmptyVector => Product::EmptyVector(ty.clone()),
+        Constructor::Tuple | Constructor::Struct => Product::Plain(ty.clone()),
     }
 }
 
 impl Book<'_> {
+    // Keep the resolved identity on the outgoing sign. The arrow
+    // can then name just the transfer, even for a nested result.
+    pub(super) fn build_sign(&self, port: Port, word: Word) -> Sign {
+        let Port::Build(id, n) = port else {
+            unreachable!()
+        };
+        let mut words = vec![word];
+        if words[0].fact == Fact::Event(id) {
+            let Build { shape, result, .. } = &self.h.events[id].action else {
+                unreachable!()
+            };
+            words.push(Word::new(
+                Fact::ResultType(id),
+                Claim::ResultType(n, product(shape, result)),
+                shape.head,
+            ));
+        }
+        Sign { port, words }
+    }
+
     fn diamond(&mut self, row: usize, port: Port, word: Word) {
         let mut m = Moment::dots(row, vec![]);
-        m.signs.push(Sign {
-            port,
-            words: vec![word],
-        });
+        m.signs.push(self.build_sign(port, word));
         self.body.moments.push(m);
     }
 
@@ -132,7 +150,7 @@ impl Book<'_> {
         let (row, fact, origin, from, source, moved) = match &part.element {
             Element::Constant { value, row, .. } => {
                 let supply = match value.value {
-                    Literal::Scalar { .. } => Supply::Literal,
+                    Literal::Scalar { .. } => Supply::Block,
                     _ => Supply::Unit,
                 };
                 (*row, Fact::Element(id, n), value.site, supply, None, false)
@@ -152,7 +170,7 @@ impl Book<'_> {
                     }
                     Call { path, result, .. } => (
                         *path,
-                        Supply::Call(self.body.calls[k].0.clone()),
+                        Supply::Call(self.body.calls[k].0.clone(), result.clone()),
                         Some(Port::Function(*k)),
                         result.moves(),
                     ),
@@ -163,7 +181,7 @@ impl Book<'_> {
                         };
                         (
                             shape.head,
-                            Supply::Built(n, product(shape, result)),
+                            Supply::Built(n, result.clone()),
                             Some(Port::Build(*k, n)),
                             result.moves(),
                         )
@@ -221,13 +239,15 @@ impl Book<'_> {
             unreachable!()
         };
         let row = e.row;
-        let item = product(shape, result);
         let n = match self.builds[&id] {
             Mount::Fresh(write, p) => {
-                let claim = Claim::Fresh(self.f.bindings[p.slot].label.clone(), item);
+                let claim = Claim::Fresh(
+                    self.f.bindings[p.slot].label.clone(),
+                    product(shape, result),
+                );
                 let word = Word::new(Fact::Event(id), claim, shape.head).also(p.token);
                 let mut dot = self.receipt(write, p, word);
-                if !fields.is_empty() {
+                if fields.iter().any(|f| !f.written_constant()) {
                     let m = self.body.moments.last_mut().unwrap();
                     if m.row == row {
                         let final_input = m.dots.iter_mut().find(|d| d.slot == p.slot).unwrap();
@@ -246,8 +266,7 @@ impl Book<'_> {
         let named = |s: Slot| self.body.columns[s].label.clone();
         let to = match self.to[id] {
             Destination::Store(write, p) => match self.replaced(write) {
-                Some(k) if id < k => Delivery::BeforeDrop(named(p.slot)),
-                Some(_) => Delivery::AfterDrop(named(p.slot)),
+                Some(_) => Delivery::Replace(named(p.slot)),
                 None => Delivery::Named(named(p.slot)),
             },
             Destination::Argument(i) => Delivery::Call(self.body.calls[&i].0.clone()),
@@ -258,7 +277,7 @@ impl Book<'_> {
         };
         let claim = Claim::Finish {
             number: n,
-            product: item.clone(),
+            ty: result.clone(),
             to,
         };
         let mut word = Word::new(Fact::Event(id), claim, shape.head);
@@ -271,19 +290,7 @@ impl Book<'_> {
             word = word.also(site)
         }
         let dots = match self.to[id] {
-            Destination::Store(write, p) => {
-                let mut dot = self.receipt(write, p, word.clone());
-                if let Some(old) = dot.drop {
-                    // The arrow explains the entire transfer. Read
-                    // the three parts at its endpoint in actual order.
-                    let claim = Claim::Receives(named(p.slot), n);
-                    *dot.words.last_mut().unwrap() =
-                        Word::new(Fact::Event(write), claim, p.token).also(shape.head);
-                    let made = Word::new(Fact::Event(id), Claim::Made(n, item), shape.head);
-                    dot.words.insert(usize::from(id > old), made);
-                }
-                vec![dot]
-            }
+            Destination::Store(write, p) => vec![self.receipt(write, p, word.clone())],
             Destination::Temporary(s) => vec![self.named(s, word.clone(), Brush::Double)],
             _ => vec![],
         };

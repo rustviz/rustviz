@@ -258,7 +258,7 @@ fn many() {
     let page = output("page", "positions", &path);
     let panel = page["timeline_panel"].as_str().unwrap();
     assert!(panel.contains("◇10"));
-    assert!(panel.contains("Option&lt;String&gt;::Some"));
+    assert!(panel.contains("Option&lt;String&gt; (Some)"));
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn calls(mut x:i32) { take(&x, Some(x)); }
     }
     let panel = output("page", "format_fields", &path);
     let text = panel["timeline_panel"].as_str().unwrap();
-    assert!(text.contains("println! supplies field printed of Tag"));
+    assert!(text.contains("The result of println! goes into ◇1, a new Tag (field printed)."));
     assert!(text.contains("take has returned, so this immutable borrow of x ends here."));
 }
 

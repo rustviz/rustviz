@@ -7,7 +7,13 @@ pub(super) enum Fact {
     Heading(Slot),
     Fixed(Slot),
     Event(Id),
+    /// A branching page identifies the marked occurrence in each
+    /// participating visit, never a receipt taken from another visit.
+    At(usize),
+    Prior(usize),
+    Way(usize, usize),
     Element(Id, usize),
+    ResultType(Id),
     /// Issue and loan end, both checked against the observed call.
     Direct(Id, Id),
     /// Index in the observed sequence of loan ends.
@@ -21,10 +27,25 @@ pub(super) enum Fact {
 pub(super) struct Sentence {
     pub fact: Fact,
     pub claim: Claim,
-    sites: Vec<Site>,
+    pub sites: Vec<Site>,
 }
 
 impl Sentence {
+    // On a forked page the event at this mark is resolved separately
+    // in each specified visit. These keys occur only in the SVG.
+    pub fn printed(&self) -> Self {
+        let mut w = self.clone();
+        w.fact = match self.fact {
+            Fact::Event(_) if matches!(self.claim, Claim::Replaced(..)) => {
+                Fact::Prior(self.sites[0].start)
+            }
+            Fact::Event(_) => Fact::At(self.sites[0].start),
+            Fact::Function(_) => Fact::Function(self.sites[0].start),
+            other => other,
+        };
+        w
+    }
+
     pub fn at(fact: Fact, claim: Claim, site: Site) -> Self {
         Self {
             fact,
@@ -47,7 +68,7 @@ impl Sentence {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Item {
     text: String,
@@ -55,7 +76,7 @@ pub(super) struct Item {
     pieces: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Caption {
     pub items: Vec<Item>,
@@ -88,14 +109,38 @@ fn owners_on_page(mut text: &str, expected: &[String]) -> Result<()> {
 }
 
 fn names(claim: &Claim, text: &str) -> Result<()> {
-    use crate::steps::words::{Assembly, Change, Delivery, Product, Receipt, Referent, Supply};
-    let product = |p: &Product| {
-        let suffix = p
-            .variant
-            .as_ref()
-            .map(|s| format!(" ({s})"))
-            .unwrap_or_default();
-        format!("{}{suffix}", p.ty.spelling())
+    use crate::steps::words::{
+        Assembly, BorrowKind, Change, Delivery, Exit, Ground, Product, Receipt, Referent, Supply,
+    };
+    let verify_dates = |text: &str, lines: &[usize]| -> Result<()> {
+        ensure!(
+            !lines.is_empty() && lines.windows(2).all(|p| p[0] < p[1]),
+            "missing or disordered losses"
+        );
+        let last = lines[lines.len() - 1];
+        let expected = match lines.len() {
+            1 => format!("L{last}"),
+            2 => format!("L{} or L{last}", lines[0]),
+            _ => format!("L{last} or earlier"),
+        };
+        ensure!(text == expected, "wrong loss dates");
+        Ok(())
+    };
+    let ground = |description: &str, ty: &Ground| {
+        let ty = match ty {
+            Ground::Unit => "unit value",
+            Ground::Str => "string slice",
+            _ => ty.spelling(),
+        };
+        description
+            .strip_prefix("a ")
+            .or_else(|| description.strip_prefix("an "))
+            == Some(ty)
+    };
+    let product = |p: &Product| match p {
+        Product::Plain(t) => t.spelling(),
+        Product::Variant(t, name) => format!("{} ({name})", t.spelling()),
+        Product::EmptyVector(t) => format!("empty {}", t.spelling()),
     };
     let ending = |owner: &str, still: bool| {
         if still {
@@ -111,74 +156,150 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             product: p,
             assembly,
         } => {
-            let mut field = format!("{position} of {}", p.ty.spelling());
-            if let Some(name) = &p.variant {
-                field.push_str(&format!("::{name}"));
-            }
             let origin = match from {
-                Supply::Move(x) => format!("{x} moves "),
-                Supply::Copy(x) => format!("{x} is copied "),
-                Supply::Call(f) => format!("{f} supplies "),
-                Supply::Calculation => "This calculation supplies ".into(),
-                Supply::Literal => "This literal supplies ".into(),
-                Supply::Unit => "This expression supplies () as ".into(),
-                Supply::Built(n, other) => {
-                    ensure!(
-                        text.contains(&format!(" {}. It supplies ", product(other))),
-                        "missing inner variant"
-                    );
-                    format!("◇{n} makes ")
+                Supply::Move(x) => format!("{x} moves"),
+                Supply::Copy(x) => format!("{x} is copied"),
+                Supply::Call(f, ty) => format!(
+                    "The result of {f} {}",
+                    if ty.moves() { "moves" } else { "goes" }
+                ),
+                Supply::Calculation => "The result of this calculation goes".into(),
+                Supply::Block => "The result of this block goes".into(),
+                Supply::Unit => "The unit value () goes".into(),
+                Supply::Built(n, ty) => format!(
+                    "◇{n} is complete. It {}",
+                    if ty.moves() { "moves" } else { "goes" }
+                ),
+            };
+            let destination = text.strip_prefix(&origin).context("field supplier")?;
+            let (target, annotation) = match assembly {
+                Assembly::Binding(x) => (
+                    x.clone(),
+                    match p {
+                        Product::Variant(_, v) => format!(" of {v}"),
+                        _ => String::new(),
+                    },
+                ),
+                Assembly::Number(n) => {
+                    (format!("◇{n}, a new {}", p.ty().spelling()), String::new())
                 }
             };
-            ensure!(text.starts_with(&origin), "field supplier");
-            let end = match assembly {
-                Assembly::Binding(x) => format!("{field} for {x}."),
-                Assembly::Number(n) if matches!(from, Supply::Move(_) | Supply::Copy(_)) => {
-                    format!("to ◇{n} for {field}.")
-                }
-                Assembly::Number(n) => format!("{field} at ◇{n}."),
-            };
-            ensure!(text.ends_with(&end), "field recipient")
+            ensure!(
+                destination == format!(" into {target} ({position}{annotation})."),
+                "field recipient"
+            )
         }
         Claim::Fresh(name, p) => {
-            let verb = if p.ty.needs_drop() { "owns" } else { "holds" };
+            let verb = if p.ty().needs_drop() { "owns" } else { "holds" };
             ensure!(
                 text.starts_with(&format!("{name} now {verb} "))
                     && text.ends_with(&format!(" {}.", product(p))),
                 "wrong construction receipt"
             )
         }
-        Claim::Made(n, p) => ensure!(
-            text.starts_with(&format!("◇{n} makes "))
-                && text.ends_with(&format!(" {}.", product(p))),
-            "wrong construction"
+        Claim::ResultType(n, p) => ensure!(
+            text.starts_with(&format!("◇{n} is ")) && text.ends_with(&format!(" {}.", product(p))),
+            "wrong construction type or variant"
         ),
-        Claim::Receives(x, n) => ensure!(
-            text == format!("{x} receives the result of ◇{n}."),
-            "wrong installation"
-        ),
-        Claim::Finish {
-            number: n,
-            product: p,
-            to,
-        } => {
-            let start = match to {
-                Delivery::AfterDrop(x) => format!("After the old value of {x} drops, ◇{n} makes "),
-                _ => format!("◇{n} makes "),
-            };
-            let end = match to {
-                Delivery::Named(x) | Delivery::AfterDrop(x) => format!(" for {x}."),
-                Delivery::BeforeDrop(x) => {
-                    format!(" before the old value of {x} drops. Then {x} receives it.")
+        Claim::Finish { number: n, ty, to } => {
+            let first = format!("◇{n}");
+            let rest = text
+                .strip_prefix(&first)
+                .context("wrong completed product")?;
+            match to {
+                Delivery::Replace(x) => ensure!(
+                    ty.needs_drop()
+                        && rest
+                            == format!(" moves into {x}. The old value of {x} is dropped first."),
+                    "wrong arrival or old drop"
+                ),
+                Delivery::Unused => ensure!(
+                    !ty.needs_drop() && rest == " is complete and isn’t kept.",
+                    "wrong discard"
+                ),
+                to => {
+                    let target = match to {
+                        Delivery::Named(x) => format!("into {x}"),
+                        Delivery::Caller => "to the caller".into(),
+                        Delivery::Call(f) => format!("to {f}"),
+                        _ => bail!("unknown delivery"),
+                    };
+                    let verb = if ty.moves() { "moves" } else { "goes" };
+                    ensure!(
+                        rest == format!(" is complete. It {verb} {target}."),
+                        "wrong delivery"
+                    )
                 }
-                Delivery::Caller => " for the caller.".into(),
-                Delivery::Call(f) => format!(" and passes it to {f}."),
-                Delivery::Unused => ". Its value isn’t kept.".into(),
+            }
+        }
+        Claim::Then => ensure!(text == "The if block.", "wrong first alternative"),
+        Claim::Else => ensure!(text == "The else branch.", "wrong second alternative"),
+        Claim::Skip => ensure!(text == "Skip the block.", "wrong implicit alternative"),
+        Claim::Arm(index) => ensure!(
+            *index > 0 && text == format!("Arm {index}."),
+            "wrong arm number"
+        ),
+        Claim::Test(name) => ensure!(text == format!("{name} is read here."), "test subject"),
+        Claim::MaybeEmpty(name) => ensure!(
+            text == format!("{name} may be uninitialized, so you can’t use {name}."),
+            "conditional initialization"
+        ),
+        Claim::Unavailable {
+            name,
+            lines,
+            possible,
+            empty,
+            mutable,
+        } => {
+            let rate = match (empty, possible) {
+                (true, _) => "may be uninitialized or may have moved",
+                (_, true) => "may have moved",
+                _ => "moved",
+            };
+            let until = if *mutable {
+                " until you assign it a new value"
+            } else {
+                ""
+            };
+            let dates = text
+                .strip_prefix(&format!("{name} {rate} on "))
+                .and_then(|s| s.strip_suffix(&format!(", so you can’t use {name}{until}.")))
+                .context("wrong loss, certainty or advice")?;
+            verify_dates(dates, lines)?;
+        }
+        Claim::MaybeReplaced { name, ty, still }
+        | Claim::Leaves(name, ty, Exit::MaybeDropped { still }) => {
+            let (prefix, when) = match claim {
+                Claim::Leaves(..) => (format!("{name} goes out of scope. If it"), "here"),
+                _ => (format!("If {name}"), "first"),
+            };
+            let (verb, noun) = if *ty == Kind::STRING {
+                ("owns", "String")
+            } else {
+                ("has", "value")
+            };
+            let prefix = if *still {
+                format!("{prefix} still")
+            } else {
+                prefix
             };
             ensure!(
-                text.starts_with(&start) && text.ends_with(&format!(" {}{end}", product(p))),
-                "result, target or order"
-            )
+                text == format!("{prefix} {verb} a {noun}, that {noun} is dropped {when}."),
+                "wrong conditional destruction"
+            );
+        }
+        Claim::Leaves(name, ty, Exit::Departed { lines, possible }) => {
+            let noun = if *ty == Kind::STRING {
+                "String"
+            } else {
+                "value"
+            };
+            let how = if *possible { "may have moved" } else { "moved" };
+            let dates = text
+                .strip_prefix(&format!("{name} goes out of scope. Its {noun} {how} on "))
+                .and_then(|s| s.strip_suffix('.'))
+                .context("wrong departure")?;
+            verify_dates(dates, lines)?;
         }
         Claim::Full(name, ty) => {
             let verb = if ty.needs_drop() { "owns" } else { "holds" };
@@ -194,10 +315,13 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
         Claim::CallBorrow {
             call,
             owner,
-            still,
             result,
+            access,
+            joined,
+            still,
         } => {
             if let Some(c) = result {
+                ensure!(access.direct_shared(), "unexpected result loan");
                 match &c.to {
                     Receipt::Binding(name) | Receipt::Argument(name) => {
                         let sent = if matches!(c.to, Receipt::Binding(_)) {
@@ -206,10 +330,10 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                             "is passed to"
                         };
                         let date = c.until;
-                        ensure!(!c.joined && !*still && text == format!("{owner} is borrowed immutably by {call}. Its result {sent} {name}, so this borrow ends on L{date}. While it’s borrowed, you can only read {owner} or borrow it immutably."), "result borrow date");
+                        ensure!(!*joined && !*still && text == format!("{owner} is borrowed immutably by {call}. Its result {sent} {name}, so this borrow ends on L{date}. While it’s borrowed, you can only read {owner} or borrow it immutably."), "result borrow date");
                         return Ok(());
                     }
-                    Receipt::Unused if c.joined => {
+                    Receipt::Unused if *joined => {
                         ensure!(
                             text == format!(
                                 "{call} borrows {owner} immutably. Its result isn’t used, so {}",
@@ -223,29 +347,73 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     Receipt::Unused => {}
                 }
             }
-            let first = format!("{call} borrows {owner} immutably until it returns.");
-            let expected = if *still {
-                format!("{first} After that, {owner} is still borrowed.")
+            let rest = text.strip_prefix(call).context("wrong borrowing call")?;
+            let target = if access.through {
+                format!("what {owner} points to")
             } else {
-                first
+                owner.clone()
             };
-            ensure!(text == expected, "call borrow endpoints")
+            if access.kind == BorrowKind::Reserved && !joined {
+                ensure!(!still && rest==format!(" reserves a mutable borrow of {target}. The reservation still allows reads."),"wrong reservation");
+            } else {
+                let verb = if access.through {
+                    " reborrows "
+                } else {
+                    " borrows "
+                };
+                let how = match access.kind {
+                    BorrowKind::Shared => "immutably",
+                    _ => "mutably",
+                };
+                let rest = rest
+                    .strip_prefix(verb)
+                    .and_then(|s| s.strip_prefix(&target))
+                    .context("wrong borrow target")?;
+                let rest = rest
+                    .strip_prefix(&format!(" {how} until it returns."))
+                    .context("wrong duration")?;
+                if *still {
+                    ensure!(
+                        rest == format!(" After that, {target} is still borrowed."),
+                        "outstanding loan"
+                    );
+                } else {
+                    ensure!(rest.is_empty(), "extra loan");
+                }
+            }
         }
         Claim::Returned {
             call,
             owner,
-            still,
             unused,
+            access,
+            still,
         } => {
-            let head = if *unused {
-                format!("The result of {call} isn’t used")
+            if *unused {
+                ensure!(
+                    access.direct_shared()
+                        && text
+                            == format!(
+                                "The result of {call} isn’t used, so {}",
+                                ending(owner, *still)
+                            ),
+                    "discarded result end"
+                );
+                return Ok(());
+            }
+            let target = if access.through {
+                format!("what {owner} points to")
             } else {
-                format!("{call} has returned")
+                owner.clone()
             };
-            ensure!(
-                text == format!("{head}, so {}", ending(owner, *still)),
-                "wrong return"
-            )
+            match access.kind {
+                BorrowKind::Shared => ensure!(
+                    text == format!("{call} has returned, so {}", ending(&target, *still)),
+                    "wrong return"
+                ),
+                BorrowKind::Mutable => ensure!(!still && text==format!("{call} has returned, so this mutable borrow of {target} ends here."),"wrong mutable end"),
+                BorrowKind::Reserved => ensure!(!still && text==format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),"wrong activation"),
+            }
         }
         Claim::ReferenceResult {
             call,
@@ -305,6 +473,34 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             text == format!("{name} holds the immutable reference returned by {call}."),
             "wrong result"
         ),
+        Claim::MutableReference(name, referent) => {
+            let obj = text
+                .strip_prefix(&format!("{name} is a mutable reference to "))
+                .and_then(|t| t.strip_suffix(&format!(". You can read or write through {name}.")))
+                .context("wrong mutable pointer")?;
+            match referent {
+                Referent::Local(owner) => ensure!(obj == owner, "wrong referent"),
+                Referent::External(ty) => ensure!(ground(obj, ty), "wrong pointee type"),
+                Referent::Literal | Referent::Result(_) => bail!("wrong mutable origin"),
+            }
+        }
+        Claim::Heading(x, Kind::Mutable(ty)) => ensure!(
+            text == format!("{x}: &mut {}, which can be moved.", ty.spelling()),
+            "mutable parameter heading"
+        ),
+        Claim::Parameter(x, Kind::Mutable(ty)) => {
+            let noun = text
+                .strip_prefix("The caller passes a mutable reference to ")
+                .and_then(|s| s.strip_suffix(&format!(" as {x}.")))
+                .context("wrong parameter")?;
+            ensure!(ground(noun, ty), "wrong parameter type");
+        }
+        Claim::FixedReference(x) => ensure!(
+            text == format!(
+                "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
+            ),
+            "wrong fixed pointer"
+        ),
         Claim::Reference(name, Referent::Local(owner)) => ensure!(
             text == format!("{name} is an immutable reference to {owner}."),
             "wrong referent"
@@ -333,6 +529,8 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 Change::Move => "moved",
                 Change::Assignment => "was reassigned",
                 Change::End => "went out of scope",
+                Change::Borrow => "was borrowed mutably",
+                Change::Activation => "was borrowed exclusively",
             };
             let rest = text
                 .strip_prefix(&format!(
@@ -358,32 +556,96 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             }
         }
         Claim::Borrowed {
+            restriction,
             owner,
             holders,
             several,
             until,
             hidden,
         } => {
-            let (head, tail) = if let Some((spelling, by)) = hidden {
-                (
-                    format!("{owner} still has its value, but here {spelling} means {by}. "),
-                    String::new(),
-                )
+            let mut rest = text;
+            if let Some((spelling, by)) = hidden {
+                rest = rest
+                    .strip_prefix(&format!(
+                        "{owner} still has its value, but here {spelling} means {by}. "
+                    ))
+                    .context("hidden owner")?;
+            }
+            if !holders.is_empty() {
+                let subject = if restriction.through {
+                    format!("The value behind {owner}")
+                } else {
+                    owner.clone()
+                };
+                rest = rest
+                    .strip_prefix(&format!("{subject} is borrowed immutably by "))
+                    .context("immutable loan")?;
+                for (i, holder) in holders.iter().enumerate() {
+                    let punctuation = match (i, holders.len()) {
+                        (0, _) => "",
+                        (1, 2) => " and ",
+                        (pos, n) if pos == n - 1 => ", and ",
+                        _ => ", ",
+                    };
+                    rest = rest
+                        .strip_prefix(punctuation)
+                        .and_then(|t| t.strip_prefix(holder))
+                        .context("wrong set or order of holders")?;
+                }
+                rest = rest.strip_prefix('.').context("last holder")?;
+            }
+            if let Some((holder, kind)) = &restriction.mutable {
+                let prefix = match kind {
+                    BorrowKind::Mutable => {
+                        ensure!(holders.is_empty() && !several, "overlapping mutable loan");
+                        if restriction.through {
+                            format!("The value behind {owner} is borrowed mutably by {holder}.")
+                        } else if hidden.is_some() {
+                            format!("{owner} is borrowed mutably by {holder}.")
+                        } else {
+                            format!("{owner} is borrowed mutably by {holder}, so you can’t use {owner} here.")
+                        }
+                    }
+                    BorrowKind::Reserved if restriction.through => {
+                        format!("{holder} has reserved a mutable borrow of what {owner} points to.")
+                    }
+                    BorrowKind::Reserved => {
+                        format!("{holder} has reserved a mutable borrow of {owner}.")
+                    }
+                    BorrowKind::Shared => bail!("extra immutable loan"),
+                };
+                rest = rest
+                    .trim_start()
+                    .strip_prefix(&prefix)
+                    .context("mutable holder")?;
+            }
+            if hidden.is_none() {
+                let end = if *several {
+                    "The last of these borrows"
+                } else {
+                    "This borrow"
+                };
+                rest = rest
+                    .strip_prefix(&format!(" {end} ends on L{until}."))
+                    .context("loan date")?;
+                if restriction.replace {
+                    ensure!(restriction.through, "replacement under a direct loan");
+                    rest = rest
+                        .strip_prefix(&format!(" You can replace {owner}."))
+                        .context("shallow replacement")?;
+                }
+                let active = matches!(restriction.mutable, Some((_, BorrowKind::Mutable)));
+                let required=match (restriction.through,active) {
+                    (true,true)=>format!(" You can’t move {owner} or read or write through it here."),
+                    (true,false)=>format!(" You can read through {owner}, but you can’t write through it or move it here."),
+                    (false,true)=>String::new(),
+                    (false,false) if restriction.mutable.is_some()=>format!(" You can still read {owner}, but you can’t change or move it here."),
+                    _=>format!(" While it’s borrowed, you can only read {owner} or borrow it immutably."),
+                };
+                ensure!(rest == required, "wrong permission");
             } else {
-                (
-                    String::new(),
-                    format!(" {} ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.",if *several{"The last of these borrows"}else{"This borrow"}),
-                )
-            };
-            let list = text
-                .strip_prefix(&format!("{head}{owner} is borrowed immutably by "))
-                .and_then(|t| t.strip_suffix(&format!(".{tail}")))
-                .context("owner or date")?;
-            let ordered = list.replace(", and ", ", ").replace(" and ", ", ");
-            ensure!(
-                ordered.split(", ").eq(holders.iter().map(String::as_str)),
-                "wrong set or order of holders"
-            );
+                ensure!(rest.is_empty(), "permission on hidden name");
+            }
         }
         _ => {}
     }
@@ -455,4 +717,22 @@ impl Caption {
         );
         Ok(())
     }
+}
+
+#[test]
+fn arm_names_can_be_checked_without_the_writer() {
+    let labels = [
+        (Claim::Then, "The if block."),
+        (Claim::Else, "The else branch."),
+        (Claim::Skip, "Skip the block."),
+        (Claim::Arm(1), "Arm 1."),
+        (Claim::Arm(8), "Arm 8."),
+    ];
+    for (claim, want) in &labels {
+        for (_, text) in &labels {
+            assert_eq!(names(claim, text).is_ok(), want == text);
+        }
+        assert!(names(claim, "Move x.").is_err());
+    }
+    assert!(names(&Claim::Arm(0), "Arm 0.").is_err());
 }

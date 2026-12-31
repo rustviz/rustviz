@@ -80,10 +80,14 @@ impl Book<'_> {
                 Continuation {
                     to,
                     until: lines.number(self.h.events[end].row),
-                    joined: false,
                 }
             });
+        let Borrow { access, .. } = self.h.events[issue].action else {
+            unreachable!()
+        };
         let claim = Claim::CallBorrow {
+            access,
+            joined: false,
             result,
             still: false,
             call: name.clone(),
@@ -114,26 +118,5 @@ impl Book<'_> {
         let (name, site) = &self.body.calls[&call];
         links.push(*site);
         Some(name.clone())
-    }
-
-    pub(super) fn conflict(&self, origin: Origin, loss: Loss) -> Id {
-        let slot = match loss {
-            Loss::Close(s) => s,
-            Loss::Move(i) | Loss::Replace(i) => match self.h.events[i].action {
-                Read { source, .. } => source.slot,
-                Write { target, .. } => target.slot,
-                Drop {
-                    cause: Cause::Replace(s),
-                    ..
-                } => s,
-                _ => unreachable!(),
-            },
-        };
-        let s = &self.h.shared;
-        *origin
-            .issues(&s.results)
-            .iter()
-            .find(|k| s.loans[k].owner == slot)
-            .expect("cause of a lost reference")
     }
 }

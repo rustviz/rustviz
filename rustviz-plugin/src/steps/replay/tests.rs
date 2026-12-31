@@ -12,6 +12,7 @@ fn discarded() -> History {
     };
     let source = Place { slot: 0, token };
     History {
+        turns: vec![],
         shared: Shared::default(),
         events: vec![
             Event {
@@ -41,6 +42,7 @@ fn discarded() -> History {
                 cut: 1,
                 active: vec![0],
                 slots: vec![Answer {
+                    through: None,
                     demands: vec![],
                     invalid: None,
                     hidden_by: None,
@@ -57,6 +59,7 @@ fn discarded() -> History {
                 cut: 3,
                 active: vec![0],
                 slots: vec![Answer {
+                    through: None,
                     demands: vec![],
                     invalid: None,
                     hidden_by: None,
@@ -131,8 +134,15 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
         let mut h = values::evaluate(&f).unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let proof = check(tcx, &file, def, &f, &h, &chain).unwrap();
-        assert_eq!(proof.drops.len(), 3);
-        h.events[0].row += 1;
+        assert_eq!(proof.single().unwrap().drops.len(), 3);
+        // The compiled order must cover exactly the visited blocks.
+        let mut altered = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        altered.normal.single_mut().pop().unwrap();
+        assert!(matches!(
+            check(tcx, &file, def, &f, &h, &altered),
+            Err(Error::RuntimePath)
+        ));
+        h.single_mut().events[0].row += 1;
         assert!(matches!(
             check(tcx, &file, def, &f, &h, &chain),
             Err(Error::Different {
@@ -141,13 +151,19 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
                 ..
             })
         ));
-        h.events[0].row -= 1;
+        h.single_mut().events[0].row -= 1;
         let mut missing = Machine::load(tcx, &file, def, &f, &chain).unwrap();
         missing.retained.pop_front().unwrap();
-        assert!(matches!(missing.verify(&h), Err(Error::RuntimeDrop)));
+        assert!(matches!(
+            missing.observe(chain.normal.single().unwrap()),
+            Err(Error::RuntimeDrop)
+        ));
         let mut swapped = Machine::load(tcx, &file, def, &f, &chain).unwrap();
         swapped.retained.swap(0, 1);
-        assert!(matches!(swapped.verify(&h), Err(Error::RuntimeDrop)));
+        assert!(matches!(
+            swapped.observe(chain.normal.single().unwrap()),
+            Err(Error::RuntimeDrop)
+        ));
     });
 }
 
@@ -163,7 +179,7 @@ fn the_instructions_alone_find_the_intervening_write() {
         // Enter x, read x, write 5, read x, add, write y.
         let machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
         assert!(matches!(
-            machine.walk(),
+            machine.observe(chain.normal.single().unwrap()),
             Err(Error::ChangedOperand { read: 1, at: 5 })
         ));
     });
@@ -184,7 +200,7 @@ fn the_instructions_follow_silent_reads_through_scalar_calls() {
             let machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
             assert!(
                 matches!(
-                    machine.walk(),
+                    machine.observe(chain.normal.single().unwrap()),
                     Err(Error::ChangedOperand { read: 1, at }) if at == stop
                 ),
                 "{name}"
@@ -194,7 +210,7 @@ fn the_instructions_follow_silent_reads_through_scalar_calls() {
 }
 
 #[test]
-fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
+fn the_compiler_history_disagrees_with_an_altered_copy_tree() {
     use crate::steps::{compiler_test::with_compiler, values, written};
     with_compiler("10/copies", |tcx| {
         let file = File::select(tcx, None).unwrap();
@@ -224,11 +240,11 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
             |h| h.shared.ends[0].issue = 4,
             |h| h.shared.ends.push(h.shared.ends[0]),
         ];
-        for (i, corrupt) in wrong.into_iter().enumerate() {
+        for (i, alter) in wrong.into_iter().enumerate() {
             let mut proposal = values::evaluate(&f).unwrap();
-            corrupt(&mut proposal);
+            alter(proposal.single_mut());
             let result = check(tcx, &file, def, &f, &proposal, &chain);
-            assert!(matches!(result, Err(Error::Different { .. })), "damage {i}");
+            assert!(matches!(result, Err(Error::Different { .. })), "edit {i}");
         }
     });
 }
@@ -244,8 +260,9 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
             .unwrap();
         let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        for damage in 0..5 {
-            let mut h = values::evaluate(&f).unwrap();
+        for edit in 0..5 {
+            let mut paths = values::evaluate(&f).unwrap();
+            let h = paths.single_mut();
             let Call {
                 format: Some(shape),
                 args,
@@ -254,7 +271,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
             else {
                 panic!()
             };
-            match damage {
+            match edit {
                 0 => shape.records.swap(0, 1),
                 1 => shape.records[1].argument = 0,
                 2 => args.swap(0, 1),
@@ -263,8 +280,8 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
                     h.shared.ends.remove(0);
                 }
             }
-            let r = check(tcx, &file, def, &f, &h, &chain);
-            assert!(matches!(r, Err(Error::Different { .. })), "damage {damage}");
+            let r = check(tcx, &file, def, &f, &paths, &chain);
+            assert!(matches!(r, Err(Error::Different { .. })), "edit {edit}");
         }
     });
 }
@@ -280,9 +297,10 @@ fn first_conflict_is_the_destruction_even_when_the_write_is_on_the_same_line() {
             .unwrap();
         let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        let mut h = values::evaluate(&f).unwrap();
-        let run = |h: &History| check(tcx, &file, def, &f, h, &chain);
-        assert_eq!(run(&h).unwrap().drops.len(), 2);
+        let mut paths = values::evaluate(&f).unwrap();
+        let run = |h: &Paths<History>| check(tcx, &file, def, &f, h, &chain);
+        assert_eq!(run(&paths).unwrap().single().unwrap().drops.len(), 2);
+        let h = paths.single_mut();
         let holder = h.shared.references.values_mut().next().unwrap();
         let Some(Loss::Replace(k)) = holder.lost else {
             panic!("no loss")
@@ -301,7 +319,7 @@ fn first_conflict_is_the_destruction_even_when_the_write_is_on_the_same_line() {
                 a.invalid = holder.lost;
             }
         }
-        assert!(matches!(run(&h), Err(Error::Different { .. })));
+        assert!(matches!(run(&paths), Err(Error::Different { .. })));
     });
 }
 
@@ -346,9 +364,13 @@ fn a_field_keeps_its_saved_operand() {
             }
             let mut reader = Machine::load(tcx, &file, def, &f, &chain).unwrap();
             reader.body = &body;
-            assert!(reader.verify(&h).is_err());
+            assert!(reader
+                .observe(chain.normal.single().unwrap())
+                .and_then(|p| agree(h.single().unwrap(), &p.observed))
+                .is_err());
         }
         let fields = h
+            .single_mut()
             .events
             .iter_mut()
             .find_map(|e| match &mut e.action {
@@ -377,10 +399,11 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
                 .unwrap();
             let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
             let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-            let mut h = values::evaluate(&f).unwrap();
-            let run = |history: &History| check(tcx, &file, def, &f, history, &chain);
-            run(&h).unwrap();
+            let mut paths = values::evaluate(&f).unwrap();
+            let run = |history: &Paths<History>| check(tcx, &file, def, &f, history, &chain);
+            run(&paths).unwrap();
             if name == "divide" {
+                let h = paths.single_mut();
                 let Some(Element::Constant { cut, .. }) =
                     h.events.iter_mut().find_map(|e| match &mut e.action {
                         Build { fields, .. } => Some(&mut fields[0].element),
@@ -390,7 +413,7 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
                     panic!()
                 };
                 *cut += 1;
-                assert!(matches!(run(&h), Err(Error::Different { .. })));
+                assert!(matches!(run(&paths), Err(Error::Different { .. })));
                 continue;
             }
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
@@ -407,7 +430,10 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
                 }
                 let mut reader = Machine::load(tcx, &file, def, &f, &chain).unwrap();
                 reader.body = &body;
-                assert!(reader.verify(&h).is_err());
+                assert!(reader
+                    .observe(chain.normal.single().unwrap())
+                    .and_then(|p| agree(paths.single().unwrap(), &p.observed))
+                    .is_err());
             }
         }
     });
@@ -425,11 +451,232 @@ fn a_correct_first_loss_does_not_excuse_an_omitted_second_conflict() {
         let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let mut h = values::evaluate(&f).unwrap();
-        let run = |h: &History| check(tcx, &file, def, &f, h, &chain);
+        let run = |h: &_| check(tcx, &file, def, &f, h, &chain);
         run(&h).unwrap();
-        let z = h.shared.references.values_mut().next().unwrap();
+        let z = h
+            .single_mut()
+            .shared
+            .references
+            .values_mut()
+            .next()
+            .unwrap();
         assert!(matches!(z.lost, Some(Loss::Move(_))));
         assert!(matches!(z.conflicts.remove(0), (2, Loss::Replace(_))));
         assert!(matches!(run(&h), Err(Error::Different { .. })));
+    });
+}
+
+#[test]
+fn the_instruction_reader_receives_neither_the_access_nor_the_private_chain() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("16/reservations", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        for name in ["immediate", "through"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let observed = Machine::from_compiler(tcx, &file, def, &chain)
+                .unwrap()
+                .observe(chain.normal.single().unwrap())
+                .unwrap()
+                .observed;
+            let mut h = values::evaluate(&f).unwrap();
+            let proposed = h.single_mut();
+            agree(proposed, &observed).unwrap();
+            let Borrow { access, .. } = &mut proposed.events[1].action else {
+                panic!("no issue")
+            };
+            let original = access.kind;
+            access.kind = if name == "immediate" {
+                BorrowKind::Reserved
+            } else {
+                BorrowKind::Mutable
+            };
+            assert!(matches!(
+                agree(proposed, &observed),
+                Err(Error::Different {
+                    section: "events",
+                    index: 1,
+                    ..
+                })
+            ));
+            let Borrow { access, .. } = &mut proposed.events[1].action else {
+                unreachable!()
+            };
+            access.kind = original;
+            if name == "immediate" {
+                proposed.shared.forwarded.clear();
+                assert!(matches!(
+                    agree(proposed, &observed),
+                    Err(Error::Different {
+                        section: "shared",
+                        ..
+                    })
+                ));
+            } else {
+                proposed.gaps[1].slots[0].through.as_mut().unwrap().write = true;
+                assert!(matches!(
+                    agree(proposed, &observed),
+                    Err(Error::Different {
+                        section: "gaps",
+                        index: 1,
+                        ..
+                    })
+                ));
+            }
+        }
+    });
+}
+
+#[test]
+fn the_consumer_cannot_reach_past_an_opaque_write() {
+    crate::steps::compiler_test::with_compiler("16/contents", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "before")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        assert!(matches!(
+            machine.observe(chain.normal.single().unwrap()),
+            Err(Error::ChangedOperand { read: 1, .. })
+        ));
+    })
+}
+
+#[test]
+fn a_macro_statement_cannot_end_at_the_invocation() {
+    use crate::steps::{values, written};
+    crate::steps::compiler_test::with_compiler("15/boundaries", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        // In one() the semicolon changes no insertion or event.
+        // In first() a truncation would add a spurious insertion.
+        for name in ["one", "first"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let mut f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let s = &mut f.body.statements[0].site;
+            assert!(file.snippet(*s).ends_with(';'));
+            let end = s.start + file.snippet(*s).find(')').unwrap() + 1;
+            *s = file.range(s.start, end).unwrap();
+            let altered = values::evaluate(&f).unwrap();
+            assert!(matches!(
+                check(tcx, &file, def, &f, &altered, &chain),
+                Err(Error::Different {
+                    section: "closes",
+                    ..
+                })
+            ));
+        }
+    });
+}
+
+#[test]
+fn neither_a_proposed_arm_nor_a_predecessor_privilege_guides_the_replay() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("21/successive", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "again")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let good = values::evaluate(&f).unwrap();
+        let observed = check(tcx, &file, def, &f, &good, &program).unwrap();
+        assert_eq!(observed.len(), 8);
+        let edits: &[fn(&mut History)] = &[
+            |h| h.turns[2].arm = 1,
+            |h| h.turns[1].start -= 1,
+            |h| h.turns[0].input = Input::Constant,
+            |h| h.turns[2].fork.arms.swap(0, 1),
+            |h| h.gaps.last_mut().unwrap().slots[1].read = true,
+            |h| h.gaps.last_mut().unwrap().slots[1].state = State::Full(1),
+            |h| h.gaps.last_mut().unwrap().slots[1].assign = false,
+            |h| h.exit[1] = State::Full(1),
+            |h| {
+                let e = h
+                    .events
+                    .iter_mut()
+                    .find(|e| {
+                        matches!(
+                            e.action,
+                            Drop {
+                                cause: Cause::Replace(1),
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                e.action = Drop {
+                    value: 1,
+                    cause: Cause::Replace(1),
+                };
+            },
+        ];
+        for (i, change) in edits.iter().enumerate() {
+            let mut proposed = values::evaluate(&f).unwrap();
+            change(proposed.values_mut().next().unwrap());
+            assert!(
+                matches!(
+                    check(tcx, &file, def, &f, &proposed, &program),
+                    Err(Error::Different { .. })
+                ),
+                "edit {i}"
+            );
+        }
+        let mut altered = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        altered.normal.values_mut().nth(3).unwrap().pop().unwrap();
+        assert!(matches!(
+            check(tcx, &file, def, &f, &good, &altered),
+            Err(Error::RuntimePath)
+        ));
+    });
+}
+
+#[test]
+fn each_pattern_and_each_tag_read_are_recovered_from_instructions() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("22/order_of_arms", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "choose")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let good = values::evaluate(&f).unwrap();
+        assert_eq!(check(tcx, &file, def, &f, &good, &p).unwrap().len(), 3);
+        for edit in [
+            (|h: &mut History| {
+                let Label::Case { selector, .. } = &mut h.turns[0].fork.arms[2].label else {
+                    unreachable!()
+                };
+                *selector = Selector::Rest;
+            }) as fn(&mut History),
+            |h| h.turns[0].fork.arms.swap(0, 1),
+            |h| {
+                let Read { mode, .. } = &mut h.events[3].action else {
+                    unreachable!()
+                };
+                *mode = Mode::Move;
+            },
+            |h| h.turns[0].end -= 1,
+            |h| h.gaps[0].slots[0].take = Some(true),
+        ] {
+            let mut proposed = values::evaluate(&f).unwrap();
+            edit(proposed.values_mut().next().unwrap());
+            assert!(matches!(
+                check(tcx, &file, def, &f, &proposed, &p),
+                Err(Error::Different { .. })
+            ));
+        }
     });
 }

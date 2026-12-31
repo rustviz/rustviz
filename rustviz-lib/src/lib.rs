@@ -491,9 +491,16 @@ pub enum Decision {
 }
 
 /// A reason printed on the page. Author omissions are silent.
+/// An outside function can have a specific reason when a written
+/// expression or the enclosing item stopped the source reader. Consult [`Decision::Outside`]
+/// to group all such omissions, including the general [`Notice::Outside`].
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 pub enum Notice {
     Outside,
+    If,
+    Match,
+    BlockAssignment,
+    Impl,
     Crowded,
     TooLong,
     Unchecked,

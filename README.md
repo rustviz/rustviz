@@ -1,9 +1,9 @@
 # RustViz
 
 **RustViz** draws an interactive timeline beside Rust source. This
-branch shows moves, copies and immutable borrows. Follow a String into
-a function, see what gets dropped when a name is reassigned, or find
-the last copy that keeps a variable borrowed.
+branch shows moves, copies and borrows. Follow a String into a
+function, see what gets dropped on reassignment, or find out why a
+move in one arm of a match prevents a later read.
 
 The plugin reads the source and rustc's instructions for the same file.
 A timeline must pass [the instruction check](rustviz-plugin/steps/3-instructions.md)
@@ -320,8 +320,51 @@ a literal template and whole variables. For example, `println!("{x}")`
 borrows x until the call returns. A calculation such as
 `println!("{}", x + 1)` is outside this lesson.
 
-Functions using mutable borrows, projections, control flow, closures or
-unsupported macros generally get a notice. Other functions in the same
+[Whole values](rustviz-plugin/steps/13-wholes.md) include tuples, the
+program's own structs and enums, `Option`, `Box` and `Vec`. You can move
+a value, pass it to a function, return it or borrow it as a whole.
+`Box::new(x)` and `Vec::new()` are supported. A triangle marks a drop
+that Rust keeps. Moving a value and dropping it are separate questions.
+Try the [Ticket example](rustviz-plugin/steps/13/tickets.rs).
+
+When [constructing a whole](rustviz-plugin/steps/14-construction.md),
+give every field once. In `let p = Pair(a, b);` both arrows go to p.
+A numbered diamond keeps the inputs and result together when another
+action comes between them or the result has no new binding. Hover over
+the [examples](rustviz-plugin/steps/14/fields.rs) to follow each input.
+An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
+`vec![]` needs no inputs. Lists with elements and repeat counts are
+outside the lesson.
+
+[Mutable borrows in calls](rustviz-plugin/steps/16-exclusive.md)
+include passing `&mut s` and calling `s.push_str("!")`. In
+[reservations](rustviz-plugin/steps/16/reservations.rs), look for
+the read of a vector between reserving it for `push` and writing
+through that borrow.
+
+The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
+unit-valued `if`, `else if` and `else` in functions without references.
+[Matching](rustviz-plugin/steps/22-match.md) adds a choice between
+literal patterns or fieldless variants, with an optional final `_`.
+Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
+[three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
+[three choices in a row](rustviz-plugin/steps/21/successive.rs).
+Read left to right between the rings, in source order. Without `else`,
+the right leg skips the block. In a `match` follow the order of
+the patterns. Take the same leg in every column with those rings.
+A bare fork on the right belongs to no variable. Follow it to see
+a choice that needs no split on a variable, possibly inside a leg.
+The stroke below the join answers for all ways through it. A hollow
+triangle marks a drop on some ways, a filled triangle a drop on every
+way through that dot. Point to a leg to follow it across the columns.
+Tap to keep the choice, tap again to release it or press Escape to clear.
+A hollow triangle gets a ring if all the selected ways reach the dot
+and drop there. The permissions below the join stay the same.
+In [messages](rustviz-plugin/steps/22/messages.rs), follow the result
+of `start` into a variable borrowed by `exclaim` in the caller.
+
+Functions using projections, loops, guards, closures or unsupported
+macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a binding or a function
 silently omits that function's whole timeline.
 

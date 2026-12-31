@@ -169,15 +169,13 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
     let page = draw("4/neighbors");
     assert_eq!(
         page["notes"],
-        json!([
-            "Not drawn, because this version only shows simple moves, copies and immutable borrows: `borrow`, `flow`.",
-            "Not drawn, because too much happens on one line: `busy`."
-        ])
+        json!(["Not drawn, because too much happens on one line: `busy`."])
     );
     let code = page["code_panel"].as_str().unwrap();
     assert!(!code.contains("hidden"));
-    assert!(code.contains("quiet"));
+    assert!(code.contains("quiet") && code.contains("flow"));
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(marks(&timeline, "header").any(|n| n.attribute("data-rv-label") == Some("v")));
     assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("11")));
     assert!(marks(&timeline, "line")
         .any(|n| n.attribute("data-tooltip-text") == Some("s moved on L10, so you can’t use s.")));
@@ -1394,10 +1392,11 @@ fn a_fresh_pair_has_two_direct_arrows_and_one_final_receipt() {
         assert_eq!(arrow.attribute("data-rv-to-label"), Some("p"));
         assert_eq!(arrow.attribute("data-rv-label"), Some(["a", "b"][i]));
         assert_eq!(arrow.attribute("data-rv-event"), Some("move"));
-        assert!(arrow
-            .attribute("data-tooltip-text")
-            .unwrap()
-            .contains(&format!("field {i} of Pair")));
+        let who = ["a", "b"][i];
+        assert_eq!(
+            arrow.attribute("data-tooltip-text").unwrap(),
+            format!("{who} moves into p (field {i}).")
+        );
     }
     let receipts: Vec<_> = marks(&doc, "dot")
         .filter(here)
@@ -1427,51 +1426,59 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
         && n.attribute("data-tooltip-text")
             .unwrap()
             .contains("Message (Label)")));
-    assert!(marks(&doc, "arrow")
-        .any(|n| at(n, "17", "◇2") && n.attribute("data-rv-to-label") == Some("◇1")));
+    assert!(marks(&doc, "arrow").any(|n| at(n, "12", "text")
+        && n.attribute("data-tooltip-text") == Some("text moves into tag (field 0 of Label).")));
+    assert!(marks(&doc, "arrow").any(|n| at(n, "17", "name")
+        && n.attribute("data-tooltip-text")
+            == Some("name moves into ◇2, a new Message (field name).")));
+    assert!(marks(&doc, "arrow").any(|n| at(n, "17", "◇2")
+        && n.attribute("data-rv-to-label") == Some("◇1")
+        && n.attribute("data-tooltip-text")
+            == Some("◇2 is complete. It moves into ◇1, a new Option<Message> (field 0).")));
+    // Only the named field and the completed result touch ◇2.
+    let signs: Vec<_> = marks(&doc, "build")
+        .filter(|&n| at(n, "17", "◇2"))
+        .collect();
+    assert_eq!(signs.len(), 2);
+    assert!(signs.iter().any(|n| n
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .contains("Message (Order)")));
+
     let page = draw("14/replace_whole");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    for (line, start, order) in [
-        (
-            "7",
-            "The old value of p is dropped here. ◇1 makes a (String, String).",
-            "After the old value",
-        ),
-        (
-            "12",
-            "◇1 makes a Pair. The old value of p is dropped here.",
-            "before the old value",
-        ),
-    ] {
+    let text = "◇1 moves into p. The old value of p is dropped first.";
+    for line in ["7", "12"] {
         let receipt = marks(&doc, "dot").find(|&n| at(n, line, "p")).unwrap();
         assert_eq!(receipt.attribute("data-rv-drop"), Some("true"));
-        let expected = format!("{start} p receives the result of ◇1.");
-        assert_eq!(
-            receipt.attribute("data-tooltip-text"),
-            Some(expected.as_str())
-        );
-        let items = details(receipt);
-        let ids: Vec<_> = items["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["fact"]["Event"].as_u64().unwrap())
-            .collect();
-        assert_eq!(ids, [ids[0], ids[0] + 1, ids[0] + 2]);
         let arrow = marks(&doc, "arrow").find(|&n| at(n, line, "◇1")).unwrap();
-        assert!(arrow
-            .attribute("data-tooltip-text")
+        for mark in [receipt, arrow] {
+            assert_eq!(mark.attribute("data-tooltip-text"), Some(text));
+        }
+        // The arrow names the exact assembly that reaches this
+        // receipt. Its private order with the drop still differs.
+        assert_eq!(details(arrow), details(receipt));
+        let items = details(receipt);
+        assert_eq!(items["items"].as_array().unwrap().len(), 1);
+        let build = items["items"][0]["fact"]["Event"].as_i64().unwrap();
+        let drop = receipt
+            .attribute("data-rv-destruction")
             .unwrap()
-            .contains(order));
+            .parse::<i64>()
+            .unwrap();
+        assert_eq!(build - drop, if line == "7" { 1 } else { -1 });
     }
     let page = draw("14/ingredients");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let mark = marks(&doc, "build").find(|&n| at(n, "4", "◇1")).unwrap();
-    assert!(mark
-        .attribute("data-tooltip-text")
-        .unwrap()
-        .contains("literal"));
-    assert_eq!(details(mark)["pieces"][0][0], json!([4, 16, 17]));
+    assert!(!marks(&doc, "build").any(|n| at(n, "4", "◇1")));
+    assert!(marks(&doc, "build").any(|n| at(n, "5", "◇1")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("calculation")));
+    assert!(marks(&doc, "build").any(|n| at(n, "23", "◇1")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("unit value")));
     draw("14/waiting");
 }
 
@@ -1600,6 +1607,223 @@ fn the_expired_result_names_the_move_and_links_both_issues() {
 }
 
 #[test]
+fn literal_fields_have_no_track_of_their_own() {
+    let page = draw("14/constants");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let count = |kind, line| {
+        marks(&doc, kind)
+            .filter(|n| n.attribute("data-rv-line") == Some(line))
+            .count()
+    };
+    for line in ["9", "13"] {
+        assert_eq!(count("dot", line), 1);
+        assert_eq!(count("arrow", line), 0);
+        assert_eq!(count("build", line), 0);
+    }
+    for line in ["17", "18", "19"] {
+        assert_eq!(count("dot", line), 2);
+        assert_eq!(count("arrow", line), 1);
+        assert_eq!(count("build", line), 0);
+    }
+    let arrow = marks(&doc, "arrow").find(|&n| at(n, "18", "n")).unwrap();
+    assert_eq!(
+        arrow.attribute("data-tooltip-text"),
+        Some("n is copied into other (element 1).")
+    );
+    assert!(marks(&doc, "arrow").any(|n| at(n, "23", "◇2")
+        && n.attribute("data-tooltip-text")
+            == Some("◇2 is complete. It goes into ◇1, a new Option<((), i32)> (field 0).")));
+    assert!(marks(&doc, "build").any(|n| at(n, "30", "◇1")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("◇1 is a Reply (No).")));
+}
+
+#[test]
+fn an_empty_list_can_use_its_fresh_binding_directly() {
+    let page = draw("15/empty_vectors");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = |n: &Node<'_, '_>, k: &str| n.attribute("data-rv-line") == Some(k);
+    for kind in ["build", "fn", "arrow"] {
+        assert!(!marks(&doc, kind).any(|n| line(&n, "6")));
+    }
+    let mut fresh = marks(&doc, "dot").filter(|n| line(n, "6"));
+    assert_eq!(
+        fresh.next().unwrap().attribute("data-tooltip-text"),
+        Some("bag now owns an empty Vec<Ticket>.")
+    );
+    assert!(fresh.next().is_none());
+    assert!(marks(&doc, "fn").any(|n| line(&n, "11")));
+    assert!(marks(&doc, "dot").filter(|n| line(n, "17")).any(|n| {
+        let text = n.attribute("data-tooltip-text").unwrap();
+        text == "◇1 moves into bag. The old value of bag is dropped first."
+    }));
+    assert!(marks(&doc, "build").any(|n| line(&n, "17")
+        && n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("◇1 is an empty Vec<String>.")));
+    draw("15/which_vec");
+    draw("15/empty_arguments");
+}
+
+#[test]
+fn reading_during_a_reservation_has_its_own_mark_and_access() {
+    let page = draw("16/reservations");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut pair = marks(&doc, "arrow")
+        .filter(|&n| at(n, "4", "values"))
+        .collect::<Vec<_>>();
+    pair.sort_by_key(|n| {
+        n.first_element_child()
+            .unwrap()
+            .attribute("points")
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .split_once(',')
+            .unwrap()
+            .1
+            .parse::<usize>()
+            .unwrap()
+    });
+    assert_eq!(pair.len(), 2);
+    for (arrow, width) in pair.iter().zip(["4", "2"]) {
+        let path = arrow
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
+        assert_eq!(path.attribute("stroke-width"), Some(width));
+        assert_eq!(path.attribute("stroke-dasharray"), Some("5 3"));
+        let xs = path
+            .attribute("points")
+            .unwrap()
+            .split(' ')
+            .map(|xy| xy.split_once(',').unwrap().0.parse::<usize>().unwrap())
+            .collect::<Vec<_>>();
+        assert!(xs[0].abs_diff(xs[1]) >= 30);
+    }
+    assert_eq!(details(pair[0])["items"][0]["fact"], json!({"Event":1}));
+    assert_eq!(
+        details(pair[1])["items"][0]["fact"],
+        json!({"Direct":[2,0]})
+    );
+    for (row, call, owner) in [
+        ("4", "push", "values"),
+        ("33", "suffix", "s"),
+        ("40", "suffix", "r"),
+    ] {
+        let mut ends = marks(&doc, "arrow")
+            .filter(|&n| at(n, row, call) && n.attribute("data-rv-event") == Some("end_borrow"));
+        let end = ends.next().unwrap();
+        assert!(ends.next().is_none());
+        assert_eq!(end.attribute("data-rv-to-label"), Some(owner));
+        let shaft = end
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
+        assert_eq!(shaft.attribute("stroke-width"), Some("4"));
+        assert_eq!(shaft.attribute("stroke-dasharray"), Some("5 3"));
+        let release = &details(end)["items"][0];
+        assert!(release["fact"]["Release"].is_number());
+        assert!(marks(&doc, "dot").any(|n| at(n, row, owner) && &details(n)["items"][0] == release));
+    }
+    let mut dots = marks(&doc, "dot")
+        .filter(|&n| at(n, "4", "values"))
+        .map(|n| (center(n), details(n)))
+        .collect::<Vec<_>>();
+    dots.sort_by_key(|(y, _)| *y);
+    assert_eq!(dots.len(), 3);
+    read_only_between(&doc, "values", dots[0].0, dots[1].0);
+    read_only_between(&doc, "values", dots[1].0, dots[2].0);
+    assert_eq!(dots[2].1["items"][0]["fact"], json!({"Release":1}));
+    assert_eq!(
+        dots[2].1["items"][0]["text"],
+        "The borrow of values becomes exclusive for the call and ends when push returns."
+    );
+    let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+    assert_eq!(
+        line("18", "s").attribute("data-rv-state"),
+        Some("partial_privilege")
+    );
+    assert_eq!(
+        line("30", "s").attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+    let held = details(line("18", "s"));
+    let text = held["items"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("s is borrowed immutably by old.")
+            && text.contains("push_str has reserved a mutable borrow of s.")
+    );
+    assert_eq!(
+        details(line("21", "old"))["items"][0]["text"],
+        "s was borrowed exclusively on L21, so you can’t use old."
+    );
+    assert_eq!(
+        details(line("25", "s"))["items"][0]["text"],
+        "s is a mutable reference to a String. You can read or write through s."
+    );
+}
+
+#[test]
+fn whole_values_keep_their_borrows_and_raw_names() {
+    let page = draw("15/print_whole");
+    let timeline = page["timeline_panel"].as_str().unwrap();
+    let doc = Document::parse(timeline).unwrap();
+    let direct = marks(&doc, "arrow")
+        .find(|n| n.attribute("data-rv-line") == Some("4"))
+        .unwrap();
+    assert_eq!(details(direct)["items"][0]["fact"], json!({"Direct":[1,0]}));
+    for word in [
+        "println! borrows p immutably until it returns.",
+        "println! has returned, so this immutable borrow of bag ends here.",
+        "format! borrows bag immutably until it returns.",
+        "format! borrows pair immutably until it returns.",
+        "format! borrows name immutably until it returns.",
+    ] {
+        assert!(timeline.contains(word), "{word}");
+    }
+    let page = draw("15/raw_names");
+    let timeline = page["timeline_panel"].as_str().unwrap();
+    for word in [
+        "r#mod::r#type",
+        "r#mod::r#enum",
+        "(r#match)",
+        "(field r#in of r#match)",
+        "(field r#where of r#match)",
+        "r#Shade",
+        "(r#Blue)",
+        "(field r#value)",
+    ] {
+        assert!(timeline.contains(word), "{word}");
+    }
+}
+
+#[test]
+fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
+    let page = draw("15/notices");
+    let inventory = page["inventory"].as_array().unwrap();
+    assert_eq!(
+        inventory
+            .iter()
+            .filter(|e| e["drawn"] == true)
+            .map(|e| e["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["before", "another", "after"]
+    );
+    assert_eq!(
+        page["notes"],
+        json!([
+            "Not drawn, because this version only shows simple moves, copies and borrows: `pattern`, `repeat`.",
+            "Not drawn, because it has an `if`: `choose`.",
+            "Not drawn, because it has a `match`: `inspect`.",
+            "Not drawn, because an assignment has a block on the right: `replace`, `update`."
+        ])
+    );
+}
+
+#[test]
 fn a_forwarded_and_a_discarded_reference_each_get_a_result_sign() {
     for (file,phrase) in [
         ("30/forward","The immutable reference that keep returns is passed to see. Using it keeps x and y borrowed."),
@@ -1651,4 +1875,254 @@ fn a_static_result_does_not_credit_the_result_with_extending_a_borrow() {
         assert_eq!(details(arrow)["pieces"].as_array().unwrap().len(), 2);
         assert!(received.next().is_none());
     }
+}
+
+#[test]
+fn a_lowered_block_is_no_evidence_of_a_written_one() {
+    let p = draw("16/reasons");
+    assert_eq!(p["notes"],json!([
+        "Not drawn, because this version only shows simple moves, copies and borrows: `pair`, `ignore`.",
+        "Not drawn, because an assignment has a block on the right: `braced`.",
+    ]));
+    let reasons: Vec<_> = p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["notice"].clone())
+        .collect();
+    assert_eq!(
+        json!(reasons),
+        json!([
+            null,
+            null,
+            null,
+            "Outside",
+            "Outside",
+            "BlockAssignment",
+            null
+        ])
+    );
+}
+
+#[test]
+fn three_tests_share_a_verdict_but_keep_distinct_drop_supports() {
+    let page = draw("21/successive");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "fork").count(), 5);
+    assert_eq!(marks(&tl, "leg").count(), 10);
+    let find = |kind, row: &str, name: &str| marks(&tl, kind).find(|&n| at(n, row, name)).unwrap();
+    let dot = |row, name| find("dot", row, name);
+    let tip = |n: Node<'_, '_>| n.attribute("data-tooltip-text").unwrap().to_string();
+    for row in ["5", "6", "7"] {
+        assert_eq!(tip(dot(row, "c")), "c is read here.");
+    }
+    assert_eq!(tip(dot("5", "s")), "s moves into take.");
+    assert_eq!(
+        tip(dot("6", "s")),
+        "t moves into s. If s still owns a String, that String is dropped first."
+    );
+    assert_eq!(
+        tip(dot("9", "s")),
+        "s goes out of scope. If it still owns a String, that String is dropped here."
+    );
+    for (row, name, mask) in [
+        ("6", "s", "30"),
+        ("7", "s", "51"),
+        ("9", "s", "f7"),
+        ("9", "t", "cc"),
+        ("9", "u", "aa"),
+    ] {
+        let d = dot(row, name);
+        assert_eq!(d.attribute("data-rv-drop"), Some("may"));
+        assert_eq!(d.attribute("data-rv-drop-ways"), Some(mask));
+        let tri = d.last_element_child().unwrap();
+        assert_eq!(tri.attribute("class"), Some("possible"));
+        assert_eq!(tri.attribute("fill"), Some("none"));
+    }
+    let exits = ["u", "t", "s"].map(|name| {
+        dot("9", name)
+            .first_element_child()
+            .unwrap()
+            .attribute("cy")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap()
+    });
+    assert!(exits[0] < exits[1] && exits[1] < exits[2]);
+    let after: Vec<_> = marks(&tl, "line").filter(|&n| at(n, "7", "s")).collect();
+    assert_eq!(after.len(), 1);
+    let verdict = after[0];
+    assert_eq!(
+        verdict.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+    assert_eq!(verdict.attribute("data-rv-ways"), Some("ff"));
+    assert_eq!(
+        tip(verdict),
+        "s may have moved on L5, so you can’t use s until you assign it a new value."
+    );
+    assert_eq!(details(verdict)["pieces"][1], json!([[5, 16, 17]]));
+}
+
+#[test]
+fn nested_ways_and_moves_from_distinct_arms_survive_the_join() {
+    let page = draw("21/inside");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let left = marks(&tl, "arrow").find(|&n| at(n, "7", "x")).unwrap();
+    let right = marks(&tl, "arrow").find(|&n| at(n, "9", "y")).unwrap();
+    assert_eq!(left.attribute("data-rv-ways"), Some("1"));
+    assert_eq!(right.attribute("data-rv-ways"), Some("2"));
+    for (s, mask) in [("x", "6"), ("y", "5")] {
+        let end = marks(&tl, "dot").find(|&n| at(n, "13", s)).unwrap();
+        assert_eq!(end.attribute("data-rv-drop-ways"), Some(mask));
+    }
+    let after = marks(&tl, "line").find(|&n| at(n, "20", "s")).unwrap();
+    assert_eq!(
+        after.attribute("data-tooltip-text"),
+        Some("s may have moved on L17 or L19, so you can’t use s.")
+    );
+    assert_eq!(details(after)["pieces"].as_array().unwrap().len(), 3);
+    let page = draw("21/refill");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let dot = |row| marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+    assert_eq!(
+        dot("10").attribute("data-tooltip-text"),
+        Some("s goes out of scope. If it owns a String, that String is dropped here.")
+    );
+    assert_eq!(
+        dot("26").attribute("data-tooltip-text"),
+        Some("x moves into s. If s still owns a String, that String is dropped first.")
+    );
+    let line = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
+    assert_eq!(
+        line("8").attribute("data-tooltip-text"),
+        Some("s may be uninitialized, so you can’t use s.")
+    );
+    assert_eq!(
+        line("18").attribute("data-tooltip-text"),
+        Some("s owns a String.")
+    );
+    assert_eq!(
+        line("26").attribute("data-rv-state"),
+        Some("full_privilege")
+    );
+}
+
+#[test]
+fn distinguish_a_first_assignment_from_refilling_a_moved_slot() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("first.rs");
+    std::fs::write(
+        &file,
+        r#"fn fill(c:bool,d:bool,x:String,y:String,z:String) {
+    let mut s: String;
+    if c { s=x; }
+    if d { s=y; }
+    s=z;
+}"#,
+    )
+    .unwrap();
+    let page = output("page", "first", &file);
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, value) in [("4", "y"), ("5", "z")] {
+        let dot = marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+        assert_eq!(dot.attribute("data-rv-drop"), Some("may"));
+        assert_eq!(
+            dot.attribute("data-tooltip-text").unwrap(),
+            format!("{value} moves into s. If s owns a String, that String is dropped first.")
+        );
+    }
+}
+
+#[test]
+fn certainty_and_dates_are_for_the_receipts_still_missing_here() {
+    let page = draw("21/causes");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let at_s = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
+    let several = at_s("11");
+    assert_eq!(
+        several.attribute("data-tooltip-text"),
+        Some("s may have moved on L10 or earlier, so you can’t use s.")
+    );
+    let sources = details(several);
+    let all = sources["pieces"].as_array().unwrap();
+    assert_eq!(all.len(), 4);
+    for (piece, line) in all[1..].iter().zip([6, 8, 10]) {
+        assert_eq!(piece[0][0], line);
+    }
+    assert_eq!(
+        at_s("20").attribute("data-tooltip-text"),
+        Some("s may be uninitialized or may have moved on L19, so you can’t use s.")
+    );
+    assert_eq!(
+        at_s("29").attribute("data-tooltip-text"),
+        Some("s moved on L26 or L28, so you can’t use s.")
+    );
+    for row in ["22", "31"] {
+        let end = marks(&tl, "dot").find(|&n| at(n, row, "s")).unwrap();
+        assert!(!end.has_attribute("data-rv-drop"));
+    }
+}
+
+#[test]
+fn match_legs_follow_written_patterns_and_share_the_choice_across_columns() {
+    let page = draw("22/order_of_arms");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "fork").count(), 2);
+    assert_eq!(marks(&tl, "leg").count(), 6);
+    for (name, drops) in [("x", "3"), ("y", "6")] {
+        let legs = marks(&tl, "leg")
+            .filter(|n| n.attribute("data-rv-label") == Some(name))
+            .collect::<Vec<_>>();
+        assert_eq!(legs.len(), 3);
+        let mut last = 0;
+        for (i, n) in legs.into_iter().enumerate() {
+            assert_eq!(n.attribute("data-rv-ways").unwrap(), ["1", "2", "4"][i]);
+            assert_eq!(
+                n.attribute("data-tooltip-text").unwrap(),
+                format!("Arm {}.", i + 1)
+            );
+            assert_eq!(
+                details(n)["pieces"][0][0],
+                json!([8 + i, 8, ([21, 23, 20][i])])
+            );
+            let hit = n
+                .first_element_child()
+                .unwrap()
+                .first_element_child()
+                .unwrap();
+            let (end, _) = hit
+                .attribute("points")
+                .unwrap()
+                .split_once(' ')
+                .unwrap()
+                .1
+                .split_once(',')
+                .unwrap();
+            let x = end.parse::<usize>().unwrap();
+            assert!(x > last);
+            last = x;
+        }
+        let end = marks(&tl, "dot").find(|&n| at(n, "13", name)).unwrap();
+        assert_eq!(end.attribute("data-rv-drop-ways"), Some(drops));
+        assert_eq!(end.attribute("data-rv-drop"), Some("may"));
+    }
+    let tag = marks(&tl, "dot").find(|&n| at(n, "7", "a")).unwrap();
+    assert_eq!(tag.attribute("data-tooltip-text"), Some("a is read here."));
+    assert_eq!(tag.attribute("data-rv-ways"), Some("7"));
+    let leg = marks(&tl, "line").find(|&n| at(n, "11", "a")).unwrap();
+    assert_eq!(leg.attribute("data-rv-state"), Some("partial_privilege"));
+}
+
+#[test]
+fn the_eight_legs_owe_one_join_and_four_actual_destructions() {
+    let page = draw("22/eight");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&tl, "leg").count(), 8);
+    let ring = marks(&tl, "fork").next().unwrap();
+    assert_eq!(ring.attribute("data-rv-ways"), Some("ff"));
+    let loss = marks(&tl, "line").find(|&n| at(n, "14", "s")).unwrap();
+    assert_eq!(details(loss)["pieces"].as_array().unwrap().len(), 5);
+    let exit = marks(&tl, "dot").find(|&n| at(n, "16", "s")).unwrap();
+    assert_eq!(exit.attribute("data-rv-drop-ways"), Some("aa"));
 }

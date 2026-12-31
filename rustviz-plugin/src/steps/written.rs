@@ -1,11 +1,17 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+mod borrowing;
+mod branches;
 mod construction;
 mod format;
 mod interface;
 use interface::signature;
+mod vector;
 
-use super::history::{Constant, Field, Shape};
+use super::expansion::Invocation;
+use rustc_hir::def_id::DefId;
+
+use super::history::{Access, BorrowKind, Constant, Field, Shape};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
@@ -25,6 +31,8 @@ pub(super) type Slot = usize;
 
 #[derive(Serialize)]
 pub(super) struct Function {
+    #[serde(skip)]
+    pub ways: usize,
     #[serde(flatten)]
     pub body: Scope,
     #[serde(skip)]
@@ -96,6 +104,10 @@ pub(super) struct Binding {
 #[derive(Serialize)]
 pub(super) struct Statement {
     pub site: Site,
+    /// Last row before the following break. An optional trailing
+    /// semicolon can be on a later row than the closing brace.
+    #[serde(skip)]
+    pub complete: usize,
     pub action: Action,
 }
 
@@ -127,7 +139,17 @@ pub(super) struct Ingredient {
 }
 
 #[derive(Serialize)]
+pub(super) struct Alternative {
+    pub label: super::history::Label,
+    pub body: Option<Expr>,
+}
+
+#[derive(Serialize)]
 pub(super) enum Form {
+    Choose {
+        test: Box<Expr>,
+        arms: Vec<Alternative>,
+    },
     Build {
         shape: Shape,
         fields: Vec<Ingredient>,
@@ -144,7 +166,14 @@ pub(super) enum Form {
     },
     Literal(Site),
     Read(Place),
-    Borrow(Place),
+    Borrow {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Access::direct_shared")]
+        access: Access,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forward: Option<BorrowKind>,
+    },
     Assign {
         target: Place,
         value: Box<Expr>,
@@ -195,12 +224,13 @@ fn kind<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, t: Ty<'tcx>, span: Span) -> 
         ty::Tuple(_) | ty::Adt(..) => {
             super::whole::classify(tcx, ty::TypingEnv::non_body_analysis(tcx, owner), t, span)
         }
-        ty::Ref(_, inner, m) if !m.is_mut() => match inner.kind() {
-            ty::Str => Ok(Kind::STR),
-            ty::Ref(..) => Err((Type, span)),
+        ty::Ref(_, inner, m) => match inner.kind() {
+            ty::Str if !m.is_mut() => Ok(Kind::STR),
+            ty::Str | ty::Ref(..) => Err((Type, span)),
             _ => match kind(tcx, owner, *inner, span)? {
+                Kind::Value(ground) if m.is_mut() => Ok(Kind::Mutable(ground)),
                 Kind::Value(ground) => Ok(Kind::Shared(ground)),
-                Kind::Shared(_) => Err((Type, span)),
+                Kind::Shared(_) | Kind::Mutable(_) => Err((Type, span)),
             },
         },
         _ => Err((Type, span)),
@@ -322,6 +352,7 @@ enum Use {
 
 struct Reader<'a, 'tcx> {
     bangs: BTreeSet<BytePos>,
+    branching: bool,
     cx: TyCtxt<'tcx>,
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
@@ -449,71 +480,58 @@ impl<'tcx> Reader<'_, 'tcx> {
         Err((MissingSource, span))
     }
 
-    fn method(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
-        use ty::adjustment::{Adjust, Adjustment as Step, AutoBorrow, AutoBorrowMutability};
-        let E::MethodCall(segment, receiver, [], _) = e.kind else {
+    fn generated_call(
+        &self,
+        e: &hir::Expr<'tcx>,
+    ) -> Check<(DefId, &'tcx hir::Expr<'tcx>, &'tcx [hir::Expr<'tcx>])> {
+        let E::Call(f, args) = e.kind else {
             return Err((Call, e.span));
         };
-        let id = self
-            .types
-            .type_dependent_def_id(e.hir_id)
-            .ok_or((Call, e.span))?;
-        let t = self.types.expr_ty(receiver);
-        let [Step {
-            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
-            target,
-        }] = self.types.expr_adjustments(receiver)
-        else {
-            return Err((Adjustment, receiver.span));
+        let E::Path(ref path) = f.kind else {
+            return Err((Call, f.span));
         };
-        // A single shared autoref of the owned String itself. In
-        // particular no autoderef to str and no method on a reference.
-        if kind(self.cx, self.types.hir_owner.def_id, t, receiver.span)? != Kind::STRING
-            || !matches!(target.kind(),ty::Ref(_,inner,hir::Mutability::Not) if *inner==t)
-        {
-            return Err((Type, receiver.span));
-        }
-        let slice = !id.is_local()
-            && self
-                .cx
-                .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id);
-        if self.cx.lang_items().clone_fn() == Some(id) {
-            if ty != Kind::STRING {
-                return Err((Type, e.span));
-            }
+        let Res::Def(_, id) = self.types.qpath_res(path, f.hir_id) else {
+            return Err((Call, f.span));
+        };
+        Ok((id, f, args))
+    }
+
+    // The ordinary and expanded spellings of the same library
+    // call have the same instantiated signature obligation.
+    fn container(
+        &self,
+        e: &hir::Expr<'tcx>,
+        f: &hir::Expr<'tcx>,
+        args: &[hir::Expr<'tcx>],
+        id: DefId,
+    ) -> Check<()> {
+        let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
+            return Err((Call, f.span));
+        };
+        let boxed = self.cx.is_diagnostic_item(rustc_span::sym::box_new, id);
+        // The closed result grammar has already checked the
+        // allocator. Match this call's own type argument too.
+        let ty::Adt(container, types) = *self.types.expr_ty(e).kind() else {
+            return Err((Call, f.span));
+        };
+        let expected = if boxed {
+            Some(container.did()) == self.cx.lang_items().owned_box()
         } else {
-            let expected = if slice {
-                Kind::STR
-            } else if self.cx.item_name(id) == rustc_span::sym::len {
-                Kind::Value(Ground::Usize)
-            } else {
-                return Err((Call, e.span));
-            };
-            if ty != expected
-                || !self.cx.inherent_impl_of_assoc(id).is_some_and(|imp| {
-                    self.cx.type_of(imp).instantiate_identity().skip_norm_wip() == t
-                })
-            {
-                return Err((Call, e.span));
-            }
+            self.cx
+                .is_diagnostic_item(rustc_span::sym::Vec, container.did())
+        };
+        if def != id
+            || !expected
+            || params.len() != 1
+            || args.len() != usize::from(boxed)
+            || types.first() != params.first()
+            || args
+                .first()
+                .is_some_and(|arg| Some(self.types.expr_ty(arg)) != params[0].as_type())
+        {
+            return Err((Call, f.span));
         }
-        source(self.cx, receiver.hir_id, receiver.span)?;
-        let place = self.local(receiver)?;
-        let path = self.file.written(segment.ident.span)?;
-        self.charge(place.token);
-        self.charge(path);
-        Ok(Form::Call {
-            path,
-            definition: self.cx.def_path_str(id),
-            text: None,
-            slice_of: slice.then_some(place.slot),
-            selected: if slice { vec![0] } else { vec![] },
-            args: vec![Expr {
-                site: self.file.written(receiver.span)?,
-                ty: Kind::Shared(Ground::String),
-                form: Form::Borrow(place),
-            }],
-        })
+        Ok(())
     }
 
     fn call(
@@ -569,51 +587,52 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if output != ty {
                     return Err((Type, f.span));
                 }
+                // A reborrow through a mutable pointer must end at
+                // this call. It cannot supply a reference result.
+                if ty.is_reference()
+                    && args.iter().any(|arg| {
+                        matches!(
+                            self.types.expr_ty(arg).kind(),
+                            ty::Ref(_, _, hir::Mutability::Mut)
+                        )
+                    })
+                {
+                    return Err((Call, f.span));
+                }
                 selected = positions;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
+                    .map(|arg| self.argument(arg))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
             DefKind::AssocFn
                 if !id.is_local()
                     && (self.cx.is_diagnostic_item(rustc_span::sym::box_new, id)
-                        || self
-                            .cx
-                            .is_diagnostic_item(rustc_span::Symbol::intern("vec_new"), id)) =>
+                        || super::vectors::is_new(self.cx, id)) =>
+            {
+                self.container(e, f, args, id)?;
+                let values = args
+                    .iter()
+                    .map(|arg| self.argument(arg))
+                    .collect::<Check<Vec<_>>>()?;
+                (values, None)
+            }
+            DefKind::AssocFn
+                if args.is_empty()
+                    && !id.is_local()
+                    && ty == Kind::STRING
+                    && self
+                        .cx
+                        .is_diagnostic_item(rustc_span::Symbol::intern("string_new"), id) =>
             {
                 let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
                     return Err((Call, f.span));
                 };
-                let boxed = self.cx.is_diagnostic_item(rustc_span::sym::box_new, id);
-                // The closed result grammar has already checked the
-                // allocator. Match this call's own type argument too.
-                let ty::Adt(container, types) = *self.types.expr_ty(e).kind() else {
-                    return Err((Call, f.span));
-                };
-                let expected = if boxed {
-                    Some(container.did()) == self.cx.lang_items().owned_box()
-                } else {
-                    self.cx
-                        .is_diagnostic_item(rustc_span::sym::Vec, container.did())
-                };
-                if def != id
-                    || !expected
-                    || params.len() != 1
-                    || args.len() != usize::from(boxed)
-                    || types.first() != params.first()
-                    || args
-                        .first()
-                        .is_some_and(|arg| Some(self.types.expr_ty(arg)) != params[0].as_type())
-                {
+                if def != id || !params.is_empty() {
                     return Err((Call, f.span));
                 }
-                let values = args
-                    .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
-                    .collect::<Check<Vec<_>>>()?;
-                (values, None)
+                (vec![], None)
             }
             DefKind::AssocFn => {
                 let [arg] = args else {
@@ -666,7 +685,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 S::Semi(e) | S::Expr(e)
                     if stmt.span.from_expansion() && e.span.from_expansion() =>
                 {
-                    super::formatting::Invocation::read(self.cx, e.span)?.span
+                    Invocation::read(self.cx, e.span)?.span()
                 }
                 _ => stmt.span,
             };
@@ -681,6 +700,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // Reserve the lexical number now. Only a completed let
                     // can be found by a subsequent use of this spelling.
                     let slot = self.bind(l.pat, stmt.span, site)?;
+                    if self.bindings[slot].ty.is_mutable_reference() {
+                        return Err((Type, l.pat.span));
+                    }
                     if self.bindings[slot].ty.is_reference() {
                         if let Some(ty) = l.ty {
                             reference_type(ty)?;
@@ -715,7 +737,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
-                        if matches!(leaf.form, Form::Borrow(_)) {
+                        if matches!(leaf.form, Form::Borrow { .. }) {
                             return Err((Expression, e.span));
                         }
                     }
@@ -729,8 +751,20 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 _ => return Err((UnsupportedStatement, stmt.span)),
             };
+            let complete = match &action {
+                Action::Evaluate(e)
+                    if e.ty == Kind::UNIT
+                        && matches!(e.form, Form::Choose { .. } | Form::Block(_))
+                        && e.site.start == statement.start
+                        && self.file.snippet(e.site).ends_with('}') =>
+                {
+                    e.site.last
+                }
+                _ => statement.last,
+            };
             statements.push(Statement {
                 site: statement,
+                complete,
                 action,
             });
         }
@@ -767,6 +801,29 @@ impl<'tcx> Reader<'_, 'tcx> {
             .entry(self.bindings[slot].name.clone())
             .or_default()
             .push(slot);
+    }
+
+    // The HIR of (a, b) = t is itself a block, even in u = ((a, b) = t).
+    // Require the delimiters of a source block before naming one.
+    fn block_rhs(&self, rhs: &hir::Expr<'tcx>) -> Check<()> {
+        let E::Block(block, _) = rhs.kind else {
+            return Ok(());
+        };
+        if rhs.span.from_expansion() {
+            return Err((Expansion, rhs.span));
+        }
+        let text = self.file.snippet(self.file.written(block.span)?);
+        let synthesized = matches!(
+            block.stmts.first().map(|s| &s.kind),
+            Some(hir::StmtKind::Let(local))
+                if matches!(local.source, hir::LocalSource::AssignDesugar)
+        );
+        let why = if !synthesized && text.starts_with('{') && text.ends_with('}') {
+            BlockAssignment
+        } else {
+            Expression
+        };
+        Err((why, rhs.span))
     }
 
     fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
@@ -841,9 +898,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, e.span));
         }
         if compound {
-            if matches!(right.kind, E::Block(..)) {
-                return Err((Block, right.span));
-            }
+            self.block_rhs(right)?;
             let target = self.place(left)?;
             let base = self.pending.len();
             let value = Box::new(self.expr(right, Use::Arithmetic)?);
@@ -863,9 +918,25 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
+    fn bits(&self, lit: rustc_ast::LitKind, ty: Ty<'tcx>, neg: bool, at: Span) -> Check<u128> {
+        let env = ty::TypingEnv::non_body_analysis(self.cx, self.types.hir_owner.def_id);
+        self.cx
+            .at(at)
+            .lit_to_const(ty::LitToConstInput {
+                lit,
+                ty: Some(ty),
+                neg,
+            })
+            .and_then(|n| n.try_to_bits(self.cx, env))
+            .ok_or((Expression, at))
+    }
+
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         if e.span.from_expansion() {
-            return self.format(e);
+            return match Invocation::read(self.cx, e.span)? {
+                Invocation::Format(inv) => self.format(e, inv),
+                Invocation::Vector(inv) => self.vector(e, inv),
+            };
         }
         let base = self.pending.len();
         let site = self.plain(e)?;
@@ -875,6 +946,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
+        if ty.is_mutable_reference() {
+            return Err((Expression, e.span));
+        }
         let form = match e.kind {
             // A bare unit Self can disappear into an operand.
             // Require a materialized value for this spelling.
@@ -908,7 +982,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                     return Err((Type, e.span));
                 }
                 self.charge(source.token);
-                Form::Borrow(source)
+                Form::Borrow {
+                    source,
+                    access: Access::SHARED,
+                    forward: None,
+                }
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(site),
@@ -924,12 +1002,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             // Replacement of a value after an inner close cannot
             // share a row with a move made before that close.
-            E::Assign(_, rhs, _)
-                if !rhs.span.from_expansion() && matches!(rhs.kind, E::Block(..)) =>
-            {
-                return Err((Block, rhs.span))
-            }
             E::Assign(left, right, _) => {
+                if !right.span.from_expansion() {
+                    self.block_rhs(right)?;
+                }
                 let value = Box::new(self.expr(right, Use::Finish)?);
                 let target = self.place(left)?;
                 self.installation(target.slot, left.span)?;
@@ -940,14 +1016,25 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::MethodCall(..) => self.method(e, ty.clone())?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
-            E::If(..)
-            | E::Match(..)
-            | E::Loop(..)
-            | E::Break(..)
-            | E::Continue(..)
-            | E::Ret(..) => return Err((Branch, e.span)),
+            E::If(test, yes, no) => self.conditional(site, test, yes, no)?,
+            E::Match(test, arms, hir::MatchSource::Normal) => self.matching(site, test, arms)?,
+            E::Match(_, _, hir::MatchSource::Postfix) => return Err((Match, e.span)),
+            E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
+                return Err((Branch, e.span))
+            }
             _ => return Err((Expression, e.span)),
         };
+        // An opaque mutable call can have changed an owner even
+        // though rustc records no installation in the caller's slot.
+        if let Form::Call { args, .. } = &form {
+            for arg in args {
+                if let Form::Borrow { source, access, .. } = arg.form {
+                    if !access.through && access.kind != BorrowKind::Shared {
+                        self.changes[source.slot] += 1;
+                    }
+                }
+            }
+        }
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
         if matches!(usage, Use::Finish | Use::Field)
@@ -969,6 +1056,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     }
     let mut r = Reader {
         bangs,
+        branching: false,
         cx: tcx,
         types: tcx.typeck(def),
         file,
@@ -1013,6 +1101,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
+    let ways = if r.branching {
+        branches::check(&scope, &r.bindings, &r.discards, block.span)?
+    } else {
+        1
+    };
     let busiest = r
         .transfers
         .into_iter()
@@ -1043,6 +1136,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         offset = end;
     }
     Ok(Function {
+        ways,
         body: scope,
         discards: r.discards,
         in_comment,

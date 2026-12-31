@@ -6,7 +6,9 @@
 use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
+    history::{Arm, Fork, Label},
     lowered,
+    paths::Choice,
     written::{Place, Slot},
     Kind,
 };
@@ -34,6 +36,7 @@ pub(super) struct Var {
     pub mutable: bool,
     pub declared: Site,
     pub scope: Site,
+    pub entered: bool,
     pub uninitialized: bool,
     pub local: Local,
     pub initializer_close: Option<usize>,
@@ -65,8 +68,9 @@ pub(super) struct Calculation {
 }
 
 pub(super) struct Outline {
+    pub tests: VecDeque<(Choice, Fork)>,
     pub block: Site,
-    pub blocks: Vec<Site>,
+    pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
     pub tail: Option<usize>,
     pub vars: Vec<Var>,
@@ -89,6 +93,7 @@ pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
 
 #[derive(Default)]
 struct Syntax<'tcx> {
+    branches: Vec<&'tcx hir::Expr<'tcx>>,
     blocks: Vec<&'tcx hir::Block<'tcx>>,
     assignments: Vec<&'tcx hir::Expr<'tcx>>,
     addresses: Vec<&'tcx hir::Expr<'tcx>>,
@@ -110,6 +115,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             return;
         }
         match e.kind {
+            E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
             E::Assign(..) => self.assignments.push(e),
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
@@ -118,7 +124,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             }
             E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
             E::Unary(_, arg) if !matches!(arg.kind, E::Lit(_)) => self.calculations.push((e, arg)),
-            E::MethodCall(_, receiver, [], _) => {
+            E::MethodCall(_, receiver, _, _) => {
                 self.addresses.push(receiver);
                 self.calls.push(e);
             }
@@ -134,19 +140,126 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
 }
 
+/// Bind compiler choices to HIR occurrences independently of the
+/// source interpreter. Keep the complete declaration inventory even
+/// for arms that have no instructions on this particular visit.
+#[derive(Default)]
+struct Route<'tcx> {
+    tests: VecDeque<(Choice, Fork)>,
+    selected: HashMap<hir::HirId, Option<&'tcx hir::Expr<'tcx>>>,
+    skipped: Vec<Span>,
+}
+
+impl<'tcx> Route<'tcx> {
+    fn entered(&self, at: Span) -> bool {
+        !self
+            .skipped
+            .iter()
+            .any(|s| s.contains(at.source_callsite()))
+    }
+
+    fn read(
+        file: &File,
+        syntax: &mut Syntax<'tcx>,
+        via: &[Choice],
+        program: &lowered::Program,
+    ) -> Check<Self> {
+        let mut route = Self::default();
+        let mut choices = via.iter();
+        for e in &syntax.branches {
+            if !route.entered(e.span) {
+                continue;
+            }
+            let &c = choices.next().ok_or(Error::Choices)?;
+            let mut matching = program.switches.values().filter(|s| s.test == c.test);
+            let switch = matching.next().ok_or(Error::Choices)?;
+            if matching.next().is_some() {
+                return Err(Error::Choices);
+            }
+            let mut alternatives = vec![];
+            let subject = match (e.kind, &switch.matching) {
+                (E::If(cond, yes, no), None) => {
+                    alternatives.push((Label::Then, Some(yes)));
+                    alternatives.push((
+                        if no.is_some() {
+                            Label::Else
+                        } else {
+                            Label::Skip
+                        },
+                        no,
+                    ));
+                    cond
+                }
+                (E::Match(cond, arms, hir::MatchSource::Normal), Some(table)) => {
+                    for (index, a) in arms.iter().enumerate() {
+                        let at = site(file, a.pat.span)?;
+                        let wildcard = matches!(a.pat.kind, hir::PatKind::Wild);
+                        let label = table.label(index, at, wildcard).ok_or(Error::Choices)?;
+                        alternatives.push((label, Some(a.body)));
+                    }
+                    cond
+                }
+                _ => return Err(Error::Choices),
+            };
+            let test = site(file, subject.span)?;
+            if c.test != test || c.arity != alternatives.len() || c.arm >= alternatives.len() {
+                return Err(Error::Choices);
+            }
+            let mut arms = vec![];
+            for (i, (label, body)) in alternatives.into_iter().enumerate() {
+                arms.push(Arm {
+                    label,
+                    body: body.map(|b| site(file, b.span)).transpose()?,
+                });
+                if c.arm == i {
+                    route.selected.insert(e.hir_id, body);
+                } else if let Some(body) = body {
+                    route.skipped.push(body.span);
+                }
+            }
+            route.tests.push_back((
+                c,
+                Fork {
+                    extent: site(file, e.span)?,
+                    test,
+                    arms,
+                },
+            ));
+        }
+        if choices.next().is_some() {
+            return Err(Error::Choices);
+        }
+        syntax.assignments.retain(|e| route.entered(e.span));
+        syntax.addresses.retain(|e| route.entered(e.span));
+        syntax.calculations.retain(|(e, _)| route.entered(e.span));
+        syntax.calls.retain(|e| route.entered(e.span));
+        syntax.potential.retain(|e| route.entered(e.span));
+        Ok(route)
+    }
+}
+
 // A simple let and the return place can receive an inner tail
 // directly. A final unit expression permits an edit adding ';' before
 // the delivery, so use its enclosing close as the delivery boundary.
-fn receipt(
+fn receipt<'tcx>(
     file: &File,
-    mut e: &hir::Expr<'_>,
+    route: &Route<'tcx>,
+    mut e: &'tcx hir::Expr<'tcx>,
     unit: bool,
     mut brace: Option<Site>,
 ) -> Check<(usize, Option<Site>)> {
-    while let E::Block(b, _) = e.kind {
-        if e.span.from_expansion() {
-            break;
+    while !e.span.from_expansion() {
+        if let Some(selected) = route.selected.get(&e.hir_id) {
+            let Some(arm) = *selected else {
+                let extent = site(file, e.span)?;
+                return Ok((extent.end - 1, Some(extent)));
+            };
+            // An unbraced match arm has its own delivery point.
+            brace = None;
+            e = arm;
+            continue;
         }
+        let E::Block(b, _) = e.kind else { break };
         let scope = site(file, b.span)?;
         brace = Some(scope);
         let Some(tail) = b.expr else {
@@ -165,28 +278,63 @@ fn receipt(
     ))
 }
 
-// Check independently that the block extent is precisely the
-// compiled tail, allowing only matched grouping around its anchor.
-fn check_enclosure(file: &File, extent: Site, anchor: Site) -> Check<()> {
+#[derive(PartialEq)]
+enum End {
+    // The compiled local already includes its terminator. A free
+    // block or a braced invocation can end without one.
+    Complete,
+    Semicolon,
+    Tail,
+}
+
+// Begin at the compiled expression or local, never the statement
+// span. Read from the previous end, not from a proposed boundary
+// that might start in a comment. Require exactly the missing
+// parentheses, the real semicolon or the entire margin to the brace.
+fn enclosure(file: &File, after: usize, brace: usize, anchor: Site, finish: End) -> Check<Site> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-    let count = |range, expected| {
-        let text = file.text.get(range).ok_or(Error::Source)?;
-        let mut n = 0usize;
-        for token in tokenize(text, FrontmatterAllowed::No) {
-            match token.kind {
-                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
-                k if k == expected => n += 1,
-                _ => return Err(Error::Source),
+    let mut start = anchor.start;
+    let mut end = anchor.end;
+    let mut depth = 0usize;
+    let mut pos = after;
+    let left = file.text.get(after..start).ok_or(Error::Source)?;
+    for token in tokenize(left, FrontmatterAllowed::No) {
+        match token.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+            K::Semi if depth == 0 => (),
+            K::OpenParen => {
+                start = start.min(pos);
+                depth += 1;
             }
+            _ => return Err(Error::Source),
         }
-        Ok(n)
-    };
-    let opens = count(extent.start..anchor.start, K::OpenParen)?;
-    let closes = count(anchor.end..extent.end, K::CloseParen)?;
-    if opens != closes {
-        return Err(Error::Source);
+        pos += token.len as usize;
     }
-    Ok(())
+    pos = end;
+    let right = file.text.get(end..brace).ok_or(Error::Source)?;
+    let mut tokens = tokenize(right, FrontmatterAllowed::No);
+    while depth != 0 || finish != End::Complete {
+        let Some(token) = tokens.next() else {
+            if finish == End::Tail && depth == 0 {
+                break;
+            }
+            return Err(Error::Source);
+        };
+        pos += token.len as usize;
+        match token.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+            K::CloseParen if depth != 0 => {
+                end = pos;
+                depth -= 1;
+            }
+            K::Semi if depth == 0 && finish == End::Semicolon => {
+                end = pos;
+                break;
+            }
+            _ => return Err(Error::Source),
+        }
+    }
+    file.range(start, end).ok_or(Error::Source)
 }
 
 impl Outline {
@@ -195,7 +343,8 @@ impl Outline {
         file: &File,
         def: LocalDefId,
         b: &Body<'tcx>,
-        formats: &crate::steps::formatting::instructions::Program,
+        program: &lowered::Program,
+        via: &[Choice],
     ) -> Check<Self> {
         let body = tcx.hir_body_owned_by(def);
         let E::Block(block, _) = body.value.kind else {
@@ -205,6 +354,8 @@ impl Outline {
         let types = tcx.typeck(def);
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
+        let formats = &program.formats;
+        let route = Route::read(file, &mut syntax, via, program)?;
         let returned = block.stmts.last().and_then(|s| match s.kind {
             S::Semi(hir::Expr {
                 kind: E::Ret(Some(arg)),
@@ -217,6 +368,7 @@ impl Outline {
             .map(|e| {
                 receipt(
                     file,
+                    &route,
                     e,
                     b.return_ty().is_unit(),
                     returned.is_none().then_some(outer),
@@ -238,41 +390,80 @@ impl Outline {
         }
         let mut blocks = Vec::new();
         for frame in syntax.blocks {
-            let mut ranges = file.statements(frame.span).map_err(|_| Error::Source)?;
-            let scope = ranges.block;
-            blocks.push(scope);
+            let scope = site(file, frame.span)?;
+            let entered = route.entered(frame.span);
+            let mut statements = Vec::new();
             let mut start = scope.start + 1;
             let mut row = scope.first;
             for s in frame.stmts {
-                let next = ranges.next(s).map_err(|_| Error::Source)?;
-                intervals.push(Between { start, row, next });
-                (start, row) = (next.end, next.last);
+                let (anchor, finish) = match s.kind {
+                    S::Let(l) => {
+                        let local = site(file, l.span)?;
+                        if !file.snippet(local).ends_with(';') {
+                            return Err(Error::Source);
+                        }
+                        (local, End::Complete)
+                    }
+                    S::Semi(e) => (site(file, e.span.source_callsite())?, End::Semicolon),
+                    S::Expr(e) => (site(file, e.span.source_callsite())?, End::Complete),
+                    S::Item(_) => return Err(Error::Source),
+                };
+                let next = enclosure(file, start, scope.end - 1, anchor, finish)?;
+                statements.push(next);
+                if entered {
+                    intervals.push(Between { start, row, next });
+                }
+                // An ungrouped unit expression with block already
+                // completes a statement. A following semicolon can
+                // stand alone. Still check the full compiled extent.
+                let completed = match s.kind {
+                    S::Semi(e)
+                        if !e.span.from_expansion()
+                            && types.expr_ty(e).is_unit()
+                            && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(..))
+                            && !file.snippet(next).starts_with('(') =>
+                    {
+                        anchor
+                    }
+                    _ => next,
+                };
+                (start, row) = (completed.end, completed.last);
                 match s.kind {
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
-                    S::Semi(e) | S::Expr(e) if super::whole_value(types.expr_ty(e)) => {
+                    S::Semi(e) | S::Expr(e) if entered && super::whole_value(types.expr_ty(e)) => {
                         discards.push(next)
                     }
                     _ => {}
                 }
             }
             if let Some(e) = frame.expr {
-                let next = ranges.tail().map_err(|_| Error::Source)?;
-                check_enclosure(file, next, site(file, e.span.source_callsite())?)?;
-                intervals.push(Between { start, row, next });
-                if !types.expr_ty(e).is_unit() {
-                    continue;
+                let anchor = site(file, e.span.source_callsite())?;
+                let next = enclosure(file, start, scope.end - 1, anchor, End::Tail)?;
+                statements.push(next);
+                if entered {
+                    intervals.push(Between { start, row, next });
                 }
                 (start, row) = (next.end, next.last);
-                if scope != outer && (e.span.from_expansion() || matches!(e.kind, E::Call(..))) {
+                if types.expr_ty(e).is_unit()
+                    && scope != outer
+                    && (e.span.from_expansion() || matches!(e.kind, E::Call(..)))
+                {
                     unit_calls.insert(e.hir_id, scope.last);
                 }
             }
-            if scope != outer || returned.is_none() {
+            if entered {
+                blocks.push((scope, statements));
+            }
+            if (scope != outer || returned.is_none())
+                && frame.expr.is_none_or(|e| types.expr_ty(e).is_unit())
+            {
                 let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
-                intervals.push(Between { start, row, next });
+                if entered {
+                    intervals.push(Between { start, row, next });
+                }
             }
         }
         intervals.sort_by_key(|g| g.start);
@@ -312,8 +503,9 @@ impl Outline {
             if local.index() <= b.arg_count && local.index() != index + 1 {
                 return Err(Error::Binding);
             }
-            if let Some(rhs) = init {
-                let (point, brace) = receipt(file, rhs, kind == Kind::UNIT, None)?;
+            let entered = route.entered(pat.span);
+            if let Some(rhs) = init.filter(|_| entered) {
+                let (point, brace) = receipt(file, &route, rhs, kind == Kind::UNIT, None)?;
                 stores.push(Store {
                     place: Place { slot: index, token },
                     point,
@@ -328,6 +520,7 @@ impl Outline {
                 mutable: d.mutability.is_mut(),
                 declared,
                 scope,
+                entered,
                 uninitialized,
                 local,
                 initializer_close: match init.map(|e| &e.kind) {
@@ -342,6 +535,22 @@ impl Outline {
         if !declarations.is_empty() {
             return Err(Error::Binding);
         }
+        // A reference path passed by name may be reborrowed without
+        // an ampersand. Locate the token here. Only an actual MIR Ref
+        // and its projection can establish the mode and the place.
+        for &e in &syntax.potential {
+            if matches!(e.kind, E::Path(..))
+                && matches!(
+                    types.expr_ty(e).kind(),
+                    rustc_middle::ty::Ref(_, _, hir::Mutability::Mut)
+                )
+                && !types.expr_adjustments(e).is_empty()
+            {
+                syntax.addresses.push(e);
+            }
+        }
+        syntax.addresses.sort_by_key(|e| e.span.lo());
+        syntax.addresses.dedup_by_key(|e| e.hir_id);
         let mut borrows = VecDeque::new();
         for expression in syntax.addresses {
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
@@ -418,6 +627,15 @@ impl Outline {
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
+        let mut vectors = program
+            .vectors
+            .calls
+            .values()
+            .map(|v| (v.site.start, v))
+            .collect::<BTreeMap<_, _>>();
+        if vectors.len() != program.vectors.calls.len() {
+            return Err(Error::Operand);
+        }
         let mut generated = formats
             .calls
             .iter()
@@ -426,6 +644,23 @@ impl Outline {
         for e in syntax.calls {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
+                if let Some(v) = vectors.remove(&outer.start) {
+                    let E::Call(f, []) = e.kind else {
+                        return Err(Error::Operand);
+                    };
+                    let annotation = b
+                        .user_type_annotations
+                        .get(v.annotation)
+                        .ok_or(Error::Operand)?;
+                    if outer != v.site
+                        || e.span.ctxt().outer_expn() != v.invocation.id
+                        || f.span != annotation.span
+                        || types.user_provided_types().get(f.hir_id) != Some(&*annotation.user_ty)
+                    {
+                        return Err(Error::Operand);
+                    }
+                    continue;
+                }
                 let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
                 let wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
                 if op.site != outer
@@ -492,7 +727,7 @@ impl Outline {
                 return Err(Error::Operand);
             }
         }
-        if !generated.is_empty() {
+        if !generated.is_empty() || !vectors.is_empty() {
             return Err(Error::Operand);
         }
         let mut builds = vec![];
@@ -521,6 +756,7 @@ impl Outline {
         }
         builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
         Ok(Self {
+            tests: route.tests,
             builds: builds.into(),
             block: outer,
             blocks,

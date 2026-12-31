@@ -15,7 +15,7 @@ script = helpers.read_text(encoding="utf-8")
 print("""<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Moves, copies and immutable borrows · RustViz</title>
+<title>Moves, copies and borrows · RustViz</title>
 <style>
 body { font: 15px/1.5 system-ui, sans-serif; margin: 2em; }
 p { max-width: 82ch; overflow-wrap: anywhere; }
@@ -24,17 +24,18 @@ main > div { flex: none; }
 svg { display: block; }
 @media (prefers-color-scheme: dark) { body { color: #ddd; background: #151920; } }
 </style>
-<h1>Moves, copies and immutable borrows</h1>
+<h1>Moves, copies and borrows</h1>
 <p>Hover over a mark on the right to read its explanation.
 Numbers in the explanation link each statement to its source.</p>
-<p>Thick arrows move values. Thin arrows pass copies. <i>ƒ</i> marks a call.
+<p>Thick solid arrows move values. Thin solid arrows pass copies. <i>ƒ</i> marks a call.
 A triangle marks where Rust drops a whole value. A numbered diamond
 identifies one construction in this function. Follow the inputs in
 and the result out. For a new variable the inputs can go straight to
 its column.</p>
-<p>A dashed arrow shows an immutable borrow. An arrow back or an end dot shows where it ends.
+<p>A thin dashed arrow shows an immutable borrow. A thick dashed arrow shows a mutable borrow.
+An arrow back or an end dot shows where the borrow ends.
 A short borrow by a call can show its end on the outgoing arrow.
-Short double dashes mean there is no usable value. Round dots mean a different variable now has that name.
+Short double dashes mean you can’t use this variable here. Round dots mean a different variable now has that name.
 A read used only in a calculation or comparison has no mark.</p>""")
 for note in page.get("notes", []):
     names = re.sub(r"`([^`]+)`", r'<code dir="auto">\1</code>', html.escape(note))

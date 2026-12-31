@@ -426,6 +426,9 @@ fn each_formal_needs_its_own_edge_at_the_call() {
         ("11/methods", "count", 1),
         ("11/holders", "literal", 2),
         ("11/holders", "repeated", 2),
+        ("16/change", "distinct", 2),
+        ("16/change", "together", 2),
+        ("16/reservations", "through", 5),
     ] {
         with_compiler(source, move |tcx| {
             let file = File::select(tcx, None).unwrap();

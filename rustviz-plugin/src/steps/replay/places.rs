@@ -1,0 +1,371 @@
+//! Account for every installation and take on each ordinary walk.
+//! At an instruction, rustc sees the union over arriving prefixes.
+//! On a successful incoming edge it sees just that edge's prefixes.
+//! Keep all initialization indices until StorageDead, even across moves.
+use super::{control::Cut, lowered, Body, Check, Error, History, Local, Machine, TyCtxt};
+use crate::steps::history::{Action::*, Cause, Id, Mode};
+use rustc_middle::mir::StatementKind;
+use rustc_mir_dataflow::{
+    impls::{
+        EverInitializedPlaces, EverInitializedPlacesDomain as Prior, MaybeUninitializedPlaces,
+    },
+    move_paths::{InitLocation, MoveData, MovePathIndex},
+    Analysis,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Point {
+    // Number of completed operations on the first visit, for diagnostics.
+    step: usize,
+    missing: Vec<bool>,
+    prior: Prior,
+}
+
+pub(super) struct Census<'tcx> {
+    data: MoveData<'tcx>,
+    roots: Vec<MovePathIndex>,
+    points: BTreeMap<Cut, Point>,
+}
+
+pub(super) struct Verified(BTreeMap<Cut, Vec<(bool, bool)>>);
+
+impl Verified {
+    pub(super) fn bits(&self, cut: Cut, slot: usize) -> Check<(bool, bool)> {
+        self.0
+            .get(&cut)
+            .and_then(|a| a.get(slot))
+            .copied()
+            .ok_or(Error::Order)
+    }
+}
+
+impl<'tcx> Census<'tcx> {
+    pub(super) fn new(
+        tcx: TyCtxt<'tcx>,
+        body: &Body<'tcx>,
+        program: &lowered::Program,
+    ) -> Check<Self> {
+        let data = MoveData::gather_moves(body, tcx, |_| true);
+        let mut roots = Vec::new();
+        for var in &program.roots {
+            let path = data
+                .rev_lookup
+                .find_local(Local::from_usize(var.local))
+                .ok_or(Error::Binding)?;
+            if data.move_paths[path].first_child.is_some() {
+                return Err(Error::Binding);
+            }
+            roots.push(path);
+        }
+        Ok(Self {
+            data,
+            roots,
+            points: BTreeMap::new(),
+        })
+    }
+
+    pub(super) fn visit(&mut self, m: &Machine<'_, 'tcx>, h: &History) -> Check<()> {
+        let Self {
+            data,
+            roots,
+            points,
+        } = self;
+        let b = m.body;
+        let mut full: Vec<Option<Id>> = vec![None; roots.len()];
+        let mut prior = Prior::new_empty(data.inits.len());
+
+        // Index by the successor cut. A destination of a call gets
+        // its initialization on the successful edge. An unwind store
+        // belongs to neither this path nor its installation inventory.
+        let mut installs = BTreeMap::new();
+        let mut takes = BTreeSet::new();
+        let after: BTreeMap<_, _> = m
+            .path
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| (p, i + 1))
+            .collect();
+        if m.outline.vars.len() != roots.len() {
+            return Err(Error::Binding);
+        }
+        for (slot, var) in m.outline.vars.iter().enumerate() {
+            let path = roots[slot];
+            if data.rev_lookup.find_local(var.local) != Some(path) {
+                return Err(Error::Binding);
+            }
+            for &index in &data.init_path_map[path] {
+                let point = match data.inits[index].location {
+                    InitLocation::Argument(l) if l == var.local => 0,
+                    InitLocation::Argument(_) => return Err(Error::Binding),
+                    InitLocation::Statement(loc) => {
+                        let Some(&point) = after.get(&loc) else {
+                            continue;
+                        };
+                        point
+                    }
+                };
+                if installs.insert((point, slot), index).is_some() {
+                    return Err(Error::Order);
+                }
+            }
+            for &index in &data.path_map[path] {
+                if let Some(&point) = after.get(&data.moves[index].source) {
+                    if !takes.insert((point, slot)) {
+                        return Err(Error::Order);
+                    }
+                }
+            }
+        }
+        if m.points.len() != h.events.len() || !m.points.is_sorted() {
+            return Err(Error::Order);
+        }
+        let mut events = h.events.iter().enumerate().peekable();
+        for (step, &loc) in m.path.iter().enumerate() {
+            let bad = |slot| Error::Initialization { step, slot };
+            if let Some(&prev) = step.checked_sub(1).map(|i| &m.path[i]) {
+                if let Some(s) = b[prev.block].statements.get(prev.statement_index) {
+                    if let StatementKind::StorageDead(local) = s.kind {
+                        if let Some(slot) = m.outline.named(local) {
+                            if !takes.remove(&(step, slot)) {
+                                return Err(bad(slot));
+                            }
+                            full[slot] = None;
+                            for &k in &data.init_path_map[roots[slot]] {
+                                prior.remove(k);
+                            }
+                        }
+                    }
+                }
+            }
+            while let Some((id, e)) = events.next_if(|&(id, _)| m.points[id] == step) {
+                match e.action {
+                    Enter { slot }
+                    | Write {
+                        target: super::Place { slot, .. },
+                        ..
+                    } => {
+                        full[slot] = Some(id);
+                        if !prior.insert(installs.remove(&(step, slot)).ok_or_else(|| bad(slot))?) {
+                            return Err(bad(slot));
+                        }
+                    }
+                    Read {
+                        source,
+                        receipt,
+                        mode: Mode::Move,
+                    } => {
+                        if full[source.slot].take() != Some(receipt)
+                            || !takes.remove(&(step, source.slot))
+                        {
+                            return Err(bad(source.slot));
+                        }
+                    }
+                    Drop {
+                        value,
+                        cause: Cause::Exit(slot) | Cause::Replace(slot),
+                    } => {
+                        if full[slot].take() != Some(value) {
+                            return Err(bad(slot));
+                        }
+                    }
+                    Read {
+                        source, receipt, ..
+                    }
+                    | Borrow {
+                        source, receipt, ..
+                    } => {
+                        if full[source.slot] != Some(receipt) {
+                            return Err(bad(source.slot));
+                        }
+                    }
+                    Inspect { slot, receipt } if full[slot] != Some(receipt) => {
+                        return Err(bad(slot))
+                    }
+                    Empty { slot }
+                        if data.init_path_map[roots[slot]]
+                            .iter()
+                            .any(|&k| prior.contains(k)) =>
+                    {
+                        return Err(bad(slot))
+                    }
+                    _ => {}
+                }
+            }
+            // The same successor state contributes to an incoming edge
+            // and to the possibly shared instruction just beyond it.
+            let mut add = |cut| {
+                let p = points.entry(cut).or_insert_with(|| Point {
+                    step,
+                    missing: vec![false; roots.len()],
+                    prior: Prior::new_empty(data.inits.len()),
+                });
+                for (missing, value) in p.missing.iter_mut().zip(&full) {
+                    *missing |= value.is_none();
+                }
+                p.prior.union(&prior);
+            };
+            if loc.statement_index == 0 && step != 0 {
+                add(Cut::incoming(b, m.path[step - 1], loc)?);
+            }
+            add(Cut::before(loc));
+        }
+        if !takes.is_empty() || !installs.is_empty() || events.next().is_some() {
+            return Err(Error::Ownership);
+        }
+        Ok(())
+    }
+
+    /// Compare *each* init bit, including superseded assignments.
+    /// Only after equality can the edit question use "any prior init".
+    pub(super) fn verify(self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Check<Verified> {
+        let Self {
+            data,
+            roots,
+            points,
+        } = self;
+        let mut uninit = MaybeUninitializedPlaces::new(tcx, body, &data)
+            .iterate_to_fixpoint(tcx, body, None)
+            .into_results_cursor(body);
+        let mut ever = EverInitializedPlaces::new(body, &data)
+            .iterate_to_fixpoint(tcx, body, None)
+            .into_results_cursor(body);
+        let mut verified = BTreeMap::new();
+        for (cut, p) in points {
+            cut.seek(body, &mut uninit)?;
+            cut.seek(body, &mut ever)?;
+            let mut bits = Vec::with_capacity(roots.len());
+            for (slot, &root) in roots.iter().enumerate() {
+                let missing = uninit.get().contains(root);
+                if missing != p.missing[slot]
+                    || data.init_path_map[root]
+                        .iter()
+                        .any(|&k| p.prior.contains(k) != ever.get().contains(k))
+                {
+                    return Err(Error::Initialization { step: p.step, slot });
+                }
+                let seen = data.init_path_map[root]
+                    .iter()
+                    .any(|&k| ever.get().contains(k));
+                bits.push((missing, seen));
+            }
+            verified.insert(cut, bits);
+        }
+        Ok(Verified(verified))
+    }
+}
+
+#[test]
+fn a_borrow_cannot_reinitialize_the_receipt() {
+    use super::super::{compiler_test::with_compiler, file::File, lowered};
+    use crate::steps::written::Place;
+    with_compiler("16/change", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "greeting")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = m.trace().unwrap();
+        let check = |h: &History| {
+            let mut census = Census::new(tcx, m.body, &chain)?;
+            census.visit(&m, h)?;
+            census.verify(tcx, m.body)
+        };
+        check(&h).unwrap();
+        let Borrow {
+            source: Place { slot, token },
+            ..
+        } = h.events[2].action
+        else {
+            panic!()
+        };
+        h.events[2].action = Write {
+            target: Place { slot, token },
+            input: super::Input::Constant,
+        };
+        assert!(matches!(
+            check(&h),
+            Err(Error::Initialization { slot: 0, .. })
+        ));
+    })
+}
+
+#[test]
+fn a_shared_instruction_needs_each_installation_and_each_edge_keeps_its_own_state() {
+    use super::{runtime::Runtime, BasicBlock, T};
+    use crate::steps::{compiler_test::with_compiler, file::File};
+    with_compiler("22/messages", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "start")
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let b = &facts.body;
+        let elaboration = Runtime::new(tcx, b).unwrap();
+        assert_eq!(program.normal.len(), 6);
+        let slot = program.roots.iter().position(|v| v.name == "s").unwrap();
+        for edit in ["neither", "missing installation", "edge only"] {
+            let mut census = Census::new(tcx, b, &program).unwrap();
+            for path in program.normal.iter() {
+                Machine::for_path(tcx, &file, def, &program, &path.via, &elaboration)
+                    .unwrap()
+                    .visit(&path.value, &mut census)
+                    .unwrap();
+            }
+            let at = census
+                .points
+                .iter()
+                .find_map(|(&cut, p)| {
+                    // Three ways to fill s and then a possible replacement.
+                    // One of the original installations alone would still
+                    // suffice to prove that s has been filled.
+                    if !matches!(cut, Cut::Before { .. }) || p.missing[slot] {
+                        return None;
+                    }
+                    let installed = census.data.init_path_map[census.roots[slot]]
+                        .iter()
+                        .filter(|&&k| p.prior.contains(k))
+                        .collect::<Vec<_>>();
+                    (installed.len() == 4).then(|| (cut, *installed[0]))
+                })
+                .unwrap();
+            match edit {
+                "neither" => {
+                    assert_eq!(
+                        census.verify(tcx, b).unwrap().bits(at.0, slot).unwrap(),
+                        (false, true)
+                    );
+                    continue;
+                }
+                "missing installation" => {
+                    assert!(census.points.get_mut(&at.0).unwrap().prior.remove(at.1))
+                }
+                _ => {
+                    let point = census
+                        .points
+                        .iter_mut()
+                        .find_map(|(cut, p)| match *cut {
+                            Cut::Edge { from, .. }
+                                if matches!(
+                                    b[BasicBlock::from_usize(from)].terminator().kind,
+                                    T::Call { .. }
+                                ) =>
+                            {
+                                Some(p)
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    point.missing[slot] = !point.missing[slot];
+                }
+            }
+            assert!(
+                matches!(census.verify(tcx,b), Err(Error::Initialization {slot:s,..}) if s==slot),
+                "{edit}"
+            );
+        }
+    });
+}

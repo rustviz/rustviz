@@ -88,7 +88,7 @@ fn an_opaque_body_does_not_hide_the_return_rule() {
             ("replace", "Inside")
         ]
     );
-    assert_eq!(rows[0]["written"]["Err"]["reason"], "Branch");
+    assert_eq!(rows[0]["written"]["Err"]["reason"], "Adjustment");
     let h = &rows[1]["values"]["Ok"];
     assert_eq!(h["shared"]["arguments"]["11"]["issues"], json!([11, 2, 3]));
     for k in [0, 1] {

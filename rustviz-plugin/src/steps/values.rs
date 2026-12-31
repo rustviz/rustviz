@@ -2,8 +2,11 @@
 //! lifetimes and the picture cannot contribute an answer here.
 use super::{
     history::{Action::*, *},
-    written::{Action as Statement, Expr, Form, Function, Ingredient, Place, Scope, Slot},
-    Kind,
+    paths::{Choice, Path},
+    written::{
+        Action as Statement, Alternative, Expr, Form, Function, Ingredient, Place, Scope, Slot,
+    },
+    Kind, Paths,
 };
 use serde::Serialize;
 
@@ -11,6 +14,7 @@ mod carriers;
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
+    Choices,
     MissingReceipt(Slot),
     MissingResult,
     Carrier,
@@ -43,10 +47,13 @@ struct Cut {
 
 struct Frame<'a> {
     f: &'a Function,
+    prefix: &'a [usize],
+    turns: Vec<Turn>,
     slots: Vec<State>,
     active: Vec<Slot>,
     closes: Vec<Close>,
     events: Vec<Event>,
+    forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
 }
 
@@ -80,14 +87,13 @@ impl Frame<'_> {
         push(first, next);
     }
 
-    fn read(&mut self, source: Place) -> Check<Pending> {
+    fn read(&mut self, source: Place, mode: Mode) -> Check<Pending> {
         let slot = source.slot;
         let State::Full(receipt) = self.slots[slot] else {
             return Err(Error::MissingReceipt(slot));
         };
         let row = source.token.first;
-        let moved = self.f.bindings[slot].ty.moves();
-        let mode = if moved { Mode::Move } else { Mode::Copy };
+        let moved = mode == Mode::Move;
         let id = self.emit(
             row,
             Read {
@@ -273,6 +279,9 @@ impl Frame<'_> {
     // at a closing brace. No operand inherits that date.
     fn expression(&mut self, e: &Expr, unit_end: Option<usize>) -> Check<Pending> {
         match &e.form {
+            Form::Choose { test, arms } => self
+                .branch(e, test, arms, Destination::Operand)?
+                .ok_or(Error::MissingResult),
             Form::Block(b) => self
                 .scope(b, &e.ty, Destination::Operand, false)?
                 .ok_or(Error::MissingResult),
@@ -280,8 +289,14 @@ impl Frame<'_> {
                 input: Input::Constant,
                 row: None,
             }),
-            Form::Read(place) => self.read(*place),
-            Form::Borrow(place) => {
+            Form::Read(place) => {
+                self.read(*place, if e.ty.moves() { Mode::Move } else { Mode::Copy })
+            }
+            Form::Borrow {
+                source: place,
+                access,
+                forward,
+            } => {
                 let State::Full(receipt) = self.slots[place.slot] else {
                     return Err(Error::MissingReceipt(place.slot));
                 };
@@ -291,8 +306,18 @@ impl Frame<'_> {
                     Borrow {
                         source: *place,
                         receipt,
+                        access: *access,
                     },
                 );
+                if let Some(&kind) = forward.as_ref() {
+                    self.forwarded.insert(
+                        id,
+                        vec![Forward {
+                            kind,
+                            cut: self.events.len(),
+                        }],
+                    );
+                }
                 Ok(Pending {
                     input: Input::From(id),
                     row: Some(row),
@@ -320,7 +345,14 @@ impl Frame<'_> {
                     let State::Full(receipt) = self.slots[source.slot] else {
                         return Err(Error::MissingReceipt(source.slot));
                     };
-                    let k = self.emit(finish, Borrow { source, receipt });
+                    let k = self.emit(
+                        finish,
+                        Borrow {
+                            source,
+                            receipt,
+                            access: Access::SHARED,
+                        },
+                    );
                     inputs.push(Input::From(k));
                 }
                 if !args.is_empty() {
@@ -400,6 +432,91 @@ impl Frame<'_> {
         }
     }
 
+    fn deliver(&mut self, result: Pending, dest: Destination, ty: &Kind) -> Check<Option<Pending>> {
+        Ok(match dest {
+            Destination::Operand => Some(result),
+            Destination::Local(target) => {
+                self.install(target, result);
+                None
+            }
+            Destination::Caller => {
+                if *ty != Kind::UNIT || result.input != Input::Constant {
+                    let row = result.row.ok_or(Error::MissingResult)?;
+                    self.emit(
+                        row,
+                        Return {
+                            input: result.input,
+                        },
+                    );
+                }
+                None
+            }
+        })
+    }
+
+    fn branch(
+        &mut self,
+        e: &Expr,
+        test: &Expr,
+        arms: &[Alternative],
+        dest: Destination,
+    ) -> Check<Option<Pending>> {
+        let input = match (&test.form, test.ty.marked_result()) {
+            (Form::Read(place), true) => self.read(*place, Mode::Discriminant)?,
+            _ => self.eval(test)?,
+        }
+        .input;
+        let index = self.turns.len();
+        let arm = self.prefix.get(index).copied().unwrap_or(0);
+        let fork = Fork {
+            extent: e.site,
+            test: test.site,
+            arms: arms
+                .iter()
+                .map(|a| Arm {
+                    label: a.label,
+                    body: a.body.as_ref().map(|b| b.site),
+                })
+                .collect(),
+        };
+        self.turns.push(Turn {
+            fork,
+            arm,
+            input,
+            start: self.events.len(),
+            end: 0,
+        });
+        let mut pending = match &arms.get(arm).ok_or(Error::Choices)?.body {
+            Some(Expr {
+                form: Form::Block(b),
+                ..
+            }) => self.scope(b, &e.ty, dest, false)?,
+            Some(
+                b @ Expr {
+                    form: Form::Choose { test, arms },
+                    ..
+                },
+            ) => self.branch(b, test, arms, dest)?,
+            Some(value) => {
+                let result = self.eval(value)?;
+                self.deliver(result, dest, &e.ty)?
+            }
+            None => match dest {
+                Destination::Operand => Some(Pending {
+                    input: Input::Constant,
+                    row: None,
+                }),
+                Destination::Caller => None,
+                Destination::Local(_) => return Err(Error::MissingResult),
+            },
+        };
+        self.turns[index].end = self.events.len();
+        if let Some(p) = &mut pending {
+            p.row = Some(e.site.last);
+        }
+        Ok(pending)
+    }
+
     fn statement(&mut self, statement: &Statement, last: usize) -> Check<()> {
         match statement {
             Statement::Let { slot, value } => {
@@ -469,7 +586,7 @@ impl Frame<'_> {
         for s in &body.statements {
             self.gap(last, s.site.first);
             self.statement(&s.action, s.site.last)?;
-            last = s.site.last;
+            last = s.complete;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && !body.ends_in_return();
@@ -479,7 +596,19 @@ impl Frame<'_> {
         }
         // A block in tail position inherits the very same destination.
         // Its receipt, if any, must precede the inner destructions.
-        let mut pending = if let Some(Expr {
+        let mut pending = if let Some(
+            e @ Expr {
+                form: Form::Choose { test, arms },
+                ..
+            },
+        ) = &body.tail
+        {
+            let pending = self.branch(e, test, arms, dest)?;
+            if after {
+                self.gap(last, end);
+            }
+            pending
+        } else if let Some(Expr {
             form: Form::Block(child),
             ..
         }) = &body.tail
@@ -512,25 +641,7 @@ impl Frame<'_> {
             {
                 result.row = Some(site.first);
             }
-            match dest {
-                Destination::Operand => Some(result),
-                Destination::Local(target) => {
-                    self.install(target, result);
-                    None
-                }
-                Destination::Caller => {
-                    if *ty != Kind::UNIT || result.input != Input::Constant {
-                        let row = result.row.ok_or(Error::MissingResult)?;
-                        self.emit(
-                            row,
-                            Return {
-                                input: result.input,
-                            },
-                        );
-                    }
-                    None
-                }
-            }
+            self.deliver(result, dest, ty)?
         };
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
@@ -538,6 +649,12 @@ impl Frame<'_> {
         }
         self.closes.push(Close {
             block: body.block,
+            statements: body
+                .statements
+                .iter()
+                .map(|s| s.site)
+                .chain(body.tail_extent())
+                .collect(),
             slots,
             cut: self.events.len(),
             outer,
@@ -551,13 +668,16 @@ impl Frame<'_> {
     }
 }
 
-pub(super) fn evaluate(f: &Function) -> Check<History> {
+fn walk(f: &Function, prefix: &[usize]) -> Check<History> {
     let mut frame = Frame {
         f,
+        prefix,
+        turns: vec![],
         slots: vec![State::Empty; f.bindings.len()],
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        forwarded: Default::default(),
         closes: vec![],
     };
     for slot in 0..f.parameters {
@@ -565,14 +685,84 @@ pub(super) fn evaluate(f: &Function) -> Check<History> {
         frame.slots[slot] = State::Full(id);
     }
     frame.scope(&f.body, &f.result, Destination::Caller, true)?;
-    let shared = carriers::predict(f, &frame.events, &frame.closes)?;
+    let mut shared = carriers::predict(f, &frame.events, &frame.closes)?;
+    shared.forwarded = frame.forwarded;
     Ok(History {
+        turns: frame.turns,
         gaps: answer(f, &frame.events, frame.cuts, &shared),
         shared,
         exit: frame.slots,
         closes: frame.closes,
         events: frame.events,
     })
+}
+
+// Advance the last choice with an unvisited alternative. No effects
+// of the departed sibling become inputs of the new interpretation.
+pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
+    if f.ways == 1 {
+        return walk(f, &[]).map(Paths::straight);
+    }
+    let mut prefix = Vec::new();
+    let mut paths = Vec::new();
+    loop {
+        if paths.len() >= f.ways {
+            return Err(Error::Choices);
+        }
+        let value = walk(f, &prefix)?;
+        let via: Vec<_> = value
+            .turns
+            .iter()
+            .map(|t| Choice {
+                test: t.fork.test,
+                arm: t.arm,
+                arity: t.fork.arms.len(),
+            })
+            .collect();
+        let next = via.iter().rposition(|c| c.arm + 1 < c.arity);
+        if let Some(i) = next {
+            prefix = via[..=i].iter().map(|c| c.arm).collect();
+            prefix[i] += 1;
+        }
+        paths.push(Path { via, value });
+        if next.is_none() {
+            break;
+        }
+    }
+    if paths.len() != f.ways {
+        return Err(Error::Choices);
+    }
+    let mut family = Paths::try_from(paths).map_err(|()| Error::Choices)?;
+    meet(&mut family);
+    Ok(family)
+}
+
+// A proposed edit runs on *all* visits to this exact break. Keep the
+// arriving state for its explanation, but give every visit one verdict.
+fn meet(paths: &mut Paths<History>) {
+    let mut all = std::collections::BTreeMap::new();
+    for path in paths.iter() {
+        for gap in &path.value.gaps {
+            for (&s, a) in gap.active.iter().zip(&gap.slots) {
+                let p = all.entry((gap.first, gap.last, s)).or_insert([true; 4]);
+                p[0] &= a.read;
+                p[1] &= a.exclusive;
+                p[2] &= a.take.unwrap_or(false);
+                p[3] &= a.assign;
+            }
+        }
+    }
+    for h in paths.values_mut() {
+        for gap in &mut h.gaps {
+            for (&s, a) in gap.active.iter().zip(&mut gap.slots) {
+                let [read, exclusive, take, assign] = all[&(gap.first, gap.last, s)];
+                a.read = read;
+                a.exclusive = exclusive;
+                a.take = a.take.map(|_| take);
+                a.assign = assign;
+            }
+        }
+    }
 }
 
 // Scan each suffix only as far as the following cut. A write erases
@@ -653,13 +843,33 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     _ => None,
                 }
                 .filter(|loss| match *loss {
-                    Loss::Move(k) | Loss::Replace(k) => k < cut.at,
+                    Loss::Move(k) | Loss::Replace(k) | Loss::Borrow(k) | Loss::Activation(k) => {
+                        k < cut.at
+                    }
                     Loss::Close(owner) => f.bindings[owner].scope.last < cut.first,
                 });
-                let demands = waiting.remove(&slot).unwrap_or_default();
+                let mut demands = waiting.remove(&slot).unwrap_or_default();
+                demands.sort_by_key(|d| (d.by, d.issue));
                 let free = demands.is_empty();
-                let read = visible && matches!(state, State::Full(_)) && invalid.is_none();
+                let access = |d: &Demand| match events[d.issue].action {
+                    Borrow { access, .. } => access,
+                    _ => unreachable!("a demand requires a loan"),
+                };
+                let read = visible
+                    && matches!(state, State::Full(_))
+                    && invalid.is_none()
+                    && demands
+                        .iter()
+                        .all(|d| access(d).kind != BorrowKind::Mutable);
+                let through = binding.ty.is_mutable_reference().then_some(Through {
+                    read,
+                    write: free && read,
+                });
+                // Replacing a pointer itself is shallow. A borrow of
+                // *r blocks moving r but permits giving r a new value.
+                let slot_free = demands.iter().all(|d| access(d).through);
                 Answer {
+                    through,
                     invalid,
                     demands,
                     state,
@@ -670,7 +880,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                         .ty
                         .moves()
                         .then_some(free && read && next[slot] != Some(Next::Demand)),
-                    assign: free
+                    assign: slot_free
                         && visible
                         && (binding.mutable || (state == State::Empty && next[slot].is_none())),
                 }

@@ -195,7 +195,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if d.is_enum() {
                     Constructor::Variant {
                         index: index.index(),
-                        name: variant.name.to_string(),
+                        name: crate::steps::whole::spelling(self.tcx, variant.def_id, variant.name),
                     }
                 } else {
                     Constructor::Struct
@@ -314,7 +314,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 None => (i, None, None),
                 Some((name, at)) => (
                     *labels.get(&name).ok_or(Error::Operand)?,
-                    Some(name.to_string()),
+                    Some(self.file.snippet(at).to_owned()),
                     Some(at),
                 ),
             };
@@ -362,9 +362,19 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else if at != site || self.replacement.is_some() {
             return Err(Error::Order);
         }
+        Ok(self.product(site, shape, fields, result))
+    }
+
+    pub(super) fn product(
+        &mut self,
+        site: Site,
+        shape: Shape,
+        fields: Vec<Contribution>,
+        result: Kind,
+    ) -> Value {
         let id = self.record(
             site.end,
-            row,
+            site.last,
             Build {
                 site,
                 shape,
@@ -372,10 +382,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                 result,
             },
         );
-        Ok(Value {
+        Value {
             input: Input::From(id),
-            row: Some(row),
+            row: Some(site.last),
             constant: None,
-        })
+        }
     }
 }
