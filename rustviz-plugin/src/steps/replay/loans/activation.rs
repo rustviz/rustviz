@@ -92,9 +92,8 @@ impl Walk<'_, '_> {
 #[test]
 fn the_private_issue_and_the_edge_at_its_point_are_both_required() {
     use super::{prove, Error, Machine, PoloniusInput};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("16/change", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("16/change", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "distinct")

@@ -37,7 +37,7 @@ impl Bounds {
 
 pub(super) struct Geometry {
     pub bounds: Bounds,
-    pub columns: Vec<Px>,
+    pub columns: BTreeMap<Slot, Px>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<Stamp, Px>,
@@ -68,7 +68,7 @@ impl Geometry {
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
                 for (i, f) in fields.iter().enumerate() {
-                    if f.written_constant() {
+                    if c.direct_literals.contains(&(id, i)) {
                         continue;
                     }
                     if let history::Element::Constant { cut, .. } = f.element {
@@ -95,13 +95,18 @@ impl Geometry {
                 left: width,
                 right: 0,
             },
-            columns: vec![],
+            columns: BTreeMap::new(),
             order: BTreeMap::new(),
             count: h.events.len(),
             releases: h.shared.ends.iter().map(|e| e.after).collect(),
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
-            barriers: h.departures().map(|c| c.cut).collect(),
+            barriers: h
+                .closes
+                .iter()
+                .filter(|c| !c.slots.is_empty())
+                .map(|c| c.cut)
+                .collect(),
             closing: h
                 .closes
                 .iter()
@@ -187,7 +192,7 @@ impl Geometry {
 
     pub fn dot(&mut self, s: Slot, y: Px, changes: &[Change]) -> Result<()> {
         ensure!(
-            self.dots.entry(y).or_default().insert(self.columns[s]),
+            self.dots.entry(y).or_default().insert(self.columns[&s]),
             "overlaid dots"
         );
         for effect in changes {
@@ -283,7 +288,9 @@ impl Geometry {
         } else {
             if matches!(port, Subject::Build(..)) {
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < x - half),
+                    self.columns
+                        .last_key_value()
+                        .is_none_or(|(_, &c)| c + 52 < x - half),
                     "floating construction among columns"
                 );
             }
@@ -306,7 +313,7 @@ impl Geometry {
 
     fn axis(&self, s: Slot, id: Id) -> Result<Point> {
         let y = *self.events.get(&(s, id)).context("arrow without its dot")?;
-        Ok((self.columns[s], y))
+        Ok((self.columns[&s], y))
     }
 
     // The polyline, its hit area and its polygon must agree. Check
@@ -375,7 +382,9 @@ impl Geometry {
                 let a = x + cut(t.from);
                 let b = x - 24 - cut(t.to);
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < b - cut(t.to)),
+                    self.columns
+                        .last_key_value()
+                        .is_none_or(|(_, &c)| c + 52 < b - cut(t.to)),
                     "signs among columns"
                 );
                 ((a, y), b)
@@ -389,7 +398,9 @@ impl Geometry {
                 };
                 let b = a - arm(t.from, &t.word.claim);
                 ensure!(
-                    self.columns.last().is_none_or(|&c| c + 52 < b),
+                    self.columns
+                        .last_key_value()
+                        .is_none_or(|(_, &c)| c + 52 < b),
                     "return among unrelated columns"
                 );
                 ((a, y), b)
@@ -509,13 +520,16 @@ impl Geometry {
             let joined = close == usize::MAX && self.joined.contains_key(&event);
             previous = Some((y, ended_here || joined));
         }
+        // The heading check visits retained slots in increasing
+        // order and proves that their positions strictly increase.
+        let positions: Vec<_> = self.columns.values().copied().collect();
         for (&y, xs) in &self.signs {
             let mut previous = None;
             for (&x, &half) in xs {
                 ensure!(previous.is_none_or(|p| x - half >= p), "overlapping signs");
-                let i = self.columns.partition_point(|&c| c < x - half - 6);
+                let i = positions.partition_point(|&c| c < x - half - 6);
                 ensure!(
-                    self.columns.get(i).is_none_or(|&c| c > x + half + 6),
+                    positions.get(i).is_none_or(|&c| c > x + half + 6),
                     "sign obscures a column on track {y}"
                 );
                 previous = Some(x + half);
@@ -537,7 +551,7 @@ impl Geometry {
                 );
             } else {
                 ensure!(
-                    self.columns.last().is_none_or(|c| x > *c + 52),
+                    positions.last().is_none_or(|c| x > *c + 52),
                     "unpaired sign among columns"
                 );
             }

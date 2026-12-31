@@ -126,7 +126,10 @@ impl<'a> Index<'a> {
                 .get(line)
                 .map_or(self.file.text.len(), |n| n - 1);
             let lo = site.start.max(self.first[line - 1]);
-            let hi = site.end.min(end);
+            let hi = site
+                .end
+                .min(end)
+                .min(*self.file.author.ends.get(&line).unwrap_or(&end));
             if lo < hi {
                 let base = self.offset(start);
                 ranges.push([
@@ -239,17 +242,10 @@ impl Artist<'_> {
 
     fn paint(&mut self) {
         let fig = self.fig;
-        if let Some(name) = &fig.body.instance {
-            write!(
-                self.out,
-                r#"<text class="instance" x="{}" y="{}">{}</text>"#,
-                fig.left,
-                fig.header + 5,
-                xml(name)
-            )
-            .unwrap();
-        }
         for (slot, column) in fig.body.columns.iter().enumerate() {
+            if fig.body.omitted.contains(&slot) {
+                continue;
+            }
             let x = fig.x[slot];
             let y = fig.header + 5;
             let name = xml(&column.label);

@@ -45,6 +45,59 @@
         }
     }
 
+    // mdBook also renders a chapter at the book's front and on the
+    // combined print page. Object URLs there need a different prefix.
+    // Resolve both in an inert template, before either request starts.
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('template.rv-pair').forEach(function (template) {
+            var panels = template.content;
+            var figure = template.parentElement;
+            var expected = template.getAttribute('data-rv-version');
+            var objects = panels.querySelectorAll('object');
+            var waiting = new Set(objects);
+            var status = document.createElement('span');
+            status.textContent = 'Loading both RustViz panels…';
+            figure.insertBefore(status, template);
+            function failed() {
+                figure.textContent = 'RustViz couldn’t load both panels from this edition of the book.';
+                figure.style.height = 'auto';
+            }
+            // A reader can have just one panel from yesterday's build
+            // in cache. Require two matching assets before showing any ink.
+            if (!expected || objects.length !== 2) return failed();
+            objects.forEach(function (object, i) {
+                object.style.visibility = 'hidden';
+                if (typeof path_to_root === 'string') {
+                    var file = object.getAttribute('data').replace(/^(?:\.\.\/)+/, '');
+                    object.setAttribute('data', path_to_root + file);
+                }
+                object.addEventListener('error', failed);
+                object.addEventListener('load', function () {
+                    // file: readers may see only opaque local documents.
+                    // The local folder must belong to a single build.
+                    var root;
+                    try {
+                        root = object.contentDocument && object.contentDocument.documentElement;
+                    } catch (e) {
+                        if (location.protocol !== 'file:') return failed();
+                    }
+                    if (!root && location.protocol !== 'file:') return failed();
+                    if (root && (root.localName !== 'svg' || root.querySelector('parsererror') ||
+                            root.getAttribute('data-rv-version') !== expected ||
+                            root.getAttribute('data-rv-panel') !== (i === 0 ? 'code' : 'timeline'))) {
+                        return failed();
+                    }
+                    waiting.delete(object);
+                    if (!waiting.size) {
+                        status.remove();
+                        objects.forEach(function (o) { o.style.removeProperty('visibility'); });
+                    }
+                });
+            });
+            template.replaceWith(panels);
+        });
+    });
+
     var current = bookTheme();
     function themeAll() {
         document.querySelectorAll('object.code_panel, object.tl_panel').forEach(function (o) {

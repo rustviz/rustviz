@@ -1,5 +1,5 @@
-//! Compile a single, complete program as a 2024 library. Never execute
-//! the program. An incomplete compiler run is not a negative verdict.
+//! Compile a single complete example with rustc in edition 2024.
+//! Never run it. An incomplete compiler run gives no verdict.
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -43,11 +43,11 @@ fn rustc_version() -> &'static str {
     })
 }
 
-/// Cache rustc's errors for an edition-2024 library, including successful empty lists.
+/// Cache a completed check, including a successful empty list.
 pub(crate) fn diagnostics(src: &str) -> Result<Vec<serde_json::Value>, String> {
     let tc = toolchain();
     let mut h = DefaultHasher::new();
-    ("rv-oracle-4", tc.as_str(), rustc_version(), src).hash(&mut h);
+    ("rv-oracle-6-levels", tc.as_str(), rustc_version(), src).hash(&mut h);
     let key = format!("{:016x}{:08x}", h.finish(), src.len());
     let dir = cache_dir();
     let cached = dir.join(format!("{}.json", key));
@@ -60,23 +60,42 @@ pub(crate) fn diagnostics(src: &str) -> Result<Vec<serde_json::Value>, String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let file = tmp.path().join("probe.rs");
     std::fs::write(&file, src).map_err(|e| e.to_string())?;
+    // Independent of the driver's name-resolution callback. Only
+    // E0601 (missing main) can select the library run. In particular
+    // E0580 and E0277 must survive as errors in an executable.
+    let mut diags = check(&tc, &file, tmp.path(), "bin")?;
+    if diags.iter().any(|v| v["code"]["code"] == "E0601") {
+        diags = check(&tc, &file, tmp.path(), "lib")?;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let part = dir.join(format!(
+        "{}.{}.{:?}.tmp",
+        key,
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    if serde_json::to_string(&diags).is_ok_and(|j| std::fs::write(&part, j).is_ok()) {
+        let _ = std::fs::rename(&part, &cached);
+    }
+    Ok(diags)
+}
+
+fn check(tc: &str, file: &Path, dir: &Path, kind: &str) -> Result<Vec<serde_json::Value>, String> {
     let out = Command::new("rustc")
         .args([
             "--edition",
             "2024",
             "--crate-type",
-            "lib",
+            kind,
             "--emit=metadata",
             "--error-format=json",
-            "-A",
-            "warnings",
             "--crate-name",
             "rv_oracle_probe",
             "--out-dir",
         ])
-        .arg(tmp.path())
-        .arg(&file)
-        .env("RUSTUP_TOOLCHAIN", &tc)
+        .arg(dir)
+        .arg(file)
+        .env("RUSTUP_TOOLCHAIN", tc)
         .env_remove("CARGO_TARGET_DIR")
         .output()
         .map_err(|e| format!("run rustc: {}", e))?;
@@ -122,16 +141,6 @@ pub(crate) fn diagnostics(src: &str) -> Result<Vec<serde_json::Value>, String> {
             "rustc failed: {}",
             stderr.chars().take(400).collect::<String>()
         ));
-    }
-    let _ = std::fs::create_dir_all(&dir);
-    let part = dir.join(format!(
-        "{}.{}.{:?}.tmp",
-        key,
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    if serde_json::to_string(&diags).is_ok_and(|j| std::fs::write(&part, j).is_ok()) {
-        let _ = std::fs::rename(&part, &cached);
     }
     Ok(diags)
 }

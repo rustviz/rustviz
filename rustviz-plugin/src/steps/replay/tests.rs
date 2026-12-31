@@ -123,8 +123,7 @@ fn the_whole_history_is_compared_including_negative_answers() {
 #[test]
 fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
     use crate::steps::{values, written};
-    crate::steps::compiler_test::with_compiler("3/replace", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("3/replace", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "fresh")
@@ -168,8 +167,7 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
 
 #[test]
 fn the_instructions_alone_find_the_intervening_write() {
-    crate::steps::compiler_test::with_compiler("9/contributions", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("9/contributions", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "earlier")
@@ -186,8 +184,7 @@ fn the_instructions_alone_find_the_intervening_write() {
 
 #[test]
 fn the_instructions_follow_silent_reads_through_scalar_calls() {
-    crate::steps::compiler_test::with_compiler("9/checks/waiting", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("9/checks/waiting", |tcx, file| {
         // Enter x, read x, add, optionally call id, write 5, call g.
         // Stopping at id in e would miss the write in g's second argument.
         for (name, stop) in [("c", 4), ("e", 5)] {
@@ -211,8 +208,7 @@ fn the_instructions_follow_silent_reads_through_scalar_calls() {
 #[test]
 fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("10/copies", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("10/copies", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "separate")
@@ -239,9 +235,9 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
             |h| h.shared.ends[0].issue = 4,
             |h| h.shared.ends.push(h.shared.ends[0]),
         ];
-        for (i, corrupt) in wrong.into_iter().enumerate() {
+        for (i, alter) in wrong.into_iter().enumerate() {
             let mut proposal = values::evaluate(&f).unwrap();
-            corrupt(proposal.single_mut());
+            alter(proposal.single_mut());
             let result = check(tcx, &file, def, &f, &proposal, &chain);
             assert!(matches!(result, Err(Error::Different { .. })), "damage {i}");
         }
@@ -251,8 +247,7 @@ fn the_compiler_history_disagrees_with_a_damaged_copy_tree() {
 #[test]
 fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("12/borrowed", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("12/borrowed", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "copies")
@@ -288,8 +283,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
 #[test]
 fn first_conflict_is_the_destruction_even_when_the_write_is_on_the_same_line() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("13/shelves", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("13/shelves", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "refill")
@@ -342,8 +336,7 @@ fn operands<'a, 'tcx>(body: &'a mut Body<'tcx>) -> &'a mut [Operand<'tcx>] {
 #[test]
 fn a_field_keeps_its_saved_operand() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("14/fields", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("14/fields", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "refill")
@@ -389,8 +382,7 @@ fn a_field_keeps_its_saved_operand() {
 #[test]
 fn even_an_immediate_has_an_origin_a_value_and_a_date() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("14/ingredients", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("14/ingredients", |tcx, file| {
         for name in ["calculate", "divide"] {
             let def = tcx
                 .hir_body_owners()
@@ -441,8 +433,7 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
 #[test]
 fn the_instruction_reader_receives_neither_the_access_nor_the_private_chain() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("16/reservations", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("16/reservations", |tcx, file| {
         for name in ["immediate", "through"] {
             let def = tcx
                 .hir_body_owners()
@@ -505,8 +496,7 @@ fn the_instruction_reader_receives_neither_the_access_nor_the_private_chain() {
 
 #[test]
 fn the_consumer_cannot_reach_past_an_opaque_write() {
-    crate::steps::compiler_test::with_compiler("16/contents", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("16/contents", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "before")
@@ -523,8 +513,7 @@ fn the_consumer_cannot_reach_past_an_opaque_write() {
 #[test]
 fn a_macro_statement_cannot_end_at_the_invocation() {
     use crate::steps::{values, written};
-    crate::steps::compiler_test::with_compiler("15/boundaries", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("15/boundaries", |tcx, file| {
         // In one() the semicolon changes no insertion or event.
         // In first() a truncation would add a spurious insertion.
         for name in ["one", "first"] {

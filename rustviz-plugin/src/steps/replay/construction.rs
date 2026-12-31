@@ -136,7 +136,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             } else {
                 let int = c.const_.try_to_scalar_int().ok_or(Error::Operand)?;
                 let bits = int.to_bits(int.size());
-                let ty = lowered::classify(self.tcx, ty, c.span).map_err(|_| Error::Operand)?;
+                let ty = lowered::classify(self.tcx, self.file, ty, c.span)
+                    .map_err(|_| Error::Operand)?;
                 Literal::Scalar {
                     ty,
                     bits: format!("{bits:x}"),
@@ -195,7 +196,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if d.is_enum() {
                     Constructor::Variant {
                         index: index.index(),
-                        name: crate::steps::whole::spelling(self.tcx, variant.def_id, variant.name),
+                        name: lowered::types::spelling(self.tcx, variant.def_id, variant.name),
                     }
                 } else {
                     Constructor::Struct
@@ -233,7 +234,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let syntax = self.outline.builds.pop_front().ok_or(Error::Source)?;
         let (shape, labels) = self.shape(&syntax, kind, dst)?;
         let site = syntax.site;
-        let result = lowered::classify(self.tcx, self.body.local_decls[dst].ty, span)
+        let result = lowered::classify(self.tcx, self.file, self.body.local_decls[dst].ty, span)
             .map_err(|_| Error::Operand)?;
         if syntax.inputs.len() != args.len() {
             return Err(Error::Operand);

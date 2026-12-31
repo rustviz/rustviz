@@ -3,6 +3,8 @@
 mod aggregate;
 mod borrowing;
 pub(super) use borrowing::access;
+pub(super) mod invocation;
+pub(super) mod types;
 
 use super::formatting::instructions::Program as Formats;
 use super::vectors::instructions::Program as Vectors;
@@ -65,15 +67,15 @@ fn root_map<S: serde::Serializer>(roots: &[Root], s: S) -> Result<S::Ok, S::Erro
         .serialize(s)
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, PartialEq, Eq)]
 pub(super) struct Size {
-    locals: usize,
-    locations: usize,
-    rows: usize,
-    occurrences: usize,
-    path_cells: usize,
+    pub(super) locals: usize,
+    pub(super) locations: usize,
+    pub(super) rows: usize,
+    pub(super) occurrences: usize,
+    pub(super) path_cells: usize,
     #[serde(skip)]
-    loan_cells: usize,
+    pub(super) loan_cells: usize,
 }
 
 impl Size {
@@ -177,7 +179,7 @@ fn size(
 
 // Identify primitive types in the actual MIR by equality with rustc's
 // interned types. This also limits constants to the same closed set.
-fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
+pub(super) fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
     let types = &tcx.types;
     [
         (types.unit, Kind::UNIT),
@@ -202,7 +204,7 @@ fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
     .find_map(|(ty, kind)| (ty == t).then_some(kind))
 }
 
-pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<Kind> {
+pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<Kind> {
     if let Some(kind) = scalar(tcx, t) {
         return Ok(kind);
     }
@@ -213,14 +215,14 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
     if matches!(t.kind(), ty::Tuple(_) | ty::Adt(..)) {
         // No early-bound parameters or predicates. Compare the
         // post-analysis answers to the source reader's builder answers.
-        return super::whole::classify(tcx, ty::TypingEnv::fully_monomorphized(), t, at);
+        return types::whole(tcx, file, t, at);
     }
     if let ty::Ref(_, inner, mutability) = *t.kind() {
         if !mutability.is_mut() && inner.is_str() {
             return Ok(Kind::STR);
         }
         if !inner.is_ref() {
-            if let Kind::Value(ground) = classify(tcx, inner, at)? {
+            if let Kind::Value(ground) = classify(tcx, file, inner, at)? {
                 return Ok(if mutability.is_mut() {
                     Kind::Mutable(ground)
                 } else {
@@ -232,7 +234,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
     Err((Type, at))
 }
 
-fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
+fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
     if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
         return Err((FunctionItem, at));
     }
@@ -249,7 +251,10 @@ fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
     }
     let mut lifetimes = BTreeSet::new();
     for &t in sig.inputs() {
-        if classify(tcx, t, at)?.is_reference() {
+        if matches!(
+            classify(tcx, file, t, at)?,
+            Kind::Shared(_) | Kind::Mutable(_)
+        ) {
             let ty::Ref(r, _, _) = *t.kind() else {
                 return Err((Type, at));
             };
@@ -261,7 +266,10 @@ fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
             }
         }
     }
-    if classify(tcx, sig.output(), at)?.is_reference() {
+    if matches!(
+        classify(tcx, file, sig.output(), at)?,
+        Kind::Shared(_) | Kind::Mutable(_)
+    ) {
         return Err((Type, at));
     }
     Ok(())
@@ -281,7 +289,7 @@ fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
         Operand::Constant(c) if scalar(tcx, c.const_.ty()).is_some() => Ok(()),
         Operand::Constant(c)
             if matches!(c.const_, mir::Const::Val(mir::ConstValue::Slice { .. }, t)
-            if classify(tcx,t,at) == Ok(Kind::STR)) =>
+            if matches!(t.kind(),ty::Ref(_,s,mir::Mutability::Not) if s.is_str())) =>
         {
             Ok(())
         }
@@ -309,7 +317,7 @@ fn statement<'tcx>(
             place(pair.0, at)?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
-                // operation and every projected payload on this path.
+                // operation and every projected field on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
                 Rvalue::Use(o) => operand(tcx, o, at),
@@ -522,6 +530,7 @@ fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
 
 fn instructions<'tcx>(
     tcx: TyCtxt<'tcx>,
+    file: &File,
     b: &Body<'tcx>,
     normal: &[usize],
     cleanup: &BTreeSet<usize>,
@@ -586,7 +595,7 @@ fn instructions<'tcx>(
             };
             place(*destination, at)?;
             let result = b.local_decls[destination.local].ty;
-            if (params.is_empty() && signature(tcx, id, at).is_ok())
+            if (params.is_empty() && signature(tcx, file, id, at).is_ok())
                 || container(tcx, b, id, params, args, result)
                 || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
             {
@@ -602,7 +611,7 @@ fn instructions<'tcx>(
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
-    signature(tcx, id.to_def_id(), tcx.def_span(id))?;
+    signature(tcx, file, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {
@@ -655,7 +664,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
-    instructions(tcx, b, &normal, &cleanup, &formats, &vectors)?;
+    instructions(tcx, file, b, &normal, &cleanup, &formats, &vectors)?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -679,7 +688,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             name: info.name.to_string(),
             token: file.token(at, false)?,
             local: p.local.index(),
-            ty: classify(tcx, d.ty, at)?,
+            ty: classify(tcx, file, d.ty, at)?,
             mutable: d.mutability.is_mut(),
         };
         roots.push(root);
@@ -720,18 +729,21 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         // value. Only the complete checked arithmetic sequence may
         // use a projection of an overflow pair.
         if named || !d.ty.is_never() {
-            let kind = classify(tcx, d.ty, at)?;
-            if kind.marked_result() || kind.is_reference() {
-                let env = ty::TypingEnv::post_analysis(tcx, id);
-                // Borrowck's region variables are local indices. They are
-                // not stable query keys under incremental compilation.
-                // Erase them only for these two region-insensitive queries.
-                let t = tcx.erase_and_anonymize_regions(d.ty);
-                if t.needs_drop(tcx, env) != kind.needs_drop()
-                    || tcx.type_is_copy_modulo_regions(env, t) == kind.moves()
-                {
-                    return Err((Type, at));
-                }
+            let kind = classify(tcx, file, d.ty, at)?;
+            // A classification cannot excuse itself from these checks.
+            // Ask for every public declaration, including scalar, tuple,
+            // reference, return and scratch types.
+            let env = ty::TypingEnv::post_analysis(tcx, id);
+            // MIR regions are local indices and must not enter incremental query keys.
+            let erased = tcx.erase_and_anonymize_regions(d.ty);
+            let aggregate = d.ty.is_adt() || matches!(d.ty.kind(),ty::Tuple(ts) if !ts.is_empty());
+            if erased.needs_drop(tcx, env) != kind.needs_drop()
+                || tcx.type_is_copy_modulo_regions(env, erased) == kind.moves()
+                || d.ty.is_ref() != kind.is_reference()
+                || matches!(d.ty.kind(),ty::Ref(_,_,m) if m.is_mut()) != kind.is_mutable_reference()
+                || aggregate != matches!(kind, Kind::Value(Ground::String | Ground::Whole(_)))
+            {
+                return Err((Type, at));
             }
         }
     }
@@ -745,7 +757,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         cleanup,
         roots,
         parameters: b.arg_count,
-        result: classify(tcx, b.local_decls[mir::RETURN_PLACE].ty, b.span)?,
+        result: classify(tcx, file, b.local_decls[mir::RETURN_PLACE].ty, b.span)?,
         size,
     })
 }
@@ -824,18 +836,19 @@ mod tests {
     fn each_guard_must_use_the_right_scratch_and_the_right_values() {
         use crate::steps::{arithmetic, compiler_test::with_compiler};
         use mir::{AssertKind as A, BinOp as B, Operand as O, Rvalue as R};
-        with_compiler("9/arithmetic", |tcx| {
+        with_compiler("9/arithmetic", |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == "signed")
                 .unwrap();
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
-            fn accepts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
+            fn accepts<'tcx>(tcx: TyCtxt<'tcx>, file: &File, body: &Body<'tcx>) -> bool {
                 let Ok((normal, cleanup)) = blocks(body) else {
                     return false;
                 };
                 instructions(
                     tcx,
+                    file,
                     body,
                     &normal,
                     &cleanup,
@@ -845,7 +858,7 @@ mod tests {
                 .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
             }
-            assert!(accepts(tcx, &facts.body));
+            assert!(accepts(tcx, &file, &facts.body));
             for change in [
                 "diagnostic",
                 "operands",
@@ -902,7 +915,7 @@ mod tests {
                     break;
                 }
                 assert!(changed, "missing {change}");
-                assert!(!accepts(tcx, &body), "accepted {change}");
+                assert!(!accepts(tcx, &file, &body), "accepted {change}");
             }
         });
     }

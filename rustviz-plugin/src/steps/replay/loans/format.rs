@@ -427,9 +427,8 @@ impl<'tcx> Walk<'_, 'tcx> {
 #[test]
 fn formatting_needs_every_private_loan_and_each_argument_path() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("12/borrowed", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("12/borrowed", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "copies")
