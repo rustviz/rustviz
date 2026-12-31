@@ -88,7 +88,7 @@ impl RustcPlugin for RVPlugin<'_> {
         args: Self::Args,
     ) -> rustc_interface::interface::Result<()> {
         compiler_args.extend(
-            "-Z identify-regions -Z mir-opt-level=0 -Z track-diagnostics=yes -Z maximal-hir-to-mir-coverage --allow warnings".split_whitespace().map(str::to_owned)
+            "-Z identify-regions -Z mir-opt-level=0 -Z track-diagnostics=yes -Z maximal-hir-to-mir-coverage".split_whitespace().map(str::to_owned)
         );
         let mut callbacks = RVCallbacks {
             args,

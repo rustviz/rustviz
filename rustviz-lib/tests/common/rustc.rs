@@ -47,7 +47,7 @@ fn rustc_version() -> &'static str {
 pub(crate) fn diagnostics(src: &str) -> Result<Vec<serde_json::Value>, String> {
     let tc = toolchain();
     let mut h = DefaultHasher::new();
-    ("rv-oracle-5-entry", tc.as_str(), rustc_version(), src).hash(&mut h);
+    ("rv-oracle-6-levels", tc.as_str(), rustc_version(), src).hash(&mut h);
     let key = format!("{:016x}{:08x}", h.finish(), src.len());
     let dir = cache_dir();
     let cached = dir.join(format!("{}.json", key));
@@ -89,8 +89,6 @@ fn check(tc: &str, file: &Path, dir: &Path, kind: &str) -> Result<Vec<serde_json
             kind,
             "--emit=metadata",
             "--error-format=json",
-            "-A",
-            "warnings",
             "--crate-name",
             "rv_oracle_probe",
             "--out-dir",
