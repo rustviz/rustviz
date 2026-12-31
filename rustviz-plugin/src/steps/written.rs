@@ -82,7 +82,21 @@ pub(super) enum Form {
 
 fn kind(tcx: TyCtxt<'_>, t: Ty<'_>, span: Span) -> Check<Kind> {
     match t.kind() {
+        ty::Int(ty::IntTy::I8) => Ok(Kind::I8),
+        ty::Int(ty::IntTy::I16) => Ok(Kind::I16),
         ty::Int(ty::IntTy::I32) => Ok(Kind::I32),
+        ty::Int(ty::IntTy::I64) => Ok(Kind::I64),
+        ty::Int(ty::IntTy::I128) => Ok(Kind::I128),
+        ty::Int(ty::IntTy::Isize) => Ok(Kind::Isize),
+        ty::Uint(ty::UintTy::U8) => Ok(Kind::U8),
+        ty::Uint(ty::UintTy::U16) => Ok(Kind::U16),
+        ty::Uint(ty::UintTy::U32) => Ok(Kind::U32),
+        ty::Uint(ty::UintTy::U64) => Ok(Kind::U64),
+        ty::Uint(ty::UintTy::U128) => Ok(Kind::U128),
+        ty::Uint(ty::UintTy::Usize) => Ok(Kind::Usize),
+        ty::Float(ty::FloatTy::F32) => Ok(Kind::F32),
+        ty::Float(ty::FloatTy::F64) => Ok(Kind::F64),
+        ty::Char => Ok(Kind::Char),
         ty::Bool => Ok(Kind::Bool),
         ty::Tuple(fields) if fields.is_empty() => Ok(Kind::Unit),
         ty::Adt(a, _) if tcx.is_lang_item(a.did(), hir::LangItem::String) => Ok(Kind::String),

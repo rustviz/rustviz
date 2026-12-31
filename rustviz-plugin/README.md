@@ -21,10 +21,10 @@ Each of those routes calls into the binaries this crate produces
 
 ## What the page covers
 
-This first lesson shows calls, moves, copies, reassignments and drops
-for `String`, `i32`, `bool` and `()`. It assumes ordinary execution reaches
-each operation. RustViz compiles the example without running it. A body
-using borrows, branches or other features beyond the lesson gets a
+This lesson shows calls, moves, copies, reassignments and drops for
+`String`, [integers, `f32`, `f64`, `char`](steps/7-scalars.md), `bool`
+and `()`. It assumes ordinary execution reaches each operation.
+RustViz compiles the example without running it. A body using borrows, branches or other features beyond the lesson gets a
 notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave a function out silently. `// rustviz: hide` on a function's
 heading also removes its source rows when no other code shares them.

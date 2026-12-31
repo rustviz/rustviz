@@ -14,7 +14,7 @@ The tests invoke the real driver for each file. With this plugin installed, run 
 
 ## The language
 
-A function here is a safe synchronous free function with a Rust ABI, no generics and no `const`. Values are i32, bool, unit and the standard String, all passed by value. Allow fresh names, optional `mut`, declarations with or without an initializer, expression statements and an optional tail expression. Parentheses are transparent. Calls take expressions as arguments. Assignment returns unit.
+A function here is a safe synchronous free function with a Rust ABI, no generics and no `const`. Values are [integers, f32, f64, char](7-scalars.md), bool, unit and the standard String, all passed by value. Allow fresh names, optional `mut`, declarations with or without an initializer, expression statements and an optional tail expression. Parentheses are transparent. Calls take expressions as arguments. Assignment returns unit.
 
 ## Three claims
 

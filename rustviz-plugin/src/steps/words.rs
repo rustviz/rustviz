@@ -5,7 +5,21 @@ use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Kind {
+    I8,
+    I16,
     I32,
+    I64,
+    I128,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    U128,
+    Usize,
+    F32,
+    F64,
+    Char,
     Bool,
     Unit,
     String,
@@ -14,7 +28,21 @@ pub enum Kind {
 impl Kind {
     pub fn spelling(self) -> &'static str {
         match self {
+            Self::I8 => "i8",
+            Self::I16 => "i16",
             Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::I128 => "i128",
+            Self::Isize => "isize",
+            Self::U8 => "u8",
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::U128 => "u128",
+            Self::Usize => "usize",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+            Self::Char => "char",
             Self::Bool => "bool",
             Self::Unit => "()",
             Self::String => "String",
@@ -23,7 +51,21 @@ impl Kind {
 
     fn noun(self) -> &'static str {
         match self {
+            Self::I8 => "an i8",
+            Self::I16 => "an i16",
             Self::I32 => "an i32",
+            Self::I64 => "an i64",
+            Self::I128 => "an i128",
+            Self::Isize => "an isize",
+            Self::U8 => "a u8",
+            Self::U16 => "a u16",
+            Self::U32 => "a u32",
+            Self::U64 => "a u64",
+            Self::U128 => "a u128",
+            Self::Usize => "a usize",
+            Self::F32 => "an f32",
+            Self::F64 => "an f64",
+            Self::Char => "a char",
             Self::Bool => "a bool",
             Self::Unit => "a unit value",
             Self::String => "a String",
@@ -316,6 +358,30 @@ mod tests {
         assert_eq!(temporary(Kind::String, 1), "the temporary String");
         assert_eq!(temporary(Kind::String, 2), "the temporary String₂");
         assert_eq!(temporary(Kind::String, 10), "the temporary String₁₀");
+    }
+
+    #[test]
+    fn primitive_names_and_articles() {
+        for (ty, text, phrase) in [
+            (Kind::I8, "i8", "an i8"),
+            (Kind::I16, "i16", "an i16"),
+            (Kind::I32, "i32", "an i32"),
+            (Kind::I64, "i64", "an i64"),
+            (Kind::I128, "i128", "an i128"),
+            (Kind::Isize, "isize", "an isize"),
+            (Kind::U8, "u8", "a u8"),
+            (Kind::U16, "u16", "a u16"),
+            (Kind::U32, "u32", "a u32"),
+            (Kind::U64, "u64", "a u64"),
+            (Kind::U128, "u128", "a u128"),
+            (Kind::Usize, "usize", "a usize"),
+            (Kind::F32, "f32", "an f32"),
+            (Kind::F64, "f64", "an f64"),
+            (Kind::Char, "char", "a char"),
+        ] {
+            assert_eq!(ty.spelling(), text);
+            assert_eq!(ty.noun(), phrase);
+        }
     }
 
     #[test]

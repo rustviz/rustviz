@@ -110,19 +110,36 @@ fn size(facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>, rows: usiz
     })
 }
 
-fn scalar(t: Ty<'_>) -> bool {
-    t.is_unit() || t.is_bool() || matches!(t.kind(), ty::Int(ty::IntTy::I32))
+// Identify primitive types in the actual MIR by equality with rustc's
+// interned types. This also limits constants to the same closed set.
+fn scalar<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<Kind> {
+    let types = &tcx.types;
+    [
+        (types.unit, Kind::Unit),
+        (types.bool, Kind::Bool),
+        (types.i8, Kind::I8),
+        (types.i16, Kind::I16),
+        (types.i32, Kind::I32),
+        (types.i64, Kind::I64),
+        (types.i128, Kind::I128),
+        (types.isize, Kind::Isize),
+        (types.u8, Kind::U8),
+        (types.u16, Kind::U16),
+        (types.u32, Kind::U32),
+        (types.u64, Kind::U64),
+        (types.u128, Kind::U128),
+        (types.usize, Kind::Usize),
+        (types.f32, Kind::F32),
+        (types.f64, Kind::F64),
+        (types.char, Kind::Char),
+    ]
+    .into_iter()
+    .find_map(|(ty, kind)| (ty == t).then_some(kind))
 }
 
-pub(super) fn classify(tcx: TyCtxt<'_>, t: Ty<'_>, at: Span) -> Check<Kind> {
-    if t.is_unit() {
-        return Ok(Kind::Unit);
-    }
-    if t.is_bool() {
-        return Ok(Kind::Bool);
-    }
-    if matches!(t.kind(), ty::Int(ty::IntTy::I32)) {
-        return Ok(Kind::I32);
+pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<Kind> {
+    if let Some(kind) = scalar(tcx, t) {
+        return Ok(kind);
     }
     if matches!(t.kind(),ty::Adt(d,args) if args.is_empty() && Some(d.did())==tcx.lang_items().string())
     {
@@ -161,15 +178,15 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
-fn operand(o: &Operand<'_>, at: Span) -> Check<()> {
+fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
     match o {
         Operand::Copy(p) | Operand::Move(p) => place(*p, at),
-        Operand::Constant(c) if scalar(c.const_.ty()) => Ok(()),
+        Operand::Constant(c) if scalar(tcx, c.const_.ty()).is_some() => Ok(()),
         _ => Err((UnsupportedOperand, at)),
     }
 }
 
-fn statement(s: &mir::Statement<'_>) -> Check<()> {
+fn statement<'tcx>(tcx: TyCtxt<'tcx>, s: &mir::Statement<'tcx>) -> Check<()> {
     let at = s.source_info.span;
     if at.from_expansion() {
         return Err((Expansion, at));
@@ -183,7 +200,7 @@ fn statement(s: &mir::Statement<'_>) -> Check<()> {
         S::Assign(pair) => {
             place(pair.0, at)?;
             match &pair.1 {
-                Rvalue::Use(o) => operand(o, at),
+                Rvalue::Use(o) => operand(tcx, o, at),
                 Rvalue::Aggregate(k, fields)
                     if matches!(**k, mir::AggregateKind::Tuple) && fields.is_empty() =>
                 {
@@ -252,7 +269,7 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                 normal.push(bb.index());
             }
             for s in &block.statements {
-                statement(s)?;
+                statement(tcx, s)?;
             }
             if at.from_expansion() {
                 return Err((Expansion, at));
@@ -293,7 +310,7 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                     place(*destination, at)?;
                     if params.is_empty() && signature(tcx, id, at).is_ok() {
                         for arg in args.iter() {
-                            operand(&arg.node, arg.span)?;
+                            operand(tcx, &arg.node, arg.span)?;
                         }
                     } else if args.len() != 1
                         || !construction(

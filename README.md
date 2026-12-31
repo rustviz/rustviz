@@ -288,7 +288,8 @@ top-level directory:
 ## Limitations
 
 The [moves lesson](rustviz-plugin/steps/1-membership.md) covers
-straight-line free functions over `String`, `i32`, `bool` and `()`.
+straight-line free functions over `String`, integers, `f32`, `f64`,
+`char`, `bool` and `()`.
 It shows moves, copies, calls, reassignments and drops during ordinary
 execution. A compile error gives rustc's diagnostic.
 

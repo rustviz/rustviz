@@ -159,7 +159,7 @@ fn bound(x: i32) where String: Clone {}
 fn caller() { tracked(); }
 const fn constant() {}
 extern "C" fn foreign() {}
-fn wide(n: u64) {}
+fn array(n: [u64; 2]) {}
 fn adjustment() -> String { <String as From<&str>>::from("x") }
 fn character() -> String { String::from('a') }
 "#,

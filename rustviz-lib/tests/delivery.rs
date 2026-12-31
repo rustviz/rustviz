@@ -85,6 +85,16 @@ fn moves_and_omissions_reach_the_library() {
             (1, 2, 3),
         ),
         (
+            "numbers",
+            include_str!("../../rustviz-plugin/steps/7/numbers.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "inference",
+            include_str!("../../rustviz-plugin/steps/7/inference.rs"),
+            (3, 0, 0),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),

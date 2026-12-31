@@ -346,8 +346,9 @@ const Description: React.FC = () => (
     <h3>Known limitations</h3>
     <p>
       This lesson covers simple moves and copies of <code>String</code>,{' '}
-      <code>i32</code>, <code>bool</code> and <code>()</code>. It checks
-      the program with the Rust compiler without running it.
+      integers, <code>f32</code>, <code>f64</code>, <code>char</code>,{' '}
+      <code>bool</code> and <code>()</code>. It checks the program with
+      the Rust compiler without running it.
     </p>
     <p>
       Functions with borrows, branches, loops, closures or macros such as{' '}

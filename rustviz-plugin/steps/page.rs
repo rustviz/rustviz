@@ -672,3 +672,68 @@ fn heads_shafts_and_drop_notches_have_visible_paint_in_every_theme() {
         }
     }
 }
+
+#[test]
+fn every_scalar_keeps_its_resolved_type_and_copy_mode() {
+    let page = draw("7/numbers");
+    assert!(page.get("notes").is_none());
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (name, noun) in [
+        ("a", "an i8"),
+        ("b", "an i16"),
+        ("c", "an i32"),
+        ("d", "an i64"),
+        ("e", "an i128"),
+        ("f", "an isize"),
+        ("g", "a u8"),
+        ("h", "a u16"),
+        ("i", "a u32"),
+        ("j", "a u64"),
+        ("k", "a u128"),
+        ("l", "a usize"),
+        ("x", "an f32"),
+    ] {
+        let expected = format!("The caller copies {noun} into {name}.");
+        assert!(
+            marks(&tl, "arrow").any(|n| n.attribute("data-tooltip-text") == Some(&expected)),
+            "{expected}"
+        );
+    }
+    for text in [
+        "e is copied into saved.",
+        "j is copied into saved.",
+        "x is copied into y.",
+        "An i8 is returned to the caller.",
+        "l is copied to the caller.",
+        "An f64 is returned to the caller.",
+    ] {
+        assert!(
+            marks(&tl, "arrow").any(|n| n.attribute("data-tooltip-text") == Some(text)),
+            "{text}"
+        );
+    }
+    assert!(!marks(&tl, "dot").any(|n| n.has_attribute("data-rv-drop")));
+}
+
+#[test]
+fn an_inferred_integer_a_byte_and_a_character_have_distinct_evidence() {
+    let page = draw("7/inference");
+    assert!(page.get("notes").is_none());
+    let code = page["timeline_panel"].as_str().unwrap();
+    for text in [
+        "The caller copies a u64 into n.",
+        "start is assigned a u8.",
+        "start is copied into target.",
+        "target is copied to the caller.",
+        "The caller copies a char into c.",
+        "byte is assigned a u8.",
+        "mark is assigned a char.",
+        "c is copied into mark.",
+    ] {
+        assert!(code.contains(text), "{text}");
+    }
+    let checked = super::trace("checked", "7/inference");
+    assert_eq!(checked[1]["written"]["Ok"]["bindings"][0]["ty"], "U8");
+    assert_eq!(checked[1]["lowered"]["Ok"]["roots"]["start"]["ty"], "U8");
+    assert!(checked.iter().all(|r| r["proof"]["Ok"].is_object()));
+}
