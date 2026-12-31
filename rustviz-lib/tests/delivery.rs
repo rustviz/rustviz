@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "operand_sites",
+            include_str!("../../rustviz-plugin/steps/40/operand_sites.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "several_routes",
+            include_str!("../../rustviz-plugin/steps/40/several_routes.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "first_loss",
+            include_str!("../../rustviz-plugin/steps/40/first_loss.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "tied_inputs",
+            include_str!("../../rustviz-plugin/steps/40/tied_inputs.rs"),
+            (4, 0, 0),
+        ),
+        (
             "elided_receiver",
             include_str!("../../rustviz-plugin/steps/39/elided_receiver.rs"),
             (4, 0, 0),

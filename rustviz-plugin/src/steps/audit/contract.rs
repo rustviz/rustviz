@@ -312,7 +312,7 @@ impl Contract {
                             h.shared
                                 .arguments
                                 .get(&id)
-                                .is_some_and(|a| a.keeps(id) && a.call == i),
+                                .is_some_and(|a| a.call == i && a.issues.contains(&id)),
                             "misdirected direct borrow"
                         );
                         let Action::Borrow { access, .. } = e.action else {
@@ -489,7 +489,7 @@ impl Contract {
             .get(&id)
             .context("missing saved argument")?;
         ensure!(
-            saved.keeps(issue) && saved.call == call,
+            saved.call == call && saved.issues.contains(&issue),
             "wrong pending argument"
         );
         Ok(match h.events[id].action {
@@ -503,7 +503,8 @@ impl Contract {
                     ..
                 }
             ) && h.shared.references.get(&receipt).is_some_and(|r| {
-                r.slot == source.slot && r.origin.issues(&h.shared.results).contains(&issue)
+                r.slot == source.slot
+                    && witnesses::issues(h, &r.origin).is_ok_and(|ids| ids.contains(&issue))
             }) =>
             {
                 source.token
@@ -512,11 +513,7 @@ impl Contract {
                 source,
                 mode: Mode::Copy,
                 receipt,
-            } if h.shared.references[&receipt]
-                .origin
-                .issues(&h.shared.results)
-                .contains(&issue) =>
-            {
+            } if witnesses::issues(h, &h.shared.references[&receipt].origin)?.contains(&issue) => {
                 source.token
             }
             Action::Call { path, .. }
@@ -661,7 +658,7 @@ impl Contract {
                     } else {
                         None
                     };
-                    for &id in origin.issues(&h.shared.results) {
+                    for &id in witnesses::issues(h, &origin)? {
                         if id == issue {
                             continue;
                         }
@@ -781,10 +778,11 @@ impl Contract {
                                     .map_err(|_| anyhow::anyhow!("missing holder"))?;
                                 ensure!(
                                     gap.slots[index].state == State::Full(receipt)
-                                        && h.shared.references[&receipt]
-                                            .origin
-                                            .issues(&h.shared.results)
-                                            .contains(&d.issue),
+                                        && witnesses::issues(
+                                            h,
+                                            &h.shared.references[&receipt].origin
+                                        )?
+                                        .contains(&d.issue),
                                     "wrong holder at gap"
                                 );
                                 let v = &f.bindings[s];
@@ -929,9 +927,7 @@ impl Contract {
                 Holder::Named { slot: s, receipt } => {
                     ensure!(
                         h.shared.references[&receipt].slot == s
-                            && h.shared.references[&receipt]
-                                .origin
-                                .issues(&h.shared.results)
+                            && witnesses::issues(h, &h.shared.references[&receipt].origin)?
                                 .contains(&k),
                         "bad release endpoints"
                     );
@@ -967,7 +963,11 @@ impl Contract {
                     let mut final_arg = None;
                     for input in args {
                         if let Input::From(id) = *input {
-                            if h.shared.arguments.get(&id).is_some_and(|w| w.keeps(k)) {
+                            if h.shared
+                                .arguments
+                                .get(&id)
+                                .is_some_and(|w| w.issues.contains(&k))
+                            {
                                 word = word.to(Some(Self::argument(h, id, call, k)?));
                                 final_arg = Some(id);
                             }

@@ -313,6 +313,8 @@ borrowed while the result is needed. The result arrow goes from
 `longest` to r. Its hover links the required inputs. A
 [lifetime bound](rustviz-plugin/steps/31-bounds.md) can keep both
 owners borrowed even when the inputs have different lifetime names.
+In [`pair(p, p)`](rustviz-plugin/steps/40-witnesses.md), the hover
+points to both occurrences of p even when they borrow one owner.
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with

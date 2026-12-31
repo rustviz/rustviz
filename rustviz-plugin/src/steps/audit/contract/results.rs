@@ -140,7 +140,7 @@ impl Contract {
                     r.site.start <= token.start && token.end <= r.site.end,
                     "wrong argument span"
                 );
-                for &issue in origin.issues(&shared.results) {
+                for &issue in witnesses::issues(h, &origin)? {
                     Self::argument(h, k, i, issue)?;
                     issues.insert(issue);
                 }
@@ -203,7 +203,7 @@ impl Contract {
                             source.slot == slot
                                 && binding.ty == Kind::Shared(Ground::String)
                                 && !shared.slices.contains(&k)
-                                && origin.issues(&shared.results) == shared.results[&i],
+                                && witnesses::issues(h, &origin)? == shared.results[&i],
                             "not the copied String reference"
                         );
                         ResultForm::Through(binding.label.clone())
@@ -331,7 +331,7 @@ impl Contract {
     }
 
     pub(in crate::steps::audit) fn conflict(h: &History, origin: Origin, loss: Loss) -> Result<Id> {
-        for &issue in origin.issues(&h.shared.results) {
+        for &issue in witnesses::issues(h, &origin)? {
             let loan = &h.shared.loans[&issue];
             match loss {
                 Loss::Close(slot) if slot == loan.owner => return Ok(issue),

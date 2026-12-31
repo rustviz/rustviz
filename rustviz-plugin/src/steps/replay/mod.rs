@@ -76,7 +76,9 @@ pub(super) struct Proof {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cuts: Vec<control::Cut>,
     #[serde(skip_serializing_if = "loans::Evidence::empty")]
-    loans: loans::Evidence,
+    pub(super) loans: loans::Evidence,
+    #[serde(skip)]
+    pub(super) string_view: Option<rustc_hir::def_id::DefId>,
     /// Retain the compiler history as the independent source of
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
@@ -1086,6 +1088,9 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
             drops,
             loans,
+            string_view: self
+                .tcx
+                .get_diagnostic_item(rustc_span::Symbol::intern("string_as_str")),
             observed,
         })
     }

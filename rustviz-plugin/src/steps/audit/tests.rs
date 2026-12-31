@@ -1090,6 +1090,176 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
     });
 }
 
+// The artist and the reader start with the very same planted mistake.
+// The application and the loan evidence still come from rustc.
+fn alter_both(source: &str, name: &str, reason: &str, alter: impl Fn(&mut History) + Send) {
+    with_compiler(source, move |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        let r = records.iter_mut().find(|r| r.name == name).unwrap();
+        let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let observed = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        alter(proposed);
+        alter(observed);
+        assert_eq!(*proposed, *observed);
+        let p = page::render(&file, &records);
+        Document::parse(&p.timeline_panel).unwrap();
+        let err = publish(&file, &records, p).unwrap_err();
+        assert!(format!("{err:#}").contains(reason), "{name} {err:#}");
+    });
+}
+
+#[test]
+fn the_page_needs_every_operand_even_when_their_origins_agree() {
+    use history::Action::Call;
+    alter_both(
+        "40/operand_sites",
+        "same",
+        "missing required argument",
+        |h| {
+            let r = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Call { requires, .. } if requires.len() == 2 => Some(requires),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(r.pop().unwrap().position, 1);
+        },
+    );
+    alter_both(
+        "40/operand_sites",
+        "same",
+        "wrong required argument or extent",
+        |h| {
+            let r = h
+                .events
+                .iter_mut()
+                .filter_map(|e| match &mut e.action {
+                    Call { requires, .. } => Some(requires),
+                    _ => None,
+                })
+                .nth(1)
+                .unwrap();
+            // Underlining x alone still contains the whole identifier.
+            assert_eq!(r[0].site.end - r[0].site.start, 2);
+            r[0].site.start += 1;
+        },
+    );
+    alter_both(
+        "40/operand_sites",
+        "literals",
+        "wrong required argument or extent",
+        |h| {
+            let mut sites = h.events.iter_mut().filter_map(|e| match &mut e.action {
+                Call { requires, .. } => Some(&mut requires[0].site),
+                _ => None,
+            });
+            let first = *sites.next().unwrap();
+            let second = sites.next().unwrap();
+            assert!(first.end < second.start);
+            *second = first;
+        },
+    );
+}
+
+#[test]
+fn only_the_resolved_method_and_conversion_supply_slice_claims() {
+    use history::Action::Call;
+    alter_both("32/namesake", "separate", "wrong String guarantee", |h| {
+        let view = h
+            .events
+            .iter_mut()
+            .find_map(|e| match &mut e.action {
+                Call {
+                    definition,
+                    slice_of,
+                    ..
+                } if definition == "as_str" => Some(slice_of),
+                _ => None,
+            })
+            .unwrap();
+        assert!(view.replace(0).is_none());
+    });
+    alter_both("32/namesake", "separate", "wrong String guarantee", |h| {
+        let view = h.events.iter_mut().find_map(|e| match &mut e.action {
+            Call { slice_of, .. } => slice_of.take(),
+            _ => None,
+        });
+        assert_eq!(view, Some(0));
+    });
+    alter_both(
+        "34/after_call",
+        "later",
+        "wrong implicit conversions",
+        |h| {
+            assert_eq!(h.shared.slices.len(), 1);
+            h.shared.slices.clear();
+        },
+    );
+}
+
+#[test]
+fn the_second_issue_and_the_first_loss_have_their_own_evidence() {
+    alter_both(
+        "40/several_routes",
+        "routes",
+        "incomplete saved arguments",
+        |h| {
+            let a = h
+                .shared
+                .arguments
+                .values_mut()
+                .find(|a| a.issues.len() == 2)
+                .unwrap();
+            a.issues.pop();
+        },
+    );
+    alter_both("40/first_loss", "first", "wrong conflicts", |h| {
+        for v in h.shared.references.values_mut() {
+            if let Some((_, first)) = v.conflicts.pop() {
+                assert_eq!(v.lost, Some(first));
+                v.lost = Some(v.conflicts[0].1);
+            }
+        }
+        // Keep the later hovers consistent with the altered columns.
+        for answer in h.gaps.iter_mut().flat_map(|g| &mut g.slots) {
+            if answer.invalid == Some(history::Loss::Activation(13)) {
+                answer.invalid = Some(history::Loss::Activation(16));
+            }
+        }
+    });
+    alter_both("40/first_loss", "first", "wrong loss at gap", |h| {
+        let gap = h.gaps.iter_mut().find(|g| g.first == 9).unwrap();
+        let first = gap.slots[2].invalid.replace(history::Loss::Activation(16));
+        assert_eq!(first, Some(history::Loss::Activation(13)));
+    });
+    alter_both("40/first_loss", "first", "wrong first loss", |h| {
+        let mut n = 0;
+        for v in h.shared.references.values_mut() {
+            // x is the first argument, but y is activated first.
+            let [(_, other), (_, first)] = v.conflicts[..] else {
+                continue;
+            };
+            assert_eq!(v.lost, Some(first));
+            assert_ne!(other, first);
+            v.lost = Some(other);
+            n += 1;
+        }
+        assert_eq!(n, 2);
+    });
+}
+
 #[test]
 fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
     use crate::steps::{history::Action, words::Ground};

@@ -489,12 +489,6 @@ pub(super) struct Waiting {
     pub issues: Vec<Id>,
 }
 
-impl Waiting {
-    pub fn keeps(&self, id: Id) -> bool {
-        self.issues.contains(&id)
-    }
-}
-
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Demand {
     pub issue: Id,

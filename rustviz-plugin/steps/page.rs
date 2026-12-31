@@ -63,6 +63,55 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn underline_each_occurrence_of_an_argument_in_its_own_call() {
+    let page = draw("40/operand_sites");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let pair = marks(&tl, "arrow")
+        .find(|n| {
+            n.attribute("data-tooltip-text")
+                .unwrap()
+                .starts_with("both is assigned")
+        })
+        .unwrap();
+    assert_eq!(
+        details(pair)["pieces"],
+        json!([[[8, 15, 19]], [[8, 8, 12]], [[8, 20, 21]], [[8, 23, 24]]])
+    );
+    let links = marks(&tl, "fn")
+        .filter(|n| n.attribute("data-rv-line") == Some("14"))
+        .map(|n| details(n)["pieces"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links,
+        [
+            json!([[[14, 4, 6]], [[14, 7, 10]]]),
+            json!([[[14, 13, 15]], [[14, 16, 19]]])
+        ]
+    );
+}
+
+#[test]
+fn the_end_of_a_loan_links_every_saved_argument_that_required_it() {
+    let page = draw("40/several_routes");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let ends = marks(&tl, "arrow")
+        .filter(|n| {
+            n.attribute("data-tooltip-text")
+                .unwrap()
+                .contains("ends here")
+        })
+        .map(|n| details(n)["pieces"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ends,
+        [
+            json!([[[10, 4, 8]], [[7, 13, 14]], [[10, 9, 10]]]),
+            json!([[[10, 4, 8]], [[8, 13, 14]], [[10, 9, 10]], [[10, 12, 13]]])
+        ]
+    );
+}
+
+#[test]
 fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
     let page = draw("4/book");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

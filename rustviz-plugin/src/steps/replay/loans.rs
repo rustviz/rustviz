@@ -22,7 +22,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Default, Serialize)]
-pub(super) struct Evidence {
+pub(in crate::steps) struct Evidence {
     /// Each public end in order, including successor transitions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ends: Vec<Transition>,
@@ -51,10 +51,10 @@ pub(super) struct Evidence {
     assumptions: Vec<[usize; 2]>,
     /// Actual item arguments, constraints and output at the terminator.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    instances: Vec<instance::Application>,
+    pub(in crate::steps) instances: Vec<instance::Application>,
     /// Formal inputs for all shared arguments, including literals.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    formals: Vec<calls::Formal>,
+    pub(in crate::steps) formals: Vec<calls::Formal>,
     /// Public argument -> actual operand local used on the return edge.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     arguments: BTreeMap<Id, usize>,
@@ -63,6 +63,12 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
+    // A private call with checked operand types, destinations and
+    // region edges for each implicit conversion.
+    pub(in crate::steps) fn conversions(&self) -> impl Iterator<Item = Id> + '_ {
+        self.slices.keys().copied()
+    }
+
     pub(super) fn empty(&self) -> bool {
         self.slices.is_empty()
             && self.issues.is_empty()
@@ -907,7 +913,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .arguments
                             .iter()
                             .rev()
-                            .find(|(_, w)| w.call == call && w.keeps(issue))
+                            .find(|(_, w)| w.call == call && w.issues.contains(&issue))
                             .map(|(&operand, _)| LoanEnd {
                                 issue,
                                 after,

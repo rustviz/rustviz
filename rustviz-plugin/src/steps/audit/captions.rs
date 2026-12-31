@@ -309,6 +309,24 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 "wrong possession"
             );
         }
+        Claim::Return(Kind::STR) => ensure!(
+            text == "An immutable reference to a string slice is returned to the caller.",
+            "wrong string literal return"
+        ),
+        Claim::Copy(s, To::Caller) => ensure!(
+            text == format!("{s} is copied to the caller."),
+            "wrong copy to the caller"
+        ),
+        Claim::Copy(s, To::Named(d)) => {
+            ensure!(text == format!("{s} is copied into {d}."), "wrong copy")
+        }
+        Claim::Move(s, To::Caller) => ensure!(
+            text == format!("{s} moves to the caller."),
+            "wrong move to the caller"
+        ),
+        Claim::Move(s, To::Named(d)) => {
+            ensure!(text == format!("{s} moves into {d}."), "wrong move")
+        }
         Claim::Copy(s, To::DiscardingCall(name)) => ensure!(
             text == format!("{s} is copied into {name}. The reference it returns isn’t used."),
             "wrong copy into a call"
@@ -832,6 +850,35 @@ fn arm_names_can_be_checked_without_the_writer() {
         assert!(names(claim, "Move x.").is_err());
     }
     assert!(names(&Claim::Arm(0), "Arm 0.").is_err());
+}
+
+#[test]
+fn a_literal_and_a_copied_reference_cannot_be_described_as_mutable_or_moved() {
+    use crate::steps::words::To;
+    let claims = [
+        Claim::Return(Kind::STR),
+        Claim::Copy("x".into(), To::Caller),
+        Claim::Move("x".into(), To::Caller),
+        Claim::Copy("x".into(), To::Named("y".into())),
+        Claim::Move("x".into(), To::Named("y".into())),
+    ];
+    for (i, line) in [
+        "An immutable reference to a string slice is returned to the caller.",
+        "x is copied to the caller.",
+        "x moves to the caller.",
+        "x is copied into y.",
+        "x moves into y.",
+        "A mutable reference to a string slice is returned to the caller.",
+        "x is copied into x.",
+        "y moves into x.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, claim) in claims.iter().enumerate() {
+            assert_eq!(names(claim, line).is_ok(), i == j, "{claim:?} / {line}");
+        }
+    }
 }
 
 #[test]

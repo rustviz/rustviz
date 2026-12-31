@@ -94,15 +94,17 @@ impl Boundary {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Application {
-    call: Id,
+pub(in crate::steps) struct Application {
+    pub(in crate::steps) call: Id,
+    #[serde(skip)]
+    pub(in crate::steps) definition: DefId,
     at: [usize; 2],
     early: Vec<usize>,
     /// Corresponding inferred and ascribed variables, in item order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     annotation: Vec<[usize; 2]>,
-    outlives: Vec<[usize; 2]>,
-    result: Option<usize>,
+    pub(in crate::steps) outlives: Vec<[usize; 2]>,
+    pub(in crate::steps) result: Option<usize>,
 }
 
 pub(super) struct Instance {
@@ -184,9 +186,16 @@ impl Instance {
         }
     }
 
-    pub(super) fn record(self, call: Id, loc: Location, result: Option<usize>) -> Application {
+    pub(super) fn record(
+        self,
+        call: Id,
+        loc: Location,
+        definition: DefId,
+        result: Option<usize>,
+    ) -> Application {
         Application {
             call,
+            definition,
             at: position(loc),
             early: self.early,
             annotation: self.annotation,

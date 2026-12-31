@@ -121,6 +121,18 @@ impl File {
         self.site(span).ok_or((Reason::MissingSource, span))
     }
 
+    // Compare a proposed link to the raw operand coordinates in
+    // the selected source file. Do not pass either through written.
+    pub(super) fn exact(&self, link: Site, operand: Span) -> bool {
+        !operand.is_dummy()
+            && link.start < link.end
+            && self.text.get(link.start..link.end).is_some()
+            && (self.start.0 as usize).checked_add(link.start) == Some(operand.lo().0 as usize)
+            && (self.start.0 as usize).checked_add(link.end) == Some(operand.hi().0 as usize)
+            && self.line(link.start) == link.first
+            && self.line(link.end - 1) == link.last
+    }
+
     pub fn statements(&self, span: Span) -> Check<Statements<'_>> {
         let block = self.written(span)?;
         Ok(Statements {

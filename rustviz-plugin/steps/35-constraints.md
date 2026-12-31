@@ -50,15 +50,21 @@ The [call check](../src/steps/replay/loans/calls.rs) binds that
 formal and verifies the result edge just as for a saved argument.
 Returning or discarding the result changes neither check.
 
-**The written qualifier must name the same closed impl type.**
-For `<<S as T>::A>::f` the annotation can still contain a projection,
-even behind a type alias. The call has resolved to the inherent f.
-Exclude open qualifiers, including ones with a lifetime to supply.
-Independently require a closed type in the annotation, ask the
-compiler to normalize it in the caller and compare with the impl
-type. No region can be erased from this input. Keep every path
-constraint on f itself. [Three spellings](constraints.rs) have
-the same two required owners.
+**Check the recorded self type of a qualified program call.**
+When HIR retains a self type on the path, the
+[source check](../src/steps/written.rs) requires that recorded type
+to be closed. It may still be a projection, as in `<<S as T>::A>::f`.
+An elided lifetime of an alias can also have disappeared already.
+In [P::f()](40/tied_inputs.rs), `type P<'a> = S` leaves just S.
+
+For a function operand with both an annotation and early lifetime
+arguments, [replay](../src/steps/replay/loans/calls.rs) separately
+requires a closed self type there, normalizes it in the caller and
+compares with the inherent impl type. This check applies to that
+annotation. It makes no assertion about every token of the qualifier,
+about a call with only late lifetimes or about an operation such as
+the standard String::new. Keep the constraints on f itself.
+[Three spellings](constraints.rs) have the same two required owners.
 
 **Static already outlives every choice of a lifetime.** In
 [static_bounds](35/static_bounds.rs), compare `free` with

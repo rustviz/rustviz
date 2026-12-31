@@ -854,7 +854,7 @@ impl Book<'_> {
         .also(source.token);
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {
-                if w.call == call && w.keeps(issue) {
+                if w.call == call && w.issues.contains(&issue) {
                     word = word.also(argument(self.h, arg));
                 }
             }

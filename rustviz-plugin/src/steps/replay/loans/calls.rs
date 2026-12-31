@@ -16,13 +16,17 @@ enum Actual {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Formal {
-    call: Id,
-    argument: usize,
+pub(in crate::steps) struct Formal {
+    pub(in crate::steps) call: Id,
+    pub(in crate::steps) argument: usize,
+    // Retain the span on this particular MIR operand. Its type
+    // or its region cannot distinguish f(p, p)'s two occurrences.
+    #[serde(skip)]
+    pub(in crate::steps) span: rustc_span::Span,
     at: [usize; 2],
     #[serde(flatten)]
     from: Actual,
-    region: usize,
+    pub(in crate::steps) region: usize,
 }
 
 // Find the final edge of a fresh argument temporary. Other edges
@@ -406,6 +410,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             actuals.push((argument, region, origin));
             self.evidence.formals.push(Formal {
                 call,
+                span: arg.span,
                 argument,
                 at: position(loc),
                 from,
@@ -485,7 +490,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         self.evidence
             .instances
-            .push(instance.record(call, loc, output));
+            .push(instance.record(call, loc, def, output));
         let Some(output) = output else {
             return Ok(None);
         };

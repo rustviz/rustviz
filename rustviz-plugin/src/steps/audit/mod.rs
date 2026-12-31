@@ -22,6 +22,7 @@ mod marks;
 #[cfg(test)]
 mod tests;
 mod tracks;
+mod witnesses;
 mod xml;
 
 use code::Grid;
@@ -66,7 +67,7 @@ impl Member<'_> {
     }
 }
 
-fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>> {
+fn members<'a>(file: &File, records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>> {
     let mut bodies = vec![];
     ensure!(
         records.len() == page.inventory.len(),
@@ -93,6 +94,10 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                     .and_then(|v| v.as_ref().ok())
                     .context("missing replay")?;
                 ensure!(histories.len() == f.ways, "wrong number of visits");
+                for p in histories.iter() {
+                    witnesses::verify(file, &p.value)
+                        .with_context(|| format!("reference evidence of {}", r.name))?;
+                }
                 let visits = histories.iter().map(|p| &p.value.observed).collect();
                 let shared = [i.wrapping_sub(1), i + 1].into_iter().any(|j| {
                     records
@@ -136,7 +141,7 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
 pub(super) fn publish(file: &File, records: &[Record], page: Page<'_>) -> Result<String> {
-    let bodies = members(records, &page)?;
+    let bodies = members(file, records, &page)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
