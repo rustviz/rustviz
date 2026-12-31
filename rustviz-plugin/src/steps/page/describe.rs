@@ -848,7 +848,27 @@ impl Book<'_> {
             .iter()
             .map(|&s| self.f.bindings[s].label.clone())
             .collect();
-        let claim = Claim::Survives { owner, held };
+        let pending: std::collections::BTreeSet<_> = h
+            .shared
+            .arguments
+            .range(..end.after)
+            .filter_map(|(_, &arg)| {
+                (arg.call > end.after
+                    && h.shared
+                        .kept(arg)
+                        .any(|issue| issues.binary_search(&issue).is_ok()))
+                .then_some(arg.call)
+            })
+            .collect();
+        let waiting = pending
+            .iter()
+            .map(|k| self.body.calls[k].0.clone())
+            .collect();
+        let claim = Claim::Survives {
+            owner,
+            held,
+            waiting,
+        };
         let mut word = Word::new(Fact::Storage(first, issues.len()), claim, base.token);
         for k in issues {
             let Borrow { source, .. } = h.events[k].action else {
@@ -858,6 +878,9 @@ impl Book<'_> {
         }
         for s in keep {
             word = word.also(self.f.bindings[s].token)
+        }
+        for k in pending {
+            word = word.also(self.body.calls[&k].1)
         }
         Some(word)
     }
@@ -1019,6 +1042,14 @@ impl Book<'_> {
                 let name = self.body.columns[s].label.clone();
                 if moved {
                     Claim::Move(name, to)
+                } else if let (
+                    Port::Column(q),
+                    Read {
+                        mode: Mode::Share, ..
+                    },
+                ) = (dest, &self.h.events[id].action)
+                {
+                    Claim::SameValue(self.body.columns[q].label.clone(), name)
                 } else {
                     Claim::Copy(name, to)
                 }
@@ -1059,6 +1090,74 @@ impl Book<'_> {
             _ => {}
         }
         self.transfer(row, from, dest, moved, word, dots);
+    }
+
+    // A mutable reference may be saved across a block close. If
+    // any mark or row separates the two events, give each end a
+    // dot and link both to the source, declaration and closing brace.
+    fn block_transfer(&self, id: Id, lines: &Lines) -> Option<Dot> {
+        let h = self.h;
+        let (k, write, p) = match (self.to[id], &h.events[id].action) {
+            (Destination::Store(w, p), Read { .. } | Borrow { .. }) => (id, w, p),
+            (
+                _,
+                Write {
+                    target,
+                    input: Input::From(k),
+                },
+            ) => (*k, id, *target),
+            _ => return None,
+        };
+        let dest = &self.f.bindings[p.slot];
+        if !dest.ty.is_mutable_reference()
+            || p.token != dest.token
+            || (k + 1 == write
+                && h.events[k].row == h.events[write].row
+                && h.departures().all(|c| c.cut != write))
+        {
+            return None;
+        }
+        let (source, loan) = match h.events[k].action {
+            Read {
+                source,
+                mode: Mode::Move,
+                ..
+            } => (source, None),
+            Borrow { source, access, .. } => (source, Some(access)),
+            _ => unreachable!(),
+        };
+        let close = h
+            .closes
+            .iter()
+            .rev()
+            .find(|c| c.cut == write)
+            .expect("an indirect installation follows its block");
+        let name = dest.label.clone();
+        let claim = if id == k {
+            Claim::OutOfBlock {
+                source: self.f.bindings[source.slot].label.clone(),
+                name,
+                loan,
+            }
+        } else {
+            Claim::FromBlock {
+                name,
+                line: lines.number(h.events[k].row),
+            }
+        };
+        let word = Word::new(Fact::Event(id), claim, source.token)
+            .also(p.token)
+            .also(last_byte(close.block));
+        Some(if id == k {
+            let after = if loan.is_some() {
+                self.access(source.slot, (k, None))
+            } else {
+                Brush::Missing
+            };
+            self.named(source.slot, word, after)
+        } else {
+            self.receipt(write, p, word)
+        })
     }
 
     fn events(&mut self, lines: &Lines, dropped: &[Option<Id>]) {
@@ -1116,6 +1215,10 @@ impl Book<'_> {
                 continue;
             }
             let row = e.row;
+            if let Some(dot) = self.block_transfer(id, lines) {
+                self.body.moments.push(Moment::dots(row, vec![dot]));
+                continue;
+            }
             let fact = Fact::Event(id);
             let dot = match &e.action {
                 Enter { slot } => {
@@ -1145,14 +1248,18 @@ impl Book<'_> {
                 Borrow { source, access, .. } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
-                        let claim = Claim::CallBorrow {
-                            access: *access,
-                            weakened: h.shared.weakens(id),
-                            joined: false,
-                            still: false,
-                            call: name.clone(),
-                            owner: f.bindings[source.slot].label.clone(),
-                        };
+                        let claim =
+                            Claim::CallBorrow {
+                                access: *access,
+                                closes: h.shared.ends.iter().any(|e| {
+                                    e.issue == id && matches!(e.by, Holder::Storage { .. })
+                                }),
+                                weakened: h.shared.weakens(id),
+                                joined: false,
+                                still: false,
+                                call: name.clone(),
+                                owner: f.bindings[source.slot].label.clone(),
+                            };
                         let word = Word::new(fact, claim, source.token).also(*path);
                         let dot = self.named(
                             source.slot,

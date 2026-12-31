@@ -57,8 +57,8 @@ impl Walk<'_, '_> {
                     source, ref mode, ..
                 } if source.slot == owner => match mode {
                     Mode::Move => Loss::Move(j),
-                    Mode::Copy if exclusive => Loss::Read(j),
-                    Mode::Copy => continue,
+                    Mode::Copy | Mode::Share if exclusive => Loss::Read(j),
+                    Mode::Copy | Mode::Share => continue,
                     Mode::Update if !exclusive => continue,
                     Mode::Update => {
                         // An exclusive extension conflicts at this

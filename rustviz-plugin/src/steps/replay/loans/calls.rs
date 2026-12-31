@@ -149,14 +149,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let Input::From(operand) = *input else {
                     return Err(bad(i, "lost argument"));
                 };
-                if operand >= end || self.points[operand] > c.first {
+                if c.operand != Some(operand) || operand >= end || self.points[operand] > c.first {
                     return Err(bad(i, "argument order"));
                 }
                 match h.events[operand].action {
                     Borrow { .. } if c.origin == Origin::Issue(operand) => {}
                     Read {
                         source,
-                        mode: Mode::Copy,
+                        mode: Mode::Copy | Mode::Share,
                         receipt,
                     } if h
                         .shared

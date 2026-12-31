@@ -435,6 +435,8 @@ pub enum Claim {
     },
     CallBorrow {
         access: Borrowing,
+        /// The base of this loan closes before the call.
+        closes: bool,
         weakened: bool,
         joined: bool,
         call: String,
@@ -460,6 +462,7 @@ pub enum Claim {
     Survives {
         owner: Option<String>,
         held: Vec<String>,
+        waiting: Vec<String>,
     },
     Read(String),
     Release {
@@ -498,6 +501,16 @@ pub enum Claim {
     Assigned(String, Kind),
     Move(String, To),
     Copy(String, To),
+    SameValue(String, String),
+    OutOfBlock {
+        source: String,
+        name: String,
+        loan: Option<Borrowing>,
+    },
+    FromBlock {
+        name: String,
+        line: usize,
+    },
     UnusedCopy(String),
     UnusedMove(String),
     UnusedResult(String, Kind),
@@ -633,7 +646,7 @@ impl Claim {
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             FixedReference(x) => format!(
-                "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
+                "{x} isn’t mut, so you can’t reassign it. The mut in &mut is for writing through {x}."
             ),
             Parameter(x, ty) if ty.is_mutable_reference() => {
                 format!("The caller passes {} as {x}.", ty.noun())
@@ -661,6 +674,7 @@ impl Claim {
                 format!("{name} {}.", access.action(owner))
             }
             CallBorrow {
+                closes,
                 weakened,
                 call,
                 owner,
@@ -675,7 +689,13 @@ impl Claim {
                     } else {
                         owner.clone()
                     };
+                    if *closes {
+                        return format!("{call} receives an immutable reference. {from} is borrowed mutably.");
+                    }
                     return format!("{call} receives an immutable reference. {from} is borrowed mutably until {call} returns.");
+                }
+                if *closes {
+                    return format!("{call} {}.", access.action(owner));
                 }
                 if access.kind == BorrowKind::Reserved && !joined {
                     return format!("{call} reserves a mutable borrow of {target}. The reservation still allows reads.");
@@ -785,9 +805,9 @@ impl Claim {
                 }
                 loan.join(" ")
             }
-            Survives { owner, held } => {
+            Survives { owner, held, waiting } => {
                 let what = owner.as_deref().unwrap_or("The value it pointed to");
-                if held.is_empty() {
+                let mut text=if held.is_empty() {
                     format!("{what} stays borrowed.")
                 } else {
                     let verb = if held.len() == 1 { "is" } else { "are" };
@@ -795,7 +815,11 @@ impl Claim {
                         "{what} stays borrowed, because {} {verb} still used.",
                         names(held)
                     )
+                };
+                for call in waiting {
+                    text.push_str(&format!(" {call} still needs the reference."));
                 }
+                text
             }
             Read(x) => format!("{x} is read here."),
             Release {
@@ -870,6 +894,13 @@ impl Claim {
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
+            SameValue(q, r) => format!("{q} and {r} point to the same value."),
+            OutOfBlock { source, name, loan } => match loan {
+                None => format!("{source} moves out of the block."),
+                Some(a) if a.through => format!("Rust borrows through {source} for {name}."),
+                Some(_) => format!("Rust borrows {source} mutably for {name}."),
+            },
+            FromBlock { name, line } => format!("{name} gets the mutable reference from L{line}."),
             UnusedMove(x) => format!("{x} moves here. Its value isn’t kept."),
             UnusedResult(f, ty) => {
                 format!("The {} from {f} isn’t kept.", ty.spelling())
@@ -1020,6 +1051,7 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                closes: false,
                 weakened: false,
                 access: Borrowing::SHARED,
                 joined: true,
@@ -1220,6 +1252,10 @@ mod tests {
             ),
             (Copy(x(), into_y()), "x is copied into y."),
             (Copy(x(), To::Caller), "x is copied to the caller."),
+            (
+                SameValue("q".into(), "r".into()),
+                "q and r point to the same value.",
+            ),
             (UnusedCopy(x()), "x is copied, but the copy isn’t used."),
             (Move(x(), into_y()), "x moves into y."),
             (Move(x(), To::Caller), "x moves to the caller."),

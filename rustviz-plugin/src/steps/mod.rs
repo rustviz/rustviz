@@ -316,6 +316,7 @@ mod tests {
                 block: site,
                 statements: vec![],
                 tail: None,
+                outgoing: None,
                 enclosure: None,
             },
             discards: vec![],

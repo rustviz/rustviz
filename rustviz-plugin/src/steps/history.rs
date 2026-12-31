@@ -267,6 +267,9 @@ pub(super) enum Mode {
     /// The implicit copy after the right operand of a compound store.
     Update,
     Copy,
+    /// A written &*q or a method's autoref through shared q.
+    /// One address copy, with no new borrow in the BorrowSet.
+    Share,
     Move,
 }
 

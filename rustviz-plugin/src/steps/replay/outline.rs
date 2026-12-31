@@ -125,7 +125,10 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
                 self.calculations.push((e, arg))
             }
             E::MethodCall(_, receiver, _, _) => {
-                self.addresses.push(receiver);
+                // A written address contributes its own place.
+                if !matches!(receiver.kind, E::AddrOf(..)) {
+                    self.addresses.push(receiver);
+                }
                 self.calls.push(e);
             }
             E::Tup([_, ..]) | E::Struct(..) | E::Path(..) => self.potential.push(e),
@@ -371,7 +374,16 @@ impl Outline {
                 return Err(Error::Binding);
             }
             if let Some(rhs) = init {
-                let (point, brace) = receipt(file, rhs, kind == Kind::UNIT, None)?;
+                let (point, brace) = match rhs.kind {
+                    E::Block(b, None) if kind.is_mutable_reference() => {
+                        // A private reborrow will have to deliver the
+                        // result after this block, even across nested
+                        // closes. Require the instruction at the store.
+                        let block = site(file, b.span)?;
+                        (block.end, Some(block))
+                    }
+                    _ => receipt(file, rhs, kind == Kind::UNIT, None)?,
+                };
                 stores.push(Store {
                     target: Target::direct(Place { slot: index, token }),
                     point,

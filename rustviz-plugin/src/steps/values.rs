@@ -27,6 +27,7 @@ struct Pending {
     row: Option<usize>,
 }
 
+#[derive(Clone, Copy)]
 enum Destination {
     Local(Place),
     Caller,
@@ -81,14 +82,13 @@ impl Frame<'_> {
         push(first, next);
     }
 
-    fn read(&mut self, source: Place) -> Check<Pending> {
+    fn read(&mut self, source: Place, mode: Mode) -> Check<Pending> {
         let slot = source.slot;
         let State::Full(receipt) = self.slots[slot] else {
             return Err(Error::MissingReceipt(slot));
         };
         let row = source.token.first;
-        let moved = self.f.bindings[slot].ty.moves();
-        let mode = if moved { Mode::Move } else { Mode::Copy };
+        let moved = mode == Mode::Move;
         let id = self.emit(
             row,
             Read {
@@ -342,7 +342,11 @@ impl Frame<'_> {
                 input: Input::Constant,
                 row: None,
             }),
-            Form::Read(place) => self.read(*place),
+            Form::Read(place) => {
+                let mode = if e.ty.moves() { Mode::Move } else { Mode::Copy };
+                self.read(*place, mode)
+            }
+            Form::Share(place) => self.read(*place, Mode::Share),
             Form::Load(place) => {
                 let row = place.token.first;
                 let k = self.load(*place, e.ty.clone(), row, false)?;
@@ -368,15 +372,8 @@ impl Frame<'_> {
                         access: *access,
                     },
                 );
-                if let Some(&super::written::Forwarding { kind, storage }) = forward.as_ref() {
-                    self.forwarded.insert(
-                        id,
-                        vec![Forward {
-                            kind,
-                            storage,
-                            cut: self.events.len(),
-                        }],
-                    );
+                if let Some(step) = forward {
+                    self.forward(id, *step);
                 }
                 Ok(Pending {
                     input: Input::From(id),
@@ -537,6 +534,35 @@ impl Frame<'_> {
         Ok(())
     }
 
+    fn forward(&mut self, id: Id, step: super::written::Forwarding) {
+        self.forwarded.entry(id).or_default().push(Forward {
+            kind: step.kind,
+            storage: step.storage,
+            cut: self.events.len(),
+        });
+    }
+
+    fn deliver(&mut self, dest: Destination, ty: &Kind, result: Pending) -> Check<Option<Pending>> {
+        match dest {
+            Destination::Operand => return Ok(Some(result)),
+            Destination::Local(target) => {
+                self.install(Target::direct(target), result)?;
+            }
+            Destination::Caller => {
+                if *ty != Kind::UNIT || result.input != Input::Constant {
+                    let row = result.row.ok_or(Error::MissingResult)?;
+                    self.emit(
+                        row,
+                        Return {
+                            input: result.input,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn scope(
         &mut self,
         body: &Scope,
@@ -557,14 +583,20 @@ impl Frame<'_> {
             self.gap(last, extent.first);
             last = extent.last;
         }
-        // A block in tail position inherits the very same destination.
-        // Its receipt, if any, must precede the inner destructions.
+        // A tail normally inherits the destination, so its receipt
+        // precedes the inner destructions. An adjusted block first
+        // fills a private place. Only the reborrow reaches dest.
+        let inner = if body.outgoing.is_some() {
+            Destination::Operand
+        } else {
+            dest
+        };
         let mut pending = if let Some(Expr {
             form: Form::Block(child),
             ..
         }) = &body.tail
         {
-            let pending = self.scope(child, ty, dest, false)?;
+            let pending = self.scope(child, ty, inner, false)?;
             if after {
                 self.gap(last, end);
             }
@@ -592,25 +624,7 @@ impl Frame<'_> {
             {
                 result.row = Some(site.first);
             }
-            match dest {
-                Destination::Operand => Some(result),
-                Destination::Local(target) => {
-                    self.install(Target::direct(target), result)?;
-                    None
-                }
-                Destination::Caller => {
-                    if *ty != Kind::UNIT || result.input != Input::Constant {
-                        let row = result.row.ok_or(Error::MissingResult)?;
-                        self.emit(
-                            row,
-                            Return {
-                                input: result.input,
-                            },
-                        );
-                    }
-                    None
-                }
-            }
+            self.deliver(inner, ty, result)?
         };
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
@@ -635,6 +649,14 @@ impl Frame<'_> {
         // cannot run until after the block's last effect.
         if let Some(p) = &mut pending {
             p.row = Some(end);
+        }
+        if let Some(step) = body.outgoing {
+            let value = pending.ok_or(Error::MissingResult)?;
+            let Input::From(operand) = value.input else {
+                return Err(Error::Carrier);
+            };
+            self.forward(operand, step);
+            return self.deliver(dest, ty, value);
         }
         Ok(pending)
     }

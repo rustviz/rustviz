@@ -322,6 +322,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             }
         }
         Claim::CallBorrow {
+            closes,
             weakened,
             call,
             owner,
@@ -335,7 +336,15 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             } else {
                 owner.clone()
             };
-            if *weakened {
+            if *closes {
+                ensure!(access.through && access.kind!=BorrowKind::Reserved && !joined && !still,
+                    "wrong end before call");
+                if *weakened {
+                    ensure!(access.kind==BorrowKind::Mutable && rest==format!(" receives an immutable reference. The value behind {owner} is borrowed mutably."),"wrong permission from block");
+                } else {
+                    ensure!(borrow(rest,owner,*access)?==".","extra duration after close");
+                }
+            } else if *weakened {
                 let base = if access.through {
                     format!("The value behind {owner}")
                 } else {
@@ -430,9 +439,30 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 .context("wrong parameter")?;
             ensure!(ground(noun, ty), "wrong parameter type");
         }
+        Claim::OutOfBlock {source, name, loan} => {
+            let valid = if let Some(a) = loan {
+                ensure!(a.kind==BorrowKind::Mutable,"nonexclusive block loan");
+                if a.through {
+                    text==format!("Rust borrows through {source} for {name}.")
+                } else {
+                    text==format!("Rust borrows {source} mutably for {name}.")
+                }
+            } else {
+                text==format!("{source} moves out of the block.")
+            };
+            ensure!(valid,"wrong pointer leaving block")
+        }
+        Claim::FromBlock {name,line} => ensure!(
+            text == format!("{name} gets the mutable reference from L{line}."),
+            "wrong pointer arriving"
+        ),
+        Claim::SameValue(q, r) => ensure!(
+            text == format!("{q} and {r} point to the same value."),
+            "wrong shared target"
+        ),
         Claim::FixedReference(x) => ensure!(
             text == format!(
-                "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
+                "{x} isn’t mut, so you can’t reassign it. The mut in &mut is for writing through {x}."
             ),
             "wrong fixed pointer"
         ),
@@ -464,9 +494,12 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 BorrowKind::Reserved => bail!("reservation in local"),
             }
         }
-        Claim::Survives { owner, held } => {
+        Claim::Survives { owner, held, waiting } => {
             let target = owner.as_deref().unwrap_or("The value it pointed to");
-            let rest = text
+            let body = waiting.iter().rev().try_fold(text, |rest, call| {
+                rest.strip_suffix(&format!(" {call} still needs the reference.")).context("missing waiting call")
+            })?;
+            let rest = body
                 .strip_prefix(target)
                 .and_then(|s| s.strip_prefix(" stays borrowed"))
                 .context("wrong surviving place")?;

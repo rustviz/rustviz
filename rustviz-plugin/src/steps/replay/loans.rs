@@ -154,6 +154,10 @@ struct Carrier {
     /// reborrows. Origin names the most recent public supplier.
     trail: Vec<usize>,
     receipt: Option<Id>,
+    /// The particular read or loan that put this operand in
+    /// flight. Moving r can preserve its old origin while starting
+    /// a new series of private reborrows for this operand.
+    operand: Option<Id>,
     origin: Origin,
     region: usize,
     /// The definition itself is excluded. The last use is included.
@@ -238,6 +242,31 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
 impl<'tcx> Walk<'_, 'tcx> {
     fn events(&self, step: usize) -> std::ops::Range<usize> {
         self.points.partition_point(|&p| p <= step)..self.points.partition_point(|&p| p <= step + 1)
+    }
+
+    // A named pointer starts a new operand. Private steps
+    // preserve the operand as well as its (usually older) origin.
+    fn pointer_read(
+        &self,
+        h: &History,
+        step: usize,
+        local: Local,
+        mode: Mode,
+    ) -> Check<Option<Id>> {
+        let c = self.carriers.get(&local).ok_or(bad(step, "pointer read"))?;
+        let Some(slot) = self.outline.named(local) else {
+            return Ok(c.operand);
+        };
+        let mut ids = self.events(step).filter(|&id| {
+            matches!(h.events[id].action,
+                Read{source,receipt,mode:ref m} if source.slot == slot && Some(receipt)==c.receipt
+                && (*m==mode || (mode==Mode::Share && *m==Mode::Copy)))
+        });
+        let k = ids.next().ok_or(bad(step, "pointer transfer"))?;
+        if ids.next().is_some() {
+            return Err(bad(step, "ambiguous pointer transfer"));
+        }
+        Ok(Some(k))
     }
 
     fn region(&self, l: Local, regions: &Regions) -> Check<usize> {
@@ -325,9 +354,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .carriers
                     .get(&place.local)
                     .ok_or(bad(i, "temporary supplier"))?;
-                let Origin::Issue(operand) = c.origin else {
-                    return Err(bad(i, "private root"));
-                };
+                let operand = c.operand.ok_or(bad(i, "private operand"))?;
                 h.shared
                     .forwarded
                     .entry(operand)
@@ -516,6 +543,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     root: Some(slot),
                     trail: vec![],
                     receipt: Some(receipt),
+                    operand: None,
                     origin,
                     region,
                     first: 0,
@@ -556,7 +584,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             let region = self.region(dest, &regions)?;
             let mut base = None;
             let mut trail = Vec::new();
-            let (origin, from, root) = match &a.1 {
+            let (origin, from, root, operand) = match &a.1 {
                 Rvalue::Ref(r, kind, p)
                     if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
                 {
@@ -583,6 +611,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     trail.clone_from(&source.trail);
                     base = Some(source.region);
                     let parent = source.origin;
+                    let pending = source.operand;
                     let root = source.root;
                     let ty::Ref(_, _, mutability) = *b.local_decls[p.local].ty.kind() else {
                         return Err(bad(i, "reborrow base"));
@@ -595,12 +624,22 @@ impl<'tcx> Walk<'_, 'tcx> {
                             return Err(bad(i, "reborrow identity"));
                         }
                         trail.push(index);
-                        (public.map_or(parent, Origin::Issue), via, root)
+                        (
+                            public.map_or(parent, Origin::Issue),
+                            via,
+                            root,
+                            public.or(pending),
+                        )
                     } else {
                         if map.contains_key(&loc) || *kind != mir::BorrowKind::Shared {
                             return Err(bad(i, "ignored reborrow"));
                         }
-                        (parent, via, root)
+                        (
+                            parent,
+                            via,
+                            root,
+                            self.pointer_read(h, i, p.local, Mode::Share)?,
+                        )
                     }
                 }
                 Rvalue::Ref(_, _, p) => {
@@ -612,7 +651,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         return Err(bad(i, "missing public issue"));
                     };
                     trail.push(index);
-                    (Origin::Issue(k), region, Some(owner))
+                    (Origin::Issue(k), region, Some(owner), Some(k))
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
@@ -624,34 +663,34 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if !t.is_str() {
                         return Err(bad(i, "literal type"));
                     }
-                    (Origin::Literal, v.as_usize(), None)
+                    (Origin::Literal, v.as_usize(), None, None)
                 }
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty() {
                         return Err(bad(i, "pointer operand"));
                     }
-                    if let Some(slot) = self.outline.named(p.local) {
-                        let moved = matches!(o, Operand::Move(_));
-                        let pointer = matches!(
-                            b.local_decls[p.local].ty.kind(),
-                            ty::Ref(_, _, mir::Mutability::Mut)
-                        );
-                        let ok = self.events(i).any(|n| {
-                            matches!(h.events[n].action,
-                            Read{source,receipt,ref mode} if source.slot==slot &&
-                            self.carriers.get(&p.local).is_some_and(|c|c.receipt==Some(receipt)) &&
-                            matches!(mode,Mode::Move)==moved)
-                        });
-                        if moved != pointer || !ok {
-                            return Err(bad(i, "pointer transfer"));
-                        }
+                    let moved = matches!(o, Operand::Move(_));
+                    if self.outline.named(p.local).is_some()
+                        && moved
+                            != matches!(
+                                b.local_decls[p.local].ty.kind(),
+                                ty::Ref(_, _, mir::Mutability::Mut)
+                            )
+                    {
+                        return Err(bad(i, "pointer operand mode"));
                     }
+                    let mode = if moved { Mode::Move } else { Mode::Copy };
                     let source = self
                         .carriers
                         .get(&p.local)
                         .ok_or(bad(i, "missing supplier"))?;
                     trail.clone_from(&source.trail);
-                    (source.origin, source.region, source.root)
+                    (
+                        source.origin,
+                        source.region,
+                        source.root,
+                        self.pointer_read(h, i, p.local, mode)?,
+                    )
                 }
                 _ => return Err(bad(i, "unsupported supplier")),
             };
@@ -666,6 +705,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .events(i)
                     .find(|&k| matches!(h.events[k].action,Write{target,..} if target.slot==slot))
                     .ok_or(bad(i, "named definition"))?;
+                let Write { ref input, .. } = h.events[id].action else {
+                    unreachable!()
+                };
+                if *input != operand.map_or(Input::Constant, Input::From) {
+                    return Err(bad(i, "wrong operand at installation"));
+                }
                 h.shared.references.insert(id, Reference::new(slot, origin));
                 Some(id)
             } else {
@@ -682,6 +727,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         origin,
                         region,
                         receipt,
+                        operand,
                         first: i + 1,
                         last: None,
                     },

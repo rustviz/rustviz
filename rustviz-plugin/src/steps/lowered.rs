@@ -172,6 +172,28 @@ fn size(
             return Err((Type, d.source_info.span));
         }
     }
+    // Nested mutable blocks can add arbitrarily many private
+    // reborrows to one operand. Count every immediate mutable
+    // link from one temporary into another. A link into a named
+    // pointer is already charged there. A reservation or a shared
+    // borrow can only terminate the mutable part of a chain.
+    let private = |l: mir::Local| l.index() > b.arg_count && !b.local_decls[l].is_user_variable();
+    let middle = facts
+        .borrow_set
+        .location_map()
+        .values()
+        .filter(|loan| {
+            let p = loan.borrowed_place();
+            matches!(
+                loan.kind(),
+                mir::BorrowKind::Mut {
+                    kind: mir::MutBorrowKind::Default
+                }
+            ) && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                && private(p.local)
+                && private(loan.assigned_place().local)
+        })
+        .count();
     Ok((
         Size {
             locals: b.local_decls.len() - 1,
@@ -180,6 +202,7 @@ fn size(
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
             ancestry_cells: bases
+                .saturating_add(middle)
                 .saturating_mul(carriers)
                 .saturating_mul(locations.max(rows)),
             loan_cells: facts
@@ -608,9 +631,7 @@ fn instructions<'tcx>(
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    if let Some(mode) = borrowing::check(b, dst, kind, p, s.source_info.span)? {
-                        receivers.insert(dst, mode);
-                    }
+                    borrowing::check(b, dst, kind, p, s.source_info.span, &mut receivers)?;
                 }
             }
         }

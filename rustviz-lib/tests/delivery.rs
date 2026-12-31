@@ -141,6 +141,45 @@ fn accounting(
             assert!(!gap(r, "x", 9));
             assert!(gap(r, "x", 11));
         }
+        "braces" => {
+            assert!(gap(r, "r", 9) && !gap(r, "r", 15));
+            assert!(!gap(r, "x", 31) && gap(r, "x", 33));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("x stays borrowed. add still needs the reference."));
+        }
+        "handoffs" => {
+            assert!(!gap(r, "r", 7) && !gap(r, "r", 14) && gap(r, "r", 15));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("r moves out of the block."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("q gets the mutable reference from L21."));
+        }
+        "same_place" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("q and r point to the same value."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("q immutably reborrows what r points to."));
+            assert!(gap(r, "x", 6) && !gap(r, "x", 14) && gap(r, "r", 14));
+        }
+        "receivers" => {
+            assert!(rv.timeline_panel_string().contains("s is copied into len."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("text is copied into clone."));
+            assert!(gap(r, "view", 16) && !gap(r, "view", 17));
+        }
+        "speak" => {
+            assert!(!gap(r, "x", 6) && gap(r, "x", 7));
+            assert!(gap(r, "r", 25) && gap(r, "r", 26));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("The mut in &amp;mut is for writing through r."));
+        }
         "through" => {
             assert!(!gap(r, "x", 5) && gap(r, "r", 5));
             assert!(gap(r, "x", 6) && gap(r, "r", 6));
@@ -370,7 +409,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "methods",
             include_str!("../../rustviz-plugin/steps/11/methods.rs"),
-            (5, 0, 2),
+            (6, 0, 1),
         ),
         (
             "returns",
@@ -556,6 +595,31 @@ fn moves_and_omissions_reach_the_library() {
             "copy_out",
             include_str!("../../rustviz-plugin/steps/18/copy_out.rs"),
             (7, 0, 0),
+        ),
+        (
+            "same_place",
+            include_str!("../../rustviz-plugin/steps/19/same_place.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "receivers",
+            include_str!("../../rustviz-plugin/steps/19/receivers.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "speak",
+            include_str!("../../rustviz-plugin/steps/19/speak.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "handoffs",
+            include_str!("../../rustviz-plugin/steps/19/handoffs.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "braces",
+            include_str!("../../rustviz-plugin/steps/19/braces.rs"),
+            (6, 0, 0),
         ),
         (
             "tokens",

@@ -22,15 +22,23 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
     Ok(Access { kind, through })
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct Receiver {
+    mode: BorrowKind,
+    direct: bool,
+}
+
 // Check the two types at each Ref, including scratch reborrows.
-// Return the receiver mode only for a fresh loan of a named place.
+// A receiver needs a fresh Ref of a named place or of a temporary
+// holding just such a Ref. A reservation must go straight to a call.
 pub(super) fn check<'tcx>(
     b: &Body<'tcx>,
     dst: mir::Local,
     kind: mir::BorrowKind,
     p: Place<'tcx>,
     at: Span,
-) -> Check<Option<BorrowKind>> {
+    receivers: &mut BTreeMap<mir::Local, Receiver>,
+) -> Check<()> {
     let mode = access(kind, p, at)?;
     let decl = &b.local_decls[p.local];
     let named = decl.is_user_variable() || (1..=b.arg_count).contains(&p.local.index());
@@ -40,21 +48,29 @@ pub(super) fn check<'tcx>(
     if mutable.is_mut() != (mode.kind != BorrowKind::Shared) {
         return Err((Type, at));
     }
-    let tracked = if mode.through {
+    if mode.through {
         let ty::Ref(_, inner, pointer) = *decl.ty.kind() else {
             return Err((Projection, at));
         };
         if inner != target || (mutable.is_mut() && !pointer.is_mut()) {
             return Err((Projection, at));
         }
-        pointer.is_mut()
-    } else {
-        if !named || decl.ty.is_ref() || target != decl.ty {
-            return Err((UnsupportedValue, at));
-        }
-        true
-    };
-    Ok((tracked && named && !b.local_decls[dst].is_user_variable()).then_some(mode.kind))
+    } else if !named || decl.ty.is_ref() || target != decl.ty {
+        return Err((UnsupportedValue, at));
+    }
+    let address = receivers
+        .get(&p.local)
+        .is_some_and(|r| r.direct && r.mode != BorrowKind::Reserved);
+    if (named || address) && !b.local_decls[dst].is_user_variable() {
+        receivers.insert(
+            dst,
+            Receiver {
+                mode: mode.kind,
+                direct: named,
+            },
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn method<'tcx>(
@@ -64,7 +80,7 @@ pub(super) fn method<'tcx>(
     params: ty::GenericArgsRef<'tcx>,
     args: &[rustc_span::Spanned<Operand<'tcx>>],
     dest: Ty<'tcx>,
-    receivers: &mut BTreeMap<mir::Local, BorrowKind>,
+    receivers: &mut BTreeMap<mir::Local, Receiver>,
 ) -> bool {
     if id.is_local() || tcx.def_kind(id) != DefKind::AssocFn {
         return false;
@@ -78,7 +94,7 @@ pub(super) fn method<'tcx>(
     let Some(local) = p.as_local() else {
         return false;
     };
-    let Some(&mode) = receivers.get(&local) else {
+    let Some(&receiver) = receivers.get(&local) else {
         return false;
     };
     let ty::Ref(_, base, mutable) = *b.local_decls[local].ty.kind() else {
@@ -106,6 +122,7 @@ pub(super) fn method<'tcx>(
     }
     let string = Some(adt.did()) == tcx.lang_items().string() && actual.is_empty();
     let vector = tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && actual.len() == 2;
+    let mode = receiver.mode;
     let shared = !mutable.is_mut() && mode == BorrowKind::Shared;
     let reserved = mutable.is_mut() && mode == BorrowKind::Reserved;
     let ok = if Some(id) == tcx.lang_items().clone_fn() {
@@ -139,5 +156,5 @@ pub(super) fn method<'tcx>(
     } else {
         false
     };
-    ok && receivers.remove(&local) == Some(mode)
+    ok && receivers.remove(&local) == Some(receiver)
 }

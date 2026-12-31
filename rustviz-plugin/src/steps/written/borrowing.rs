@@ -19,7 +19,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             .ok_or((Adjustment, e.span))?;
         let base = match (ty.kind(), prefix) {
             (
-                ty::Ref(_, t, hir::Mutability::Mut),
+                ty::Ref(_, t, _),
                 [Step {
                     kind: Adjust::Deref(DerefAdjustKind::Builtin),
                     target,
@@ -62,15 +62,22 @@ impl<'tcx> Reader<'_, 'tcx> {
             e.span,
         )?;
         self.charge(source.token);
-        Ok(Expr {
-            site,
-            ty,
-            form: Form::Borrow {
+        // Reborrowing through a shared pointer has a region edge but
+        // no new issue. Its value still has the same supplier.
+        let base = &self.bindings[source.slot].ty;
+        let form = if access.through && matches!(base, Kind::Shared(_)) {
+            if access.kind != BorrowKind::Shared || &ty != base || forward.is_some() {
+                return Err((Adjustment, e.span));
+            }
+            Form::Share(source)
+        } else {
+            Form::Borrow {
                 source,
                 access,
                 forward,
-            },
-        })
+            }
+        };
+        Ok(Expr { site, ty, form })
     }
 
     // A Ref taken through a temporary can outlive that temporary.
@@ -95,7 +102,7 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     // Read the original value first, then apply the ordered adjustment.
     // Only a remaining place used by value can move the pointer.
-    pub(super) fn reference(&mut self, e: &hir::Expr<'tcx>, raw: Kind) -> Check<Expr> {
+    pub(super) fn reference(&mut self, e: &hir::Expr<'tcx>, raw: Kind, usage: Use) -> Check<Expr> {
         source(self.cx, e.hir_id, e.span)?;
         let adjustment = if raw.is_mutable_reference() && !self.types.expr_adjustments(e).is_empty()
         {
@@ -105,6 +112,22 @@ impl<'tcx> Reader<'_, 'tcx> {
             None
         };
         match e.kind {
+            E::Block(b, None) if raw.is_mutable_reference() => {
+                let mut block = self.block(b, false, usage)?;
+                if block.tail.as_ref().map(|t| &t.ty) != Some(&raw)
+                    || adjustment == Some(BorrowKind::Shared)
+                {
+                    return Err((MutableBlock, e.span));
+                }
+                // Apply the outer adjustment to the completed block,
+                // independently of any adjustment on its tail.
+                block.outgoing = adjustment.map(|k| self.forward(e, k)).transpose()?;
+                Ok(Expr {
+                    site: self.file.written(e.span)?,
+                    ty: raw,
+                    form: Form::Block(Box::new(block)),
+                })
+            }
             E::Path(..) if raw.is_mutable_reference() => {
                 let base = self.local(e)?;
                 if let Some(kind) = adjustment {
@@ -127,9 +150,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             E::AddrOf(hir::BorrowKind::Ref, m, target) => {
                 let (base, through) = if matches!(target.kind, E::Unary(hir::UnOp::Deref, _)) {
-                    // The reborrows covered here derive from an
-                    // exclusive reference, including `&*r`.
-                    (self.dereference(target, true)?, true)
+                    self.plain(target)?;
+                    (self.dereference(target, m.is_mut())?, true)
                 } else {
                     let base = self.place(target)?;
                     if self.bindings[base.slot].ty.is_reference() {
@@ -160,12 +182,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, e.span));
         };
         source(self.cx, receiver.hir_id, receiver.span)?;
-        let source = self.local(receiver)?;
+        let (base, mode) = self.autoref(receiver)?;
         let id = self
             .types
             .type_dependent_def_id(e.hir_id)
             .ok_or((Call, e.span))?;
-        let (base, mode) = self.autoref(receiver)?;
         let ty::Adt(adt, _) = *base.kind() else {
             return Err((Type, receiver.span));
         };
@@ -203,11 +224,24 @@ impl<'tcx> Reader<'_, 'tcx> {
         if !expected {
             return Err((Call, e.span));
         }
-        let access = Access {
-            kind: mode,
-            through: self.types.expr_ty(receiver).is_ref(),
+        // The receiver is the first argument. A written address
+        // gets the same inner borrow and outer adjustment as it
+        // would in the argument list of an ordinary function.
+        let first = if matches!(receiver.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+            self.expr(receiver, Use::Argument)?
+        } else {
+            let source = if matches!(receiver.kind, E::Unary(hir::UnOp::Deref, _)) {
+                self.dereference(receiver, mode != BorrowKind::Shared)?
+            } else {
+                self.local(receiver)?
+            };
+            let access = Access {
+                kind: mode,
+                through: self.bindings[source.slot].ty.is_reference(),
+            };
+            self.lent(receiver, source, access, None)?
         };
-        let mut args = vec![self.lent(receiver, source, access, None)?];
+        let mut args = vec![first];
         for a in rest {
             args.push(self.expr(a, Use::Argument)?);
         }

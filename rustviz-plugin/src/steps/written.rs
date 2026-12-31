@@ -46,6 +46,9 @@ pub(super) struct Scope {
     pub block: Site,
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
+    /// Reborrow the block's result after its lexical close.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outgoing: Option<Forwarding>,
     #[serde(flatten)]
     pub enclosure: Option<Enclosure>,
 }
@@ -172,6 +175,7 @@ pub(super) enum Form {
     },
     Literal(Site),
     Read(Place),
+    Share(Place),
     Load(Place),
     Borrow {
         #[serde(flatten)]
@@ -523,8 +527,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.local(e)
     }
 
+    // The caller checks the outer adjustments (a method receiver
+    // can have an autoref). The written inner place has none.
     fn dereference(&self, e: &hir::Expr<'tcx>, mutable: bool) -> Check<Place> {
-        self.plain(e)?;
         let E::Unary(hir::UnOp::Deref, ptr) = e.kind else {
             return Err((Projection, e.span));
         };
@@ -533,7 +538,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Projection, e.span));
         };
         if (mutable && !m.is_mut())
-            || inner.is_str()
             || self.types.expr_ty(e) != inner
             || self.types.type_dependent_def_id(e.hir_id).is_some()
             || !self.types.expr_adjustments(ptr).is_empty()
@@ -545,6 +549,7 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     fn destination(&mut self, e: &hir::Expr<'tcx>) -> Check<Target> {
         if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
+            self.plain(e)?;
             let place = self.dereference(e, true)?;
             self.charge(place.token);
             Ok(Target {
@@ -801,6 +806,24 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                     }
                     let value = l.init.map(|e| self.expr(e, Use::Finish)).transpose()?;
+                    if let Some(Expr {
+                        ty,
+                        form: Form::Block(block),
+                        ..
+                    }) = &value
+                    {
+                        if ty.is_mutable_reference()
+                            && !matches!(
+                                block.outgoing,
+                                Some(Forwarding {
+                                    kind: BorrowKind::Mutable,
+                                    ..
+                                })
+                            )
+                        {
+                            return Err((MutableBlock, stmt.span));
+                        }
+                    }
                     self.activate(slot);
                     Action::Let { slot, value }
                 }
@@ -826,7 +849,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
-                        if matches!(leaf.form, Form::Borrow { .. }) {
+                        if matches!(leaf.form, Form::Borrow { .. } | Form::Share(_)) {
                             return Err((Expression, e.span));
                         }
                     }
@@ -862,6 +885,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             block: site,
             statements,
             tail,
+            outgoing: None,
             enclosure,
         })
     }
@@ -1009,8 +1033,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             e.span,
         )?;
         if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-            self.exclude_block(e, MutableBlock)?;
-            return self.reference(e, ty);
+            return self.reference(e, ty, usage);
         }
         let site = self.plain(e)?;
         let form = match e.kind {

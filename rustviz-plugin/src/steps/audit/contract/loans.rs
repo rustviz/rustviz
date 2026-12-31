@@ -69,7 +69,7 @@ impl Contract {
         };
         loans.releases(self)?;
         loans.gaps(self)?;
-        loans.storage()
+        loans.storage(self)
     }
 }
 
@@ -115,7 +115,7 @@ impl Loans<'_> {
             Action::Read {
                 source,
                 receipt,
-                mode: Mode::Copy | Mode::Move,
+                mode: Mode::Copy | Mode::Share | Mode::Move,
             } => (
                 source.token,
                 source_issue(source.slot, receipt)?.context("no loan in argument")?,
@@ -190,7 +190,7 @@ impl Loans<'_> {
     // Storage kills do not restore a permission on a later line.
     // Charge a whole run to the one close at this brace. Derive
     // surviving names from actual uses of the installed receipts.
-    fn storage(&self) -> Result<BTreeMap<Slot, Sentence>> {
+    fn storage(&self, c: &Contract) -> Result<BTreeMap<Slot, Sentence>> {
         let (h, f) = (self.h, self.f);
         let mut runs = BTreeMap::<Slot, Vec<Id>>::new();
         for (id, end) in h.shared.ends.iter().enumerate() {
@@ -219,6 +219,7 @@ impl Loans<'_> {
             let mut roots = BTreeSet::new();
             let mut links = vec![];
             let mut names = BTreeSet::new();
+            let mut calls = BTreeSet::new();
             for (offset, &id) in ids.iter().enumerate() {
                 let end = &h.shared.ends[id];
                 ensure!(
@@ -229,6 +230,11 @@ impl Loans<'_> {
                     bail!("no issue")
                 };
                 links.push(source.token);
+                for (&operand, saved) in h.shared.arguments.range(..at) {
+                    if at < saved.call && self.argument(operand, saved.call, end.issue)?.is_some() {
+                        calls.insert(saved.call);
+                    }
+                }
                 let root = self.paths[&end.issue][0];
                 roots.insert(h.shared.loans[&root].owner);
                 for (&receipt, r) in h.shared.references.range(..at) {
@@ -250,10 +256,15 @@ impl Loans<'_> {
             let held = names.iter().map(|&s| f.bindings[s].label.clone()).collect();
             let mut word = Sentence::at(
                 Fact::Storage(first, ids.len()),
-                Claim::Survives { owner, held },
+                Claim::Survives {
+                    owner,
+                    held,
+                    waiting: calls.iter().map(|i| c.calls[i].0.clone()).collect(),
+                },
                 base.token,
             );
             links.extend(names.iter().map(|&s| f.bindings[s].token));
+            links.extend(calls.iter().map(|i| c.calls[i].1));
             for link in links {
                 word = word.to(Some(link))
             }
@@ -411,7 +422,7 @@ impl Loans<'_> {
                         Loss::Read(k) => {
                             let (Action::Read {
                                 source,
-                                mode: Mode::Copy,
+                                mode: Mode::Copy | Mode::Share,
                                 ..
                             }
                             | Action::Load {
@@ -754,7 +765,7 @@ impl Loans<'_> {
                                         e.action,
                                         Action::Borrow { .. }
                                             | Action::Read {
-                                                mode: Mode::Copy,
+                                                mode: Mode::Copy | Mode::Share,
                                                 ..
                                             }
                                     )

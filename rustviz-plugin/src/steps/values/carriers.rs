@@ -190,7 +190,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         }
                         Loss::Move(id)
                     }
-                    Mode::Copy => Loss::Read(id),
+                    Mode::Copy | Mode::Share => Loss::Read(id),
                     Mode::Update => Loss::Update(id + 2), // one primitive update, paid at its store
                 };
                 pending[slot].access(&mut losses, id, loss);

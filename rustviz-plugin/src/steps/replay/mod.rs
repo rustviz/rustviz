@@ -282,6 +282,25 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             let part = store.point;
             let row = match (store.brace, &value.input) {
+                (Some(b), Input::From(_))
+                    if self.outline.vars[slot].kind.is_mutable_reference() =>
+                {
+                    let loc = *self.path.last().ok_or(Error::Destination)?;
+                    let Some(S::Assign(a)) = self.body[loc.block]
+                        .statements
+                        .get(loc.statement_index)
+                        .map(|s| &s.kind)
+                    else {
+                        return Err(Error::Destination);
+                    };
+                    if !matches!(&a.1, Rvalue::Ref(_,mir::BorrowKind::Mut{kind:mir::MutBorrowKind::Default},p)
+                        if self.outline.named(p.local).is_none()
+                        && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]))
+                    {
+                        return Err(Error::Destination);
+                    }
+                    b.last
+                }
                 (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::UNIT => b.last,
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
                 _ => value.row.unwrap_or(target.token.first),
@@ -460,6 +479,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         span: Span,
     ) -> Check<Value> {
         let access = lowered::access(kind, place, span).map_err(|_| Error::Operand)?;
+        let outer = site(self.file, span)?;
+        let mut share = false;
         if access.through {
             if self.outline.named(place.local).is_none() {
                 // Forward this value's public supplier. The carrier
@@ -475,11 +496,21 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if access.kind != BorrowKind::Shared {
                     return Err(Error::Operand);
                 }
-                return self.operand(&Operand::Copy(place.local.into()), span);
+                // A bare shared path may have a type-directed
+                // reborrow. Distinguish a written borrow / method
+                // receiver by the token contained in this Ref.
+                if !self
+                    .outline
+                    .borrows
+                    .front()
+                    .is_some_and(|p| outer.start <= p.token.start && p.token.end <= outer.end)
+                {
+                    return self.operand(&Operand::Copy(place.local.into()), span);
+                }
+                share = true;
             }
         }
         let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
-        let outer = site(self.file, span)?;
         if self.outline.named(place.local) != Some(source.slot)
             || source.token.start < outer.start
             || source.token.end > outer.end
@@ -488,15 +519,20 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
         let row = source.token.first;
-        let id = self.record(
-            source.token.end,
-            row,
+        let action = if share {
+            Read {
+                source,
+                receipt,
+                mode: Mode::Share,
+            }
+        } else {
             Borrow {
                 source,
                 receipt,
                 access,
-            },
-        );
+            }
+        };
+        let id = self.record(source.token.end, row, action);
         Ok(Value {
             constant: None,
             input: Input::From(id),

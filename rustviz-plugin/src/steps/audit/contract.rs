@@ -222,6 +222,106 @@ impl Contract {
         }
     }
 
+    // Check a delayed pointer from the destination backwards.
+    // A direct initialization has neither this close before it
+    // nor an outer private mutable reborrow at the same cut.
+    fn block_input(
+        &mut self,
+        file: &File,
+        m: &Member<'_>,
+        grid: &Grid,
+        write: Id,
+        k: Id,
+    ) -> Result<()> {
+        let (f, h) = (m.f, m.h);
+        let Action::Write { target, .. } = h.events[write].action else {
+            bail!("missing pointer installation")
+        };
+        let dest = &f.bindings[target.slot];
+        let Kind::Mutable(t) = &dest.ty else {
+            bail!("nonmutable block result")
+        };
+        ensure!(
+            target.token == dest.token
+                && h.shared
+                    .forwarded
+                    .get(&k)
+                    .and_then(|steps| steps.last())
+                    .is_some_and(|a| a.cut == write && a.kind == BorrowKind::Mutable),
+            "missing final reborrow"
+        );
+        let (p, loan) = match h.events[k].action {
+            Action::Read {
+                source,
+                mode: Mode::Move,
+                ..
+            } => (source, None),
+            Action::Borrow { source, access, .. } if access.kind == BorrowKind::Mutable => {
+                (source, Some(access))
+            }
+            _ => bail!("wrong mutable reference source"),
+        };
+        let var = &f.bindings[p.slot];
+        if loan.is_some_and(|a| !a.through) {
+            ensure!(var.ty == Kind::Value(t.clone()), "wrong local for borrow");
+        } else {
+            ensure!(var.ty == dest.ty, "different mutable pointer types");
+        }
+        let close = h
+            .closes
+            .iter()
+            .filter(|c| {
+                c.cut == write
+                    && c.block.start > dest.token.end
+                    && c.block.start < p.token.start
+                    && p.token.end < c.block.end
+                    && c.block.end <= dest.declared.end
+            })
+            .max_by_key(|c| c.block.end)
+            .context("missing intervening close")?;
+        let at = h.events[k].row;
+        ensure!(
+            k < write
+                && close.block.last == h.events[write].row
+                && !h.gaps.iter().any(|g| k < g.cut && g.cut <= write),
+            "wrong block receipt date"
+        );
+        let end = end_token(file, close.block, "}")?;
+        let both = |id, claim| {
+            Sentence::event(id, claim, p.token)
+                .to(Some(target.token))
+                .to(Some(end))
+        };
+        let sender = &mut self.columns[p.slot];
+        let start = both(
+            k,
+            Claim::OutOfBlock {
+                source: var.label.clone(),
+                name: dest.label.clone(),
+                loan,
+            },
+        );
+        sender.add(
+            k,
+            at,
+            start,
+            if loan.is_some() {
+                sender.full
+            } else {
+                Access::None
+            },
+        );
+        let arrival = both(
+            write,
+            Claim::FromBlock {
+                name: dest.label.clone(),
+                line: grid.visible(at),
+            },
+        );
+        self.columns[target.slot].install(write, h.events[write].row, arrival, None);
+        Ok(())
+    }
+
     fn use_input(
         &mut self,
         h: &History,
@@ -336,6 +436,9 @@ impl Contract {
                             bail!("missing loan")
                         };
                         Claim::CallBorrow {
+                            closes: h.shared.ends.iter().find(|e| e.issue == id).is_some_and(
+                                |end| end.after < i && matches!(end.by, Holder::Storage { .. }),
+                            ),
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
                                 steps.iter().any(|s| s.kind == BorrowKind::Shared)
                             }),
@@ -348,6 +451,29 @@ impl Contract {
                     }
                     _ => bail!("borrow without receiver"),
                 },
+                (Slot(s), false)
+                    if matches!(
+                        e.action,
+                        Action::Read {
+                            mode: Mode::Share,
+                            ..
+                        }
+                    ) =>
+                {
+                    let shared = &self.columns[s].kind;
+                    ensure!(
+                        matches!(shared, Kind::Shared(_)),
+                        "share of non-shared value"
+                    );
+                    match dest {
+                        Slot(q) => {
+                            ensure!(self.columns[q].kind == *shared, "changed shared target");
+                            Claim::SameValue(self.name(dest).into(), who)
+                        }
+                        Call(_) => Claim::Copy(who, target),
+                        _ => bail!("missing shared destination"),
+                    }
+                }
                 (Slot(_), false) => Claim::Copy(who, target),
                 (Call(_), _) => {
                     let Action::Call { result, .. } = &e.action else {
@@ -691,6 +817,18 @@ impl Contract {
                         )
                     }
                     match *input {
+                        Input::From(k)
+                            if f.bindings[slot].ty.is_mutable_reference()
+                                && matches!(e.action, Write { .. })
+                                && (h.events[k].row != row
+                                    || k + 1 != i
+                                    || h.closes
+                                        .iter()
+                                        .any(|end| end.cut == i && !end.slots.is_empty())) =>
+                        {
+                            ensure!(seen.insert(k) && dropped.is_none(), "repeated pointer");
+                            c.block_input(file, m, grid, i, k)?;
+                        }
                         Input::From(k) => {
                             c.use_input(h, k, Destination::Binding(i, *target, dropped), &mut seen)?
                         }

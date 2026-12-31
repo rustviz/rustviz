@@ -1365,7 +1365,7 @@ fn unused(x:i32){&x;}
             ("nested", "Outside"),
             ("change", "Inside"),
             ("read", "Inside"),
-            ("reborrow", "Outside"),
+            ("reborrow", "Inside"),
             ("converted", "Outside"),
             ("temporary", "Outside"),
             ("result", "Outside"),
@@ -1618,7 +1618,7 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
             ("take", "Inside"),
             ("replace", "Inside"),
             ("compare", "Inside"),
-            ("reference", "Outside"),
+            ("reference", "Inside"),
             ("number", "Outside")
         ]
     );
@@ -1635,6 +1635,9 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     );
     assert_eq!(replace["shared"]["ends"][1]["after"], 6);
     assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
+    let reader = &methods[5]["values"]["Ok"];
+    assert_eq!(reader["events"][1]["mode"], "Share");
+    assert_eq!(reader["shared"]["loans"], json!({}));
 }
 
 #[test]
@@ -2015,6 +2018,7 @@ fn after(x:i32) -> i32 { x }
 mod construction;
 mod dereference;
 mod exclusive;
+mod pointers;
 mod reborrows;
 mod vectors;
 mod wholes;

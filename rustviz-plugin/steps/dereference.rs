@@ -250,7 +250,7 @@ fn again(r:&mut i32){let q:&mut i32=&mut *r; *q=8;}
         Some("Outside"),
         Some("Outside"),
         Some("Outside"),
-        Some("MutableBlock"),
+        None,
         None,
     ]) {
         assert_eq!(row["drawn"], notice.is_none(), "{row}");
