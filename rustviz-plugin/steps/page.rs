@@ -1133,6 +1133,7 @@ fn double_join_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
     assert!(from < to);
     assert!(marks(doc, "connector").any(|c| {
         c.attribute("data-rv-label") == Some(name)
+            && c.has_attribute("opacity")
             && faded(c) == ["1.6", "1.6"]
             && c.children().all(|p| !p.has_attribute("stroke-dasharray"))
             && c.first_element_child()
@@ -2063,8 +2064,17 @@ fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
     let start = marks(&doc, "dot").find(|&s| at(s, "5", "price")).unwrap();
     let next = marks(&doc, "line").find(|&s| at(s, "6", "price")).unwrap();
     assert_eq!(next.attribute("data-rv-state"), Some("partial_privilege"));
+    // Only the brace after the final amount is on a row of its own
+    // with no answer above it. The two let rows keep their fade.
+    let (faint, full): (Vec<_>, Vec<_>) =
+        marks(&doc, "connector").partition(|m| m.has_attribute("opacity"));
+    let [brace] = full[..] else {
+        panic!("{} joins with full ink", full.len())
+    };
+    assert_eq!(brace.attribute("data-rv-label"), Some("amount"));
+    assert_eq!(brace.attribute("data-rv-state"), Some("full_privilege"));
     let mut shapes = BTreeSet::new();
-    for m in marks(&doc, "connector").chain(scopes.iter().copied()) {
+    for m in faint.into_iter().chain(scopes.iter().copied()) {
         let widths = faded(m);
         let dash = m
             .children()
@@ -2097,4 +2107,191 @@ fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
     let last = ends(scopes[3]);
     assert!(marks(&doc, "connector")
         .any(|m| m.attribute("data-rv-label") == Some("amount") && ends(m)[0] == last[1]));
+}
+
+// Rows of brackets, commas and semicolons in the example, except the
+// one inside its string.
+fn punctuation(src: &str) -> impl Iterator<Item = usize> + '_ {
+    src.lines().enumerate().filter_map(|(i, row)| {
+        let row = row.trim();
+        let code = !row.is_empty() && row.chars().all(|c| "{}()[],;".contains(c));
+        (code && !(row == ");" && src.lines().nth(i + 1) == Some("\"); // );"))).then_some(i + 1)
+    })
+}
+
+#[test]
+fn a_join_beside_punctuation_keeps_its_ink_exactly_where_rustc_agrees() {
+    let page = draw("15/punctuation");
+    let src = include_str!("15/punctuation.rs");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let lasts: Vec<usize> = std::iter::once(0)
+        .chain(
+            code.descendants()
+                .filter(|n| n.attribute("data-rv-kind") == Some("code_line"))
+                .map(|n| {
+                    let read = |key| n.attribute(key).unwrap().parse::<usize>().unwrap();
+                    read("y") - 5 + 18 * (read("data-rv-tracks") - 1)
+                }),
+        )
+        .collect();
+    let ends = |mark: Node<'_, '_>| {
+        let path = mark.children().find(|p| !p.has_attribute("class"));
+        let points = path.unwrap().attribute("points").unwrap();
+        let y = |p: &str| p.split_once(',').unwrap().1.parse::<usize>().unwrap();
+        let (a, b) = points.split_once(' ').unwrap();
+        (y(a), y(b))
+    };
+    let rows: BTreeSet<_> = punctuation(src).collect();
+    let mut full = vec![];
+    let mut pale = vec![];
+    for mark in marks(&doc, "connector").chain(marks(&doc, "scope")) {
+        let (a, b) = ends(mark);
+        let name = mark.attribute("data-rv-label").unwrap();
+        let faded = mark.has_attribute("opacity");
+        assert_ne!(faded, mark.has_attribute("data-rv-state"));
+        for row in 1..lasts.len() {
+            if b <= lasts[row - 1] || lasts[row] <= a {
+                continue;
+            }
+            if !faded {
+                assert!(rows.contains(&row), "{name} on L{row}");
+            }
+            // Between the tracks of one row there's no place to edit.
+            if a <= lasts[row - 1] && rows.contains(&row) {
+                let paths: Vec<_> = mark
+                    .children()
+                    .filter(|p| !p.has_attribute("class"))
+                    .collect();
+                let shape = match (paths.len(), paths[0].attribute("stroke-dasharray")) {
+                    (1, None) => (true, true),
+                    (2, None) => (true, false),
+                    (2, Some("4 3")) => (false, false),
+                    other => panic!("{other:?}"),
+                };
+                if faded { &mut pale } else { &mut full }.push((row, name, shape));
+            }
+        }
+    }
+    let names = |v: &[(usize, &str, _)]| -> BTreeSet<(usize, String)> {
+        v.iter()
+            .map(|&(row, name, _)| (row, name.to_owned()))
+            .collect()
+    };
+    let set = |v: &[(usize, &str)]| -> BTreeSet<(usize, String)> {
+        v.iter()
+            .map(|&(row, name)| (row, name.to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        names(&full),
+        set(&[
+            (15, "name"),
+            (15, "n"),
+            (23, "book"),
+            (23, "day"),
+            (25, "book"),
+            (25, "day"),
+            (36, "day"),
+            (36, "price"),
+            (36, "r"),
+            (40, "day"),
+            (40, "price"),
+            (40, "fresh"),
+            (50, "day"),
+            (58, "day"),
+            (92, "day"),
+            (102, "book"),
+            (102, "day"),
+        ])
+    );
+    assert_eq!(
+        names(&pale),
+        set(&[
+            (36, "fresh"),
+            (40, "r"),
+            (50, "price"),
+            (58, "order"),
+            (65, "name"),
+            (65, "day"),
+            (71, "name"),
+            (71, "view"),
+            (78, "the temporary String"),
+            (79, "the temporary String"),
+            (91, "day"),
+        ])
+    );
+    // The call has returned at the dot, so the last piece of its row
+    // shows the state after it.
+    assert!(marks(&doc, "connector").any(|m| {
+        let (a, b) = ends(m);
+        m.attribute("data-rv-label") == Some("book")
+            && m.attribute("data-rv-state") == Some("full_privilege")
+            && lasts[24] < a
+            && b == lasts[25]
+    }));
+    // Two loans end at that return. Between their dots the row isn't
+    // over, so nothing there is offered as an answer.
+    let between: Vec<_> = marks(&doc, "connector")
+        .filter(|&m| {
+            let (a, b) = ends(m);
+            m.attribute("data-rv-label") == Some("book") && lasts[101] < a && b <= lasts[102]
+        })
+        .collect();
+    assert_eq!(faded(between[0]), ["1.6", "1.6"]);
+    // Put a use right after the expression on the row above, inside
+    // the unfinished one. After a return it can only be a statement.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let accepts = |row: usize, using: &str| {
+        let mut lines: Vec<_> = src.lines().map(str::to_owned).collect();
+        let above = &mut lines[row - 2];
+        if above.ends_with(';') {
+            *above += &format!(" let _ = {using};");
+        } else {
+            let start = above
+                .find(": ")
+                .map_or(above.len() - above.trim_start().len(), |i| i + 2);
+            *above = format!(
+                "{}({}, {{ let _ = {using}; }}).0",
+                &above[..start],
+                &above[start..]
+            );
+        }
+        let file = dir.path().join("edit.rs");
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let out = std::process::Command::new(&rustc)
+            .args([
+                super::EDITION,
+                "--crate-type=lib",
+                "--emit=metadata",
+                "--out-dir",
+            ])
+            .arg(dir.path())
+            .arg(&file)
+            .output()
+            .unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            out.status.success()
+                || ["E0381", "E0382", "E0425", "E0502", "E0596"]
+                    .iter()
+                    .any(|code| err.contains(&format!("error[{code}]"))),
+            "{using} on L{row}: {err}"
+        );
+        out.status.success()
+    };
+    for (trials, agrees) in [(&full, true), (&pale, false)] {
+        for &(row, name, shape) in trials {
+            // Nor can a use be added to a temporary or in a signature.
+            if name.starts_with("the ") || [91, 92].contains(&row) {
+                continue;
+            }
+            let answer = (
+                accepts(row, &format!("&{name}")),
+                accepts(row, &format!("&mut {name}")),
+            );
+            assert_eq!(answer == shape, agrees, "{name} on L{row}: {answer:?}");
+        }
+    }
 }

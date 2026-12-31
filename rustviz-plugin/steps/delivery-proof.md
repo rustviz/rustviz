@@ -34,7 +34,7 @@ The reader does not see the receipt flag. It matches a dot to a nonempty consecu
 
 **Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks, 36 units per step. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from each baseline and track count, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
 
-**The ink recovers the domain of the answers.** Fix a surviving
+**Full ink shows an answer, or a state that holds beside punctuation.** Fix a surviving
 column. An answer belongs to that column and a sequence of physical
 breaks, as established in B. Read the last track above the first
 break and the first track below the last break. They bound a
@@ -45,7 +45,9 @@ Form a set of cuts from the observed dot centers and all required
 interval endpoints. Include the changes of visibility, invalidations
 and joint loan ends that can change the shape on this column. For
 a declaration spanning rows, also cut at the first track of its final
-row if strictly between the first and last dots. Each two successive
+row if strictly between the first and last dots. Where no answer and
+no unfinished `let` covers a row of punctuation, cut at the last
+track of the row above and at its own last track. Each two successive
 cuts bound one required segment. The writer merges ordered dates.
 The [reader](../src/steps/audit/marks.rs) takes the union, including
 dates recovered from other columns. It consumes one stroke per pair,
@@ -55,6 +57,9 @@ It also requires the following exhaustive alternatives.
 * At the start of an answer require its exact other end, shape,
   state, hit path, dates and caption. No attenuation is allowed.
   Discharge the answer once.
+* Beside a row whose only tokens are brackets, commas or semicolons
+  require full ink and the access label if the state is settled there,
+  as defined below. There is no hit path, pointer event or caption.
 * Everywhere else require group opacity 0.32 and no access label.
   A segment before the final row of this column's `let` must
   carry a scope explanation with a hit path. All other joins lack
@@ -68,6 +73,52 @@ assuming that a reader can hover. It assumes the checked stylesheet,
 an unmodified host and a display that preserves opacity. The interval is read from the
 segment endpoints, with the prescribed widths, dashes and round
 caps. Event dots and crossing arrows are separate marks.
+
+**Full ink without an answer can't mislead.** The key only speaks
+of places where you can add a statement. That limit is part of this
+argument. The [compiler walk](../src/steps/replay/questions.rs)
+finds every such break between rows itself, including the one before
+`}` in a block without a value. Its list, with an answer for each name in
+scope, must equal the proposed one. The page reader then requires
+each of these answers. No statement fits between a final `n` and
+`}`, so there the key makes no promise. The one break left out follows
+a final `return`. The borrow checker skips the code there and accepts
+even the use of a moved value. That stretch stays faded.
+
+Inside a statement you can still add an expression. So a state is
+settled above a row of punctuation only if the changes drawn above
+that row are exactly those that have happened before its first token.
+Below a dot on the row itself, compare with the end of the row. Between
+two dots of one column on one row the line stays faded.
+
+Reads, borrows, moves, constructions and returns of loans have their
+dots on the row where they happen. A waiting argument therefore
+already shows in the line. In `waiting` on the
+[punctuation](15/punctuation.rs) page the line of `book` is double
+beside both `),` and `);`. An added `&book` is accepted there and an
+added `&mut book` is refused. These are the exceptions, on both sides
+of the check. Each is a pair of rows, that of the dot and that of the
+change, and no row between them is settled.
+
+* An assignment has its dot beside its operand but happens at the
+  end of the statement. Beside the first `);` in `assigned`, `fresh`
+  has no value yet (E0381). If the variable was full before, the
+  state is the same on both sides, as for `price`. A reference to the
+  replaced value is lost at the same moment, so `r` stays faded.
+* A formatting macro borrows a mutable name where it's written but
+  has its dot on the last row. Beside `);` in `printed`, `&mut price`
+  is refused (E0502).
+* A loan can end with the initializer that made it, as in `grouped`.
+* A parameter belongs to the body. The rows of the signature before
+  the `{` don't settle it.
+* A temporary has no name to use.
+
+These are all the kinds of change a column can have. A type with
+another body or an inline constant excludes the function, so no row
+of punctuation lies where the names can't be used for that reason.
+The [page test](page.rs) adds a shared and a mutable use at each such
+place in this example that has a name and an expression to try. Rustc
+agrees with each full line and contradicts each faded one.
 
 **A receipt can precede scope.** The source walk uses the enclosing
 statement. The [compiler walk](../src/steps/replay/outline.rs)

@@ -50,6 +50,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Word)>,
     pub invalid: Option<Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
+    // Rows after the first and up to the last of each pair lie
+    // between a change's mark and the change itself.
+    pub unsettled: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

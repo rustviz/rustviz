@@ -633,8 +633,7 @@ impl Notice {
             Self::Match => "each has a `match`",
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::Repeated => "this file is used more than once",
-            Self::Substitution if one => "some characters in its source can’t be shown exactly",
-            Self::Substitution => "some characters in their source can’t be shown exactly",
+            Self::Substitution => "some characters in this file can’t be shown exactly",
             Self::DropHint => {
                 "RustViz can’t check the tail-expression drop-order lint on this edition"
             }

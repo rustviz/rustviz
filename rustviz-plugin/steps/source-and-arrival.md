@@ -157,6 +157,11 @@ heading suffices to withhold drawings for that input. A binary
 inclusion can matter even when there is no second function. Editing
 the file can change an array length elsewhere.
 
+One read is enough if the program asks for its own row numbers. An
+added row changes `const ROWS: [u8; 5] = [0; line!() as usize];`
+further down, and also what `Location::caller()` returns. We assume
+that nothing in the crate depends on the position of its source.
+
 [Inventory validation](../src/steps/audit/listing.rs) starts again
 from the source map and item definitions. It checks the normalized
 text, every line boundary, load count, module entries, heading

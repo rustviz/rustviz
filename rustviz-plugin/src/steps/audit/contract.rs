@@ -80,6 +80,9 @@ pub(super) struct Column {
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
     pub shadows: Vec<(usize, Option<usize>)>,
+    // The row of a change's dot and that of the change, if they
+    // differ. Nothing in between has an answer to show.
+    pub unsettled: Vec<(usize, usize)>,
     full: Access,
 }
 
@@ -471,6 +474,7 @@ impl Contract {
                 scope,
                 label,
                 shadows,
+                unsettled: vec![],
                 title,
                 changes: vec![],
                 intervals: vec![],
@@ -972,6 +976,84 @@ impl Contract {
         Ok(())
     }
 
+    // Compare each dot with the place in the source where its change
+    // happens. Follow the required states down the column. An equal
+    // state on both sides is true in between, whatever its reason.
+    fn settle(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
+        let finish = |token: Site| {
+            h.closes
+                .iter()
+                .flat_map(|c| &c.statements)
+                .filter(|s| (s.start..s.end).contains(&token.start))
+                .max_by_key(|s| s.start)
+                .map(|s| s.last)
+                .context("assignment outside a statement")
+        };
+        // The borrow checker skips a statement after a return.
+        let body = h.closes.iter().find(|c| c.outer).context("no body")?;
+        let dead = match body.statements.last() {
+            Some(&s) => {
+                let text = fragment(file, s).context("last statement")?;
+                let mut at = 0;
+                tokenize(text, FrontmatterAllowed::No)
+                    .any(|t| {
+                        let start = at;
+                        at += t.len as usize;
+                        t.kind == K::Ident && &text[start..at] == "return"
+                    })
+                    .then_some((s.last, body.block.last))
+            }
+            None => None,
+        };
+        for (slot, b) in f.bindings.iter().enumerate() {
+            let mut rows = Vec::from_iter(dead);
+            let mut before = Access::None;
+            for change in &self.columns[slot].changes {
+                let Some(after) = change.after else { continue };
+                match h.events[change.order].action {
+                    Action::Enter { .. } => rows.push((change.row, b.scope.first - 1)),
+                    Action::Write { target, .. } if target.slot == slot => {
+                        if before == Access::None {
+                            rows.push((change.row, finish(target.token)?));
+                        }
+                    }
+                    // The end of a loan by an initializer.
+                    Action::Write { target, .. } if b.mutable => {
+                        rows.push((change.row, finish(target.token)?));
+                    }
+                    Action::Inspect { slot: by, .. } if b.mutable && by != slot => {
+                        rows.push((change.row, f.bindings[by].declared.last));
+                    }
+                    _ => (),
+                }
+                before = after;
+            }
+            for e in &h.events {
+                if let Action::Borrow { source, .. } = e.action {
+                    if source.slot == slot && b.mutable {
+                        rows.push((source.token.first, e.row));
+                    }
+                }
+            }
+            for r in h.shared.references.values().filter(|r| r.slot == slot) {
+                if let Some(Loss::Replace(k)) = r.lost {
+                    let store = self
+                        .columns
+                        .iter()
+                        .flat_map(|c| &c.changes)
+                        .find(|c| c.destruction == Some(k) || c.order == k)
+                        .context("missing replacement")?;
+                    let Action::Write { target, .. } = h.events[store.order].action else {
+                        bail!("replacement without a write")
+                    };
+                    rows.push((store.row, finish(target.token)?));
+                }
+            }
+            self.columns[slot].unsettled = rows;
+        }
+        Ok(())
+    }
+
     fn calculated(h: &History, k: Id, by: Id, seen: &mut BTreeSet<Id>) -> Result<(Kind, Site)> {
         ensure!(
             k < by && seen.insert(k),
@@ -1178,6 +1260,7 @@ impl Contract {
                             title: vec![],
                             scope: None,
                             shadows: vec![],
+                            unsettled: vec![(0, usize::MAX)],
                             changes: vec![],
                             intervals: vec![],
                             full: Access::Read,
@@ -1280,6 +1363,7 @@ impl Contract {
         for col in &mut c.columns {
             col.changes.sort_by_key(|change| change.order);
         }
+        c.settle(file, f, h)?;
         c.excerpt(file, f, h);
         Ok(c)
     }

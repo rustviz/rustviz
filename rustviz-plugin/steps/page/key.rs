@@ -16,6 +16,9 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
             assert!(super::details(mark)["items"][0]["fact"]["Gap"].is_array());
             mark.attribute("data-rv-state").unwrap()
         }
+        // Beside a row of punctuation a join looks like an answer. The
+        // page check decides where. The key explains both alike.
+        "connector" if !mark.has_attribute("opacity") => mark.attribute("data-rv-state").unwrap(),
         "scope" | "connector" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
             assert!(!mark.has_attribute("data-rv-state"));
@@ -88,6 +91,7 @@ fn key_samples_match_rendered_marks() {
             .find(|m| {
                 m.has_attribute("data-rv-kind")
                     && kind(*m) == name
+                    && (name == "faded" || m.attribute("data-rv-kind") != Some("connector"))
                     && sample
                         .attribute("data-label")
                         .is_none_or(|s| m.attribute("data-rv-label") == Some(s))
@@ -233,7 +237,7 @@ fn each_kind_has_its_own_visible_explanation() {
         .any(|n| n.has_tag_name("template") || n.has_attribute("hidden")));
     assert_eq!(
         text(section("p")),
-        "Each variable that's drawn has a column. An unfaded line tells you what you can do at that break in the code. Hover over a line, dot or arrow, or tap it, to see what it means."
+        "Each variable that's drawn has a column. Where you can add a statement, an unfaded line tells you what you can do with the variable. Hover over a line, dot or arrow, or tap it, to see what it means."
     );
     let parts: Vec<_> = panel
         .children()

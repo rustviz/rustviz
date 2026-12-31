@@ -383,6 +383,11 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "punctuation",
+            include_str!("../../rustviz-plugin/steps/15/punctuation.rs"),
+            (15, 0, 0),
+        ),
+        (
             "page_order",
             include_str!("../../rustviz-plugin/steps/15/page_order.rs"),
             (2, 0, 0),
