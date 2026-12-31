@@ -522,13 +522,22 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             owner,
             line,
             still,
-        } => ensure!(
-            text == format!(
-                "{last} isn’t used after L{line}, so {}",
-                ending(owner, *still)
-            ),
-            "release endpoints"
-        ),
+            on_way,
+        } => {
+            let rest = if *on_way {
+                text.strip_prefix("On this way ")
+                    .context("missing qualification on a last use")?
+            } else {
+                text
+            };
+            ensure!(
+                rest == format!(
+                    "{last} isn’t used after L{line}, so {}",
+                    ending(owner, *still)
+                ),
+                "release endpoints"
+            );
+        }
         Claim::Away {
             names,
             owner,
@@ -572,8 +581,9 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 }
                 let expected = match cause {
                     Change::Move => " moved",
-                    Change::Borrow | Change::Activation if *possible => " been borrowed mutably",
-                    Change::Borrow | Change::Activation => " was borrowed mutably",
+                    Change::Activation => bail!("separate description of activation"),
+                    Change::Borrow if *possible => " been borrowed mutably",
+                    Change::Borrow => " was borrowed mutably",
                     Change::End if *possible => " gone out of scope",
                     Change::End => " went out of scope",
                     Change::Assignment if *possible => " been reassigned",

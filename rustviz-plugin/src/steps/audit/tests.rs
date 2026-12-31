@@ -1583,3 +1583,92 @@ fn the_grey_part_of_a_named_column_is_not_a_right_on_the_name() {
         }
     });
 }
+
+#[test]
+fn dates_need_the_right_extent_and_one_cause_per_verb() {
+    for (example, from, to) in [
+        (
+            "29/last_on_a_leg",
+            "On this way r isn’t used after L5",
+            "r isn’t used after L5",
+        ),
+        (
+            "29/one_verb",
+            "mutably on L4,",
+            "mutably on L4 or was borrowed mutably on L4,",
+        ),
+        (
+            "29/one_verb",
+            "mutably on L10 or L12",
+            "mutably on L12 or L10",
+        ),
+        ("29/may_change", "on L5 or L7 or moved", "on L5 or moved"),
+    ] {
+        with_compiler(example, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let draft = || page::render(&file, &records);
+            publish(&file, &records, draft()).unwrap();
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(from), "{example} {from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{example} {to}");
+        });
+    }
+}
+
+#[test]
+fn the_holder_cannot_stand_in_for_its_supplier_at_a_break() {
+    with_compiler("29/where_q_came_from", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for token in ["[[3,13,14]]", "[[3,8,9]]", "[[4,12,13]]"] {
+            let mut p = draft();
+            let doc = Document::parse(&p.timeline_panel).unwrap();
+            let range = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some("line")
+                        && n.attribute("data-rv-label") == Some("x")
+                        && n.attribute("data-rv-line") == Some("4")
+                })
+                .unwrap()
+                .range();
+            let mut changed = p.timeline_panel[range.clone()].to_owned();
+            first(&mut changed, token, "[[4,8,9]]");
+            p.timeline_panel.replace_range(range, &changed);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{token}");
+        }
+    });
+}
+
+#[test]
+fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
+    use crate::steps::Reason;
+    for (source, row, changed) in [
+        ("29/in_an_argument", 0, Reason::MatchArgument),
+        ("29/in_an_argument", 2, Reason::SecondReference),
+        ("29/two_places", 1, Reason::IfArgument),
+        ("29/after_the_block", 2, Reason::SecondReference),
+    ] {
+        with_compiler(source, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let refusal = records[row].written.as_mut().err().unwrap();
+            assert_ne!(refusal.reason, changed);
+            refusal.reason = changed;
+            // The inventory and sentence now agree with the new
+            // category, but the source of that body cannot justify it.
+            let p = page::render(&file, &records);
+            assert!(publish(&file, &records, p).is_err(), "{source} {changed:?}");
+        });
+    }
+}

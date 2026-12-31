@@ -720,7 +720,7 @@ pub(super) fn inspect(
         let group = groups.next().context("missing body")?;
         let area = match m.visits.as_slice() {
             [h] => {
-                let contract = Contract::derive(file, m.f, h, grid, &[])
+                let contract = Contract::derive(file, m, h, grid, &[])
                     .with_context(|| format!("history {}", m.owner))?;
                 body(grid, m, h, group, contract, width)
             }

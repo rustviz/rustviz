@@ -37,7 +37,16 @@ after the successful edge effect and before joining the other arm.
 
 ## Delivered output
 
-One object with inventory, optional notes, integer height, code_panel and timeline_panel. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record repeats owner, name, heading and the flattened decision. It also has drawn and a nullable notice enum (Outside, TooLong, Crowded, Unchecked). The notes array contains the visible notices in groups.
+One object with inventory, optional notes, integer height, code_panel and timeline_panel. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record repeats owner, name, heading and the flattened decision. It also has drawn and a nullable notice enum. The notes array contains the visible notices in groups.
+
+The `Outside` decision may give `Outside`, `If`, `Match`,
+`IfArgument`, `MatchArgument`, `SecondReference`, `PatternBinding`,
+`BlockAssignment` or `Impl` as its notice. A notice names all
+the functions in the group. The two argument notices locate the
+choice inside a call argument. `SecondReference` means a reference
+can get its value at more than one written site. `TooLong`,
+`Crowded` and `Unchecked` have separate notices. A failed proof
+also gives `Unchecked`. Author omissions are silent.
 
 The roots carry width and height in px, viewBox, xml:space and data-rv-panel. The embedded stylesheet includes the palette. The source layer has id code. Each visible row has one text element, a leading space and a tspan with class line-number followed by the code itself. Hidden rows have no text element. Row numbers on **both panels** count only visible lines. Classes var and fn mark linked identifiers. For var, data-hash is the list of stable subject keys, space-separated. For fn, hash is that list and data-hash starts at 0 before hover. A repeated module uses the same source spelling for several subjects. Classes kw, comment and string style static tokens. Unstyled non-ASCII tokens have a plain tspan for direction isolation. Browser offsets exclude the entire gutter. Forbidden XML controls are rendered as control pictures, U+FFFE and U+FFFF as U+FFFD.
 
@@ -117,6 +126,13 @@ with the full list linked. Distinct issues can end at the same
 entrance. Distinguish their first offsets. The links on a break
 give the last end of the current borrows on each visit. Several
 visits can supply different links even on the same line.
+A description of a borrowed owner also links each contributing
+copy and its original borrow. A named last use has the qualifier
+“On this way” if a later line reads that name on another way.
+A first conflict can be an immediate mutable borrow or activation
+of a reserved one. The [check](../steps/29-conflicts.md) keeps
+them distinct. A [joined description](../steps/29-reading.md)
+uses one verb for both and retains all their source links.
 Within one entrance, read `shared.ends` in issue order.
 `proof.Ok` keeps the actual transitions in `loans.ends` in
 analysis walk order. Use the issue to match them. A single

@@ -599,6 +599,69 @@ impl Contract {
         })
     }
 
+    // Start with the actual carriers at this cut. Walk the writes
+    // backwards, replacing each required receipt by its parent until
+    // the compiler's original borrow is reached. Keep the operand of
+    // each write, including copies, in the selection.
+    fn suppliers(
+        f: &Function,
+        h: &History,
+        demands: &[history::Demand],
+        links: &mut Vec<Site>,
+    ) -> Result<()> {
+        let mut needed = BTreeMap::new();
+        for d in demands {
+            let id = match d.by {
+                Holder::Named { receipt, .. } => receipt,
+                Holder::Argument { operand, .. } => match h.events[operand].action {
+                    Action::Borrow { .. } if operand == d.issue => continue,
+                    Action::Read { receipt, .. } | Action::Borrow { receipt, .. } => receipt,
+                    _ => bail!("missing saved reference"),
+                },
+            };
+            ensure!(
+                needed.insert(id, d.issue).is_none_or(|k| k == d.issue),
+                "different origins of one carrier"
+            );
+        }
+        let mut trail = vec![];
+        while let Some((id, issue)) = needed.pop_last() {
+            let Action::Write {
+                target,
+                input: Input::From(i),
+            } = h.events[id].action
+            else {
+                bail!("no supplying write")
+            };
+            ensure!(
+                i < id
+                    && h.shared
+                        .references
+                        .get(&id)
+                        .is_some_and(|r| r.slot == target.slot && r.origin == Origin::Issue(issue)),
+                "wrong supplying write"
+            );
+            let token = match h.events[i].action {
+                Action::Borrow { source, .. } if i == issue => source.token,
+                Action::Read {
+                    source,
+                    receipt,
+                    mode: Mode::Copy,
+                } if receipt < i => {
+                    ensure!(
+                        needed.insert(receipt, issue).is_none_or(|k| k == issue),
+                        "inconsistent copy"
+                    );
+                    source.token
+                }
+                _ => bail!("wrong supplier"),
+            };
+            trail.push([token, f.bindings[target.slot].token]);
+        }
+        links.extend(trail.into_iter().rev().flatten());
+        Ok(())
+    }
+
     fn gaps(&mut self, file: &File, f: &Function, h: &History, grid: &Grid) -> Result<()> {
         let mut until = BTreeMap::new();
         for (id, e) in h.shared.ends.iter().enumerate() {
@@ -816,6 +879,7 @@ impl Contract {
                     if other.is_none() {
                         links.push(site);
                     }
+                    Self::suppliers(f, h, &answer.demands, &mut links)?;
                     ensure!(!blocked || holders.is_empty(), "incompatible loans");
                     Claim::Borrowed {
                         restriction,
@@ -883,7 +947,14 @@ impl Contract {
 
     // Separate trace identity for each release, even when the final
     // obligation and several other events share a line.
-    fn releases(&mut self, file: &File, f: &Function, h: &History, grid: &Grid) -> Result<()> {
+    fn releases(
+        &mut self,
+        file: &File,
+        member: &Member<'_>,
+        h: &History,
+        grid: &Grid,
+    ) -> Result<()> {
+        let f = member.f;
         if h.shared.ends.is_empty() {
             return Ok(());
         }
@@ -973,6 +1044,7 @@ impl Contract {
                                 "bad release endpoints"
                             );
                             let claim = Claim::Release {
+                                on_way: member.reads_through[s] > row,
                                 still,
                                 last: f.bindings[s].label.clone(),
                                 line: grid.visible(row),
@@ -1140,13 +1212,14 @@ impl Contract {
 
     pub fn derive(
         file: &File,
-        f: &Function,
+        member: &Member<'_>,
         h: &History,
         grid: &Grid,
         places: &[ResultPlace],
     ) -> Result<Self> {
         use Action::*;
         let mut c = Self::default();
+        let f = member.f;
         c.declarations(f)?;
         c.columns.extend(
             places
@@ -1481,7 +1554,7 @@ impl Contract {
                 _ => {}
             }
         }
-        c.releases(file, f, h, grid)?;
+        c.releases(file, member, h, grid)?;
         c.gaps(file, f, h, grid)?;
         ensure!(discards.next().is_none(), "missing discard");
         for end in &h.closes {

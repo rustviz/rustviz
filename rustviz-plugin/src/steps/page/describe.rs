@@ -97,6 +97,50 @@ fn last_use(f: &Function, h: &History, end: Id) -> Site {
 }
 
 impl Book<'_> {
+    // Follow each demanding name back to the borrow that supplied it.
+    // A saved argument can itself be a copy. Several trails can share
+    // a prefix, so visit each receipt only once, in history order.
+    fn suppliers(&self, demands: &[history::Demand], links: &mut Vec<Site>) {
+        let events = &self.h.events;
+        let mut names = std::collections::BTreeSet::new();
+        for d in demands {
+            let mut receipt = match d.by {
+                Holder::Named { receipt, .. } => receipt,
+                Holder::Argument { operand, .. } if operand == d.issue => continue,
+                Holder::Argument { operand, .. } => match events[operand].action {
+                    Read { receipt, .. } | Borrow { receipt, .. } => receipt,
+                    _ => unreachable!("reference argument"),
+                },
+            };
+            while names.insert(receipt) {
+                let Write {
+                    input: Input::From(i),
+                    ..
+                } = events[receipt].action
+                else {
+                    unreachable!("receipt of a local borrow")
+                };
+                if i == d.issue {
+                    break;
+                }
+                let Read { receipt: prior, .. } = events[i].action else {
+                    unreachable!("copy of a shared reference")
+                };
+                receipt = prior;
+            }
+        }
+        for id in names {
+            let Write {
+                target,
+                input: Input::From(i),
+            } = events[id].action
+            else {
+                unreachable!()
+            };
+            links.extend([argument(self.h, i), self.f.bindings[target.slot].token]);
+        }
+    }
+
     fn explanation(
         &self,
         lines: &Lines,
@@ -197,6 +241,7 @@ impl Book<'_> {
                     }
                 });
             }
+            self.suppliers(&answer.demands, &mut links);
             Claim::Borrowed {
                 restriction,
                 owner: name,
@@ -278,7 +323,7 @@ struct Book<'a> {
     h: &'a History,
     body: Body,
     to: Vec<Destination>,
-    results: &'a branch::Results,
+    plan: &'a branch::Plan,
     builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
 }
@@ -290,7 +335,7 @@ pub(super) fn body(
     heading: Site,
     f: &Function,
     h: &History,
-    results: &branch::Results,
+    plan: &branch::Plan,
 ) -> Body {
     let mut b = Body {
         owner,
@@ -341,7 +386,7 @@ pub(super) fn body(
         b.tokens.push((var.token, Port::Column(slot)));
     }
 
-    for (_, label) in &results.columns {
+    for (_, label) in &plan.columns {
         b.columns.push(Column {
             label: label.clone(),
             heading: vec![],
@@ -409,7 +454,7 @@ pub(super) fn body(
                 input: Input::From(i),
                 ..
             } => {
-                to[*i] = Destination::Saving(results.places[&choice.start]);
+                to[*i] = Destination::Saving(plan.places[&choice.start]);
             }
             Write { target, input } => {
                 if let Input::From(i) = input {
@@ -459,7 +504,7 @@ pub(super) fn body(
         f,
         h,
         body: b,
-        results,
+        plan,
         builds: construction::mounts(f, h, &to),
         to,
         until,
@@ -852,6 +897,11 @@ impl Book<'_> {
             Holder::Named { slot: s, .. } => (
                 Port::Column(s),
                 Claim::Release {
+                    on_way: self
+                        .plan
+                        .last_read
+                        .get(&s)
+                        .is_some_and(|&row| row > self.h.events[end.after].row),
                     still,
                     last: self.body.columns[s].label.clone(),
                     line: lines.number(self.h.events[end.after].row),
@@ -1145,7 +1195,7 @@ impl Book<'_> {
                     input: Input::Constant | Input::Computed(_),
                     result,
                 } => {
-                    let branch::ResultSlot { slot, token, .. } = self.results.places[&choice.start];
+                    let branch::ResultSlot { slot, token, .. } = self.plan.places[&choice.start];
                     let origin = e.arm_value.expect("selected supplier");
                     let word = Word::new(fact, Claim::Provides(result.clone()), origin).also(token);
                     self.named(slot, word, Brush::Waiting)
@@ -1160,7 +1210,7 @@ impl Book<'_> {
                     else {
                         continue;
                     };
-                    let r = self.results.places[&choice.start];
+                    let r = self.plan.places[&choice.start];
                     let s = r.slot;
                     let moved = result.moves();
                     let word = Word::new(

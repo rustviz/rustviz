@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod captions;
+mod choices;
 mod code;
 mod contract;
 mod marks;
@@ -24,6 +25,7 @@ mod tests;
 mod tracks;
 mod xml;
 
+pub(super) use choices::Witnesses;
 use code::Grid;
 use contract::*;
 use xml::{children, leaf, number, text, Element, Tag};
@@ -46,6 +48,9 @@ struct Member<'a> {
     instance: Option<&'a str>,
     f: &'a Function,
     visits: Vec<&'a History>,
+    // The latest source token for a read of each name, including
+    // uses on visits other than the one being described.
+    reads_through: Vec<usize>,
 }
 
 impl Member<'_> {
@@ -93,7 +98,16 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                     .and_then(|v| v.as_ref().ok())
                     .context("missing replay")?;
                 ensure!(histories.len() == f.ways, "wrong number of visits");
-                let visits = histories.iter().map(|p| &p.value.observed).collect();
+                let visits: Vec<_> = histories.iter().map(|p| &p.value.observed).collect();
+                let mut reads_through = vec![0; f.bindings.len()];
+                for h in &visits {
+                    for event in &h.events {
+                        if let history::Action::Read { source, .. } = event.action {
+                            let through = &mut reads_through[source.slot];
+                            *through = (*through).max(source.token.first);
+                        }
+                    }
+                }
                 let shared = [i.wrapping_sub(1), i + 1].into_iter().any(|j| {
                     records
                         .get(j)
@@ -105,11 +119,12 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                     instance: shared.then_some(&r.name),
                     f,
                     visits,
+                    reads_through,
                 });
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
-            Decision::Outside => (false, Some(r.outside_notice())),
+            Decision::Outside => (false, Some(choices::outside(r)?)),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
@@ -124,10 +139,9 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
         }
     }
     ensure!(
-        page.notes
-            .iter()
-            .cloned()
-            .eq(groups.into_iter().map(|(n, names)| n.say(&names))),
+        page.notes.iter().cloned().eq(groups
+            .into_iter()
+            .map(|(n, names)| choices::note(n, &names))),
         "omission notices"
     );
     Ok(bodies)

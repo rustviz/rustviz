@@ -1006,10 +1006,18 @@ fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let shared = marks(&doc, "line").find(|&n| at(n, "8", "x")).unwrap();
     assert_eq!(shared.attribute("data-tooltip-text"),Some("x is borrowed immutably by pair. This borrow ends on L10. While it’s borrowed, you can only read x or borrow it immutably."));
-    // Both occurrences of r and the path of the one waiting call.
+    // The waiting operands and call, then the borrow and the name
+    // that supplied both operands.
     assert_eq!(
         details(shared)["pieces"],
-        json!([[[6, 16, 17]], [[8, 9, 10]], [[8, 4, 8]], [[8, 12, 13]]])
+        json!([
+            [[6, 16, 17]],
+            [[8, 9, 10]],
+            [[8, 4, 8]],
+            [[8, 12, 13]],
+            [[7, 13, 14]],
+            [[7, 8, 9]]
+        ])
     );
     let both = marks(&doc, "line").find(|&n| at(n, "18", "x")).unwrap();
     assert_eq!(both.attribute("data-tooltip-text"),Some("x is borrowed immutably by r and pair. The last of these borrows ends on L23. While it’s borrowed, you can only read x or borrow it immutably."));
@@ -2224,7 +2232,7 @@ fn three_ends_need_three_distinct_links_even_with_a_single_date_shown() {
         .map(|p| p[0][0].as_u64().unwrap())
         .collect::<Vec<_>>();
     links.sort_unstable();
-    assert_eq!(links, [5, 6, 8, 9, 10]);
+    assert_eq!(links, [5, 6, 6, 8, 9, 10]);
     let incoming = marks(&doc, "arrow").filter(|n| {
         n.attribute("data-rv-event") == Some("end_borrow")
             && n.attribute("data-rv-label") == Some("r")
@@ -2486,4 +2494,100 @@ fn look_for_an_old_value_throughout_the_expression() {
     let install = marks(&d, "dot").find(|&n| at(n, "14", "s")).unwrap();
     assert_eq!(install.attribute("data-rv-drop-ways"), Some("1"));
     assert_eq!(install.attribute("data-tooltip-text"),Some("The value of the if expression moves into s. If s owns a String, that String is dropped first."));
+}
+
+#[test]
+fn an_earlier_last_read_needs_a_qualification() {
+    let p = draw("29/last_on_a_leg");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, qualifier) in [("5", "On this way "), ("14", "On this way "), ("16", "")] {
+        let arrow = marks(&d, "arrow")
+            .find(|&n| at(n, row, "r") && n.attribute("data-rv-event") == Some("end_borrow"))
+            .unwrap();
+        assert_eq!(
+            arrow.attribute("data-tooltip-text").unwrap(),
+            format!(
+                "{qualifier}r isn’t used after L{row}, so this immutable borrow of x ends here."
+            )
+        );
+    }
+}
+
+#[test]
+fn one_description_keeps_both_mutable_borrow_sites() {
+    for (example, row, phrase, count) in [
+        ("one_verb", "4", "was borrowed mutably on L4", 5),
+        ("one_verb", "13", "was borrowed mutably on L10 or L12", 5),
+        (
+            "may_change",
+            "9",
+            "may have been borrowed mutably on L5 or L7 or moved on L6",
+            6,
+        ),
+    ] {
+        let p = draw(&format!("29/{example}"));
+        let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let line = marks(&d, "line").find(|&n| at(n, row, "r")).unwrap();
+        assert_eq!(
+            line.attribute("data-tooltip-text").unwrap(),
+            format!("x {phrase}, so you can’t use r here.")
+        );
+        assert_eq!(details(line)["pieces"].as_array().unwrap().len(), count);
+    }
+}
+
+#[test]
+fn follow_a_copy_all_the_way_to_the_address() {
+    let p = draw("29/where_q_came_from");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let sources = |line| {
+        let mark = marks(&d, "line").find(|&n| at(n, line, "x")).unwrap();
+        let mut links = details(mark)["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p[0][0].as_u64().unwrap(), p[0][1].as_u64().unwrap()))
+            .collect::<Vec<_>>();
+        links.sort_unstable();
+        links
+    };
+    assert_eq!(
+        sources("4"),
+        [(2, 19), (3, 8), (3, 13), (4, 8), (4, 12), (5, 4), (6, 8)]
+    );
+    assert_eq!(
+        sources("12"),
+        [(10, 18), (12, 8), (12, 13), (13, 4), (14, 8)]
+    );
+    let p = draw("29/waiting_copy");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let held = marks(&d, "line").find(|&n| at(n, "7", "x")).unwrap();
+    let links = details(held);
+    for row in 3..=5 {
+        assert_eq!(
+            links["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p[0][0] == row)
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn omitted_choices_name_the_missing_form_and_only_its_functions() {
+    let p = draw("29/in_an_argument");
+    assert_eq!(
+        p["notes"],
+        json!([
+            "Not drawn, because an `if` stands inside an argument: `waiting`, `choose`.",
+            "Not drawn, because a `match` stands inside an argument: `number`."
+        ])
+    );
+    let p = draw("29/two_places");
+    assert_eq!(p["notes"],json!([
+        "Not drawn, because a reference can get its value from two places: `choose`, `later`, `change`."
+    ]));
 }

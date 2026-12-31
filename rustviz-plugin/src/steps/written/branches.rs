@@ -233,8 +233,18 @@ impl Cost {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Operand,
+    Argument,
     Unit,
     Result,
+}
+
+impl Position {
+    fn operand(self) -> Self {
+        match self {
+            Self::Argument => Self::Argument,
+            _ => Self::Operand,
+        }
+    }
 }
 
 fn expression(
@@ -242,16 +252,13 @@ fn expression(
     position: Position,
     bindings: &[Binding],
 ) -> Result<Cost, crate::steps::Reason> {
-    if e.ty.is_reference() {
-        return match e.form {
-            Form::Borrow { .. } | Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
-            _ => Err(Branch),
-        };
-    }
     match &e.form {
         Form::Choose { test, arms } => {
-            let reason = match arms[0].label {
-                Label::Case { .. } => Match,
+            let reason = match (&arms[0].label, position) {
+                (Label::Case { .. }, Position::Argument) => return Err(MatchArgument),
+                (_, Position::Argument) => return Err(IfArgument),
+                _ if e.ty.is_reference() => return Err(SecondReference),
+                (Label::Case { .. }, _) => Match,
                 _ => If,
             };
             if position == Position::Operand || (e.ty == Kind::UNIT) != (position == Position::Unit)
@@ -270,11 +277,29 @@ fn expression(
             }
             Ok(cost)
         }
+        // A block may contain the choice that prevents this
+        // reference from having a single supplier.
+        Form::Block(block) => {
+            let cost = scope(block, position, bindings)?;
+            if e.ty.is_reference() {
+                Err(Branch)
+            } else {
+                Ok(cost)
+            }
+        }
+        Form::Borrow { .. } | Form::Read(_) | Form::Literal(_) if e.ty.is_reference() => {
+            Ok(Cost::ONE)
+        }
+        _ if e.ty.is_reference() => Err(Branch),
         Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err(Branch),
-        Form::Block(block) => scope(block, position, bindings),
         Form::Calculate { args, .. } | Form::Call { args, .. } => {
+            let at = if matches!(e.form, Form::Call { .. }) {
+                Position::Argument
+            } else {
+                position.operand()
+            };
             for arg in args {
-                expression(arg, Position::Operand, bindings)?;
+                expression(arg, at, bindings)?;
             }
             Ok(Cost::ONE)
         }
@@ -287,7 +312,7 @@ fn expression(
             expression(value, Position::Result, bindings)
         }
         Form::Update { value, .. } | Form::Assign { value, .. } => {
-            expression(value, Position::Operand, bindings)
+            expression(value, position.operand(), bindings)
         }
         Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
     }
@@ -299,8 +324,9 @@ fn scope(
     bindings: &[Binding],
 ) -> Result<Cost, crate::steps::Reason> {
     let mut cost = Cost::ONE;
+    let mut delayed_reference = false;
     let within = |p| {
-        if position == Position::Operand {
+        if matches!(position, Position::Operand | Position::Argument) {
             position
         } else {
             p
@@ -312,9 +338,9 @@ fn scope(
                 expression(e, within(Position::Result), bindings)?
             }
             Action::Let { slot, value: None } => {
-                if bindings[*slot].ty.is_reference() {
-                    return Err(Branch);
-                }
+                // Check the suppliers before declining the delayed
+                // reference. Two alternatives have a specific notice.
+                delayed_reference |= bindings[*slot].ty.is_reference();
                 Cost::ONE
             }
             Action::Evaluate(e) => expression(e, within(Position::Unit), bindings)?,
@@ -324,7 +350,11 @@ fn scope(
     if let Some(e) = &b.tail {
         cost.then(expression(e, position, bindings)?);
     }
-    Ok(cost)
+    if delayed_reference {
+        Err(Branch)
+    } else {
+        Ok(cost)
+    }
 }
 
 pub(super) fn check(
@@ -339,11 +369,15 @@ pub(super) fn check(
     }
     // A spelling can be reused in disjoint scopes. Keep a single
     // lookup winner everywhere in an individual active stack.
+    // The new name first enters lookup after its initializer.
+    // An inner block may have closed before that happens.
+    let mut active: Vec<_> = bindings.iter().collect();
+    active.sort_by_key(|b| b.declared.end);
     let mut through = BTreeMap::new();
-    for b in bindings {
+    for b in active {
         if through
             .insert(&b.name, b.scope.end)
-            .is_some_and(|end| end > b.token.start)
+            .is_some_and(|end| end > b.declared.end)
         {
             return Err((Name, at));
         }

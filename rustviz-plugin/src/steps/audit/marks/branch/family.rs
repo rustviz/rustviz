@@ -226,10 +226,14 @@ impl Gap {
                         "different invalidated references"
                     );
                     lost |= *bit;
-                    if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| k == cause) {
+                    let group = match cause {
+                        Change::Borrow | Change::Activation => Change::Borrow,
+                        other => *other,
+                    };
+                    if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| *k == group) {
                         lines.insert(*line);
                     } else {
-                        causes.push((*cause, BTreeSet::from([*line])));
+                        causes.push((group, BTreeSet::from([*line])));
                     }
                     if !loss.sites.contains(&w.sites[3]) {
                         loss.sites.push(w.sites[3]);
@@ -271,6 +275,7 @@ impl Gap {
                     "wrong alternative to a lost reference"
                 );
             }
+            causes.sort_by_key(|(_, dates)| dates.first().copied());
             loss.fact = fact;
             loss.claim = Claim::InvalidOnWays {
                 name: r,
@@ -438,7 +443,7 @@ impl<'a> Family<'a> {
         for (v, &h) in m.visits.iter().enumerate() {
             let bit = 1 << v;
             check_departures(h, &m.visits)?;
-            let mut c = Contract::derive(file, f, h, grid, &places)?;
+            let mut c = Contract::derive(file, m, h, grid, &places)?;
             let geo = Geometry::new(width, h, &c)?;
             c.project(h)?;
             for k in c.printed.keys() {

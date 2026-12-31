@@ -409,6 +409,7 @@ pub enum Claim {
         possible: bool,
     },
     Release {
+        on_way: bool,
         still: bool,
         last: String,
         line: usize,
@@ -735,8 +736,10 @@ impl Claim {
                 owner,
                 line,
                 still,
+                on_way,
             } => format!(
-                "{last} isn’t used after L{line}, so {}",
+                "{}{last} isn’t used after L{line}, so {}",
+                if *on_way { "On this way " } else { "" },
                 end_of_borrow(owner, *still)
             ),
             Away {
@@ -961,6 +964,9 @@ pub enum Notice {
     Outside,
     If,
     Match,
+    IfArgument,
+    MatchArgument,
+    SecondReference,
     PatternBinding,
     BlockAssignment,
     Impl,
@@ -978,6 +984,9 @@ impl Notice {
             Self::If => "each has an `if`",
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
+            Self::IfArgument => "an `if` stands inside an argument",
+            Self::MatchArgument => "a `match` stands inside an argument",
+            Self::SecondReference => "a reference can get its value from two places",
             Self::PatternBinding => "this version doesn’t show patterns that bind a name",
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::Impl if one => "it’s inside an `impl`",
@@ -1106,6 +1115,7 @@ mod tests {
         );
         assert_eq!(
             Release {
+                on_way: false,
                 last: r(),
                 still: true,
                 owner: x(),
@@ -1493,6 +1503,21 @@ mod tests {
                 Notice::Match,
                 "Not drawn, because it has a `match`: `a`.",
                 "Not drawn, because each has a `match`: `a`, `m::b`.",
+            ),
+            (
+                Notice::IfArgument,
+                "Not drawn, because an `if` stands inside an argument: `a`.",
+                "Not drawn, because an `if` stands inside an argument: `a`, `m::b`.",
+            ),
+            (
+                Notice::MatchArgument,
+                "Not drawn, because a `match` stands inside an argument: `a`.",
+                "Not drawn, because a `match` stands inside an argument: `a`, `m::b`.",
+            ),
+            (
+                Notice::SecondReference,
+                "Not drawn, because a reference can get its value from two places: `a`.",
+                "Not drawn, because a reference can get its value from two places: `a`, `m::b`.",
             ),
             (
                 Notice::PatternBinding,

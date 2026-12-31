@@ -355,7 +355,10 @@ on the skip. Can you copy `r` below the join? What about after
 [A reference with one supplier](rustviz-plugin/steps/27-suppliers.md)
 can have several copies. In [read_again](rustviz-plugin/steps/27/read_again.rs)
 compare `let q = &x;` with `let q = r;`. Does the same borrow
-end on the skip?
+end on the skip? In [where_q_came_from](rustviz-plugin/steps/29/where_q_came_from.rs)
+point at `x` just above each `if`. Follow the underlines back
+from `q` to the borrow. See [reading the links](rustviz-plugin/steps/29-reading.md)
+and [checking the first conflict](rustviz-plugin/steps/29-conflicts.md).
 [Two fresh borrows](rustviz-plugin/steps/28-fresh.md) can supply
 one reference. In [either](rustviz-plugin/steps/28/either_owner.rs)
 follow the two tips of the dashed arrow after `show`. Only one tip

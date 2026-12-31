@@ -354,6 +354,63 @@ fn accounting(
             assert!(gap(r, "i", 7) && !gap(r, "x", 12) && gap(r, "x", 13));
         }
         "kept_value" => assert!(gap(r, "s", 5) && gap(r, "s", 13)),
+        "last_on_a_leg" => {
+            assert!(gap(r, "r", 5) && gap(r, "r", 7) && gap(r, "r", 8));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("On this way r isn’t used after L5"));
+        }
+        "may_change" | "one_verb" => {
+            if name == "one_verb" {
+                assert!(!gap(r, "r", 4) && !gap(r, "r", 13));
+            } else {
+                assert!(!gap(r, "r", 9) && !gap(r, "x", 9));
+            }
+        }
+        "where_q_came_from" => {
+            for line in [4, 12] {
+                assert!(gap(r, "q", line) && gap(r, "r", line));
+                assert!(
+                    !r.gaps
+                        .iter()
+                        .find(|g| g.name == "x" && g.row == line)
+                        .unwrap()
+                        .exclusive
+                );
+            }
+        }
+        "waiting_copy" => {
+            let rows = r
+                .gaps
+                .iter()
+                .filter(|g| g.name == "x" && (7..=8).contains(&g.row))
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(|g| g.full && !g.exclusive));
+        }
+        "after_the_block" => {
+            assert!(gap(r, "r₁", 9) && gap(r, "r₂", 5) && gap(r, "x₁", 20));
+            assert_eq!(rv.inventory()[2].notice, Some(rustviz_lib::Notice::Outside));
+        }
+        "two_places" => {
+            assert_eq!(rv.notes().len(), 1);
+            assert!(rv.inventory()[..3]
+                .iter()
+                .all(|d| d.notice == Some(rustviz_lib::Notice::SecondReference)));
+            assert!(gap(r, "r", 17));
+        }
+        "in_an_argument" => {
+            use rustviz_lib::Notice::{IfArgument, MatchArgument};
+            assert_eq!(rv.notes().len(), 2);
+            assert_eq!(
+                rv.inventory()
+                    .iter()
+                    .filter_map(|f| f.notice.as_ref())
+                    .collect::<Vec<_>>(),
+                [&IfArgument, &IfArgument, &MatchArgument]
+            );
+            assert!(gap(r, "n", 15));
+        }
         "either_owner" | "other_owner" => {
             let at = if name == "either_owner" { 9 } else { 11 };
             for s in ["a", "b"] {
@@ -835,6 +892,46 @@ fn moves_and_omissions_reach_the_library() {
             "kept_value",
             include_str!("../../rustviz-plugin/steps/29/kept_value.rs"),
             (3, 0, 1),
+        ),
+        (
+            "last_on_a_leg",
+            include_str!("../../rustviz-plugin/steps/29/last_on_a_leg.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "one_verb",
+            include_str!("../../rustviz-plugin/steps/29/one_verb.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "may_change",
+            include_str!("../../rustviz-plugin/steps/29/may_change.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "where_q_came_from",
+            include_str!("../../rustviz-plugin/steps/29/where_q_came_from.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "waiting_copy",
+            include_str!("../../rustviz-plugin/steps/29/waiting_copy.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "after_the_block",
+            include_str!("../../rustviz-plugin/steps/29/after_the_block.rs"),
+            (2, 0, 1),
+        ),
+        (
+            "two_places",
+            include_str!("../../rustviz-plugin/steps/29/two_places.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "in_an_argument",
+            include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
+            (3, 0, 3),
         ),
         (
             "either_owner",

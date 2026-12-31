@@ -71,6 +71,8 @@ pub(super) enum Reason {
     UnsupportedValue,
     If,
     Match,
+    IfArgument,
+    MatchArgument,
     PatternBinding,
     BlockAssignment,
     Branch,
@@ -115,6 +117,8 @@ enum Decision {
 struct Record {
     #[serde(skip)]
     def: LocalDefId,
+    #[serde(skip)]
+    choice_witnesses: audit::Witnesses,
     name: String,
     owner: u32,
     heading: Site,
@@ -136,6 +140,9 @@ impl Record {
         match self.written.as_ref().err().map(|e| e.reason) {
             Some(Reason::If) => Notice::If,
             Some(Reason::Match) => Notice::Match,
+            Some(Reason::IfArgument) => Notice::IfArgument,
+            Some(Reason::MatchArgument) => Notice::MatchArgument,
+            Some(Reason::SecondReference) => Notice::SecondReference,
             Some(Reason::PatternBinding) => Notice::PatternBinding,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
             Some(Reason::ImplItem) => Notice::Impl,
@@ -275,6 +282,11 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             let decision = decide(omissions.get(&owner).copied(), &written, &lowered);
             Record {
                 def: d,
+                choice_witnesses: audit::Witnesses::read(
+                    tcx,
+                    d,
+                    written.as_ref().err().map(|e| e.0),
+                ),
                 name: tcx.def_path_str(d),
                 owner,
                 heading,

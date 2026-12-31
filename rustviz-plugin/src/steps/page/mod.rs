@@ -89,7 +89,7 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
                             r.heading,
                             f,
                             path,
-                            &branch::Results::default(),
+                            &branch::Plan::default(),
                         ),
                         None => branch::describe(file, &lines, r.owner, r.heading, f, h),
                     };

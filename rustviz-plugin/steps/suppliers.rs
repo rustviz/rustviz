@@ -186,3 +186,79 @@ fn one_public_entrance_keeps_two_distinct_analysis_edges() {
     assert_ne!(raw[1]["after"][0], raw[1]["before"][0]);
     assert_eq!(gap(h, 9)[1]["exclusive"], true);
 }
+
+#[test]
+fn an_initializer_can_contain_a_whole_lifetime_of_the_same_spelling() {
+    let examples = checked("29/after_the_block");
+    assert_eq!(
+        ledger(&examples),
+        [
+            ("two_names", "Inside"),
+            ("different_blocks", "Inside"),
+            ("at_once", "Outside")
+        ]
+    );
+    assert_eq!(examples[2]["written"]["Err"]["reason"], "Name");
+    let paths = examples[0]["values"]["Ok"].as_array().unwrap();
+    for path in paths {
+        let h = &path["value"];
+        let events = h["events"].as_array().unwrap();
+        let put = events
+            .iter()
+            .position(|e| e["target"]["slot"] == 1)
+            .unwrap();
+        assert!(put >= h["turns"][0]["end"].as_u64().unwrap() as usize);
+        assert_eq!(events[put]["row"], 8);
+    }
+}
+
+#[test]
+fn two_first_obstacles_can_have_one_visible_date() {
+    let rows = checked("29/one_verb");
+    for (i, r) in rows[..2].iter().enumerate() {
+        let at = if i == 0 { 5 } else { 14 };
+        for (arm, path) in r["values"]["Ok"].as_array().unwrap().iter().enumerate() {
+            let last = gap(&path["value"], at);
+            let kind = if arm == i { "Borrow" } else { "Activation" };
+            assert_eq!(last[2]["read"], false);
+            assert!(last[2]["invalid"][kind].is_number());
+        }
+    }
+}
+
+#[test]
+fn distinguish_a_delayed_reference_from_two_suppliers_and_a_choice_in_a_call() {
+    let source = r#"#![allow(unused)]
+fn show(r:&String){}
+fn both(s:&String, n:i32){}
+fn once(c:bool,x:String) { let r; if c {r=&x;} }
+fn two(c:bool,x:String) { let r; r=if c {&x} else {&x}; }
+fn block(c:bool,x:String) { let r={ if c {&x} else {&x} }; }
+fn inside(c:bool,x:String) { show({ if c {&x} else {&x} }); }
+fn nested(n:u8,x:String) { both(&x, 4 + match n { 0 => 1, _ => 2 }); }
+fn parameter(mut r:&str) { r="new"; }
+"#;
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("suppliers.rs");
+    std::fs::write(&file, source).unwrap();
+    let page = output("page", "suppliers", &file);
+    let notices = page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["notice"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        json!(notices),
+        json!([
+            null,
+            null,
+            "Outside",
+            "SecondReference",
+            "SecondReference",
+            "IfArgument",
+            "MatchArgument",
+            "SecondReference"
+        ])
+    );
+}

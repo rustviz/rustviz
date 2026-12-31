@@ -315,7 +315,8 @@ impl States {
             return;
         }
         if f.bindings[s].ty.is_reference() {
-            let mut losses: Vec<(crate::steps::words::Change, Vec<usize>)> = vec![];
+            use crate::steps::words::Change;
+            let mut losses: Vec<(Change, Vec<usize>)> = vec![];
             let mut invalid = None;
             let mut available = false;
             for i in std::iter::once(&*interval).chain(rest.iter()) {
@@ -329,10 +330,16 @@ impl States {
                             pieces.push(site);
                         }
                     }
-                    if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| k == cause) {
+                    // A written &mut and the activation of a reserved
+                    // borrow have distinct evidence but the same verb.
+                    let verb = match *cause {
+                        Change::Activation => Change::Borrow,
+                        other => other,
+                    };
+                    if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| *k == verb) {
                         dates.push(*line);
                     } else {
-                        losses.push((*cause, vec![*line]));
+                        losses.push((verb, vec![*line]));
                     }
                 } else {
                     available = true;
@@ -343,6 +350,7 @@ impl States {
                     lines.sort_unstable();
                     lines.dedup();
                 }
+                losses.sort_by_key(|(_, dates)| dates[0]);
                 let claim = Claim::InvalidOnWays {
                     name: f.bindings[s].label.clone(),
                     owner,
@@ -388,19 +396,26 @@ pub(super) struct ResultSlot {
     pub keyword: &'static str,
 }
 
+/// Information that needs all visits before drawing any one of them.
 #[derive(Default)]
-pub(super) struct Results {
+pub(super) struct Plan {
+    pub last_read: BTreeMap<Slot, usize>,
     pub columns: Vec<(Site, String)>,
     pub places: BTreeMap<usize, ResultSlot>,
 }
 
-impl Results {
+impl Plan {
     fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
+        let mut result = Self::default();
         let mut sites = BTreeMap::new();
         let mut separate = BTreeSet::new();
         for path in paths.iter() {
             let h = &path.value;
             for e in &h.events {
+                if let Action::Read { source, .. } = e.action {
+                    let last = result.last_read.entry(source.slot).or_default();
+                    *last = (*last).max(e.row);
+                }
                 let Action::Write {
                     target,
                     input: history::Input::From(k),
@@ -454,7 +469,6 @@ impl Results {
                 });
             }
         }
-        let mut result = Self::default();
         for (start, (choice, mut place)) in sites {
             if separate.contains(&start) {
                 let i = result.columns.len();
@@ -473,7 +487,7 @@ impl Results {
 
 #[derive(Default)]
 struct Fold {
-    results: Results,
+    plan: Plan,
     // Paths on which the column has held a value at least once.
     supplied: BTreeMap<Slot, Ways>,
     gaps: BTreeMap<(Slot, usize), (Vec<Interval>, States)>,
@@ -751,7 +765,7 @@ impl Fold {
                             let before = if let Some(b) = f.bindings.get(s) {
                                 b.token.start < fork.extent.start
                             } else {
-                                self.results
+                                self.plan
                                     .columns
                                     .get(s - f.bindings.len())
                                     .is_none_or(|(choice, _)| choice.start <= fork.extent.start)
@@ -766,7 +780,7 @@ impl Fold {
                     }
                     // A fresh destination only has a join. Even a
                     // choice between literals needs a visible fork.
-                    let neutral = f.bindings.len() + self.results.columns.len();
+                    let neutral = f.bindings.len() + self.plan.columns.len();
                     if split.iter().all(|&s| {
                         if let Some(b) = f.bindings.get(s) {
                             b.declared.end >= fork.extent.end
@@ -808,14 +822,14 @@ pub(super) fn describe(
     let mut tokens = BTreeMap::new();
     let mut calls = BTreeMap::new();
     let mut fold = Fold {
-        results: Results::new(file, f, paths),
+        plan: Plan::new(file, f, paths),
         ..Fold::default()
     };
     let mut visits = vec![];
     for (i, path) in paths.iter().enumerate() {
         let bit = 1 << i;
         let h = &path.value;
-        let mut b = describe::body(file, lines, owner, heading, f, h, &fold.results);
+        let mut b = describe::body(file, lines, owner, heading, f, h, &fold.plan);
         for (site, p) in b.tokens.drain(..) {
             tokens.insert((site.start, site.end), (site, port(h, p)));
         }

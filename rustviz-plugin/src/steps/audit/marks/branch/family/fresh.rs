@@ -243,7 +243,7 @@ fn answer(
                 && restriction.mutable.is_none()
                 && !restriction.through
                 && !restriction.replace
-                && w.sites == [var.token, holder.token, t.path],
+                && w.sites == [var.token, holder.token, t.path, t.issue],
             "wrong alternative loan at break"
         );
         support |= *bit;

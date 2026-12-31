@@ -928,6 +928,21 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..].contains("match"));
                     Some(Notice::Match)
                 }
+                Some(Notice::IfArgument) => {
+                    let tail = &normalized[f.heading.end..];
+                    assert!(tail.contains("if") && tail.contains('('));
+                    Some(Notice::IfArgument)
+                }
+                Some(Notice::MatchArgument) => {
+                    let tail = &normalized[f.heading.end..];
+                    assert!(tail.contains("match") && tail.contains('('));
+                    Some(Notice::MatchArgument)
+                }
+                Some(Notice::SecondReference) => {
+                    let tail = &normalized[f.heading.end..];
+                    assert!(tail.contains('=') || tail.contains("if") || tail.contains("match"));
+                    Some(Notice::SecondReference)
+                }
                 Some(Notice::PatternBinding) => {
                     let tail = &normalized[f.heading.end..];
                     assert!(
@@ -966,6 +981,9 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::If => "each has an `if`",
             Notice::Match if names.len() == 1 => "it has a `match`",
             Notice::Match => "each has a `match`",
+            Notice::IfArgument => "an `if` stands inside an argument",
+            Notice::MatchArgument => "a `match` stands inside an argument",
+            Notice::SecondReference => "a reference can get its value from two places",
             Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
