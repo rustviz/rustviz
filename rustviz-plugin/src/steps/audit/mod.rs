@@ -48,6 +48,7 @@ struct Member<'a> {
     top: usize,
     f: &'a Function,
     h: &'a History,
+    literal: Option<Site>,
 }
 
 impl Member<'_> {
@@ -103,17 +104,17 @@ fn members<'a>(
                 let f = r.written.as_ref().ok().context("missing function")?;
                 // The artist reads the source proposal. Derive this
                 // contract from the independently reconstructed walk.
-                let h = &r
+                let proof = r
                     .proof
                     .as_ref()
                     .and_then(|v| v.as_ref().ok())
-                    .context("missing replay")?
-                    .observed;
+                    .context("missing replay")?;
                 bodies.push(Member {
                     owner: r.owner,
                     top: r.heading.first,
                     f,
-                    h,
+                    h: &proof.observed,
+                    literal: proof.literal,
                 });
                 (true, None)
             }

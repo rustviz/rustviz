@@ -654,7 +654,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .arguments
                             .iter()
                             .rev()
-                            .find(|(_, w)| w.call == call && w.keeps(issue))
+                            .find(|(_, w)| {
+                                w.call == call && (w.issue == issue || w.through == Some(issue))
+                            })
                             .map(|(&operand, _)| LoanEnd {
                                 issue,
                                 after,
@@ -899,7 +901,7 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 prove(&m, &input, &mut h)
             };
             attempt(|_| {}).unwrap();
-            let damage: [fn(&mut PoloniusInput); 5] = [
+            let changes: [fn(&mut PoloniusInput); 5] = [
                 |raw| {
                     raw.loan_issued_at.pop().unwrap();
                 },
@@ -908,10 +910,10 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 |raw| raw.var_defined_at.clear(),
                 |raw| raw.subset_base.clear(),
             ];
-            for (i, change) in damage.into_iter().enumerate() {
+            for (i, change) in changes.into_iter().enumerate() {
                 assert!(
                     matches!(attempt(change), Err(Error::Loan { .. })),
-                    "{name} damage {i}"
+                    "{name}, altered fact {i}"
                 );
             }
         }

@@ -8,6 +8,7 @@ use super::{
 use crate::steps::{
     file::File,
     history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State},
+    words::{Ground, Kind},
 };
 
 // Read only the text *between* successive compiled items. A newline
@@ -69,7 +70,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
             Action::Compute { args, .. } => (args, boundary[i]),
             Action::Call { args, result, .. } => (
                 args,
-                if result.marked_result() {
+                if matches!(result, Kind::Value(Ground::Whole(_) | Ground::String)) {
                     i
                 } else {
                     boundary[i]

@@ -68,7 +68,7 @@ impl Geometry {
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
                 for (i, f) in fields.iter().enumerate() {
-                    if f.written_constant() {
+                    if c.direct_literals.contains(&(id, i)) {
                         continue;
                     }
                     if let history::Element::Constant { cut, .. } = f.element {
@@ -101,7 +101,12 @@ impl Geometry {
             releases: h.shared.ends.iter().map(|e| e.after).collect(),
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
-            barriers: h.departures().map(|c| c.cut).collect(),
+            barriers: h
+                .closes
+                .iter()
+                .filter(|c| !c.slots.is_empty())
+                .map(|c| c.cut)
+                .collect(),
             closing: h
                 .closes
                 .iter()

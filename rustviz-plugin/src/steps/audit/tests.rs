@@ -878,3 +878,17 @@ fn a_common_answer_about_a_definition_needs_an_independent_check() {
         assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
     });
 }
+
+#[test]
+fn a_returned_constant_keeps_its_compiler_operand() {
+    with_compiler("15/immediates", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let offset = file.text.find("12").unwrap();
+        let short = file.range(offset, offset + 2).unwrap();
+        let signed = records.iter_mut().find(|r| r.name == "signed").unwrap();
+        signed.proof.as_mut().unwrap().as_mut().unwrap().literal = Some(short);
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+}

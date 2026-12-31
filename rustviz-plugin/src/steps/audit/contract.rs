@@ -3,10 +3,11 @@
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod construction;
+mod literals;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
-    words::{temporary, Change as Why, Exit, Hidden, Referent, To},
+    words::{Change as Why, Exit, Ground, Hidden, Referent, To},
     written,
 };
 use super::captions::{Fact, Sentence};
@@ -146,6 +147,34 @@ pub(super) struct Contract {
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
     fresh: BTreeMap<Id, (Id, written::Place)>,
+    // Exact exceptions derived from the field text and its operand.
+    pub direct_literals: BTreeSet<(Id, usize)>,
+    // (call, issue) -> all the operands by which that call holds it.
+    held: BTreeMap<(Id, Id), Vec<(Id, Site)>>,
+}
+
+// Even a Copy ADT or a pair with no drop glue has an identifiable
+// result. The consumer decides whether the delivery needs an arrow,
+// a joined sign, or a separate end.
+fn whole(ty: &Kind) -> bool {
+    matches!(ty, Kind::Value(Ground::String | Ground::Whole(_)))
+}
+
+fn supply<'a>(f: &'a Function, h: &'a History, id: Id) -> Result<&'a Kind> {
+    Ok(
+        match &h.events.get(id).context("unknown producer")?.action {
+            Action::Read { source, .. } => &f.bindings[source.slot].ty,
+            Action::Call { result, .. } | Action::Build { result, .. } => result,
+            _ => bail!("discard without a whole producer"),
+        },
+    )
+}
+
+fn index(n: usize) -> String {
+    n.to_string()
+        .bytes()
+        .map(|c| ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'][usize::from(c - b'0')])
+        .collect()
 }
 
 fn spelling(raw: &str) -> String {
@@ -266,7 +295,7 @@ impl Contract {
                 let Action::Call { result, .. } = &e.action else {
                     bail!("missing result")
                 };
-                if result.marked_result() {
+                if whole(result) {
                     Claim::Result(who, result.clone(), target)
                 } else {
                     match dest {
@@ -287,7 +316,9 @@ impl Contract {
             let last = args.iter().find_map(|v| match *v {
                 Input::From(k)
                     if k + 1 == id
-                        && h.departures().all(|end| end.cut != id)
+                        && h.closes
+                            .iter()
+                            .all(|end| end.slots.is_empty() || end.cut != id)
                         && h.events[k].row == row
                         && matches!(h.events[k].action, Action::Read { .. }) =>
                 {
@@ -354,10 +385,12 @@ impl Contract {
             // the proposed label throughout would also accept a page
             // consistently numbered in order of initialization.
             let same = f.bindings.iter().filter(|v| v.name == b.name);
+            // The listing reader has checked this spelling against
+            // the compiler symbol, edition and declaration token.
             let mut label = b.spelling.clone();
             if same.clone().count() > 1 {
                 let rank = same.filter(|v| v.token.start <= b.token.start).count();
-                label.push_str(&super::super::words::number(rank));
+                label.push_str(&index(rank));
             }
             ensure!(label == b.label, "wrong declaration number");
             let mut title = vec![Sentence::at(
@@ -407,40 +440,64 @@ impl Contract {
         Ok(())
     }
 
-    fn argument(h: &History, id: Id, call: Id, issue: Id) -> Result<Site> {
-        let saved = h
-            .shared
-            .arguments
-            .get(&id)
-            .context("missing saved argument")?;
-        ensure!(
-            saved.keeps(issue) && saved.call == call,
-            "wrong pending argument"
-        );
-        Ok(match h.events[id].action {
-            Action::Borrow { source, .. } if id == issue => source.token,
-            Action::Borrow { source, receipt }
-                if matches!(
-                    h.events[call].action,
-                    Action::Call {
-                        format: Some(_),
-                        ..
+    // Index every operand by its incident loans. A formatting address
+    // can carry both the new issue and that of the reference it reads.
+    // The final holder alone would not recover all the required links.
+    fn arguments(&mut self, h: &History) -> Result<()> {
+        let mut expected = BTreeMap::new();
+        for (call, e) in h.events.iter().enumerate() {
+            let Action::Call { args, format, .. } = &e.action else {
+                continue;
+            };
+            for input in args {
+                let Input::From(id) = *input else { continue };
+                ensure!(id < call, "argument position");
+                let (source, receipt, address) = match h.events[id].action {
+                    Action::Borrow { source, receipt } => (source, receipt, true),
+                    Action::Read {
+                        source,
+                        receipt,
+                        mode: Mode::Copy,
+                    } => (source, receipt, false),
+                    _ => continue,
+                };
+                let underlying = match h.shared.references.get(&receipt) {
+                    Some(r) => {
+                        ensure!(r.slot == source.slot, "argument receipt");
+                        match r.origin {
+                            Origin::Issue(i) => Some(i),
+                            _ => None,
+                        }
                     }
-                ) && h
-                    .shared
-                    .references
-                    .get(&receipt)
-                    .is_some_and(|r| r.slot == source.slot && r.origin == Origin::Issue(issue)) =>
-            {
-                source.token
+                    None => None,
+                };
+                let (issue, through) = if address {
+                    ensure!(
+                        underlying.is_none() || format.is_some(),
+                        "unexpected second address"
+                    );
+                    (id, underlying)
+                } else if let Some(i) = underlying {
+                    (i, None)
+                } else {
+                    continue;
+                };
+                let saved = history::Waiting {
+                    issue,
+                    through,
+                    call,
+                };
+                ensure!(expected.insert(id, saved).is_none(), "repeated argument");
+                for loan in [Some(issue), through].into_iter().flatten() {
+                    self.held
+                        .entry((call, loan))
+                        .or_default()
+                        .push((id, source.token));
+                }
             }
-            Action::Read {
-                source,
-                mode: Mode::Copy,
-                receipt,
-            } if h.shared.references[&receipt].origin == Origin::Issue(issue) => source.token,
-            _ => bail!("wrong argument origin"),
-        })
+        }
+        ensure!(expected == h.shared.arguments, "held operands");
+        Ok(())
     }
 
     fn last_token(f: &Function, h: &History, k: Id) -> Result<Site> {
@@ -618,7 +675,16 @@ impl Contract {
                                     operand < gap.cut && gap.cut < call,
                                     "argument outside call"
                                 );
-                                links.push(Self::argument(h, operand, call, d.issue)?);
+                                links.push(
+                                    self.held
+                                        .get(&(call, d.issue))
+                                        .and_then(|v| {
+                                            v.iter().find_map(|&(id, site)| {
+                                                (id == operand).then_some(site)
+                                            })
+                                        })
+                                        .context("missing saved operand")?,
+                                );
                                 let (name, path) = &self.calls[&call];
                                 links.push(*path);
                                 if waiting.insert(call) {
@@ -758,16 +824,14 @@ impl Contract {
                     let Action::Call { args, .. } = &h.events[call].action else {
                         bail!("caller")
                     };
-                    let mut final_arg = None;
-                    for input in args {
-                        if let Input::From(id) = *input {
-                            if h.shared.arguments.get(&id).is_some_and(|w| w.keeps(k)) {
-                                word = word.to(Some(Self::argument(h, id, call, k)?));
-                                final_arg = Some(id);
-                            }
-                        }
+                    let saved = self.held.get(&(call, k)).context("no holding argument")?;
+                    for &(_, site) in saved {
+                        word = word.to(Some(site));
                     }
-                    ensure!(final_arg == Some(operand), "last saved operand");
+                    ensure!(
+                        saved.last().map(|p| p.0) == Some(operand),
+                        "last saved operand"
+                    );
                     if k == operand {
                         ensure!(k < l.after, "return before argument");
                         let between = k + 1..=l.after;
@@ -883,7 +947,9 @@ impl Contract {
         let (f, h) = (m.f, m.h);
         let mut c = Self::default();
         c.declarations(f)?;
-        c.constructions(f, h)?;
+        c.constructions(file, f, h)?;
+        c.arguments(h)?;
+        let mut literal = m.literal;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
         let mut replacement: Option<(Slot, Id)> = None;
@@ -956,7 +1022,7 @@ impl Contract {
                         ensure!(
                             supplied == *kind
                                 && supplied != Kind::UNIT
-                                && !supplied.marked_result()
+                                && !whole(&supplied)
                                 && !supplied.is_reference(),
                             "wrong operand type"
                         );
@@ -1012,11 +1078,8 @@ impl Contract {
                 Unused { value } => {
                     let id = *value;
                     ensure!(id < i && seen.insert(id), "reused discard");
-                    let kind = h.supplied(f, id).context("missing unused value")?;
-                    ensure!(
-                        kind.marked_result() && !kind.needs_drop(),
-                        "unaccounted drop"
-                    );
+                    let kind = supply(f, h, id)?;
+                    ensure!(whole(kind) && !kind.needs_drop(), "unaccounted drop");
                     let at = discards.next().context("missing statement")?;
                     ensure!(row == at.last, "wrong end of unused value");
                     let e = &h.events[id];
@@ -1057,11 +1120,15 @@ impl Contract {
                     Cause::Discard => {
                         let s = c.columns.len();
                         let n = s + 1 - f.bindings.len();
-                        let kind = h.supplied(f, *value).context("missing discard")?;
+                        let kind = supply(f, h, *value)?;
                         ensure!(kind.needs_drop(), "drop without glue");
                         c.columns.push(Column {
                             kind: kind.clone(),
-                            label: temporary(kind, n),
+                            label: format!(
+                                "the temporary {}{}",
+                                kind.spelling(),
+                                if n > 1 { index(n) } else { String::new() }
+                            ),
                             title: vec![],
                             shadows: vec![],
                             changes: vec![],
@@ -1082,19 +1149,14 @@ impl Contract {
                     let token = match *input {
                         Input::Computed(k) => {
                             let (ty, site) = Self::calculated(h, k, i, &mut seen)?;
-                            ensure!(
-                                ty == f.result && f.body.result().is_some_and(|e| e.site == site),
-                                "calculated return"
-                            );
+                            ensure!(ty == f.result, "calculated return");
                             site
                         }
                         Input::Constant => {
-                            let Some(written::Form::Literal(token)) =
-                                f.body.result().map(|e| &e.form)
-                            else {
-                                bail!("literal return")
-                            };
-                            *token
+                            let at = literal.take().context("missing return operand")?;
+                            let link = literals::result(file, at)?;
+                            ensure!(link.first == row, "literal return date");
+                            link
                         }
                         Input::From(_) => unreachable!(),
                     };
@@ -1115,7 +1177,7 @@ impl Contract {
             }
         }
         ensure!(
-            replacement.is_none() && discards.next().is_none(),
+            literal.is_none() && replacement.is_none() && discards.next().is_none(),
             "unused destructor"
         );
         for (id, e) in h
@@ -1131,7 +1193,7 @@ impl Contract {
                     ..
                 } => {
                     let b = &f.bindings[source.slot];
-                    ensure!(!b.ty.marked_result(), "missing whole discard");
+                    ensure!(!whole(&b.ty), "missing whole discard");
                     let copy = Claim::UnusedCopy(b.label.clone());
                     let col = &mut c.columns[source.slot];
                     col.add(id, e.row, Sentence::event(id, copy, source.token), col.full);
@@ -1139,7 +1201,7 @@ impl Contract {
                 Borrow { .. } => bail!("borrow without a consumer"),
                 Read { .. } => bail!("move without a consumer"),
                 Build { .. } => bail!("construction without a consumer"),
-                Call { result, .. } if result.marked_result() => bail!("result without a consumer"),
+                Call { result, .. } if whole(result) => bail!("result without a consumer"),
                 _ => {}
             }
         }

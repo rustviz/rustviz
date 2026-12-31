@@ -65,6 +65,9 @@ pub(super) struct Proof {
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
     pub(super) observed: History,
+    /// Span of the actual constant installed in the return place.
+    #[serde(skip)]
+    pub(super) literal: Option<Site>,
 }
 
 // Distinguish public aggregates from the unit result of a statement.
@@ -109,6 +112,7 @@ struct Machine<'a, 'tcx> {
     replacement: Option<Replacement>,
     retained: VecDeque<BasicBlock>,
     last_store: Option<(Site, usize)>,
+    literal: Option<Site>,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -208,6 +212,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                 Some(row) => row,
                 None => token(self.file, span, false)?.first,
             };
+            if value.input == Input::Constant {
+                let c = value.constant.ok_or(Error::Operand)?;
+                if !matches!(c.value, Literal::Scalar { .. })
+                    || self.literal.replace(c.site).is_some()
+                {
+                    return Err(Error::Operand);
+                }
+            }
             let point = self.outline.tail.take().ok_or(Error::Scope)?;
             // The return place receives its value after every edit
             // cut, including one after a tail of type unit.
@@ -765,10 +777,10 @@ impl<'tcx> Machine<'_, 'tcx> {
         )
     }
 
-    fn walk(mut self) -> Check<(History, loans::Evidence)> {
+    fn walk(mut self) -> Check<(History, loans::Evidence, Option<Site>)> {
         let mut h = self.trace()?;
         let proof = loans::check(&self, &mut h)?;
-        Ok((h, proof))
+        Ok((h, proof, self.literal))
     }
 }
 
@@ -866,6 +878,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             retained,
             replacement: None,
             last_store: None,
+            literal: None,
             events: Vec::new(),
             parts: Vec::new(),
         })
@@ -873,7 +886,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
 
     fn verify(self, proposed: &History) -> Check<Proof> {
         let drops = self.retained.iter().map(|bb| bb.index()).collect();
-        let (observed, loans) = self.walk()?;
+        let (observed, loans, literal) = self.walk()?;
         agree(proposed, &observed)?;
         Ok(Proof {
             events: observed.events.len(),
@@ -882,6 +895,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             drops,
             loans,
             observed,
+            literal,
         })
     }
 }

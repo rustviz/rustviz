@@ -10,6 +10,16 @@ use rustc_span::{ExpnKind, FileName, MacroKind, Span};
 
 pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Result<()> {
     let sm = tcx.sess.source_map();
+    ensure!(
+        file.lines.iter().copied().eq(std::iter::once(0).chain(
+            file.text
+                .as_bytes()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &b)| (b == b'\n').then_some(i + 1))
+        )),
+        "source line boundaries"
+    );
     let selected = file.path.as_deref().map(Identity::of).transpose()?;
     let loads = match &selected {
         Some(id) => file.inputs.iter().filter(|f| *f == id).count(),
@@ -103,6 +113,23 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 && r.heading == top,
             "wrong definition or source interval"
         );
+        if let Ok(f) = &r.written {
+            for b in &f.bindings {
+                // Debug names and symbols are NFC. A leading r# is
+                // required in the display only for a reserved word.
+                let sym = rustc_span::Symbol::intern(&b.name);
+                let reserved = rustc_span::Ident::new(sym, tcx.def_span(def)).is_reserved();
+                if reserved {
+                    ensure!(
+                        file.snippet(b.token).starts_with("r#")
+                            && b.spelling.strip_prefix("r#") == Some(b.name.as_str()),
+                        "reserved binding name"
+                    );
+                } else {
+                    ensure!(b.name == b.spelling, "wrong binding name");
+                }
+            }
+        }
         let boundary = if repeated {
             Some(Reason::Repeated)
         } else if !written {

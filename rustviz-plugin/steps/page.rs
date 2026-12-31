@@ -1659,3 +1659,47 @@ fn a_type_path_can_be_ambiguous_even_when_only_one_type_is_used() {
         assert!(text.contains(label), "missing {label}\n{text}");
     }
 }
+
+#[test]
+fn a_scalar_uses_the_written_sign_and_only_a_bare_field_can_be_silent() {
+    let p = draw("15/immediates");
+    assert!(p.get("notes").is_none(), "{}", p["notes"]);
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, start, end) in [(4, 6, 25), (8, 14, 18)] {
+        let arrow = marks(&doc, "arrow")
+            .find(|&n| at(n, &line.to_string(), "literal"))
+            .unwrap();
+        assert_eq!(details(arrow)["pieces"], json!([[[line, start, end]]]));
+    }
+    let mut paid = BTreeSet::new();
+    for n in doc
+        .descendants()
+        .filter(|n| n.has_attribute("data-rv-details"))
+    {
+        for item in details(n)["items"].as_array().unwrap() {
+            if let Some(pos) = item["fact"]["Element"][1].as_u64() {
+                paid.insert(pos);
+            }
+        }
+    }
+    assert_eq!(paid, BTreeSet::from([4, 5, 6, 7]));
+    let link = marks(&doc, "arrow")
+        .find(|n| {
+            n.attribute("data-tooltip-text")
+                == Some("println! has returned, so this immutable borrow of s ends here.")
+        })
+        .unwrap();
+    assert_eq!(
+        details(link)["pieces"],
+        json!([
+            [[21, 4, 12]],
+            [[19, 13, 14]],
+            [[21, 15, 16]],
+            [[21, 19, 20]]
+        ])
+    );
+    assert!(marks(&doc, "temporary")
+        .any(|n| n.attribute("data-rv-label") == Some("the temporary Vec<u8>")));
+    assert!(marks(&doc, "temporary")
+        .any(|n| n.attribute("data-rv-label") == Some("the temporary String₂")));
+}

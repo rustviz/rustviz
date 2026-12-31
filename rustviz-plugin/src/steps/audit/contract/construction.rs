@@ -32,7 +32,7 @@ fn product(h: &History, id: Id) -> Result<Product> {
 }
 
 impl Contract {
-    pub(super) fn constructions(&mut self, f: &Function, h: &History) -> Result<()> {
+    pub(super) fn constructions(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
         let mut positions = BTreeMap::new();
         for (id, event) in h.events.iter().enumerate() {
             let Action::Build {
@@ -47,7 +47,7 @@ impl Contract {
             ensure!(
                 event.row == site.last
                     && !result.is_reference()
-                    && result.marked_result()
+                    && whole(result)
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
                 "wrong completion"
@@ -63,7 +63,7 @@ impl Contract {
             let mut direct = true;
             let mut assigned = BTreeSet::new();
             let mut previous = shape.head.end;
-            for a in fields {
+            for (n, a) in fields.iter().enumerate() {
                 let field = &a.field;
                 ensure!(
                     assigned.insert(field.index)
@@ -80,7 +80,10 @@ impl Contract {
                         direct &= cursor == k;
                         cursor = k + 1;
                     }
-                    Element::Constant { cut, .. } => {
+                    Element::Constant { cut, ref value, .. } => {
+                        if literals::direct(file, field.expression, value)? {
+                            self.direct_literals.insert((id, n));
+                        }
                         ensure!(cut >= cursor && cut <= id, "literal out of order");
                         direct &= cursor == cut;
                         cursor = cut;
@@ -166,7 +169,7 @@ impl Contract {
             Some((_, p)) => (Subject::Slot(p.slot), Some(p.token)),
             None => (self.subject(id)?, None),
         };
-        let last = fields.iter().rposition(|a| !a.written_constant());
+        let last = (0..fields.len()).rfind(|&n| !self.direct_literals.contains(&(id, n)));
         for (n, a) in fields.iter().enumerate() {
             let field = &a.field;
             let position = match (&shape.constructor, &field.name) {
@@ -182,7 +185,7 @@ impl Contract {
                             && (field.expression.first..=field.expression.last).contains(row),
                         "literal outside field"
                     );
-                    if a.written_constant() {
+                    if self.direct_literals.contains(&(id, n)) {
                         continue;
                     }
                     let supply = if matches!(value.value, Literal::Scalar { .. }) {
@@ -373,7 +376,10 @@ impl Contract {
                 let claim = Claim::Fresh(col.label.clone(), product);
                 let word = Sentence::event(id, claim, shape.head).to(Some(p.token));
                 ensure!(
-                    col.changes.len() == fields.iter().filter(|a| !a.written_constant()).count(),
+                    col.changes.len()
+                        == (0..fields.len())
+                            .filter(|&n| !self.direct_literals.contains(&(id, n)))
+                            .count(),
                     "extra effect among contributions"
                 );
                 if let Some(last) = col.changes.last_mut().filter(|c| c.row == row) {
