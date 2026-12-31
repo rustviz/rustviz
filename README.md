@@ -315,6 +315,9 @@ borrowed while the result is needed. The result arrow goes from
 owners borrowed even when the inputs have different lifetime names.
 In [`pair(p, p)`](rustviz-plugin/steps/40-witnesses.md), the hover
 points to both occurrences of p even when they borrow one owner.
+In a [getter](rustviz-plugin/steps/41-fields.md) that returns
+`&self.n`, a dashed arrow connects self to the caller. Hover over it
+to see the field name.
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with

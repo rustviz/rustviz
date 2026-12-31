@@ -296,7 +296,18 @@ impl Contract {
             To::Named(self.name(dest).into())
         };
         let who = self.name(from).to_owned();
-        let word = if let Some(word) = self.results.get(&id).or_else(|| self.extended.get(&id)) {
+        let word = if let Action::Read {
+            mode: Mode::Field(field),
+            ..
+        } = &e.action
+        {
+            ensure!(
+                dest == Caller && from == Slot(0) && who == "self" && !moves,
+                "field destination"
+            );
+            Sentence::event(id, Claim::FieldBorrow(field.name.clone()), origin)
+                .to(Some(field.token))
+        } else if let Some(word) = self.results.get(&id).or_else(|| self.extended.get(&id)) {
             word.clone()
         } else {
             let claim = match (from, moves) {
@@ -1299,7 +1310,22 @@ impl Contract {
                 },
                 Return {
                     input: Input::From(k),
-                } => c.use_input(h, *k, Destination::Return, &mut seen)?,
+                } => {
+                    let written = f.body.result().and_then(|e| match &e.form {
+                        written::Form::FieldAddress { source, field } => Some((source, field)),
+                        _ => None,
+                    });
+                    let supplied = match &h.events[*k].action {
+                        Read {
+                            source,
+                            mode: Mode::Field(field),
+                            ..
+                        } => Some((source, field)),
+                        _ => None,
+                    };
+                    ensure!(supplied == written, "returned field");
+                    c.use_input(h, *k, Destination::Return, &mut seen)?
+                }
                 Return { input } => {
                     let token = match *input {
                         Input::Computed(k) => {

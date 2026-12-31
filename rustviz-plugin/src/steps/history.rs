@@ -75,6 +75,10 @@ impl History {
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
         match &self.events.get(id)?.action {
+            Action::Read {
+                mode: Mode::Field(_),
+                ..
+            } => Some(&f.result),
             Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
             Action::Call { result, .. } | Action::Build { result, .. } => Some(result),
             _ => None,
@@ -301,6 +305,15 @@ pub(super) enum Mode {
     Discriminant,
     Copy,
     Move,
+    /// Read the shared receiver to borrow this one field.
+    Field(ProjectedField),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct ProjectedField {
+    pub index: usize,
+    pub token: Site,
+    pub name: String,
 }
 
 /// Only the provenance of a scalar matters. A constant has no

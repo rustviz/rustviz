@@ -6,6 +6,49 @@ use rustc_middle::ty::adjustment::{
 };
 
 impl<'tcx> Reader<'_, 'tcx> {
+    // Only the final returned address can have a field path. The
+    // base is exactly the shared receiver of this inherent method.
+    pub(super) fn field_address(&mut self, field: &hir::Expr<'tcx>) -> Check<Form> {
+        let E::Field(base, ident) = field.kind else {
+            return Err((Projection, field.span));
+        };
+        self.plain(field)?;
+        source(self.cx, base.hir_id, base.span)?;
+        let place = self.local(base)?;
+        let bad = (Projection, field.span);
+        let ty::Ref(_, owner, hir::Mutability::Not) = *self.types.expr_ty(base).kind() else {
+            return Err(bad);
+        };
+        let ty::Adt(adt, args) = *owner.kind() else {
+            return Err(bad);
+        };
+        if place.slot != 0
+            || self.bindings[place.slot].name != "self"
+            || !adt.is_struct()
+            || !adt.did().is_local()
+            || !args.is_empty()
+            || !matches!(self.types.expr_adjustments(base),
+                [Step {kind: Adjust::Deref(DerefAdjustKind::Builtin),target}] if *target==owner)
+        {
+            return Err(bad);
+        }
+        let index = self.types.field_index(field.hir_id);
+        let def = adt.non_enum_variant().fields.get(index).ok_or(bad)?;
+        if def.name != ident.name || def.ty(self.cx, args) != self.types.expr_ty(field) {
+            return Err(bad);
+        }
+        let token = self.file.written(ident.span)?;
+        self.charge(place.token);
+        Ok(Form::FieldAddress {
+            source: place,
+            field: crate::steps::history::ProjectedField {
+                index: index.index(),
+                token,
+                name: self.file.snippet(token).to_owned(),
+            },
+        })
+    }
+
     // All accepted implicit borrows have one of two shapes:
     // borrow this named value, or dereference once and then borrow.
     fn autoref(&self, e: &hir::Expr<'tcx>) -> Check<(Ty<'tcx>, BorrowKind)> {

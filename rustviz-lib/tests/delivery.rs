@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "named_fields",
+            include_str!("../../rustviz-plugin/steps/41/named_fields.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "saved_field",
+            include_str!("../../rustviz-plugin/steps/41/saved_field.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "spelled_field",
+            include_str!("../../rustviz-plugin/steps/41/spelled_field.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "field_bound",
+            include_str!("../../rustviz-plugin/steps/41/field_bound.rs"),
+            (2, 0, 0),
+        ),
+        (
             "operand_sites",
             include_str!("../../rustviz-plugin/steps/40/operand_sites.rs"),
             (4, 0, 0),

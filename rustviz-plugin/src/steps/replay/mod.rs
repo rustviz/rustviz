@@ -370,6 +370,42 @@ impl<'tcx> Machine<'_, 'tcx> {
         place: mir::Place<'tcx>,
         span: Span,
     ) -> Check<Value> {
+        if let [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)] =
+            place.projection.as_ref()
+        {
+            let (source, token) = self.outline.projection.take().ok_or(Error::Operand)?;
+            let outer = site(self.file, span)?;
+            if kind != mir::BorrowKind::Shared
+                || self.outline.named(place.local) != Some(source.slot)
+                || source.slot != 0
+                || source.token.start < outer.start
+                || source.token.end > token.start
+                || token.end > outer.end
+            {
+                return Err(Error::Binding);
+            }
+            let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
+            let field = ProjectedField {
+                index: index.index(),
+                name: self.file.snippet(token).to_owned(),
+                token,
+            };
+            let row = source.token.first;
+            let id = self.record(
+                token.end,
+                row,
+                Read {
+                    source,
+                    receipt,
+                    mode: Mode::Field(field),
+                },
+            );
+            return Ok(Value {
+                constant: None,
+                input: Input::From(id),
+                row: Some(row),
+            });
+        }
         let access = lowered::access(kind, place, span).map_err(|_| Error::Operand)?;
         if access.through {
             if self.outline.named(place.local).is_none() {
@@ -887,6 +923,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Choices);
         }
         if !self.outline.borrows.is_empty()
+            || self.outline.projection.is_some()
             || !self.outline.stores.is_empty()
             || !self.outline.builds.is_empty()
             || !self.outline.calculations.is_empty()

@@ -287,7 +287,65 @@ fn losses(h: &History) -> Result<()> {
     Ok(())
 }
 
+// Read the field projection retained on the MIR Ref. Check both
+// underlined tokens, ignoring grouping and comments inside its span.
+// A later shared reborrow has only Deref, so it cannot provide a
+// second instance of this projection.
+fn returned_field(file: &File, proof: &Proof) -> Result<()> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+
+    let mut actual = proof.loans.fields();
+    for e in &proof.observed.events {
+        let Read {
+            source,
+            mode: Mode::Field(field),
+            ..
+        } = &e.action
+        else {
+            continue;
+        };
+        let (index, span) = actual.next().context("missing field instruction")?;
+        ensure!(
+            index == field.index && source.slot == 0,
+            "wrong projected field"
+        );
+        let outer = file.site(span).context("missing address span")?;
+        let mut offset = outer.start;
+        let mut parts = Vec::new();
+        for t in tokenize(file.snippet(outer), FrontmatterAllowed::No) {
+            let start = offset;
+            offset += t.len as usize;
+            if matches!(
+                t.kind,
+                K::Whitespace
+                    | K::BlockComment { .. }
+                    | K::LineComment { .. }
+                    | K::OpenParen
+                    | K::CloseParen
+            ) {
+                continue;
+            }
+            parts.push(file.range(start, offset).context("missing address token")?);
+        }
+        let [ampersand, base, dot, last] = parts[..] else {
+            bail!("expected shared field address")
+        };
+        ensure!(
+            file.snippet(ampersand) == "&"
+                && base == source.token
+                && last == field.token
+                && file.snippet(dot) == "."
+                && file.snippet(base) == "self"
+                && file.snippet(last) == field.name,
+            "wrong field tokens"
+        );
+    }
+    ensure!(actual.next().is_none(), "unexplained field instruction");
+    Ok(())
+}
+
 pub(super) fn verify(file: &File, proof: &Proof) -> Result<()> {
+    returned_field(file, proof)?;
     results(file, proof)?;
     arguments(&proof.observed)?;
     losses(&proof.observed)

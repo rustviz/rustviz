@@ -78,6 +78,8 @@ pub(super) struct Outline {
     pub builds: VecDeque<super::construction::SiteOfBuild>,
     pub stores: VecDeque<Store>,
     pub borrows: VecDeque<Place>,
+    /// Only the two source tokens. MIR supplies the field index.
+    pub projection: Option<(Place, Site)>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
@@ -572,16 +574,28 @@ impl Outline {
         syntax.addresses.sort_by_key(|e| e.span.lo());
         syntax.addresses.dedup_by_key(|e| e.hir_id);
         let mut borrows = VecDeque::new();
+        let mut projection = None;
         for expression in syntax.addresses {
-            let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
+            let (base, field) = match expression.kind {
+                E::Field(e, ident) => (e, Some(site(file, ident.span)?)),
+                _ => (expression, None),
+            };
+            let E::Path(hir::QPath::Resolved(_, p)) = base.kind else {
                 return Err(Error::Binding);
             };
             let Res::Local(id) = p.res else {
                 return Err(Error::Binding);
             };
             let slot = *ids.get(&id).ok_or(Error::Binding)?;
-            let token = token(file, expression.span, false)?;
-            borrows.push_back(Place { slot, token });
+            let token = token(file, base.span, false)?;
+            let place = Place { slot, token };
+            if let Some(field) = field {
+                if projection.replace((place, field)).is_some() {
+                    return Err(Error::Binding);
+                }
+            } else {
+                borrows.push_back(place);
+            }
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
@@ -785,6 +799,7 @@ impl Outline {
             vars,
             slot,
             borrows,
+            projection,
             stores: stores.into(),
             calculations: calculations.into(),
             calls,

@@ -168,6 +168,10 @@ pub(super) enum Form {
     },
     Literal(Site),
     Read(Place),
+    FieldAddress {
+        source: Place,
+        field: super::history::ProjectedField,
+    },
     Borrow {
         #[serde(flatten)]
         source: Place,
@@ -348,6 +352,7 @@ fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
 // their result along. A store, return or discard finishes the chain.
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
+    Return,
     Finish,
     Field,
     Argument,
@@ -1000,7 +1005,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             // A bare unit Self can disappear into an operand.
             // Require a materialized value for this spelling.
             E::Path(ref q)
-                if usage != Use::Finish
+                if !matches!(usage, Use::Finish | Use::Return)
                     && matches!(self.types.qpath_res(q, e.hir_id), Res::SelfCtor(_)) =>
             {
                 return Err((Expression, e.span))
@@ -1022,6 +1027,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                     self.charge(place.token);
                 }
                 Form::Read(place)
+            }
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place)
+                if usage == Use::Return && !slice && matches!(place.kind, E::Field(..)) =>
+            {
+                self.field_address(place)?
             }
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) => {
                 let source = self.place(place)?;
@@ -1084,7 +1094,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
-        if matches!(usage, Use::Finish | Use::Field)
+        if matches!(usage, Use::Return | Use::Finish | Use::Field)
             || ty.marked_result()
             || (ty.is_reference() && matches!(form, Form::Call { .. }))
         {
@@ -1144,7 +1154,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let scope = r.block(block, true, Use::Finish)?;
+    let scope = r.block(block, true, Use::Return)?;
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }

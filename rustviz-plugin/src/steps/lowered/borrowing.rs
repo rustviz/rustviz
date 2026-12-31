@@ -1,6 +1,6 @@
-//! Only direct borrows of named whole values and builtin pointer
-//! dereferences. A method consumes a fresh loan or, for a String
-//! view, a saved shared reference checked during operand replay.
+//! Direct borrows of whole values, builtin pointer dereferences and
+//! one field returned through a shared receiver. A method consumes
+//! a fresh loan or a saved pointer checked during operand replay.
 use super::*;
 use crate::steps::history::{Access, BorrowKind};
 
@@ -29,15 +29,72 @@ pub(super) enum Receiver {
     SharedCopy,
 }
 
+// A projection through &self is one of rustc's untracked shared
+// reborrows. It must supply a reference to the declared field type.
+fn check_field<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    dst: mir::Local,
+    kind: mir::BorrowKind,
+    p: Place<'tcx>,
+    at: Span,
+) -> Check<()> {
+    let bad = (Projection, at);
+    let [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(i, field)] = p.projection.as_ref()
+    else {
+        return Err(bad);
+    };
+    let owner = b.source.def_id();
+    if kind != mir::BorrowKind::Shared
+        || p.local.index() != 1
+        || b.arg_count == 0
+        || tcx.def_kind(owner) != DefKind::AssocFn
+        || !tcx.associated_item(owner).is_method()
+        || tcx.inherent_impl_of_assoc(owner).is_none()
+        || (dst != mir::RETURN_PLACE
+            && (dst.index() <= b.arg_count || b.local_decls[dst].is_user_variable()))
+    {
+        return Err(bad);
+    }
+    let ty::Ref(_, base, mir::Mutability::Not) = *b.local_decls[p.local].ty.kind() else {
+        return Err(bad);
+    };
+    let ty::Adt(adt, args) = *base.kind() else {
+        return Err(bad);
+    };
+    if !adt.is_struct() || !adt.did().is_local() || !args.is_empty() {
+        return Err(bad);
+    }
+    let declared = adt
+        .non_enum_variant()
+        .fields
+        .get(*i)
+        .ok_or(bad)?
+        .ty(tcx, args);
+    if *field != declared
+        || [b.local_decls[dst].ty, b.return_ty()].iter().any(
+            |t| !matches!(*t.kind(),ty::Ref(_, target,mir::Mutability::Not) if target==declared),
+        )
+    {
+        return Err(bad);
+    }
+    Ok(())
+}
+
 // Check the two types at each Ref, including scratch reborrows.
 // Distinguish a fresh loan of a named place from a saved &T.
 pub(super) fn check<'tcx>(
+    tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     dst: mir::Local,
     kind: mir::BorrowKind,
     p: Place<'tcx>,
     at: Span,
 ) -> Check<Option<Receiver>> {
+    if p.projection.len() > 1 {
+        check_field(tcx, b, dst, kind, p, at)?;
+        return Ok(None);
+    }
     let mode = access(kind, p, at)?;
     let decl = &b.local_decls[p.local];
     let named = decl.is_user_variable() || (1..=b.arg_count).contains(&p.local.index());

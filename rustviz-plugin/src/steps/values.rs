@@ -293,6 +293,7 @@ impl Frame<'_> {
             Form::Read(place) => {
                 self.read(*place, if e.ty.moves() { Mode::Move } else { Mode::Copy })
             }
+            Form::FieldAddress { source, field } => self.read(*source, Mode::Field(field.clone())),
             Form::Slice(value) => {
                 let p = self.expression(value, unit_end)?;
                 let Input::From(operand) = p.input else {

@@ -69,6 +69,12 @@ impl Evidence {
         self.slices.keys().copied()
     }
 
+    pub(in crate::steps) fn fields(&self) -> impl Iterator<Item = (usize, rustc_span::Span)> + '_ {
+        self.reborrows
+            .values()
+            .filter_map(|r| r.field.map(|index| (index, r.span)))
+    }
+
     pub(super) fn empty(&self) -> bool {
         self.slices.is_empty()
             && self.issues.is_empty()
@@ -102,6 +108,10 @@ struct Transition {
 #[derive(Debug, Serialize)]
 struct Reborrow {
     source: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<usize>,
+    #[serde(skip)]
+    span: rustc_span::Span,
     at: [usize; 2],
 }
 
@@ -613,9 +623,16 @@ impl<'tcx> Walk<'_, 'tcx> {
             let mut base = None;
             let mut trail = Vec::new();
             let (origin, from) = match &a.1 {
-                Rvalue::Ref(r, kind, p)
-                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
-                {
+                Rvalue::Ref(r, kind, p) if !p.projection.is_empty() => {
+                    let field = match p.projection.as_ref() {
+                        [mir::ProjectionElem::Deref] => None,
+                        [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)]
+                            if p.local.index() == 1 && *kind == mir::BorrowKind::Shared =>
+                        {
+                            Some(index.index())
+                        }
+                        _ => return Err(bad(i, "reborrow projection")),
+                    };
                     // Every reborrow needs its particular pointer and
                     // edge. BorrowSet ignores only the shared base.
                     let source = self
@@ -633,6 +650,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                         dest.index(),
                         Reborrow {
                             source: p.local.index(),
+                            field,
+                            span: s.source_info.span,
                             at: position(loc),
                         },
                     );
@@ -642,6 +661,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let ty::Ref(_, _, mutability) = *b.local_decls[p.local].ty.kind() else {
                         return Err(bad(i, "reborrow base"));
                     };
+                    if field.is_some()
+                        && (mutability.is_mut()
+                            || parent != Origin::Parameter(0)
+                            || !trail.is_empty())
+                    {
+                        return Err(bad(i, "field receiver"));
+                    }
                     if mutability.is_mut() {
                         let (index, region, public) = self.reserve(h, i, &issues)?;
                         if region != via
@@ -1288,6 +1314,54 @@ fn taking_a_slice_needs_both_edges_at_the_implicit_call() {
                 })
             ));
         }
+    });
+}
+
+#[test]
+fn a_field_reborrow_needs_the_edge_from_the_shared_receiver() {
+    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    with_compiler("41/named_fields", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d).ends_with("::right"))
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = m.trace().unwrap();
+        let mut facts = m.facts.input_facts.as_deref().unwrap().clone();
+        let actual = prove(&m, &facts, &mut h).unwrap();
+        let (&dst, field) = actual
+            .reborrows
+            .iter()
+            .find(|(_, v)| v.field.is_some())
+            .unwrap();
+        assert_eq!(field.source, 1);
+        assert_eq!(field.field, Some(1));
+        assert!(actual.issues.is_empty());
+        let path = &actual.flows[&dst];
+        let at = field.at;
+        let table = m.facts.location_table.as_ref().unwrap();
+        let loc = m
+            .path
+            .iter()
+            .copied()
+            .find(|loc| position(*loc) == at)
+            .unwrap();
+        let mid = table.mid_index(loc);
+        let before = facts.subset_base.len();
+        facts
+            .subset_base
+            .retain(|(a, b, p)| (a.as_usize(), b.as_usize()) != (path[0], path[1]) || *p != mid);
+        assert!(facts.subset_base.len() < before);
+        h.shared = Shared::default();
+        assert!(matches!(
+            prove(&m, &facts, &mut h),
+            Err(Error::Loan {
+                reason: "reborrow constraints",
+                ..
+            })
+        ));
     });
 }
 

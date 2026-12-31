@@ -513,7 +513,8 @@ fn instructions<'tcx>(
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    if let Some(mode) = borrowing::check(b, dst, kind, p, s.source_info.span)? {
+                    if let Some(mode) = borrowing::check(tcx, b, dst, kind, p, s.source_info.span)?
+                    {
                         receivers.insert(dst, mode);
                     }
                 }

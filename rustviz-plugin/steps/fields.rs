@@ -1,0 +1,184 @@
+//! A field reached through the shared receiver needs its own index
+//! and tokens. Callers still reason from lifetimes alone.
+use super::*;
+
+fn drawn(name: &str) -> Vec<Value> {
+    let rows = checked(name);
+    for r in &rows {
+        assert_eq!(r["decision"], "Inside", "{r}");
+        assert!(r["proof"]["Ok"].is_object(), "{r}");
+    }
+    rows
+}
+
+#[test]
+fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
+    for (name, row, index, field) in [
+        ("41/named_fields", 0usize, 0, "left"),
+        ("41/named_fields", 1, 1, "right"),
+        ("41/spelled_field", 0, 1, "r#type"),
+        ("41/saved_field", 0, 1, "1"),
+        ("41/field_bound", 0, 0, "n"),
+    ] {
+        let rows = drawn(name);
+        let r = &rows[row];
+        let h = &r["values"]["Ok"];
+        let events = h["events"].as_array().unwrap();
+        let k = events
+            .iter()
+            .position(|e| e["mode"]["Field"].is_object())
+            .unwrap();
+        let read = &events[k];
+        assert_eq!(read["op"], "Read");
+        assert_eq!(read["source"]["slot"], 0);
+        assert_eq!(read["mode"]["Field"]["index"], index);
+        assert_eq!(read["mode"]["Field"]["name"], field);
+        let ret = events.iter().find(|e| e["op"] == "Return").unwrap();
+        assert_eq!(ret["input"], json!({"From":k}));
+        let proof = &r["proof"]["Ok"]["loans"];
+        assert_eq!(proof["issues"], json!({}));
+        assert_eq!(h["shared"]["loans"], json!({}));
+        let projections = proof["reborrows"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|e| e.get("field").is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(projections.len(), 1);
+        assert_eq!(projections[0]["source"], 1);
+        assert_eq!(projections[0]["field"], index);
+        assert_eq!(
+            proof["promise"][0],
+            *proof["flows"]["0"].as_array().unwrap().last().unwrap()
+        );
+    }
+}
+
+#[test]
+fn the_two_field_calls_borrow_the_whole_receiver_until_their_own_last_uses() {
+    let rows = drawn("41/named_fields");
+    let h = &rows[2]["values"]["Ok"];
+    let src = include_str!("41/named_fields.rs");
+    let assign = "p=Pair{left:0,right:1};";
+    check_edit(src, h, 15, 0, "assign", assign, &[("E0506", 15, 14)]);
+    check_edit(src, h, 17, 0, "assign", assign, &[("E0506", 17, 15)]);
+    check_edit(src, h, 18, 0, "assign", assign, &[]);
+    check_edit(src, h, 19, 3, "read", "x;", &[("E0505", 18, 14)]);
+    check_edit(src, h, 19, 4, "read", "y;", &[("E0505", 18, 15)]);
+}
+
+#[test]
+fn the_original_owner_remains_required_through_the_return_and_slice() {
+    let rows = drawn("41/saved_field");
+    let h = &rows[1]["values"]["Ok"];
+    let src = include_str!("41/saved_field.rs");
+    assert_eq!(h["shared"]["slices"].as_array().unwrap().len(), 1);
+    check_edit(src, h, 16, 0, "take", "let probe=t;", &[("E0382", 17, 16)]);
+    check_edit(src, h, 16, 3, "read", "z;", &[]);
+    check_edit(src, h, 17, 3, "read", "z;", &[("E0505", 16, 12)]);
+}
+
+#[test]
+fn knowing_the_field_cannot_release_a_second_required_input_early() {
+    let rows = drawn("41/field_bound");
+    let src = include_str!("41/field_bound.rs");
+    let h = &rows[1]["values"]["Ok"];
+    let call = h["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["definition"] == "Key::get")
+        .unwrap();
+    assert_eq!(call["requires"][0]["position"], 0);
+    assert_eq!(call["requires"][1]["position"], 1);
+    check_edit(src, h, 13, 1, "assign", "y=1;", &[("E0506", 13, 12)]);
+    check_edit(src, h, 14, 1, "assign", "y=1;", &[]);
+    check_edit(src, h, 15, 2, "read", "r;", &[("E0506", 14, 12)]);
+}
+#[test]
+fn the_field_can_be_returned_from_a_block_with_two_unrelated_drops() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("exit.rs");
+    std::fs::write(
+        &path,
+        r#"#![allow(unused)]
+struct Container { n:u8 }
+type Alias=Container;
+impl Container{
+    fn read<'a>(self:&'a Alias) -> &'a u8 {
+        let a=String::new();
+        {
+            let b=String::new();
+            &self /* n */ . r#n
+        }
+    }
+    fn forward(&self)->&u8 {Self::read(self)}
+}
+"#,
+    )
+    .unwrap();
+    let rows = trace_path("checked", "exit", &path);
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("Container::read", "Inside"),
+            ("Container::forward", "Inside")
+        ]
+    );
+    let h = &rows[0]["values"]["Ok"];
+    let events = h["events"].as_array().unwrap();
+    let value = events
+        .iter()
+        .position(|x| x["mode"]["Field"]["name"] == "r#n")
+        .unwrap();
+    assert_eq!(events[value]["row"], 9);
+    assert_eq!(events[value + 1]["op"], "Return");
+    assert_eq!(events[value + 1]["input"], json!({"From":value}));
+    let drops = events
+        .iter()
+        .filter(|x| x["op"] == "Drop")
+        .map(|x| x["row"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(drops, [10, 11]);
+    let proof = &rows[0]["proof"]["Ok"];
+    assert_eq!(proof["drops"].as_array().unwrap().len(), 2);
+    assert_eq!(proof["loans"]["issues"], json!({}));
+    let page = output("page", "exit", &path);
+    for r in page["inventory"].as_array().unwrap() {
+        assert_eq!(r["drawn"], true, "{r}");
+    }
+    let pic = page["timeline_panel"].as_str().unwrap();
+    assert!(pic.contains("The caller receives an immutable reference to self.r#n."));
+}
+
+#[test]
+fn a_field_address_must_be_the_last_value_from_a_shared_receiver() {
+    let rows = membership(
+        "places",
+        r#"
+struct Data{ n:u8, s:String }
+struct Pair{ first:Data }
+impl Data{
+    fn direct(&self)->&u8{ &self.n }
+    fn saved(&self)->&u8{ let r=&self.n; r }
+    fn borrowed_mut(&mut self)->&u8{ &self.n }
+    fn slice(&self)->&str{ &self.s }
+    fn other(p:&Self)->&u8{ &p.n }
+}
+impl Pair { fn nested(&self)->&u8{ &self.first.n } }
+fn free(p:&Data)->&u8 { &p.n }
+"#,
+    );
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("Data::direct", "Inside"),
+            ("Data::saved", "Outside"),
+            ("Data::borrowed_mut", "Outside"),
+            ("Data::slice", "Outside"),
+            ("Data::other", "Outside"),
+            ("Pair::nested", "Outside"),
+            ("free", "Outside"),
+        ]
+    );
+}

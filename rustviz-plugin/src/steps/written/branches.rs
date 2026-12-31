@@ -197,9 +197,11 @@ fn expression(e: &Expr, control: bool) -> Result<Cost, crate::steps::Reason> {
             Label::Case { .. } => Match,
             _ => If,
         }),
-        Form::Borrow { .. } | Form::Slice(_) | Form::Format { .. } | Form::Build { .. } => {
-            Err(Branch)
-        }
+        Form::FieldAddress { .. }
+        | Form::Borrow { .. }
+        | Form::Slice(_)
+        | Form::Format { .. }
+        | Form::Build { .. } => Err(Branch),
         Form::Block(block) => scope(block, control),
         Form::Calculate { args, .. } | Form::Call { args, .. } => {
             for arg in args {

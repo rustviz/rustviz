@@ -937,7 +937,18 @@ impl Book<'_> {
             return;
         }
         let (dest, to, site) = self.destination(receiver);
-        let word = if matches!(from, Port::Function(_)) && ty.is_reference() {
+        let word = if let Read {
+            mode: Mode::Field(field),
+            ..
+        } = &self.h.events[id].action
+        {
+            Word::new(
+                Fact::Event(id),
+                Claim::FieldBorrow(field.name.clone()),
+                token,
+            )
+            .also(field.token)
+        } else if matches!(from, Port::Function(_)) && ty.is_reference() {
             self.result_word(id)
         } else {
             let claim = match from {

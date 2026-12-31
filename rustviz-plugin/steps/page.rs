@@ -63,6 +63,51 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn a_dashed_arrow_to_the_caller_names_and_underlines_the_projected_field() {
+    for (case, name, spans) in [
+        (
+            "41/named_fields",
+            "left",
+            json!([[[9, 29, 33]], [[9, 34, 38]]]),
+        ),
+        (
+            "41/named_fields",
+            "right",
+            json!([[[10, 30, 34]], [[10, 35, 40]]]),
+        ),
+        ("41/saved_field", "1", json!([[[7, 9, 13]], [[7, 14, 15]]])),
+        (
+            "41/spelled_field",
+            "r#type",
+            json!([[[10, 18, 22]], [[11, 13, 19]]]),
+        ),
+        ("41/field_bound", "n", json!([[[7, 9, 13]], [[7, 14, 15]]])),
+    ] {
+        let page = draw(case);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let text = format!("The caller receives an immutable reference to self.{name}.");
+        let mut arrows = marks(&doc, "arrow")
+            .filter(|a| a.attribute("data-tooltip-text") == Some(text.as_str()));
+        let arrow = arrows.next().unwrap();
+        assert!(arrows.next().is_none());
+        assert_eq!(arrow.attribute("data-rv-label"), Some("self"));
+        assert_eq!(arrow.attribute("data-rv-event"), Some("borrow"));
+        assert_eq!(arrow.attribute("data-rv-to-label"), Some("caller"));
+        assert_eq!(details(arrow)["pieces"], spans);
+        let path = arrow
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
+        assert_eq!(path.attribute("stroke-width"), Some("2"));
+        assert_eq!(path.attribute("stroke-dasharray"), Some("5 3"));
+        assert!(
+            !marks(&doc, "arrow").any(|a| a.attribute("data-rv-event") == Some("end_borrow")
+                && a.attribute("data-rv-to-label") == Some("self"))
+        );
+    }
+}
+
+#[test]
 fn underline_each_occurrence_of_an_argument_in_its_own_call() {
     let page = draw("40/operand_sites");
     let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

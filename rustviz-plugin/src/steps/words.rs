@@ -475,6 +475,7 @@ pub enum Claim {
     Move(String, To),
     Copy(String, To),
     SliceRead(String, To),
+    FieldBorrow(String),
     UnusedCopy(String),
     UnusedMove(String),
     UnusedResult(String, Kind),
@@ -934,6 +935,9 @@ impl Claim {
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
+            FieldBorrow(field) => {
+                format!("The caller receives an immutable reference to self.{field}.")
+            }
             SliceRead(x, to) => format!(
                 "A slice of the String that {x} refers to goes {}.",
                 to.phrase()
@@ -1300,6 +1304,7 @@ mod tests {
             (Copy(x(), To::DiscardingCall("id".into())), "x is copied into id. The reference it returns isn’t used."),
             (Move(x(), To::DiscardingCall("take".into())), "x moves into take. The reference it returns isn’t used."),
             (SliceRead(x(), To::DiscardingCall("pass".into())), "A slice of the String that x refers to goes into pass. The reference it returns isn’t used."),
+            (FieldBorrow("n".into()), "The caller receives an immutable reference to self.n."),
             (Copy(x(), To::Caller), "x is copied to the caller."),
             (UnusedCopy(x()), "x is copied, but the copy isn’t used."),
             (Move(x(), into_y()), "x moves into y."),

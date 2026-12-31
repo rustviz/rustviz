@@ -369,6 +369,7 @@ impl Geometry {
         if matches!(
             t.word.claim,
             Claim::Borrow { .. }
+                | Claim::FieldBorrow(_)
                 | Claim::CallBorrow { .. }
                 | Claim::Release { .. }
                 | Claim::Returned { .. }

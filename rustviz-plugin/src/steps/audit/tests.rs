@@ -851,8 +851,61 @@ fn taking_a_slice_and_copying_a_reference_have_different_claims() {
 }
 
 #[test]
+fn a_returned_field_needs_the_right_projection_and_the_right_token() {
+    use history::{Action, Mode};
+    alter_both(
+        "41/named_fields",
+        "Pair::left",
+        "wrong projected field",
+        |h| {
+            let field = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Read {
+                        mode: Mode::Field(f),
+                        ..
+                    } => Some(f),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(field.index, 0);
+            assert_eq!(field.name, "left");
+            field.index = 1;
+        },
+    );
+    alter_both(
+        "41/spelled_field",
+        "Flag::kind",
+        "wrong field tokens",
+        |h| {
+            let field = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Read {
+                        mode: Mode::Field(f),
+                        ..
+                    } => Some(f),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(field.name, "r#type");
+            field.token.start += 2;
+            field.name = "type".into();
+        },
+    );
+}
+
+#[test]
 fn the_page_checks_the_required_inputs_of_each_method_result() {
     for (source, old, new) in [
+        (
+            "41/named_fields",
+            "immutable reference to self.left.",
+            "immutable reference to self.right.",
+        ),
+        ("41/spelled_field", "[[11,13,19]]", "[[10,28,33]]"),
         (
             "39/elided_receiver",
             "using z keeps y borrowed.",
