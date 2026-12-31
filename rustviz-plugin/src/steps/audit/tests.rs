@@ -242,6 +242,31 @@ fn a_forwarding_sentence_dates_the_result() {
 }
 
 #[test]
+fn numbering_by_activation_is_wrong_even_if_every_label_agrees() {
+    with_compiler("8/names", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let f = records
+            .iter_mut()
+            .find(|r| r.name == "written")
+            .unwrap()
+            .written
+            .as_mut()
+            .ok()
+            .unwrap();
+        f.bindings[1].label = "x₃".into();
+        f.bindings[2].label = "x₂".into();
+        let p = page::render(&file, &records);
+        let error = publish(&file, &records, p).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("wrong declaration number"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
 fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
     with_compiler("8/names", |tcx| {
         let mut file = File::select(tcx, None).unwrap();

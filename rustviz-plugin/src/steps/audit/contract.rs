@@ -301,9 +301,18 @@ impl Contract {
         Ok(())
     }
 
-    fn declarations(&mut self, f: &Function) {
+    fn declarations(&mut self, f: &Function) -> Result<()> {
         for (slot, b) in f.bindings.iter().enumerate() {
-            let label = b.label.clone();
+            // Count earlier declaration tokens of this symbol. Using
+            // the proposed label throughout would also accept a page
+            // consistently numbered in order of initialization.
+            let same = f.bindings.iter().filter(|v| v.name == b.name);
+            let mut label = b.spelling.clone();
+            if same.clone().count() > 1 {
+                let rank = same.filter(|v| v.token.start <= b.token.start).count();
+                label.push_str(&super::super::words::number(rank));
+            }
+            ensure!(label == b.label, "wrong declaration number");
             let mut title = vec![Sentence::at(
                 Fact::Heading(slot),
                 Claim::Heading(label.clone(), b.ty),
@@ -347,6 +356,7 @@ impl Contract {
                 },
             });
         }
+        Ok(())
     }
 
     fn gaps(&mut self, f: &Function, h: &History, grid: &Grid) {
@@ -408,7 +418,7 @@ impl Contract {
         use Action::*;
         let (f, h) = (m.f, m.h);
         let mut c = Self::default();
-        c.declarations(f);
+        c.declarations(f)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
         let mut replacement = None;
