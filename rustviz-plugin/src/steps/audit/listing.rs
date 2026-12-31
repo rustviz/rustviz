@@ -1,6 +1,7 @@
 //! Recover the editable definitions from rustc, before using the
 //! proposed inventory. Several rustc byte ranges can have one path
 //! and several modules can have one rustc byte range.
+mod cost;
 mod names;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
@@ -113,6 +114,8 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 && r.heading == top,
             "wrong definition or source interval"
         );
+        cost::inspect(tcx, file, r).with_context(|| format!("limits for {}", r.name))?;
+        expression(tcx, file, r)?;
         if let Ok(f) = &r.written {
             for b in &f.bindings {
                 // Debug names and symbols are NFC. A leading r# is
@@ -187,4 +190,86 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::BlockAssignment => Notice::BlockAssignment,
         _ => Notice::Outside,
     })
+}
+
+// A construct-specific notice must have a witness at the exact
+// interval where the source reader stopped. Grouping can surround
+// the keyword. Neither a comment nor a generated match will do.
+fn expression(tcx: TyCtxt<'_>, file: &File, r: &Record) -> Result<()> {
+    use rustc_hir::{
+        self as hir,
+        intravisit::{self, Visitor},
+        ExprKind as E,
+    };
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let Err(e) = &r.written else { return Ok(()) };
+    if !matches!(
+        e.reason,
+        Reason::If | Reason::Match | Reason::BlockAssignment
+    ) {
+        return Ok(());
+    }
+    struct Find<'a> {
+        file: &'a File,
+        site: Site,
+        reason: Reason,
+        found: bool,
+    }
+    impl Find<'_> {
+        fn keyword(&self, keyword: &str) -> bool {
+            let text = self.file.snippet(self.site);
+            let mut i = 0;
+            tokenize(text, FrontmatterAllowed::No).any(|t| {
+                let start = i;
+                i += t.len as usize;
+                t.kind == K::Ident && &text[start..i] == keyword
+            })
+        }
+        fn at(&self, e: &hir::Expr<'_>) -> bool {
+            !e.span.from_expansion() && self.file.site(e.span) == Some(self.site)
+        }
+    }
+    impl<'tcx> Visitor<'tcx> for Find<'_> {
+        fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+            if self.found {
+                return;
+            }
+            self.found = match (self.reason, e.kind) {
+                (Reason::If, E::If(..)) => self.at(e) && self.keyword("if"),
+                (
+                    Reason::Match,
+                    E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix),
+                ) => self.at(e) && self.keyword("match"),
+                (Reason::BlockAssignment, E::Assign(_, rhs, _) | E::AssignOp(_, _, rhs))
+                    if self.at(rhs) =>
+                {
+                    if let E::Block(b, _) = rhs.kind {
+                        !b.span.from_expansion()
+                            && self.file.site(b.span).is_some_and(|at| {
+                                let s = self.file.snippet(at);
+                                at.start >= self.site.start
+                                    && at.end <= self.site.end
+                                    && s.starts_with('{')
+                                    && s.ends_with('}')
+                            })
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            };
+            if !self.found {
+                intravisit::walk_expr(self, e);
+            }
+        }
+    }
+    let mut finder = Find {
+        file,
+        site: e.site.context("no construct site")?,
+        reason: e.reason,
+        found: false,
+    };
+    finder.visit_body(tcx.hir_body_owned_by(r.def));
+    ensure!(finder.found, "no source witness for {:?}", e.reason);
+    Ok(())
 }

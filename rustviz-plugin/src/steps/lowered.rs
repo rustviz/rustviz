@@ -64,13 +64,13 @@ fn root_map<S: serde::Serializer>(roots: &[Root], s: S) -> Result<S::Ok, S::Erro
         .serialize(s)
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, PartialEq, Eq)]
 pub(super) struct Size {
-    locals: usize,
-    locations: usize,
-    rows: usize,
-    occurrences: usize,
-    path_cells: usize,
+    pub(super) locals: usize,
+    pub(super) locations: usize,
+    pub(super) rows: usize,
+    pub(super) occurrences: usize,
+    pub(super) path_cells: usize,
 }
 
 impl Size {

@@ -892,3 +892,60 @@ fn a_returned_constant_keeps_its_compiler_operand() {
         assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
     });
 }
+
+#[test]
+fn a_refusal_needs_the_source_interval_and_the_original_cost() {
+    use crate::steps::Reason;
+    with_compiler("15/notices", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records.iter_mut().find(|r| r.name == "pattern").unwrap();
+        r.written.as_mut().err().unwrap().reason = Reason::If;
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+    with_compiler("4/neighbors", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let busy = records
+            .iter()
+            .position(|r| matches!(r.decision, Decision::Crowded { .. }))
+            .unwrap();
+        let decision = records[busy].decision;
+        if let Decision::Crowded { transfers, .. } = &mut records[busy].decision {
+            *transfers += 1;
+        }
+        records[busy]
+            .written
+            .as_mut()
+            .ok()
+            .unwrap()
+            .busiest
+            .as_mut()
+            .unwrap()
+            .1 += 1;
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+        records[busy]
+            .written
+            .as_mut()
+            .ok()
+            .unwrap()
+            .busiest
+            .as_mut()
+            .unwrap()
+            .1 -= 1;
+        records[busy].decision = decision;
+        let good = records
+            .iter_mut()
+            .find(|r| r.decision == Decision::Inside)
+            .unwrap();
+        good.lowered.as_mut().ok().unwrap().size.occurrences = 1_200_001;
+        good.decision = Decision::TooLarge {
+            dimension: "uses",
+            measured: 1_200_001usize.saturating_mul(1_200_001),
+            limit: 1_200_000,
+        };
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+}
