@@ -9,7 +9,8 @@ from the same one-name statement.
 ## Which functions?
 
 Use the [straight path](1-membership.md), [blocks](8-scopes.md),
-[operations](9-operators.md) and [shared calls](11-calls.md).
+[operations](9-operators.md), [shared calls](11-calls.md) and
+[standard formatting](12-formatting.md).
 Extend ground types and admit two ordinary library calls. **Every use
 is of the whole thing.** This part can receive a pair from a parameter
 or a call. Constructing one from fields is a separate extension.
@@ -154,7 +155,13 @@ consume its projected flag and payload. Its definition, uses, operand
 copies, assertion and absence of other mentions still have to match.
 A public pair travels unprojected. Neither a new whole type nor a
 user-defined trait implementation enlarges the scalar operators or
-String methods.
+String methods. The formatting operand test remains on the preceding
+types in both readers, including through a shared reference. This
+keeps a user formatter out of the contract. Producing a String with
+`format!` and passing it to `Box::new` does use both rules. The
+formatting sink consumes its reference arguments before the resulting
+String moves to the box call. Its private tuple and borrow of an
+array remain entirely within the checked expansion.
 
 ## B and C · Which edits work?
 

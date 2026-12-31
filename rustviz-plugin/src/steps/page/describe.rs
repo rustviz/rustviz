@@ -302,7 +302,23 @@ pub(super) fn body(
                 mode: Mode::Update, ..
             } => {}
             Read { source, .. } | Borrow { source, .. } => {
-                b.tokens.push((source.token, Port::Column(source.slot)))
+                // The capture is a tooltip range inside a string.
+                // Its source is one literal, never a styled name.
+                let capture = h.shared.arguments.get(&id).is_some_and(|w| {
+                    let Call {
+                        format: Some(shape),
+                        ..
+                    } = &h.events[w.call].action
+                    else {
+                        return false;
+                    };
+                    shape
+                        .template
+                        .is_some_and(|s| s.start <= source.token.start && source.token.end <= s.end)
+                });
+                if !capture {
+                    b.tokens.push((source.token, Port::Column(source.slot)))
+                }
             }
             Compute { args, .. } => {
                 for arg in args {
@@ -476,6 +492,7 @@ impl Book<'_> {
             from,
             to,
             moved,
+            returns: vec![],
             word,
         });
         self.body.moments.push(Moment {
@@ -557,10 +574,8 @@ impl Book<'_> {
         }
     }
 
-    // A direct argument already says “until it returns”. It can
-    // discharge its end here only if its transfer is still the last
-    // mark before that return. Other ends at this same return are
-    // simultaneous, even when the page gives them distinct tracks.
+    // The final group of addresses and copies can share a return.
+    // Count every event back to this issue, including silent results.
     fn join_return(
         &mut self,
         id: Id,
@@ -578,19 +593,37 @@ impl Book<'_> {
         {
             return false;
         }
+        let Holder::Argument { call, .. } = end.by else {
+            return false;
+        };
         let moments = &mut self.body.moments;
-        let Some(m) = moments.iter_mut().rev().find(|m| {
+        // Earlier ends at this same return are simultaneous.
+        let Some(last) = moments.iter().rposition(|m| {
             let fact = m.dots.first().map(|d| d.words[0].fact);
             !matches!(fact, Some(Fact::Release(i)) if self.h.shared.ends[i].after == end.after)
         }) else {
             return false;
         };
-        let Some(arrow) = &mut m.arrow else {
+        let Some(first) = (last + 1).checked_sub(end.after - issue) else {
             return false;
         };
-        if m.row != row || arrow.word.fact != Fact::Event(issue) {
-            return false;
+        for (i, m) in (issue..end.after).zip(&moments[first..=last]) {
+            // Only a direct borrow or a copied variable produces
+            // a nonmoving arrow from a column into this very call.
+            if m.row != row
+                || !m.arrow.as_ref().is_some_and(|a| {
+                    a.to == Port::Function(call)
+                        && matches!(a.from, Port::Column(_))
+                        && !a.moved
+                        && matches!(a.word.fact, Fact::Event(k) | Fact::Direct(k, _) if k == i)
+                })
+            {
+                return false;
+            }
         }
+        moments[last].arrow.as_mut().unwrap().returns.push(owner);
+        let m = &mut moments[first];
+        let arrow = m.arrow.as_mut().unwrap();
         let both = Fact::Direct(issue, id);
         for word in [&mut arrow.word, &mut m.dots[0].words[0]] {
             let Claim::CallBorrow { still: remains, .. } = &mut word.claim else {
@@ -599,8 +632,8 @@ impl Book<'_> {
             *remains = still;
             word.fact = both;
         }
-        // If two addresses of the same owner went into this call,
-        // keep the column read-only up to the last visible end.
+        // A later argument can read this same owner. Only the last
+        // affected dot can restore write access, and only at return.
         let last = moments
             .iter_mut()
             .rev()
@@ -657,7 +690,7 @@ impl Book<'_> {
         .also(source.token);
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {
-                if w.call == call && w.issue == issue {
+                if w.call == call && w.keeps(issue) {
                     word = word.also(argument(self.h, arg));
                 }
             }

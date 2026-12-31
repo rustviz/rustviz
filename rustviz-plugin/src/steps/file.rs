@@ -87,6 +87,32 @@ impl File {
         self.site(span).ok_or((Reason::MissingSource, span))
     }
 
+    // An expanded statement can have just the macro's call site,
+    // without its semicolon. In particular the destruction of an
+    // unkept format! result needs the real statement terminator.
+    pub fn statement(&self, span: Span, semi: bool) -> Check<Site> {
+        if !span.from_expansion() {
+            return self.written(span);
+        }
+        let call = span.source_callsite();
+        let site = self.written(call)?;
+        if semi {
+            let mut hi = call.hi();
+            for t in tokenize(&self.text[site.end..], FrontmatterAllowed::No) {
+                hi = hi + BytePos(t.len);
+                match t.kind {
+                    K::Whitespace
+                    | K::BlockComment { .. }
+                    | K::LineComment { .. }
+                    | K::CloseParen => continue,
+                    K::Semi => return self.written(call.with_hi(hi)),
+                    _ => break,
+                }
+            }
+        }
+        Ok(site)
+    }
+
     // Read the actual MIR operand. Its enclosing parentheses have been
     // kept in the span. For an identifier or a literal we need just the
     // first meaningful token. For a callee retain the whole path.

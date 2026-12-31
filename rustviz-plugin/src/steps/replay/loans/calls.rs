@@ -22,7 +22,7 @@ pub(super) struct Formal {
 // need not be isolated. In particular, a named reference can supply
 // many different operands. An input here is a leaf, introduced just
 // once, never a universal or the region in another local's type.
-fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usize)> {
+pub(super) fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usize)> {
     let mut other: BTreeSet<_> = raw
         .universal_region
         .iter()
@@ -93,6 +93,15 @@ impl<'tcx> Walk<'_, 'tcx> {
             if call <= end || !self.events(i).contains(&call) {
                 return Err(bad(i, "return edge"));
             }
+            if matches!(
+                h.events[call].action,
+                Call {
+                    format: Some(_),
+                    ..
+                }
+            ) {
+                continue;
+            }
             let Call { args: inputs, .. } = &h.events[call].action else {
                 return Err(bad(i, "missing delivery"));
             };
@@ -158,7 +167,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .is_some()
                     || h.shared
                         .arguments
-                        .insert(operand, Waiting { issue, call })
+                        .insert(
+                            operand,
+                            Waiting {
+                                issue,
+                                call,
+                                through: None,
+                            },
+                        )
                         .is_some()
                 {
                     return Err(bad(i, "reused argument"));
@@ -187,7 +203,7 @@ fn each_formal_needs_its_own_edge_at_the_call() {
                 .unwrap();
             let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
             let inspect = |change: &dyn Fn(&mut PoloniusInput)| {
-                let mut m = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+                let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
                 let mut h = m.trace().unwrap();
                 let mut input = m.facts.input_facts.as_deref().unwrap().clone();
                 change(&mut input);

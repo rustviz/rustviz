@@ -117,6 +117,8 @@ pub(super) enum Action {
     Call {
         path: Site,
         definition: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<super::formatting::Format>,
         args: Vec<Input>,
         result: Kind,
     },
@@ -281,6 +283,16 @@ pub(super) enum Holder {
 pub(super) struct Waiting {
     pub issue: Id,
     pub call: Id,
+    /// Taking the address of r for formatting can also require
+    /// the existing loan behind the reference in r.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through: Option<Id>,
+}
+
+impl Waiting {
+    pub fn keeps(self, id: Id) -> bool {
+        self.issue == id || self.through == Some(id)
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]

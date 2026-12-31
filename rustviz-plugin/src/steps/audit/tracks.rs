@@ -26,7 +26,8 @@ pub(super) struct Geometry {
     order: BTreeMap<(Id, usize, usize), Px>,
     count: usize,
     releases: Vec<Id>,
-    joined: BTreeSet<Id>,
+    // Last argument -> first direct borrow height on each column.
+    joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
     closed: BTreeMap<Slot, Px>,
     closing: BTreeMap<Slot, usize>,
     barriers: BTreeSet<Id>,
@@ -53,7 +54,7 @@ impl Geometry {
             order: BTreeMap::new(),
             count: h.events.len(),
             releases: h.shared.ends.iter().map(|e| e.after).collect(),
-            joined: BTreeSet::new(),
+            joined: BTreeMap::new(),
             closed: BTreeMap::new(),
             barriers: h.departures().map(|c| c.cut).collect(),
             closing: h
@@ -133,8 +134,9 @@ impl Geometry {
             for sentence in &effect.words {
                 let id = match sentence.fact {
                     Fact::Event(i) => i,
-                    Fact::Direct(i, _) => {
-                        self.joined.insert(i);
+                    Fact::Direct(i, end) => {
+                        let last = self.releases[end] - 1;
+                        self.joined.entry(last).or_default().entry(s).or_insert(y);
                         i
                     }
                     Fact::Release(k) => self.release(k)?,
@@ -144,6 +146,39 @@ impl Geometry {
                     self.events.insert((s, id), y).is_none(),
                     "repeated event at dot"
                 );
+            }
+        }
+        Ok(())
+    }
+
+    // Never grant a write between the first direct borrow and
+    // the last input, even if that input is on another column.
+    pub fn joined_loans(
+        &self,
+        slot: Slot,
+        states: &mut BTreeMap<Px, Option<Access>>,
+    ) -> Result<()> {
+        for (&last, starts) in &self.joined {
+            let Some(&a) = starts.get(&slot) else {
+                continue;
+            };
+            let &b = self
+                .order
+                .get(&(last, usize::MAX, 0))
+                .context("missing last argument")?;
+            ensure!(a <= b, "argument before its borrow");
+            if matches!(
+                states.range(a..b).next_back(),
+                Some((_, Some(Access::ReadWrite)))
+            ) {
+                states.entry(b).or_insert(Some(Access::ReadWrite));
+            }
+            for (_, state) in states.range_mut(a..b) {
+                ensure!(
+                    matches!(state, Some(Access::Read | Access::ReadWrite)),
+                    "move during a call"
+                );
+                *state = Some(Access::Read);
             }
         }
         Ok(())
@@ -313,7 +348,7 @@ impl Geometry {
                     "effect sharing a return track"
                 );
             }
-            let joined = close == usize::MAX && self.joined.contains(&event);
+            let joined = close == usize::MAX && self.joined.contains_key(&event);
             previous = Some((y, release != 0 || joined));
         }
         for (&y, xs) in &self.signs {

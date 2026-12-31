@@ -1049,7 +1049,7 @@ fn cloning_for_replacement_ends_the_borrow_before_the_old_string_drops() {
 }
 
 #[test]
-fn a_joint_mark_never_crosses_another_transfer() {
+fn a_joint_mark_never_crosses_a_move() {
     let page = draw("11/returns");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let short = marks(&doc, "dot")
@@ -1092,31 +1092,93 @@ fn a_joint_mark_never_crosses_another_transfer() {
         .unwrap()
         - 6;
     assert!(start <= moved && moved < end && end < result);
+}
 
+fn center(dot: Node<'_, '_>) -> usize {
+    dot.first_element_child()
+        .unwrap()
+        .attribute("cy")
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn read_only_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
+    assert!(from < to);
+    assert!(marks(doc, "connector").any(|c| {
+        c.attribute("data-rv-label") == Some(name)
+            && c.attribute("data-rv-state") == Some("partial_privilege")
+            && c.first_element_child()
+                .unwrap()
+                .attribute("points")
+                .unwrap()
+                .split_whitespace()
+                .map(|p| p.split_once(',').unwrap().1.parse::<usize>().unwrap())
+                .eq([from, to])
+    }));
+}
+
+#[test]
+fn two_addresses_share_a_return_but_keep_both_issues() {
     let pair = draw("11/holders");
     let doc = Document::parse(pair["timeline_panel"].as_str().unwrap()).unwrap();
-    let mut facts = marks(&doc, "dot")
+    let dots = marks(&doc, "dot")
         .filter(|&n| at(n, "29", "x"))
-        .map(|n| {
-            let y = n
-                .first_element_child()
-                .unwrap()
-                .attribute("cy")
-                .unwrap()
-                .parse::<usize>()
-                .unwrap();
-            (y, details(n)["items"][0]["fact"].clone())
-        })
         .collect::<Vec<_>>();
-    facts.sort_by_key(|d| d.0);
+    assert_eq!(dots.len(), 2);
     assert_eq!(
-        facts.into_iter().map(|d| d.1).collect::<Vec<_>>(),
-        [
-            json!({"Event":1}),
-            json!({"Direct":[2,1]}),
-            json!({"Release":0})
-        ]
+        details(dots[0])["items"][0]["fact"],
+        json!({"Direct":[1,0]})
     );
+    assert_eq!(
+        details(dots[1])["items"][0]["fact"],
+        json!({"Direct":[2,1]})
+    );
+    read_only_between(&doc, "x", center(dots[0]), center(dots[1]));
+    let next = marks(&doc, "line").find(|&n| at(n, "29", "x")).unwrap();
+    assert_eq!(next.attribute("data-rv-state"), Some("full_privilege"));
+}
+
+#[test]
+fn a_copy_can_date_the_return_but_a_silent_result_cannot() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("siblings.rs");
+    std::fs::write(
+        &file,
+        r#"fn choose(a: &i32, b: i32, c: i32) -> i32 { c }
+fn id(b: i32) -> i32 { b }
+fn copies(mut x: i32, y: i32) {
+    x = choose(&x, y, y);
+    x = choose(&x, x, y);
+    x = choose(&x, y, id(2));
+    x = choose(&x, y, 1 + 2);
+}"#,
+    )
+    .unwrap();
+    let page = output("page", "siblings", &file);
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for row in ["4", "5"] {
+        let x = marks(&doc, "dot")
+            .filter(|&n| at(n, row, "x"))
+            .collect::<Vec<_>>();
+        let y = marks(&doc, "dot")
+            .filter(|&n| at(n, row, "y"))
+            .collect::<Vec<_>>();
+        assert_eq!(x.len() + y.len(), 4);
+        assert!(details(x[0])["items"][0]["fact"]["Direct"].is_array());
+        let last_input = center(*y.last().unwrap());
+        read_only_between(&doc, "x", center(x[0]), last_input);
+        assert!(last_input < center(*x.last().unwrap()));
+    }
+    for row in ["6", "7"] {
+        let x = marks(&doc, "dot")
+            .filter(|&n| at(n, row, "x"))
+            .collect::<Vec<_>>();
+        assert_eq!(x.len(), 3);
+        assert!(details(x[0])["items"][0]["fact"]["Event"].is_number());
+        assert!(details(x[1])["items"][0]["fact"]["Release"].is_number());
+        assert!(center(x[1]) < center(x[2]));
+    }
 }
 
 #[test]
@@ -1179,6 +1241,96 @@ fn an_end_names_just_its_own_borrow_and_never_hides_a_block() {
     assert!(on("29")
         .iter()
         .all(|(_, text, _)| !text.contains("still borrowed")));
+}
+
+#[test]
+fn captures_are_ranges_in_literals_and_explicit_arguments_are_names() {
+    let page = draw("12/templates");
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrow = |line, word| {
+        details(
+            marks(&doc, "arrow")
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(line)
+                        && n.attribute("data-tooltip-text") == Some(word)
+                })
+                .unwrap(),
+        )
+    };
+    let x = arrow("4", "println! borrows x immutably until it returns.");
+    let y = arrow("4", "println! borrows y immutably until it returns.");
+    assert_eq!(x["pieces"], json!([[[4, 15, 16]], [[4, 4, 12]]]));
+    assert_eq!(y["pieces"], json!([[[4, 33, 34]], [[4, 4, 12]]]));
+    assert_eq!(y["items"][0]["fact"], json!({"Direct":[2,0]}));
+    assert_eq!(x["items"][0]["fact"], json!({"Direct":[3,1]}));
+    let dots = marks(&doc, "dot")
+        .filter(|n| n.attribute("data-rv-line") == Some("4"))
+        .map(center)
+        .collect::<Vec<_>>();
+    assert_eq!(dots.len(), 2);
+    assert_eq!(dots[0], dots[1]);
+    let cafe = arrow("15", "println! borrows café immutably until it returns.");
+    assert_eq!(cafe["pieces"], json!([[[15, 19, 23]], [[15, 4, 12]]]));
+    let template = code
+        .descendants()
+        .find(|el| {
+            el.attribute("class") == Some("string")
+                && el.text().is_some_and(|t| t.contains("{café:?}"))
+        })
+        .unwrap();
+    assert!(template.attribute("data-hash").is_none());
+    assert!(template.children().all(|child| child.is_text()));
+}
+
+#[test]
+fn one_release_arrow_links_both_captures_and_the_original_borrow() {
+    let page = draw("12/borrowed");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let word = "println! has returned, so this immutable borrow of x ends here.";
+    let end = marks(&doc, "arrow")
+        .find(|n| n.attribute("data-tooltip-text") == Some(word))
+        .unwrap();
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[6, 4, 12]], [[4, 13, 14]], [[6, 15, 16]], [[6, 19, 20]]])
+    );
+    assert_eq!(
+        marks(&doc, "arrow")
+            .filter(|n| n.attribute("data-rv-line") == Some("6"))
+            .count(),
+        3
+    );
+    assert!(
+        marks(&doc, "arrow").all(|n| n.attribute("data-rv-line") != Some("12")
+            || n.attribute("data-tooltip-text") != Some(word))
+    );
+    // On line 23 both direct arguments include their own ends.
+    // Only the earlier loan behind r gets an arrow back to x.
+    for kind in ["dot", "arrow"] {
+        let facts = marks(&doc, kind)
+            .filter(|n| n.attribute("data-rv-line") == Some("23"))
+            .map(|n| details(n)["items"][0]["fact"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            facts,
+            [
+                json!({"Direct":[4,1]}),
+                json!({"Direct":[5,2]}),
+                json!({"Release":0})
+            ]
+        );
+    }
+    let page = draw("12/printing");
+    assert!(page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("report! borrows x immutably until it returns."));
+    let page = draw("12/formatting");
+    assert!(page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("The String that x owned is dropped here. format! moves a String into x."));
 }
 
 #[test]
