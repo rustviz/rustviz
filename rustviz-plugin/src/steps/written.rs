@@ -267,9 +267,23 @@ fn syntax(tcx: TyCtxt<'_>, span: Span, bangs: &mut BTreeSet<BytePos>) -> Check<(
 // Normalization can erase part of a type, including an entire
 // anonymous body in an alias argument. Check the written declaration
 // and the annotations and paths of this body before relying on types.
-struct WrittenTypes;
+struct WrittenTypes<'tcx> {
+    tcx: TyCtxt<'tcx>,
+    // An underscore alone in angle brackets can stand for either
+    // a type or a constant. Only the declaration can settle it.
+    type_arguments: std::collections::HashSet<hir::HirId>,
+}
 
-impl<'hir> Visitor<'hir> for WrittenTypes {
+impl<'tcx> WrittenTypes<'tcx> {
+    fn new(tcx: TyCtxt<'tcx>) -> Self {
+        Self {
+            tcx,
+            type_arguments: Default::default(),
+        }
+    }
+}
+
+impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     type Result = ControlFlow<Span>;
 
     // A binder such as for<'a> fn(i32) declares a lifetime
@@ -292,6 +306,73 @@ impl<'hir> Visitor<'hir> for WrittenTypes {
         } else {
             ControlFlow::Break(lt.ident.span)
         }
+    }
+
+    fn visit_path_segment(&mut self, seg: &'hir hir::PathSegment<'hir>) -> Self::Result {
+        use ty::GenericParamDefKind as Param;
+        if let Some(args) = seg.args.filter(|a| {
+            a.args
+                .iter()
+                .any(|a| matches!(a, hir::GenericArg::Infer(_)))
+        }) {
+            if let Res::Def(kind, mut def) = seg.res {
+                if matches!(kind, DefKind::Ctor(..)) {
+                    def = self.tcx.parent(def);
+                }
+                if self.tcx.def_kind(def) == DefKind::Variant {
+                    def = self.tcx.parent(def);
+                }
+                if matches!(
+                    self.tcx.def_kind(def),
+                    DefKind::Struct
+                        | DefKind::Union
+                        | DefKind::Enum
+                        | DefKind::TyAlias
+                        | DefKind::AssocTy
+                        | DefKind::Trait
+                        | DefKind::TraitAlias
+                        | DefKind::Fn
+                        | DefKind::AssocFn
+                ) {
+                    let sig = self.tcx.generics_of(def);
+                    let params = sig.own_params.iter().filter(|p| {
+                        !matches!(p.kind, Param::Lifetime) && !(p.index == 0 && sig.has_self)
+                    });
+                    let explicit = args
+                        .args
+                        .iter()
+                        .filter(|a| !matches!(a, hir::GenericArg::Lifetime(_)));
+                    for (p, a) in params.zip(explicit) {
+                        if let (Param::Type { .. }, hir::GenericArg::Infer(arg)) = (&p.kind, a) {
+                            self.type_arguments.insert(arg.hir_id);
+                        }
+                    }
+                }
+            }
+        }
+        hir::intravisit::walk_path_segment(self, seg)
+    }
+
+    fn visit_infer(
+        &mut self,
+        id: hir::HirId,
+        at: Span,
+        kind: hir::intravisit::InferKind<'hir>,
+    ) -> Self::Result {
+        use hir::intravisit::InferKind;
+        match kind {
+            InferKind::Ty(_) => ControlFlow::Continue(()),
+            InferKind::Ambig(_) if self.type_arguments.remove(&id) => ControlFlow::Continue(()),
+            _ => ControlFlow::Break(at),
+        }
+    }
+
+    fn visit_param_bound(&mut self, b: &'hir hir::GenericBound<'hir>) -> Self::Result {
+        ControlFlow::Break(b.span())
+    }
+
+    fn visit_poly_trait_ref(&mut self, b: &'hir hir::PolyTraitRef<'hir>) -> Self::Result {
+        ControlFlow::Break(b.span)
     }
 
     fn visit_const_arg(&mut self, c: &'hir hir::ConstArg<'hir, hir::AmbigArg>) -> Self::Result {
@@ -342,7 +423,7 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>
     {
         return Err((Generic, sig.span));
     }
-    if let ControlFlow::Break(at) = WrittenTypes.visit_fn_decl(sig.decl) {
+    if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_fn_decl(sig.decl) {
         return Err((Type, at));
     }
     let signature = tcx
@@ -841,6 +922,29 @@ impl<'tcx> Reader<'_, 'tcx> {
             .push(slot);
     }
 
+    // The HIR of (a, b) = t is itself a block, even in u = ((a, b) = t).
+    // Require the delimiters of a source block before naming one.
+    fn block_rhs(&self, rhs: &hir::Expr<'tcx>) -> Check<()> {
+        let E::Block(block, _) = rhs.kind else {
+            return Ok(());
+        };
+        if rhs.span.from_expansion() {
+            return Err((Expansion, rhs.span));
+        }
+        let text = self.file.snippet(self.file.written(block.span)?);
+        let synthesized = matches!(
+            block.stmts.first().map(|s| &s.kind),
+            Some(hir::StmtKind::Let(local))
+                if matches!(local.source, hir::LocalSource::AssignDesugar)
+        );
+        let why = if !synthesized && text.starts_with('{') && text.ends_with('}') {
+            BlockAssignment
+        } else {
+            Expression
+        };
+        Err((why, rhs.span))
+    }
+
     fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
         use hir::BinOpKind as B;
         use Operator as O;
@@ -913,16 +1017,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, e.span));
         }
         if compound {
-            if matches!(right.kind, E::Block(..)) {
-                return Err((
-                    if right.span.from_expansion() {
-                        Expansion
-                    } else {
-                        BlockAssignment
-                    },
-                    right.span,
-                ));
-            }
+            self.block_rhs(right)?;
             let target = self.place(left)?;
             let base = self.pending.len();
             let value = Box::new(self.expr(right, Use::Arithmetic)?);
@@ -998,12 +1093,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             // Replacement of a value after an inner close cannot
             // share a row with a move made before that close.
-            E::Assign(_, rhs, _)
-                if !rhs.span.from_expansion() && matches!(rhs.kind, E::Block(..)) =>
-            {
-                return Err((BlockAssignment, rhs.span))
-            }
             E::Assign(left, right, _) => {
+                if !right.span.from_expansion() {
+                    self.block_rhs(right)?;
+                }
                 let value = Box::new(self.expr(right, Use::Finish)?);
                 let target = self.place(left)?;
                 self.installation(target.slot, left.span)?;
@@ -1036,7 +1129,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     let mut bangs = BTreeSet::new();
     let result = signature(tcx, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
-    if let ControlFlow::Break(at) = WrittenTypes.visit_body(body) {
+    if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_body(body) {
         return Err((Type, at));
     }
     let mut r = Reader {

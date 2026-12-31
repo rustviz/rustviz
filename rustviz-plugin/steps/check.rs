@@ -2011,3 +2011,58 @@ fn after(x:i32) -> i32 { x }
 mod construction;
 mod vectors;
 mod wholes;
+
+#[test]
+fn can_infer_a_type_but_cannot_hide_a_constant_or_bound() {
+    let rows = membership(
+        "inferred_kinds",
+        r#"
+trait Get { type T; }
+impl Get for [u8;3] { type T=i32; }
+struct Size<const N:usize>;
+impl Get for Size<3> { type T=i32; }
+trait M {}
+impl Get for dyn M + Send { type T=i32; }
+fn before(){ let p:Option<_>=Some(1); }
+fn array(){ let x:<[u8; _] as Get>::T=1; }
+fn const_arg(){ let x:<Size<_> as Get>::T=1; }
+fn bounds(){ let x:<dyn M + Send as Get>::T=1; }
+fn after(){ let t:_=5; }
+"#,
+    );
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("before", "Inside"),
+            ("array", "Outside"),
+            ("const_arg", "Outside"),
+            ("bounds", "Outside"),
+            ("after", "Inside")
+        ]
+    );
+    for r in &rows[1..4] {
+        assert_eq!(r["written"]["Err"]["reason"], "Type", "{r}");
+    }
+}
+
+#[test]
+fn only_actual_braces_justify_a_block_notice() {
+    let rows = membership(
+        "assignment_blocks",
+        r#"
+fn wild(mut u:()){ u=(_=5); }
+fn tuple(mut u:(), mut x: i32){ u=((x,_)=(3,4)); }
+fn unit(mut u:()){ u={ () }; }
+fn compound(mut n:i32){ n+={1}; }
+"#,
+    );
+    for (row, why) in rows.iter().zip([
+        "Expression",
+        "Expression",
+        "BlockAssignment",
+        "BlockAssignment",
+    ]) {
+        assert_eq!(row["written"]["Err"]["reason"], why, "{row}");
+    }
+    assert_eq!(rows.len(), 4);
+}
