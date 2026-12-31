@@ -337,24 +337,28 @@ const Description: React.FC = () => (
     <h3>Annotation markers</h3>
     <ul>
       <li>
-        <code>// rustviz: skip</code> on a <code>let</code> or <code>fn</code>{' '}
-        line leaves the source visible and skips the whole function’s timeline.
+        <code>// rustviz: skip</code> on a function heading keeps the code
+        and leaves out its timeline. On a <code>let</code> it asks to leave
+        out that variable. If another explanation needs it, it stays.
       </li>
       <li>
-        <code>// rustviz: hide</code> on a function heading also hides its
-        source lines unless they share a line with other code.
+        <code>// rustviz: hide</code> on a function heading asks to hide
+        the whole function. It stays if removing it could change how you
+        read the remaining code.
       </li>
     </ul>
     <h3>Known limitations</h3>
     <p>
       This lesson covers simple moves and copies of <code>String</code>,{' '}
       integers, <code>f32</code>, <code>f64</code>, <code>char</code>,{' '}
-      <code>bool</code> and <code>()</code>. It checks the program with
+      <code>bool</code> and <code>()</code>. It also shows shared borrows,
+      calls, simple uses of <code>println!</code> and whole values such as
+      tuples, structs, enums, boxes and vectors. It checks the program with
       the Rust compiler without running it.
     </p>
     <p>
-      Functions with borrows, branches, loops, closures or macros such as{' '}
-      <code>println!</code> may have no timeline. Look for the explanation
+      Functions with mutable borrows, field access, branches, loops or
+      closures may have no timeline. Look for the explanation
       beside the diagram. Other functions in the file can still be drawn.
     </p>
     <p>
