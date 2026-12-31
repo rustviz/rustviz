@@ -124,11 +124,12 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
             .unwrap();
         let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let mut h = values::evaluate(&f).unwrap();
-        let proof = check(tcx, &file, def, &f, &h).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let proof = check(tcx, &file, def, &f, &h, &chain.arithmetic).unwrap();
         assert_eq!(proof.drops.len(), 3);
         h.events[0].row += 1;
         assert!(matches!(
-            check(tcx, &file, def, &f, &h),
+            check(tcx, &file, def, &f, &h, &chain.arithmetic),
             Err(Error::Different {
                 section: "events",
                 index: 0,
@@ -136,10 +137,10 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
             })
         ));
         h.events[0].row -= 1;
-        let mut missing = Machine::load(tcx, &file, def, &f).unwrap();
+        let mut missing = Machine::load(tcx, &file, def, &f, &chain.arithmetic).unwrap();
         missing.retained.pop_front().unwrap();
         assert!(matches!(missing.verify(&h), Err(Error::RuntimeDrop)));
-        let mut swapped = Machine::load(tcx, &file, def, &f).unwrap();
+        let mut swapped = Machine::load(tcx, &file, def, &f, &chain.arithmetic).unwrap();
         swapped.retained.swap(0, 1);
         assert!(matches!(swapped.verify(&h), Err(Error::RuntimeDrop)));
     });

@@ -293,7 +293,9 @@ straight-line free functions over `String`, integers, `f32`, `f64`,
 It shows moves, copies, calls, reassignments and drops during ordinary
 execution. [Nested blocks and shadowing](rustviz-plugin/steps/8-scopes.md)
 give each declaration its own column. A direct final `return e;` is
-treated like the function's last expression. A compile error gives rustc's diagnostic.
+treated like the function's last expression. [Arithmetic and comparisons](rustviz-plugin/steps/9-operators.md)
+show where the result goes. A read used only in a calculation or
+comparison has no mark. A compile error gives rustc's diagnostic.
 
 Functions using borrows, projections, control flow, closures or macros
 such as `println!` generally get a notice. Other functions in the same

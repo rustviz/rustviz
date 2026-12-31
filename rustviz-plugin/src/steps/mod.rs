@@ -7,6 +7,7 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 use serde::{Deserialize, Serialize};
 
+mod arithmetic;
 mod audit;
 #[cfg(test)]
 mod compiler_test;
@@ -215,8 +216,17 @@ fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) 
         for record in records {
             if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
                 let result = values::evaluate(f);
-                if let (Trace::Checked | Trace::Page, Ok(proposed)) = (trace, &result) {
-                    record.proof = Some(replay::check(tcx, file, record.def, f, proposed));
+                if let (Trace::Checked | Trace::Page, Ok(proposed), Ok(chain)) =
+                    (trace, &result, &record.lowered)
+                {
+                    record.proof = Some(replay::check(
+                        tcx,
+                        file,
+                        record.def,
+                        f,
+                        proposed,
+                        &chain.arithmetic,
+                    ));
                 }
                 record.values = Some(result);
             }
@@ -295,6 +305,7 @@ mod tests {
         });
         let compare = |local, ty, mutable| {
             let chain = lowered::Chain {
+                arithmetic: Default::default(),
                 roots: vec![lowered::Root {
                     name: "n".into(),
                     token: site,

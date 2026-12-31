@@ -130,7 +130,9 @@ pub(super) fn finish(
             .or_insert_with(|| Close {
                 block,
                 slots: vec![],
-                cut: parts.partition_point(|&point| point <= block.end),
+                // Closing effects use the byte of '}'. An enclosing
+                // calculation such as a + { b } ends one byte later.
+                cut: parts.partition_point(|&point| point < block.end),
                 outer: block == outline.block,
             })
             .slots

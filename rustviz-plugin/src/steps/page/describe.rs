@@ -3,7 +3,7 @@
 use super::{model::*, *};
 use crate::steps::words::{temporary, Claim, Exit, Hidden, To};
 use crate::steps::written::{Form, Place};
-use history::{Action::*, Cause, Input, State};
+use history::{Action::*, Cause, Input, Mode, State};
 
 fn path(file: &File, site: Site) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -45,6 +45,7 @@ fn held(f: &Function, slot: Slot) -> Brush {
 enum Destination {
     Store(Id, Place),
     Argument(Id),
+    Calculation,
     Caller,
     Temporary(Slot),
     Unused,
@@ -115,7 +116,18 @@ pub(super) fn body(
     let mut dropped = vec![None; f.bindings.len()];
     for (id, e) in h.events.iter().enumerate() {
         match &e.action {
+            // The implicit copy shares its single token with the write.
+            Read {
+                mode: Mode::Update, ..
+            } => {}
             Read { source, .. } => b.tokens.push((source.token, Port::Column(source.slot))),
+            Compute { args, .. } => {
+                for arg in args {
+                    if let Input::From(k) = arg {
+                        to[*k] = Destination::Calculation;
+                    }
+                }
+            }
             Call {
                 path: site, args, ..
             } => {
@@ -243,7 +255,7 @@ impl Book<'_> {
                 (Port::Function(i), To::Named(name.clone()), Some(*site))
             }
             Destination::Caller => (Port::Caller, To::Caller, None),
-            Destination::Unused => unreachable!("no consumer"),
+            Destination::Unused | Destination::Calculation => unreachable!("no transfer"),
         }
     }
 
@@ -362,6 +374,9 @@ impl Book<'_> {
         let row = self.h.events[id].row;
         let moved = ty == Kind::String;
         let receiver = self.to[id];
+        if matches!(receiver, Destination::Calculation) {
+            return;
+        }
         // An argument transfer still has its own sign. A final
         // call returning () needs no additional result or arrow.
         if ty == Kind::Unit
@@ -492,7 +507,7 @@ impl Book<'_> {
                 }
                 Write {
                     target,
-                    input: Input::Constant,
+                    input: Input::Constant | Input::Computed(_),
                 } => {
                     let var = &f.bindings[target.slot];
                     let word = Word::new(
@@ -522,18 +537,21 @@ impl Book<'_> {
                     }
                 }
                 Return {
-                    input: Input::Constant,
+                    input: Input::Constant | Input::Computed(_),
                 } => {
-                    let Some(Form::Literal(site)) = f.body.result().map(|e| &e.form) else {
-                        unreachable!("constant tail")
+                    let result = f.body.result().expect("explicit result");
+                    let site = match result.form {
+                        Form::Literal(site) => site,
+                        Form::Calculate { .. } => result.site,
+                        _ => unreachable!("value without a named source"),
                     };
-                    let word = Word::new(fact, Claim::Return(f.result), *site);
+                    let word = Word::new(fact, Claim::Return(f.result), site);
                     self.transfer(row, Port::Literal, Port::Caller, false, word, vec![]);
                     continue;
                 }
                 // The supplying transfer, replacement dot or closing
                 // dot already accounts for these instructions.
-                Write { .. } | Return { .. } | Drop { .. } => continue,
+                Compute { .. } | Write { .. } | Return { .. } | Drop { .. } => continue,
             };
             self.body.moments.push(Moment::dots(row, vec![dot]));
         }

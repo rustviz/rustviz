@@ -54,6 +54,12 @@ pub(super) struct Call {
     pub wait: usize,
 }
 
+pub(super) struct Calculation {
+    pub site: Site,
+    pub target: Option<Place>,
+    pub last: Option<usize>,
+}
+
 pub(super) struct Outline {
     pub block: Site,
     pub intervals: Vec<Between>,
@@ -61,6 +67,7 @@ pub(super) struct Outline {
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub stores: VecDeque<Store>,
+    pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
 }
@@ -77,6 +84,7 @@ pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
 struct Syntax<'tcx> {
     blocks: Vec<&'tcx hir::Block<'tcx>>,
     assignments: Vec<&'tcx hir::Expr<'tcx>>,
+    calculations: Vec<(&'tcx hir::Expr<'tcx>, &'tcx hir::Expr<'tcx>)>,
     calls: Vec<&'tcx hir::Expr<'tcx>>,
 }
 
@@ -88,6 +96,12 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         match e.kind {
             E::Assign(..) => self.assignments.push(e),
+            E::AssignOp(_, _, rhs) => {
+                self.assignments.push(e);
+                self.calculations.push((e, rhs));
+            }
+            E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
+            E::Unary(_, arg) if !matches!(arg.kind, E::Lit(_)) => self.calculations.push((e, arg)),
             E::Call(..) => self.calls.push(e),
             _ => {}
         }
@@ -112,14 +126,14 @@ fn receipt(
         let scope = site(file, b.span)?;
         brace = Some(scope);
         let Some(tail) = b.expr else {
-            return Ok((scope.end, brace));
+            return Ok((scope.end - 1, brace));
         };
         e = tail;
     }
     let point = site(file, e.span)?.end;
     Ok((
         if unit {
-            brace.map_or(point, |s| s.end)
+            brace.map_or(point, |s| s.end - 1)
         } else {
             point
         },
@@ -263,9 +277,11 @@ impl Outline {
         if !declarations.is_empty() {
             return Err(Error::Binding);
         }
+        let mut updates = HashMap::new();
         for e in syntax.assignments {
-            let E::Assign(left, _, _) = e.kind else {
-                return Err(Error::Destination);
+            let left = match e.kind {
+                E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
+                _ => return Err(Error::Destination),
             };
             let E::Path(hir::QPath::Resolved(_, p)) = left.kind else {
                 return Err(Error::Binding);
@@ -275,6 +291,9 @@ impl Outline {
             };
             let slot = *ids.get(&id).ok_or(Error::Binding)?;
             let token = token(file, left.span, false)?;
+            if matches!(e.kind, E::AssignOp(..)) {
+                updates.insert(e.hir_id, Place { slot, token });
+            }
             stores.push(Store {
                 place: Place { slot, token },
                 point: site(file, e.span)?.end,
@@ -284,6 +303,25 @@ impl Outline {
         // Inside-out on equal ends, even when the left tokens are
         // written in the reverse order of their actual writes.
         stores.sort_by_key(|s| (s.point, Reverse(s.place.token.start)));
+        let mut calculations = vec![];
+        for (e, rhs) in syntax.calculations {
+            // A block forces its consumer to wait. An immediate literal
+            // contributes its own row, even if no instruction reads it.
+            let last = match rhs.kind {
+                E::Block(b, _) => Some(site(file, b.span)?.last),
+                E::Lit(_) => Some(token(file, rhs.span, false)?.first),
+                E::Unary(_, arg) if matches!(arg.kind, E::Lit(_)) => {
+                    Some(token(file, rhs.span, false)?.first)
+                }
+                _ => None,
+            };
+            calculations.push(Calculation {
+                site: site(file, e.span)?,
+                target: updates.remove(&e.hir_id),
+                last,
+            });
+        }
+        calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
         for e in syntax.calls {
             let E::Call(f, args) = e.kind else {
@@ -308,6 +346,7 @@ impl Outline {
             vars,
             slot,
             stores: stores.into(),
+            calculations: calculations.into(),
             calls,
             discards: discards.into(),
         })

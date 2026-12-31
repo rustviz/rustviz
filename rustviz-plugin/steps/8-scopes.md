@@ -78,6 +78,9 @@ The leaf cases are ordered by construction. Argument subintervals
 follow one another, the call follows its arguments, and the closes
 follow the delivered tail. Thus the positions are nondecreasing, with
 instruction order breaking ties. The check requires that order.
+A close uses the byte of its brace. A [calculation](9-operators.md)
+ending with that block uses the position just past the brace, even
+when they share a row.
 A gap lies between immediate items of exactly one block. Partition
 the instruction list at the preceding item's end, or just inside the
 opening brace. For a direct unit tail an edit can add a semicolon,

@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize)]
 pub(super) struct Chain {
+    #[serde(skip)]
+    pub arithmetic: super::arithmetic::Program,
     pub normal: Vec<usize>,
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
@@ -82,7 +84,7 @@ impl Size {
     }
 }
 
-fn size(facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>, rows: usize) -> Check<Size> {
+fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     use mir::{
         visit::{PlaceContext, Visitor},
         Local, Location,
@@ -93,17 +95,6 @@ fn size(facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>, rows: usiz
             self.0[l.index()] = self.0[l.index()].saturating_add(1);
         }
     }
-    let b = &facts.body;
-    let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
-    let paths = input
-        .path_is_var
-        .len()
-        .saturating_add(input.child_path.len());
-    let path_cells = input
-        .cfg_edge
-        .len()
-        .saturating_mul(paths)
-        .saturating_add(input.subset_base.len());
     let mut count = Count(vec![0; b.local_decls.len()]);
     let mut locations = 0usize;
     for (block, bb) in b.basic_blocks.iter_enumerated() {
@@ -127,20 +118,42 @@ fn size(facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>, rows: usiz
             },
         );
     }
+    (locations, count.0)
+}
+
+fn size(
+    facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>,
+    rows: usize,
+) -> Check<(Size, Vec<usize>)> {
+    let b = &facts.body;
+    let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
+    let paths = input
+        .path_is_var
+        .len()
+        .saturating_add(input.child_path.len());
+    let path_cells = input
+        .cfg_edge
+        .len()
+        .saturating_mul(paths)
+        .saturating_add(input.subset_base.len());
+    let (locations, counts) = counts(b);
     // A final return leaves a destination of type ! in the table.
     // No instruction, even a storage marker, may mention it.
     for (l, d) in b.local_decls.iter_enumerated() {
-        if d.ty.is_never() && count.0[l.index()] != 0 {
+        if d.ty.is_never() && counts[l.index()] != 0 {
             return Err((Type, d.source_info.span));
         }
     }
-    Ok(Size {
-        locals: b.local_decls.len() - 1,
-        locations,
-        rows,
-        occurrences: count.0.into_iter().max().unwrap_or(0),
-        path_cells,
-    })
+    Ok((
+        Size {
+            locals: b.local_decls.len() - 1,
+            locations,
+            rows,
+            occurrences: counts.iter().copied().max().unwrap_or(0),
+            path_cells,
+        },
+        counts,
+    ))
 }
 
 // Identify primitive types in the actual MIR by equality with rustc's
@@ -219,7 +232,7 @@ fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
     }
 }
 
-fn statement<'tcx>(tcx: TyCtxt<'tcx>, s: &mir::Statement<'tcx>) -> Check<()> {
+fn statement<'tcx>(tcx: TyCtxt<'tcx>, s: &mir::Statement<'tcx>, cleanup: bool) -> Check<()> {
     let at = s.source_info.span;
     if at.from_expansion() {
         return Err((Expansion, at));
@@ -233,6 +246,10 @@ fn statement<'tcx>(tcx: TyCtxt<'tcx>, s: &mir::Statement<'tcx>) -> Check<()> {
         S::Assign(pair) => {
             place(pair.0, at)?;
             match &pair.1 {
+                // The separate arithmetic pass must consume every
+                // operation and every projected payload on this path.
+                Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
+                Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
                 Rvalue::Use(o) => operand(tcx, o, at),
                 Rvalue::Aggregate(k, fields)
                     if matches!(**k, mir::AggregateKind::Tuple) && fields.is_empty() =>
@@ -273,7 +290,7 @@ fn construction<'tcx>(
     shared(kind) && generics[1].as_type().is_some_and(shared)
 }
 
-/// A normal drop or call can have an unwind edge without introducing
+/// A normal drop, assertion or call can have an unwind edge without introducing
 /// a second ordinary path. Every such edge must lead into cleanup.
 /// There is no forgotten suffix after return and no unwritten loop.
 fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
@@ -302,12 +319,18 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                 normal.push(bb.index());
             }
             for s in &block.statements {
-                statement(tcx, s)?;
+                statement(tcx, s, cleanup)?;
             }
             if at.from_expansion() {
                 return Err((Expansion, at));
             }
             let (target, unwind) = match &term.kind {
+                T::Assert {
+                    expected: false,
+                    target,
+                    unwind,
+                    ..
+                } if !cleanup => (*target, *unwind),
                 T::Goto { target } => {
                     bb = *target;
                     continue;
@@ -406,7 +429,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             | K::BlockComment {
                 doc_style: Some(_), ..
             } => return Err((Attribute, here)),
-            K::Bang => return Err((Expansion, here)),
+            K::Bang if !snippet[(end - b.span.lo()).0 as usize..].starts_with('=') => {
+                return Err((Expansion, here))
+            }
             K::Ident if token.len == 2 => {
                 let start = (at - b.span.lo()).0 as usize;
                 function |= &snippet[start..start + 2] == "fn";
@@ -456,6 +481,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     if roots.windows(2).any(|p| p[0].token.end > p[1].token.start) {
         return Err((Name, b.span));
     }
+    let mut candidates = vec![];
     for (l, d) in b.local_decls.iter_enumerated() {
         let at = d.source_info.span;
         if at.from_expansion() {
@@ -478,18 +504,30 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
                 }
             }
         }
-        if named || !d.ty.is_never() {
+        if !named
+            && matches!(d.ty.kind(),ty::Tuple(parts) if parts.len()==2 && parts[0].is_integral() && parts[1]==tcx.types.bool)
+        {
+            candidates.push(l);
+        } else if named || !d.ty.is_never() {
             classify(tcx, d.ty, at)?;
         }
     }
     let (normal, cleanup) = blocks(tcx, b)?;
+    let (size, counts) = size(facts, snippet.lines().count())?;
+    let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
+    for l in candidates {
+        if !arithmetic.pairs.contains(&l) {
+            return Err((Type, b.local_decls[l].source_info.span));
+        }
+    }
     Ok(Chain {
+        arithmetic,
         normal,
         cleanup,
         roots,
         parameters: b.arg_count,
         result: classify(tcx, b.local_decls[mir::RETURN_PLACE].ty, b.span)?,
-        size: size(facts, snippet.lines().count())?,
+        size,
     })
 }
 
@@ -553,5 +591,83 @@ mod tests {
         ] {
             assert_eq!(s.excess(), Some(excess));
         }
+    }
+
+    #[test]
+    fn each_guard_must_use_the_right_scratch_and_the_right_values() {
+        use crate::steps::{arithmetic, compiler_test::with_compiler};
+        use mir::{AssertKind as A, BinOp as B, Operand as O, Rvalue as R};
+        with_compiler("9/arithmetic", |tcx| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == "signed")
+                .unwrap();
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            fn accepts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
+                let Ok((normal, _)) = blocks(tcx, body) else {
+                    return false;
+                };
+                arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
+            }
+            assert!(accepts(tcx, &facts.body));
+            for change in [
+                "diagnostic",
+                "operands",
+                "combine",
+                "test",
+                "field",
+                "intervene",
+                "extra use",
+            ] {
+                let mut body = facts.body.clone();
+                let mut changed = false;
+                for block in body.basic_blocks.as_mut_preserves_cfg() {
+                    let T::Assert {
+                        cond,
+                        expected,
+                        msg,
+                        ..
+                    } = &mut block.terminator_mut().kind
+                    else {
+                        continue;
+                    };
+                    match (change, &mut **msg) {
+                        ("diagnostic", A::Overflow(B::Add, left, _)) => *left = left.to_copy(),
+                        ("operands", A::Overflow(B::Div, a, b)) => std::mem::swap(a, b),
+                        ("combine", A::Overflow(B::Rem, _, _)) => {
+                            let S::Assign(s) = &mut block.statements.last_mut().unwrap().kind
+                            else {
+                                panic!()
+                            };
+                            let R::BinaryOp(op, _) = &mut s.1 else {
+                                panic!()
+                            };
+                            assert_eq!(*op, B::BitAnd);
+                            *op = B::BitOr;
+                        }
+                        ("test", A::OverflowNeg(_)) => *expected = true,
+                        ("field", A::Overflow(B::Mul, _, _)) => {
+                            let O::Move(p) = cond else { panic!() };
+                            *cond = O::Move(mir::Place::from(p.local));
+                        }
+                        ("intervene", A::DivisionByZero(_)) => {
+                            let mut gap = block.statements.last().unwrap().clone();
+                            gap.kind = S::Nop;
+                            block.statements.push(gap);
+                        }
+                        ("extra use", A::OverflowNeg(_)) => {
+                            let extra = block.statements.last().unwrap().clone();
+                            let pos = block.statements.len() - 1;
+                            block.statements.insert(pos, extra);
+                        }
+                        _ => continue,
+                    }
+                    changed = true;
+                    break;
+                }
+                assert!(changed, "missing {change}");
+                assert!(!accepts(tcx, &body), "accepted {change}");
+            }
+        });
     }
 }

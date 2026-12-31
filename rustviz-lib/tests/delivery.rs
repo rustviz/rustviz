@@ -114,6 +114,26 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "arithmetic",
+            include_str!("../../rustviz-plugin/steps/9/arithmetic.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "assignments",
+            include_str!("../../rustviz-plugin/steps/9/assignments.rs"),
+            (3, 0, 1),
+        ),
+        (
+            "comparisons",
+            include_str!("../../rustviz-plugin/steps/9/comparisons.rs"),
+            (2, 0, 5),
+        ),
+        (
+            "contributions",
+            include_str!("../../rustviz-plugin/steps/9/contributions.rs"),
+            (6, 0, 0),
+        ),
+        (
             "names",
             include_str!("../../rustviz-plugin/steps/8/names.rs"),
             (3, 0, 0),

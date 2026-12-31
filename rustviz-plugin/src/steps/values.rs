@@ -127,6 +127,86 @@ impl Frame<'_> {
         row
     }
 
+    // Each operand is consumed exactly once. Ordinary literals do
+    // not otherwise date a store, but a last literal dates its operation.
+    fn argument(&mut self, e: &Expr) -> Check<(Input, usize)> {
+        let pending = self.eval(e)?;
+        let row = match (&e.form, pending.row) {
+            (_, Some(row)) => row,
+            (Form::Literal(site), _) => site.first,
+            _ => return Err(Error::MissingResult),
+        };
+        Ok((pending.input, row))
+    }
+
+    fn compute(&mut self, e: &Expr, operator: Operator, args: &[Expr]) -> Check<Pending> {
+        let mut row = e.site.first;
+        let mut inputs = Vec::new();
+        for arg in args {
+            let (value, last) = self.argument(arg)?;
+            inputs.push(value);
+            row = last;
+        }
+        let id = self.emit(
+            row,
+            Compute {
+                site: e.site,
+                operator,
+                kind: args[0].ty,
+                args: inputs,
+                result: e.ty,
+            },
+        );
+        Ok(Pending {
+            input: Input::Computed(id),
+            row: Some(row),
+        })
+    }
+
+    fn update(
+        &mut self,
+        e: &Expr,
+        target: Place,
+        operator: Operator,
+        value: &Expr,
+    ) -> Check<Pending> {
+        // A builtin compound assignment evaluates its right operand
+        // before reading the current value of the target.
+        let (right, row) = self.argument(value)?;
+        let State::Full(receipt) = self.slots[target.slot] else {
+            return Err(Error::MissingReceipt(target.slot));
+        };
+        let left = self.emit(
+            row,
+            Read {
+                source: target,
+                receipt,
+                mode: Mode::Update,
+            },
+        );
+        let id = self.emit(
+            row,
+            Compute {
+                site: e.site,
+                operator,
+                kind: value.ty,
+                args: vec![Input::From(left), right],
+                result: value.ty,
+            },
+        );
+        self.install(
+            target,
+            Pending {
+                input: Input::Computed(id),
+                row: Some(row),
+            },
+        );
+        Ok(Pending {
+            input: Input::Constant,
+            row: Some(row),
+        })
+    }
+
     fn eval(&mut self, e: &Expr) -> Check<Pending> {
         self.expression(e, None)
     }
@@ -143,6 +223,8 @@ impl Frame<'_> {
                 row: None,
             }),
             Form::Read(place) => self.read(*place),
+            Form::Calculate { op, args } => self.compute(e, *op, args),
+            Form::Update { target, op, value } => self.update(e, *target, *op, value),
             Form::Assign { target, value } => {
                 let rhs = self.eval(value)?;
                 let row = self.install(*target, rhs);
@@ -363,7 +445,12 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
             match &event.action {
                 Read { source, .. } => next[source.slot] = Some(Next::Demand),
                 Write { target, .. } => next[target.slot] = Some(Next::Store),
-                Enter { .. } | Empty { .. } | Call { .. } | Return { .. } | Drop { .. } => {}
+                Enter { .. }
+                | Empty { .. }
+                | Compute { .. }
+                | Call { .. }
+                | Return { .. }
+                | Drop { .. } => {}
             }
         }
         end = cut.at;

@@ -292,3 +292,37 @@ fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
         }
     });
 }
+
+#[test]
+fn an_omission_requires_a_distinct_operand() {
+    with_compiler("9/contributions", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let h = records
+            .iter_mut()
+            .find(|r| r.name == "only")
+            .unwrap()
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        let history::Action::Compute { args, .. } = &mut h.events[4].action else {
+            panic!("expected a + b");
+        };
+        assert_eq!(
+            args.as_slice(),
+            &[history::Input::From(2), history::Input::From(3)]
+        );
+        // Let both readers see the same corrupt claim. Both inputs
+        // name the first read and leave the second one unaccounted for.
+        args[1] = history::Input::From(2);
+        let p = page::render(&file, &records);
+        let error = publish(&file, &records, p).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("operator used an operand twice"),
+            "{error:#}"
+        );
+    });
+}

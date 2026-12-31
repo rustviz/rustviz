@@ -414,6 +414,17 @@ impl Contract {
         }
     }
 
+    fn calculated(h: &History, k: Id, by: Id, seen: &mut BTreeSet<Id>) -> Result<(Kind, Site)> {
+        ensure!(
+            k < by && seen.insert(k),
+            "missing or repeated numerical input"
+        );
+        let Action::Compute { site, result, .. } = h.events[k].action else {
+            bail!("missing producer")
+        };
+        Ok((result, site))
+    }
+
     pub fn derive(file: &File, m: &Member<'_>, grid: &Grid) -> Result<Self> {
         use Action::*;
         let (f, h) = (m.f, m.h);
@@ -452,11 +463,51 @@ impl Contract {
                         Access::None,
                     );
                 }
+                Compute { args, kind, .. } => {
+                    for (pos, arg) in args.iter().enumerate() {
+                        let supplied = match *arg {
+                            Input::Constant => continue,
+                            Input::Computed(k) => Self::calculated(h, k, i, &mut seen)?.0,
+                            Input::From(k) => {
+                                ensure!(k < i && seen.insert(k), "operator used an operand twice");
+                                match h.events[k].action {
+                                    Read {
+                                        source,
+                                        mode: Mode::Copy,
+                                        ..
+                                    } => f.bindings[source.slot].ty,
+                                    Read {
+                                        source,
+                                        mode: Mode::Update,
+                                        ..
+                                    } => {
+                                        ensure!(
+                                            pos == 0
+                                                && k + 1 == i
+                                                && matches!(h.events.get(i+1).map(|e|&e.action),
+                                            Some(Write{target,input:Input::Computed(id)}) if *id==i && *target==source),
+                                            "compound target changed"
+                                        );
+                                        f.bindings[source.slot].ty
+                                    }
+                                    Call { result, .. } => result,
+                                    _ => bail!("invalid arithmetic input"),
+                                }
+                            }
+                        };
+                        ensure!(
+                            supplied == *kind && !matches!(supplied, Kind::Unit | Kind::String),
+                            "wrong operand type"
+                        );
+                    }
+                }
                 Call { args, path, .. } => {
                     c.calls.insert(i, (spelling(file.snippet(*path)), *path));
                     for arg in args {
                         if let Input::From(k) = arg {
                             c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
+                        } else if let Input::Computed(k) = arg {
+                            Self::calculated(h, *k, i, &mut seen)?;
                         }
                     }
                 }
@@ -472,8 +523,14 @@ impl Contract {
                         Input::From(k) => {
                             c.use_input(h, k, Destination::Binding(i, *target, dropped), &mut seen)?
                         }
-                        Input::Constant => {
+                        Input::Constant | Input::Computed(_) => {
                             let b = &f.bindings[slot];
+                            if let Input::Computed(k) = *input {
+                                ensure!(
+                                    Self::calculated(h, k, i, &mut seen)?.0 == b.ty,
+                                    "wrong calculation recipient"
+                                );
+                            }
                             let word = Sentence::event(
                                 i,
                                 Claim::Assigned(b.label.clone(), b.ty),
@@ -513,12 +570,25 @@ impl Contract {
                 Return {
                     input: Input::From(k),
                 } => c.use_input(h, *k, Destination::Return, &mut seen)?,
-                Return {
-                    input: Input::Constant,
-                } => {
-                    let Some(written::Form::Literal(token)) = f.body.result().map(|e| &e.form)
-                    else {
-                        bail!("literal return")
+                Return { input } => {
+                    let token = match *input {
+                        Input::Computed(k) => {
+                            let (ty, site) = Self::calculated(h, k, i, &mut seen)?;
+                            ensure!(
+                                ty == f.result && f.body.result().is_some_and(|e| e.site == site),
+                                "calculated return"
+                            );
+                            site
+                        }
+                        Input::Constant => {
+                            let Some(written::Form::Literal(token)) =
+                                f.body.result().map(|e| &e.form)
+                            else {
+                                bail!("literal return")
+                            };
+                            *token
+                        }
+                        Input::From(_) => unreachable!(),
                     };
                     c.transfers.insert(
                         i,
@@ -527,7 +597,7 @@ impl Contract {
                             from: Subject::Literal,
                             to: Subject::Caller,
                             moves: false,
-                            word: Sentence::event(i, Claim::Return(f.result), *token),
+                            word: Sentence::event(i, Claim::Return(f.result), token),
                             sign: vec![],
                         },
                     );

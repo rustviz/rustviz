@@ -33,6 +33,10 @@ fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
 }
 
 fn output(mode: &str, example: &str, source: &Path) -> Value {
+    output_with(mode, example, source, &[])
+}
+
+fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Value {
     let name = format!(
         "lesson_{}_{}",
         mode,
@@ -58,6 +62,7 @@ fn output(mode: &str, example: &str, source: &Path) -> Value {
             "--out-dir",
             env!("CARGO_TARGET_TMPDIR"),
         ])
+        .args(flags)
         .arg(source)
         .env("CARGO_PRIMARY_PACKAGE", "1")
         .env("CARGO_CRATE_NAME", &name)
@@ -386,7 +391,7 @@ fn the_lexical_limit_charges_each_read_at_its_own_token() {
             ("sixteen", "Inside"),
             ("seventeen", "Crowded"),
             ("split", "Inside"),
-            ("add", "Outside"),
+            ("add", "Inside"),
             ("sum", "Inside")
         ],
         "{rows:?}"
@@ -985,4 +990,148 @@ fn a_receipt_precedes_inner_drops_and_a_consumer_waits_for_them() {
     assert_eq!(h["events"][18]["cause"], json!({"Exit":5}));
     assert_eq!(h["events"][19]["cause"], "Discard");
     assert_eq!(h["events"][19]["value"], 17);
+}
+
+#[test]
+fn overflow_checks_change_the_instructions_but_preserve_the_value_history() {
+    for file in [
+        "9/arithmetic",
+        "9/comparisons",
+        "9/assignments",
+        "9/contributions",
+    ] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("steps")
+            .join(file)
+            .with_extension("rs");
+        let on = output_with("checked", file, &source, &["-Coverflow-checks=on"]);
+        let off = output_with("checked", file, &source, &["-Coverflow-checks=off"]);
+        let left = on.as_array().unwrap();
+        let right = off.as_array().unwrap();
+        assert_eq!(ledger(left), ledger(right));
+        for (a, b) in left.iter().zip(right) {
+            if a["decision"] == "Inside" {
+                assert!(a["proof"]["Ok"].is_object(), "{file} {a}");
+                assert!(b["proof"]["Ok"].is_object(), "{file} {b}");
+                assert_eq!(a["values"], b["values"], "{file} {}", a["name"]);
+            }
+        }
+        if file == "9/arithmetic" {
+            let blocks = |r: &Value| r["lowered"]["Ok"]["normal"].as_array().unwrap().len();
+            assert!(blocks(&left[0]) > blocks(&right[0]));
+            // The two signed divisions still test zero and MIN / -1.
+            assert_eq!(blocks(&right[0]), 5);
+        }
+    }
+}
+
+#[test]
+fn one_operation_consumes_each_materialized_operand_once() {
+    let p = checked("9/arithmetic");
+    assert!(p.iter().all(|r| r["decision"] == "Inside"));
+    let e = &p[0]["values"]["Ok"]["events"];
+    let codes = e
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["operator"].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["Neg", "Add", "Sub", "Mul", "Div", "Rem"]);
+    assert_eq!(e[10]["args"], json!([{"Computed":6},{"Computed":9}]));
+    assert_eq!(e[11]["row"], 6);
+    assert_eq!(e[14]["args"], json!([{"From":12},{"From":13}]));
+    assert_eq!(e[16]["args"], json!([{"Computed":14},{"From":15}]));
+    assert_eq!(e[17]["input"], json!({"Computed":16}));
+    assert_eq!(
+        ops(&p[3]["values"]["Ok"]),
+        [("Compute", 20), ("Compute", 21), ("Return", 21)]
+    );
+    let p = checked("9/comparisons");
+    assert_eq!(
+        ledger(&p),
+        [
+            ("compare", "Inside"),
+            ("observe", "Inside"),
+            ("guarded", "Outside"),
+            ("inverted", "Outside"),
+            ("text", "Outside"),
+            ("bits", "Outside"),
+            ("converted", "Outside")
+        ]
+    );
+    let e = p[0]["values"]["Ok"]["events"].as_array().unwrap();
+    let codes = e
+        .iter()
+        .filter_map(|v| v["operator"].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["Eq", "Ne", "Lt", "Ge", "Gt", "Le"]);
+    assert!(e
+        .iter()
+        .filter(|v| v["op"] == "Compute")
+        .all(|v| v["result"] == "Bool"));
+}
+
+#[test]
+fn compound_assignment_reads_after_its_rhs_and_updates_the_very_same_place() {
+    let p = checked("9/assignments");
+    assert_eq!(
+        ledger(&p),
+        [
+            ("id", "Inside"),
+            ("later", "Inside"),
+            ("pending", "Inside"),
+            ("outside", "Outside")
+        ]
+    );
+    let e = &p[1]["values"]["Ok"]["events"];
+    assert_eq!(e[4]["mode"], "Update");
+    assert_eq!(e[4]["receipt"], 2);
+    assert_eq!(e[5]["args"], json!([{"From":4},{"From":3}]));
+    assert_eq!(e[4]["source"], e[6]["target"]);
+    assert_eq!(e[6]["row"], 9);
+    assert_eq!(e[11]["receipt"], 10);
+    assert_eq!(e[12]["receipt"], 10);
+    assert_eq!(e[13]["args"], json!([{"From":12},{"From":11}]));
+    let u = &p[2]["values"]["Ok"];
+    assert_eq!(
+        ops(u)[1..5],
+        [("Read", 19), ("Compute", 19), ("Write", 19), ("Write", 19)]
+    );
+}
+
+#[test]
+fn an_operation_ending_with_a_block_follows_its_close() {
+    let p = checked("9/contributions");
+    let h = &p[3]["values"]["Ok"];
+    assert_eq!(h["closes"][0]["cut"], 8);
+    assert_eq!(h["events"][8]["operator"], "Sub");
+    assert_eq!(h["events"][8]["args"], json!([{"From":2},{"From":7}]));
+    assert_eq!(h["events"][8]["row"], 17);
+    assert_eq!(h["events"][2]["receipt"], 1);
+    assert_eq!(h["events"][11]["receipt"], 6);
+
+    // The divisor still reads the old x. Its block drops b before
+    // division writes directly to x. kept survives both checks.
+    let store = &p[5]["values"]["Ok"];
+    assert_eq!(store["closes"][0]["cut"], 9);
+    assert_eq!(
+        ops(store)[7..],
+        [
+            ("Read", 29),
+            ("Drop", 30),
+            ("Compute", 30),
+            ("Write", 30),
+            ("Read", 31),
+            ("Return", 31),
+            ("Drop", 32),
+        ]
+    );
+    let e = &store["events"];
+    assert_eq!(e[7]["receipt"], 0);
+    assert_eq!(e[8]["value"], 6);
+    assert_eq!(e[9]["operator"], "Div");
+    assert_eq!(e[9]["args"], json!([{"From":4},{"From":7}]));
+    assert_eq!(e[10]["input"], json!({"Computed":9}));
+    assert_eq!(e[11]["receipt"], 10);
+    assert_eq!(e[13]["value"], 3);
 }

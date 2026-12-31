@@ -160,6 +160,10 @@ impl Links {
                     Write { target, .. } if target.token != m.f.bindings[target.slot].token => {
                         add(target.token.start, Subject::Slot(target.slot))
                     }
+                    Read {
+                        mode: history::Mode::Update,
+                        ..
+                    } => {}
                     Read { source, .. } => add(source.token.start, Subject::Slot(source.slot)),
                     Call { path, .. } => {
                         grid.call_colors

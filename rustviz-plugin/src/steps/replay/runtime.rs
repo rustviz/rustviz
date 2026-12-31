@@ -40,6 +40,7 @@ pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<Vec
         let term = body[bb].terminator();
         bb = match term.kind {
             T::Goto { target }
+            | T::Assert { target, .. }
             | T::Call {
                 target: Some(target),
                 ..

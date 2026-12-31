@@ -843,3 +843,61 @@ fn every_scope_closes_at_its_own_brace() {
         assert_eq!(dot.has_attribute("data-rv-drop"), row < 15);
     }
 }
+
+#[test]
+fn a_calculation_omits_just_the_reads_that_feed_it() {
+    let p = draw("9/contributions");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let has = |kind, row, name, text| {
+        marks(&doc, kind)
+            .any(|n| at(n, row, name) && n.attribute("data-tooltip-text") == Some(text))
+    };
+    assert!(has("arrow", "7", "s", "s moves into size."));
+    assert!(has("dot", "8", "y", "y is assigned an i32."));
+    assert!(has("arrow", "9", "y", "y is copied into choose."));
+    assert!(!marks(&doc, "dot")
+        .any(|n| at(n, "8", "x") || at(n, "9", "x") || n.attribute("data-rv-line") == Some("22")));
+    assert!(has("dot", "17", "z", "z is assigned an i32."));
+    assert!(has("dot", "30", "x", "x is assigned an i32."));
+    assert!(!marks(&doc, "dot").any(|n| at(n, "29", "x")));
+    assert!(has(
+        "dot",
+        "23",
+        "a",
+        "a is copied, but the copy isn’t used."
+    ));
+    let q = draw("9/assignments");
+    let doc = Document::parse(q["timeline_panel"].as_str().unwrap()).unwrap();
+    for row in ["7", "9", "10", "11", "12", "13"] {
+        let ds = marks(&doc, "dot")
+            .filter(|&n| at(n, row, "x"))
+            .collect::<Vec<_>>();
+        assert_eq!(ds.len(), 1);
+        assert_eq!(
+            ds[0].attribute("data-tooltip-text"),
+            Some("x is assigned an i16.")
+        );
+        assert_eq!(details(ds[0])["pieces"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_calculated_return_links_its_expression_and_keeps_its_result_type() {
+    let p = draw("9/arithmetic");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrow = marks(&doc, "arrow")
+        .find(|n| n.attribute("data-rv-line") == Some("21"))
+        .unwrap();
+    assert_eq!(
+        arrow.attribute("data-tooltip-text"),
+        Some("An i32 is returned to the caller.")
+    );
+    let d = details(arrow);
+    assert_eq!(d["pieces"][0][0][0], 20);
+    assert_eq!(d["pieces"][0][1][0], 21);
+    let q = draw("9/comparisons");
+    let doc = Document::parse(q["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(marks(&doc, "arrow")
+        .any(|n| n.attribute("data-tooltip-text") == Some("A bool is returned to the caller.")));
+    assert!(!marks(&doc, "dot").any(|n| at(n, "13", "x") || at(n, "14", "y")));
+}

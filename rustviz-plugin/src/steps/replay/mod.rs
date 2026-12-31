@@ -6,6 +6,7 @@ mod questions;
 mod runtime;
 
 use super::{
+    arithmetic::{Program, Step},
     file::{File, Site},
     history::{Action::*, *},
     lowered,
@@ -59,6 +60,7 @@ struct Machine<'a, 'tcx> {
     file: &'a File,
     body: &'a Body<'tcx>,
     outline: Outline,
+    program: &'a Program,
     events: Vec<Event>,
     parts: Vec<usize>,
     /// A named local holds its entry or last installing instruction.
@@ -187,6 +189,101 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    fn argument(&mut self, arg: &Operand<'tcx>, span: Span) -> Check<Value> {
+        // Normal nonconstant operands have already been materialized.
+        // A direct named operand is reserved for the compound target.
+        if arg
+            .place()
+            .is_some_and(|p| self.outline.named(p.local).is_some())
+        {
+            return Err(Error::Operand);
+        }
+        self.operand(arg, span)
+    }
+
+    fn arithmetic(&mut self, loc: mir::Location, step: Step) -> Check<()> {
+        let Step::Compute {
+            operator,
+            source,
+            kind,
+            result,
+        } = step
+        else {
+            return Ok(());
+        };
+        let calc = self
+            .outline
+            .calculations
+            .pop_front()
+            .ok_or(Error::Operand)?;
+        let body = self.body;
+        let span = body.source_info(source).span;
+        let written = site(self.file, span)?;
+        // A direct assignment can give its rvalue the whole assignment
+        // span. Parentheses can enlarge an expression on the source side.
+        if written.end <= calc.site.start || calc.site.end <= written.start {
+            return Err(Error::Order);
+        }
+        let S::Assign(action) = &body[source.block].statements[source.statement_index].kind else {
+            return Err(Error::Operand);
+        };
+        let S::Assign(store) = &body[loc.block].statements[loc.statement_index].kind else {
+            return Err(Error::Destination);
+        };
+        let dst = store.0.local;
+        let (first, last) = match &action.1 {
+            Rvalue::UnaryOp(_, arg) => (None, arg),
+            Rvalue::BinaryOp(_, args) => (Some(&args.0), &args.1),
+            _ => return Err(Error::Operand),
+        };
+        let mut args = vec![];
+        if let (Some(left), None) = (first, calc.target) {
+            args.push(self.argument(left, span)?.input);
+        }
+        let right = self.argument(last, span)?;
+        let row = calc.last.or(right.row).ok_or(Error::Operand)?;
+        let at = calc.site.end;
+        if let Some(target) = calc.target {
+            if !matches!(first,Some(Operand::Copy(p)) if p.local==dst)
+                || self.outline.named(dst) != Some(target.slot)
+                || self.outline.stores.front().map(|s| s.place) != Some(target)
+            {
+                return Err(Error::Destination);
+            }
+            let receipt = self.named[target.slot].ok_or(Error::Ownership)?;
+            let id = self.record(
+                at,
+                row,
+                Read {
+                    source: target,
+                    receipt,
+                    mode: Mode::Update,
+                },
+            );
+            args.push(Input::From(id));
+        }
+        args.push(right.input);
+        let id = self.record(
+            at,
+            row,
+            Compute {
+                site: calc.site,
+                operator,
+                kind,
+                args,
+                result,
+            },
+        );
+        self.store(
+            dst,
+            Value {
+                input: Input::Computed(id),
+                row: Some(row),
+            },
+            span,
+        )
+    }
+
     fn statement(&mut self, s: &mir::Statement<'tcx>) -> Check<()> {
         let span = s.source_info.span;
         match &s.kind {
@@ -245,7 +342,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 } else {
                     let scope = self.outline.vars[slot].scope;
                     self.record(
-                        scope.end,
+                        scope.end - 1,
                         scope.last,
                         Drop {
                             value,
@@ -297,12 +394,28 @@ impl<'tcx> Machine<'_, 'tcx> {
             if block.is_cleanup || !seen.insert(bb) {
                 return Err(Error::Order);
             }
-            for s in &block.statements {
-                self.statement(s)?;
+            for (statement_index, s) in block.statements.iter().enumerate() {
+                let loc = mir::Location {
+                    block: bb,
+                    statement_index,
+                };
+                if let Some(&step) = self.program.steps.get(&loc) {
+                    self.arithmetic(loc, step)?;
+                } else {
+                    self.statement(s)?;
+                }
             }
             let t = block.terminator();
             bb = match &t.kind {
                 T::Goto { target } => *target,
+                T::Assert { target, .. }
+                    if matches!(
+                        self.program.steps.get(&body.terminator_loc(bb)),
+                        Some(Step::Diagnostic)
+                    ) =>
+                {
+                    *target
+                }
                 T::Drop {
                     place,
                     target,
@@ -375,6 +488,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::RuntimeDrop);
         }
         if !self.outline.stores.is_empty()
+            || !self.outline.calculations.is_empty()
             || !self.outline.calls.is_empty()
             || !self.outline.discards.is_empty()
         {
@@ -430,12 +544,19 @@ pub(super) fn check(
     def: LocalDefId,
     f: &Function,
     proposed: &History,
+    program: &Program,
 ) -> Check<Proof> {
-    Machine::load(tcx, file, def, f)?.verify(proposed)
+    Machine::load(tcx, file, def, f, program)?.verify(proposed)
 }
 
 impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
-    fn load(tcx: TyCtxt<'tcx>, file: &'a File, def: LocalDefId, f: &Function) -> Check<Self> {
+    fn load(
+        tcx: TyCtxt<'tcx>,
+        file: &'a File,
+        def: LocalDefId,
+        f: &Function,
+        program: &'a Program,
+    ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
         let outline = Outline::read(tcx, file, def, body)?;
@@ -461,6 +582,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,
+            program,
             retained,
             replacement: None,
             last_store: None,

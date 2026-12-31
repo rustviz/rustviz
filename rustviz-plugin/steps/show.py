@@ -26,7 +26,9 @@ svg { display: block; }
 </style>
 <h1>Moves and copies</h1>
 <p>Hover over a name, line, dot, arrow or <i>ƒ</i> on the right to read its explanation.
-Numbers link each statement to its source.</p>""")
+Numbers link each statement to its source.</p>
+<p>Round dots mean a different variable now has that name.
+A read used only in a calculation or comparison has no mark.</p>""")
 for note in page.get("notes", []):
     names = re.sub(r"`([^`]+)`", r'<code dir="auto">\1</code>', html.escape(note))
     print(f"<p>{names}</p>")

@@ -1,6 +1,6 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
-use super::{Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
+use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
     self as hir,
     def::{DefKind, Res},
@@ -91,6 +91,15 @@ pub(super) struct Place {
 #[derive(Serialize)]
 pub(super) enum Form {
     Block(Box<Scope>),
+    Calculate {
+        op: Operator,
+        args: Vec<Expr>,
+    },
+    Update {
+        target: Place,
+        op: Operator,
+        value: Box<Expr>,
+    },
     Literal(Site),
     Read(Place),
     Assign {
@@ -170,7 +179,11 @@ fn syntax(tcx: TyCtxt<'_>, span: Span) -> Check<()> {
     for token in tokenize(&text, FrontmatterAllowed::No) {
         let end = start + rustc_span::BytePos(token.len);
         let reason = match token.kind {
-            K::Bang => Some(Expansion),
+            // A joint != is an operator. A separate ! still rules
+            // out a macro that forwarded all its argument spans.
+            K::Bang if text.as_bytes().get((end - span.lo()).0 as usize) != Some(&b'=') => {
+                Some(Expansion)
+            }
             K::Pound
             | K::LineComment { doc_style: Some(_) }
             | K::BlockComment {
@@ -457,6 +470,86 @@ impl<'tcx> Reader<'_, 'tcx> {
             .push(slot);
     }
 
+    fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
+        use hir::BinOpKind as B;
+        use Operator as O;
+        if self.types.type_dependent_def_id(e.hir_id).is_some() {
+            return Err((Expression, e.span));
+        }
+        let (op, left, right, compound) = match e.kind {
+            E::Unary(hir::UnOp::Neg, arg) => {
+                let arg = self.expr(arg)?;
+                if arg.ty != ty
+                    || !matches!(
+                        ty,
+                        Kind::I8
+                            | Kind::I16
+                            | Kind::I32
+                            | Kind::I64
+                            | Kind::I128
+                            | Kind::Isize
+                            | Kind::F32
+                            | Kind::F64
+                    )
+                {
+                    return Err((Type, e.span));
+                }
+                return Ok(Form::Calculate {
+                    op: O::Neg,
+                    args: vec![arg],
+                });
+            }
+            E::Binary(op, l, r) => (op.node, l, r, false),
+            E::AssignOp(op, l, r) => (op.node.into(), l, r, true),
+            _ => return Err((Expression, e.span)),
+        };
+        let op = match op {
+            B::Add => O::Add,
+            B::Sub => O::Sub,
+            B::Mul => O::Mul,
+            B::Div => O::Div,
+            B::Rem => O::Rem,
+            B::Eq => O::Eq,
+            B::Ne => O::Ne,
+            B::Lt => O::Lt,
+            B::Le => O::Le,
+            B::Gt => O::Gt,
+            B::Ge => O::Ge,
+            _ => return Err((Expression, e.span)),
+        };
+        let comparison = matches!(op, O::Eq | O::Ne | O::Lt | O::Le | O::Gt | O::Ge);
+        let input = kind(self.cx, self.types.expr_ty(left), left.span)?;
+        let expected = if comparison {
+            Kind::Bool
+        } else if compound {
+            Kind::Unit
+        } else {
+            input
+        };
+        if ty != expected
+            || self.types.expr_ty(left) != self.types.expr_ty(right)
+            || matches!(input, Kind::Unit | Kind::String)
+            || (!comparison && matches!(input, Kind::Char | Kind::Bool))
+        {
+            return Err((Type, e.span));
+        }
+        if compound {
+            if matches!(right.kind, E::Block(..)) {
+                return Err((Block, right.span));
+            }
+            Ok(Form::Update {
+                target: self.place(left)?,
+                op,
+                value: Box::new(self.expr(right)?),
+            })
+        } else {
+            Ok(Form::Calculate {
+                op,
+                args: vec![self.expr(left)?, self.expr(right)?],
+            })
+        }
+    }
+
     fn expr(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
         let site = self.plain(e)?;
         let ty = kind(self.cx, self.types.expr_ty(e), e.span)?;
@@ -473,6 +566,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 // The leading minus dates the value. Include its
                 // operand in the link, even when it starts later.
                 Form::Literal(self.file.written(self.start(e.span)?.to(arg.span))?)
+            }
+            E::Unary(hir::UnOp::Neg, _) | E::Binary(..) | E::AssignOp(..) => {
+                self.calculation(e, ty)?
             }
             // Replacement of a String after an inner close cannot
             // share a row with a move made before that close.

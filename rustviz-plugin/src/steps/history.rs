@@ -40,8 +40,24 @@ pub(super) struct Event {
     pub action: Action,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Operator {
+    Neg,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
 /// Each read is its own occurrence, even in pair(x, x). A receipt
-/// names an Enter or Write event. An operand names a Read or Call.
+/// names an Enter or Write event. An operand names a Read, Call or Compute.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op")]
 pub(super) enum Action {
@@ -55,6 +71,13 @@ pub(super) enum Action {
         source: Place,
         receipt: Id,
         mode: Mode,
+    },
+    Compute {
+        site: Site,
+        operator: Operator,
+        kind: Kind,
+        args: Vec<Input>,
+        result: Kind,
     },
     Call {
         path: Site,
@@ -81,6 +104,8 @@ pub(super) enum Action {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Mode {
+    /// The implicit copy after the right operand of a compound store.
+    Update,
     Copy,
     Move,
 }
@@ -91,6 +116,7 @@ pub(super) enum Mode {
 pub(super) enum Input {
     Constant,
     From(Id),
+    Computed(Id),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
