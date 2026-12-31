@@ -405,10 +405,10 @@ impl Frame<'_> {
             last = s.site.last;
         }
         let end = body.block.last;
-        let after = *ty == Kind::UNIT && body.terminal.is_none();
-        if let Some(tail) = &body.tail {
-            self.gap(last, body.terminal.unwrap_or(tail.site).first);
-            last = tail.site.last;
+        let after = *ty == Kind::UNIT && !body.ends_in_return();
+        if let Some(extent) = body.tail_extent() {
+            self.gap(last, extent.first);
+            last = extent.last;
         }
         // A block in tail position inherits the very same destination.
         // Its receipt, if any, must precede the inner destructions.
