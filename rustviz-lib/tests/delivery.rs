@@ -173,7 +173,7 @@ fn accounting(
             assert_eq!(rv.notes().len(), 3);
         }
         "notices" => {
-            use rustviz_lib::Notice::{BlockAssignment, Match, Outside};
+            use rustviz_lib::Notice::{BlockAssignment, Outside, PatternBinding};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
@@ -182,7 +182,7 @@ fn accounting(
             assert_eq!(
                 reasons,
                 [
-                    &Match,
+                    &PatternBinding,
                     &BlockAssignment,
                     &BlockAssignment,
                     &Outside,
@@ -240,6 +240,22 @@ fn accounting(
             assert!(!gap(r, "s", 11) && gap(r, "s", 12));
             assert!(gap(r, "z", 17) && gap(r, "z", 18));
         }
+        "unit_methods" => {
+            assert_eq!(
+                rv.inventory()[3].notice,
+                Some(rustviz_lib::Notice::PatternBinding)
+            );
+            for (name, row) in [("v", 6), ("s", 12), ("v", 26)] {
+                assert!(
+                    r.gaps
+                        .iter()
+                        .find(|g| g.name == name && g.row == row)
+                        .unwrap()
+                        .exclusive
+                );
+            }
+            assert!(gap(r, "after", 29) && !gap(r, "v", 29));
+        }
         "short_cases" => {
             assert!(gap(r, "s", 6) && gap(r, "s", 21));
             assert!(r.gaps.iter().all(|g| g.row < 10 || g.row >= 20));
@@ -266,6 +282,13 @@ fn accounting(
             assert!(!gap(r, "y", 10) && !gap(r, "s", 14));
         }
         "if_boundaries" => {
+            use rustviz_lib::Notice::{If, PatternBinding};
+            let reasons: Vec<_> = rv
+                .inventory()
+                .iter()
+                .filter_map(|v| v.notice.as_ref())
+                .collect();
+            assert_eq!(reasons, [&PatternBinding, &If, &If, &If]);
             assert!(gap(r, "p", 4) && !gap(r, "s", 4));
             assert!(r.gaps.iter().all(|g| g.row < 7 || g.row > 21));
         }
@@ -314,13 +337,14 @@ fn accounting(
             assert!(gap(r, "z", 17));
         }
         "tagged" => {
-            use rustviz_lib::Notice::{If, Match};
+            use rustviz_lib::Notice::PatternBinding;
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|v| v.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&If, &Match]);
+            assert_eq!(reasons, [&PatternBinding, &PatternBinding]);
+            assert_eq!(rv.notes().len(), 1);
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
         "braces" => {
@@ -482,6 +506,11 @@ fn moves_and_omissions_reach_the_library() {
             "later_uses",
             include_str!("../../rustviz-plugin/steps/25/later_uses.rs"),
             (5, 0, 0),
+        ),
+        (
+            "unit_methods",
+            include_str!("../../rustviz-plugin/steps/25/unit_methods.rs"),
+            (4, 0, 1),
         ),
         (
             "short_cases",

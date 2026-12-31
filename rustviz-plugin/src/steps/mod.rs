@@ -71,6 +71,7 @@ pub(super) enum Reason {
     UnsupportedValue,
     If,
     Match,
+    PatternBinding,
     BlockAssignment,
     Branch,
     Cycle,
@@ -135,6 +136,7 @@ impl Record {
         match self.written.as_ref().err().map(|e| e.reason) {
             Some(Reason::If) => Notice::If,
             Some(Reason::Match) => Notice::Match,
+            Some(Reason::PatternBinding) => Notice::PatternBinding,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
             Some(Reason::ImplItem) => Notice::Impl,
             _ => Notice::Outside,

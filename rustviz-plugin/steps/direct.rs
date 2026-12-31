@@ -97,3 +97,30 @@ fn a_borrow_before_the_switch_ends_before_both_arms() {
         ]
     );
 }
+
+#[test]
+fn a_method_can_return_before_its_unit_value_leaves_the_block() {
+    let rows = checked("25/unit_methods");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("done", "Inside"),
+            ("nested", "Inside"),
+            ("write", "Inside"),
+            ("unpack", "Outside"),
+            ("argument", "Inside"),
+        ]
+    );
+    assert_eq!(rows[3]["written"]["Err"]["reason"], "PatternBinding");
+    for (f, row, owner) in [(1, 6u64, 0), (2, 12, 1), (4, 26, 1)] {
+        let paths = &rows[f]["values"]["Ok"];
+        let h = if f == 1 { paths } else { &paths[0]["value"] };
+        let events = h["events"].as_array().unwrap();
+        let complete = events.iter().find(|e| e["op"] == "Complete").unwrap();
+        assert_eq!(complete["row"], row);
+        let output = &events[complete["call"].as_u64().unwrap() as usize];
+        assert_eq!(output["op"], "Call");
+        assert_eq!(output["row"], row + 1);
+        assert_eq!(gap(h, row + 1)[owner]["exclusive"], true);
+    }
+}

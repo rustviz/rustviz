@@ -448,7 +448,7 @@ fn embedded_variants() {
     assert_eq!(cases.len(), 16);
     common::run("embedded", &cases, "RV_JOBS", |name, _, rv, report| {
         let reason = match name {
-            "if_let_guard" => Notice::If,
+            "if_let_guard" => Notice::PatternBinding,
             _ => Notice::Outside,
         };
         assert!(

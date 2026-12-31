@@ -6,6 +6,16 @@ use crate::steps::{
     paths::MAX_WAYS,
 };
 
+// Only decision patterns are subject to this restriction. A nested
+// binding counts even when the top pattern names a variant.
+fn no_binding(pat: &hir::Pat<'_>) -> Check<()> {
+    if pat.walk_short(|p| !matches!(p.kind, P::Binding(..))) {
+        Ok(())
+    } else {
+        Err((PatternBinding, pat.span))
+    }
+}
+
 impl<'tcx> Reader<'_, 'tcx> {
     // A scalar may be computed. For a variant test retain the
     // identity of the named place inspected by the discriminant.
@@ -83,6 +93,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         input: &hir::Expr<'tcx>,
         alternatives: &'tcx [hir::Arm<'tcx>],
     ) -> Check<Form> {
+        for a in alternatives {
+            no_binding(a.pat)?;
+        }
         if alternatives.len() < 2 {
             return Err((Match, input.span));
         }
@@ -135,15 +148,20 @@ impl<'tcx> Reader<'_, 'tcx> {
     ) -> Check<Form> {
         // A let chain belongs to the condition, even if the
         // conjunction itself is the outermost expression.
-        fn has_let(e: &hir::Expr<'_>) -> bool {
+        fn has_let(e: &hir::Expr<'_>) -> Check<bool> {
             match e.kind {
-                E::Let(_) => true,
-                E::Binary(op, left, right) if op.node == hir::BinOpKind::And => {
-                    has_let(left) || has_let(right)
+                E::Let(l) => {
+                    no_binding(l.pat)?;
+                    Ok(true)
                 }
-                _ => false,
+                E::Binary(op, left, right) if op.node == hir::BinOpKind::And => {
+                    // Check both patterns even if the first is a let.
+                    Ok(has_let(left)? | has_let(right)?)
+                }
+                _ => Ok(false),
             }
         }
+        let contains_let = has_let(test)?;
         let (test, first) = if let E::Let(l) = test.kind {
             self.plain(test)?;
             let (pattern, selector) = self.pattern(l.init, l.pat, If)?;
@@ -156,7 +174,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             (input, Label::Let { pattern, selector })
         } else {
-            if has_let(test) {
+            if contains_let {
                 return Err((If, test.span));
             }
             (Box::new(self.expr(test, Use::Finish)?), Label::Then)

@@ -24,6 +24,12 @@ A call like `show(&s)` in an arm belongs. A variable `r` that holds
 `&s` until that call needs a further rule, even if it happens to
 come into existence and go out of use within that arm. See the
 two examples in the middle of [short_cases](25/short_cases.rs).
+When a pattern in a choice binds a name, including inside a tuple
+variant, give this restriction as the reason for withholding the
+function. Resolve this from the binding nodes of the pattern, so a
+wildcard is distinct from `_n` and a path to a unit variant is
+distinct from a new name. Ordinary local declarations are unchanged.
+
 Use the compiler, edition and resource limits of 24. Consider
 ordinary completion and the default borrow checker throughout.
 
@@ -112,6 +118,16 @@ by the actual last use at that call. Trace each through the saved
 operand. This proves both the absence and the positive release
 claims, without taking a union of possible last holders or inferring
 loan ends from initialization.
+
+**A unit tail has two dates.** In [write](25/unit_methods.rs),
+`push_str` returns on line 12. A statement inserted before the
+closing brace can already borrow `s` mutably again. Outward
+delivery of `()` waits until line 13. The same holds for the block
+argument on line 26. For every non-outer unit tail replay indexes
+the closing row by the identity of the tail. A call there, including
+a method, consults that row for the result only. Its completion and
+the last demand still come from the actual call. This corrects the
+same distinction in a straight inner block.
 
 ## B · Inserting a statement
 

@@ -837,6 +837,7 @@ pub enum Notice {
     Outside,
     If,
     Match,
+    PatternBinding,
     BlockAssignment,
     Impl,
     Crowded,
@@ -853,6 +854,7 @@ impl Notice {
             Self::If => "each has an `if`",
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
+            Self::PatternBinding => "this version doesn’t show patterns that bind a name",
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::Impl if one => "it’s inside an `impl`",
             Self::Impl => "each is inside an `impl`",
@@ -1367,6 +1369,11 @@ mod tests {
                 Notice::Match,
                 "Not drawn, because it has a `match`: `a`.",
                 "Not drawn, because each has a `match`: `a`, `m::b`.",
+            ),
+            (
+                Notice::PatternBinding,
+                "Not drawn, because this version doesn’t show patterns that bind a name: `a`.",
+                "Not drawn, because this version doesn’t show patterns that bind a name: `a`, `m::b`.",
             ),
             (
                 Notice::BlockAssignment,

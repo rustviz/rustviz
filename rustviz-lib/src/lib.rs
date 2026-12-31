@@ -499,6 +499,7 @@ pub enum Notice {
     Outside,
     If,
     Match,
+    PatternBinding,
     BlockAssignment,
     Impl,
     Crowded,
@@ -721,7 +722,7 @@ fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::Joi
 ///   deadlock against us.
 /// * On Unix and Windows the launcher and its descendants run in their
 ///   own process group or job, which is stopped at the deadline or on
-///   cancellation. Launchers that daemonize their payload
+///   cancellation. Launchers that daemonize a child process
 ///   (e.g. `docker run`, whose container outlives a killed client) must
 ///   also be bounded from the inside; `rv-runner.sh` wraps the plugin in
 ///   `timeout` for that reason.

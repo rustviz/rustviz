@@ -803,6 +803,13 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..].contains("match"));
                     Some(Notice::Match)
                 }
+                Some(Notice::PatternBinding) => {
+                    let tail = &normalized[f.heading.end..];
+                    assert!(
+                        tail.contains("match") || (tail.contains("if") && tail.contains("let"))
+                    );
+                    Some(Notice::PatternBinding)
+                }
                 Some(Notice::BlockAssignment) => {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
@@ -834,6 +841,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::If => "each has an `if`",
             Notice::Match if names.len() == 1 => "it has a `match`",
             Notice::Match => "each has a `match`",
+            Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
             Notice::Impl => "each is inside an `impl`",

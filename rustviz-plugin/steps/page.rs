@@ -1692,7 +1692,7 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
         page["notes"],
         json!([
             "Not drawn, because this version only shows simple moves, copies and borrows: `pattern`, `repeat`.",
-            "Not drawn, because it has a `match`: `inspect`.",
+            "Not drawn, because this version doesn’t show patterns that bind a name: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
     );
