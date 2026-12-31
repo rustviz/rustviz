@@ -25,7 +25,7 @@ use rustc_middle::mir::{
 };
 use rustc_span::Span;
 use serde::Serialize;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
@@ -110,6 +110,8 @@ struct Machine<'a, 'tcx> {
     body: &'a Body<'tcx>,
     facts: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     path: Vec<mir::Location>,
+    /// First position outside each local's storage on this visit.
+    dead: BTreeMap<Local, usize>,
     turns: Vec<Turn>,
     visits: Vec<control::Visit>,
     open: Vec<usize>,
@@ -650,6 +652,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                     statement_index,
                 };
                 self.path.push(loc);
+                if let S::StorageDead(l) = s.kind {
+                    if self.dead.insert(l, self.path.len()).is_some() {
+                        return Err(Error::Order);
+                    }
+                }
                 if self.program.controls.contains(&loc) {
                     continue;
                 }
@@ -955,6 +962,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             facts,
             points: vec![],
             path: vec![],
+            dead: BTreeMap::new(),
             turns: vec![],
             visits: vec![],
             open: vec![],

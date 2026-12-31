@@ -68,6 +68,9 @@ pub(super) fn family(r: &Value) {
 #[test]
 fn branches_have_a_complete_checked_ledger_and_a_finite_limit() {
     for file in [
+        "21/braces",
+        "21/parallel_calls",
+        "21/positions",
         "21/causes",
         "21/perhaps",
         "21/refill",
@@ -274,5 +277,47 @@ fn successive_forks_reuse_paper_but_add_work() {
     let page = output("page", "limits", &file);
     for (i, entry) in page["inventory"].as_array().unwrap().iter().enumerate() {
         assert_eq!(entry["drawn"], i == 0 || i == 3);
+    }
+}
+
+#[test]
+fn a_detached_semicolon_after_a_unit_block_leaves_a_place_to_write() {
+    let rows = checked("21/positions");
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let source = dir.path().join("semicolon.rs");
+    for (function, line) in [(4, 27), (5, 36)] {
+        for path in rows[function]["values"]["Ok"].as_array().unwrap() {
+            let slots = gap(&path["value"], line);
+            let x = slots.as_array().unwrap().last().unwrap();
+            assert_eq!(x["read"], false);
+            assert_eq!(x["assign"], true);
+        }
+        // The edit really uses the existing semicolon as its own.
+        for (edit, expected) in [("&x", false), ("x = String::new()", true)] {
+            let mut lines = include_str!("21/positions.rs").lines().collect::<Vec<_>>();
+            lines.insert(line as usize - 1, edit);
+            std::fs::write(&source, lines.join("\n")).unwrap();
+            let result = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+                .args([EDITION, "--crate-type=lib", "--emit=metadata", "--out-dir"])
+                .arg(dir.path())
+                .arg(&source)
+                .output()
+                .unwrap();
+            let diagnostics = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(
+                result.status.success(),
+                expected,
+                "{edit} at {line} {diagnostics}"
+            );
+            assert!(expected || diagnostics.contains("E0382"), "{diagnostics}");
+        }
+    }
+    let grouped = &checked("21/braces")[5];
+    for path in grouped["values"]["Ok"].as_array().unwrap() {
+        assert!(path["value"]["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["last"].as_u64().unwrap() < 36 || g["first"].as_u64().unwrap() > 36));
     }
 }

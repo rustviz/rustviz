@@ -344,11 +344,14 @@ Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 Read left to right between the rings, in source order. Without `else`,
 the right leg skips the block. In a `match` follow the order of
 the patterns. Take the same leg in every column with those rings.
+A bare fork on the right belongs to no variable. Follow it to see
+a choice that needs no split on a variable, possibly inside a leg.
 The stroke below the join answers for all ways through it. A hollow
 triangle marks a drop on some ways, a filled triangle a drop on every
 way through that dot. Point to a leg to follow it across the columns.
 Tap to keep the choice, tap again to release it or press Escape to clear.
-The permissions below the join stay the same.
+A hollow triangle gets a ring if all the selected ways reach the dot
+and drop there. The permissions below the join stay the same.
 In [messages](rustviz-plugin/steps/22/messages.rs), follow the result
 of `start` into a variable borrowed by `exclaim` in the caller.
 

@@ -574,7 +574,7 @@ impl Frame<'_> {
         for s in &body.statements {
             self.gap(last, s.site.first);
             self.statement(&s.action, s.site.last)?;
-            last = s.site.last;
+            last = s.complete;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && !body.ends_in_return();

@@ -209,6 +209,13 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 }
             }
         }
+        Claim::Then => ensure!(text == "The if block.", "wrong first alternative"),
+        Claim::Else => ensure!(text == "The else branch.", "wrong second alternative"),
+        Claim::Skip => ensure!(text == "Skip the block.", "wrong implicit alternative"),
+        Claim::Arm(index) => ensure!(
+            *index > 0 && text == format!("Arm {index}."),
+            "wrong arm number"
+        ),
         Claim::Test(name) => ensure!(text == format!("{name} is read here."), "test subject"),
         Claim::MaybeEmpty(name) => ensure!(
             text == format!("{name} may be uninitialized, so you can’t use {name}."),
@@ -575,4 +582,22 @@ impl Caption {
         );
         Ok(())
     }
+}
+
+#[test]
+fn arm_names_can_be_checked_without_the_writer() {
+    let labels = [
+        (Claim::Then, "The if block."),
+        (Claim::Else, "The else branch."),
+        (Claim::Skip, "Skip the block."),
+        (Claim::Arm(1), "Arm 1."),
+        (Claim::Arm(8), "Arm 8."),
+    ];
+    for (claim, want) in &labels {
+        for (_, text) in &labels {
+            assert_eq!(names(claim, text).is_ok(), want == text);
+        }
+        assert!(names(claim, "Move x.").is_err());
+    }
+    assert!(names(&Claim::Arm(0), "Arm 0.").is_err());
 }

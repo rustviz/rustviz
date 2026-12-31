@@ -115,7 +115,18 @@ impl<'tcx> Reader<'_, 'tcx> {
         yes: &hir::Expr<'tcx>,
         no: Option<&hir::Expr<'tcx>>,
     ) -> Check<Form> {
-        if matches!(test.kind, E::Let(_)) {
+        // A let chain belongs to the condition, even if the
+        // conjunction itself is the outermost expression.
+        fn has_let(e: &hir::Expr<'_>) -> bool {
+            match e.kind {
+                E::Let(_) => true,
+                E::Binary(op, left, right) if op.node == hir::BinOpKind::And => {
+                    has_let(left) || has_let(right)
+                }
+                _ => false,
+            }
+        }
+        if has_let(test) {
             return Err((If, test.span));
         }
         let test = Box::new(self.expr(test, Use::Finish)?);

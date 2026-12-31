@@ -329,16 +329,11 @@ impl<'a> Family<'a> {
                     }
                     (Label::Else, Some(s)) => {
                         let first = fork.syntax.arms[0].body.context("no preceding arm")?;
-                        (
-                            Claim::Else,
-                            file.keyword(first.end, s.start, "else")
-                                .context("missing else")?,
-                        )
+                        (Claim::Else, grid.control(file, first.end, s.start, "else")?)
                     }
-                    (Label::Skip, None) => (
-                        Claim::Skip,
-                        file.keyword(span.start, key, "if").context("missing if")?,
-                    ),
+                    (Label::Skip, None) => {
+                        (Claim::Skip, grid.control(file, span.start, key, "if")?)
+                    }
                     _ => bail!("wrong arm anchor"),
                 };
                 let word = Sentence::at(Fact::Way(key, i), claim, site);

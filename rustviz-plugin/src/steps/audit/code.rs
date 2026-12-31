@@ -30,10 +30,23 @@ impl Row {
 
 pub(super) struct Grid {
     rows: Vec<Row>,
+    // Full visible tokens recovered from the code SVG and file.
+    controls: BTreeMap<usize, Site>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
 impl Grid {
+    pub fn control(&self, file: &File, start: usize, end: usize, word: &str) -> Result<Site> {
+        ensure!(start < end, "missing {word} interval");
+        let mut tokens = self.controls.range(start..end);
+        let (_, &site) = tokens.next().context("missing control token")?;
+        ensure!(
+            site.end <= end && tokens.next().is_none() && file.snippet(site) == word,
+            "expected one complete {word} token"
+        );
+        Ok(site)
+    }
+
     pub fn visible(&self, row: usize) -> usize {
         self.rows[row - 1].visible
     }
@@ -249,6 +262,17 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
             subjects.is_none() || matches!(class, "var" | "fn"),
             "link on a non-name"
         );
+        if class == "kw" && matches!(raw, "if" | "else") && grid.rows[row].visible != 0 {
+            grid.controls.insert(
+                offset,
+                Site {
+                    start: offset,
+                    end,
+                    first: row + 1,
+                    last: row + 1,
+                },
+            );
+        }
         for (part, piece) in raw.split('\n').enumerate() {
             if part > 0 {
                 row += 1;
@@ -404,6 +428,7 @@ pub(super) fn inspect(
     );
     let mut grid = Grid {
         rows,
+        controls: BTreeMap::new(),
         call_colors: BTreeMap::new(),
     };
     let links = Links::gather(file, bodies, &mut grid)?;

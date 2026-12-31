@@ -104,6 +104,7 @@ enum Use {
     Entry,
     End(usize),
     Step(Fact),
+    Transfer,
     Split(usize),
     Join(usize),
     Shoulder,
@@ -111,7 +112,7 @@ enum Use {
 
 #[derive(Default)]
 struct Ink<'a> {
-    marks: BTreeMap<Px, Use>,
+    marks: BTreeMap<Px, (Use, Ways)>,
     drops: BTreeSet<Px>,
     rings: BTreeMap<(Slot, usize), Ring>,
     legs: BTreeMap<(Slot, Ways), (Px, Mark<'a>)>,
@@ -122,10 +123,23 @@ struct Ink<'a> {
 }
 
 impl<'a> Ink<'a> {
-    fn reserve(&mut self, y: Px, role: Use) -> Result<()> {
+    fn reserve(&mut self, y: Px, role: Use, ways: Ways) -> Result<()> {
         ensure!(
-            self.marks.insert(y, role).is_none_or(|r| r == role),
+            self.marks
+                .insert(y, (role, ways))
+                .is_none_or(|p| p == (role, ways)),
             "different actions sharing a track"
+        );
+        Ok(())
+    }
+
+    // A physical track cannot be reused by siblings. If two items
+    // occupy it, every projection showing either must see both.
+    fn transfer(&mut self, y: Px, ways: Ways) -> Result<()> {
+        let (role, prior) = *self.marks.entry(y).or_insert((Use::Transfer, ways));
+        ensure!(
+            prior == ways && matches!(role, Use::Entry | Use::Step(_) | Use::Transfer),
+            "transfer sharing a track with another way or boundary"
         );
         Ok(())
     }
@@ -185,7 +199,7 @@ impl<'a> Ink<'a> {
             }
             _ => Use::Step(fact),
         };
-        self.reserve(y, role)?;
+        self.reserve(y, role, ways)?;
         if destruction.is_some() {
             ensure!(self.drops.insert(y), "destructions sharing a track");
         }
@@ -218,6 +232,7 @@ impl<'a> Ink<'a> {
                 let [_, glyph] = children(mark.el)?;
                 let x = number(glyph.attribute("x").context("missing sign x")?)?;
                 let y = number(glyph.attribute("y").context("missing sign y")?)? - 6;
+                self.transfer(y, ways)?;
                 self.signs.entry(y).or_default().push(x);
                 self.glyphs.push((ways, mark));
             }
@@ -228,8 +243,8 @@ impl<'a> Ink<'a> {
             "dot" => self.change(mark, grid, family, m.f, s, ways)?,
             "fork" => {
                 let (test, ring) = mark.ring(grid, family, ways)?;
-                self.reserve(ring.a, Use::Split(test))?;
-                self.reserve(ring.b, Use::Join(test))?;
+                self.reserve(ring.a, Use::Split(test), ways)?;
+                self.reserve(ring.b, Use::Join(test), ways)?;
                 ensure!(
                     self.rings.insert((s, test), ring).is_none(),
                     "fork repeated"
@@ -317,7 +332,7 @@ impl<'a> Ink<'a> {
                 ] {
                     grid.use_track(row, y)?;
                     ensure!(
-                        self.marks.insert(y, Use::Shoulder).is_none(),
+                        self.marks.insert(y, (Use::Shoulder, fork.ways)).is_none(),
                         "occupied slope"
                     );
                 }
@@ -361,13 +376,7 @@ impl<'a> Ink<'a> {
             for &s in &fork.columns {
                 let ring = &self.rings[&(s, k)];
                 if !dated {
-                    v.geo.boundary(t.start, t.fork.test.end, 1, ring.a)?;
-                    v.geo.boundary(
-                        t.end,
-                        t.fork.extent.end,
-                        2 + v.c.columns.len() + v.history.turns.len() - i,
-                        ring.b,
-                    )?;
+                    v.geo.boundaries(i, t, ring.a, ring.b)?;
                     dated = true;
                 }
                 let (x, _) = self.legs[&(s, ways)];
@@ -450,6 +459,15 @@ pub(super) fn read(
     }
     ensure!(family.dots.is_empty(), "missing branch dot");
     area = ink.lanes(grid, &family, &mut centers, area)?;
+    // Check the whole row of 20 by 26 hit rectangles, before
+    // selecting visits. Different tracks are at least 36 apart.
+    for xs in ink.signs.values_mut() {
+        xs.sort_unstable();
+        ensure!(
+            xs.windows(2).all(|p| p[1] - p[0] >= 20),
+            "overlapping call signs"
+        );
+    }
     let mut lines = Lines::default();
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;
@@ -460,6 +478,13 @@ pub(super) fn read(
         v.geo.rightmost_lane = Some(area.right - 52);
         v.geo.bounds.include(area.left, area.right);
         arrows(grid, &mut v.geo, m.owner, &v.c, select(&ink.arrows, bit))?;
+        for (&id, t) in &v.c.transfers {
+            let ways = family
+                .glyphs
+                .get(&t.word.fact)
+                .context("unlisted transfer")?;
+            ink.transfer(v.geo.event_height(id)?, *ways)?;
+        }
         signs(grid, &mut v.geo, m.owner, &v.c, select(&ink.glyphs, bit))?;
     }
     for ((s, ways), (x, mark)) in ink.legs {

@@ -412,7 +412,21 @@ impl Outline {
                 if entered {
                     intervals.push(Between { start, row, next });
                 }
-                (start, row) = (next.end, next.last);
+                // An ungrouped unit expression with block already
+                // completes a statement. A following semicolon can
+                // stand alone. Still check the full compiled extent.
+                let completed = match s.kind {
+                    S::Semi(e)
+                        if !e.span.from_expansion()
+                            && types.expr_ty(e).is_unit()
+                            && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(..))
+                            && !file.snippet(next).starts_with('(') =>
+                    {
+                        anchor
+                    }
+                    _ => next,
+                };
+                (start, row) = (completed.end, completed.last);
                 match s.kind {
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;

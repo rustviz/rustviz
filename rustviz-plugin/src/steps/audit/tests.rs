@@ -1112,3 +1112,49 @@ fn the_same_three_arms_must_be_read_in_order_in_both_columns() {
         assert!(publish(&file, &records, changed).is_err());
     });
 }
+
+#[test]
+fn signs_on_disjoint_ways_cannot_cover_one_another() {
+    with_compiler("21/parallel_calls", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        let mut p = draft();
+        let text = &mut p.timeline_panel;
+        let doc = Document::parse(text).unwrap();
+        // The only marks for these transfers are the signs for
+        // Vec::new at the two calls. Neither has an incoming arrow.
+        let mut ways = vec![];
+        let signs = doc
+            .descendants()
+            .filter(|n| n.attribute("data-rv-kind") == Some("fn"))
+            .map(|el| {
+                ways.push(el.attribute("data-rv-ways").unwrap());
+                el.first_child().unwrap().range().start..el.last_child().unwrap().range().end
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ways, ["1", "2"]);
+        let position = text[signs[0].clone()].to_owned();
+        assert_ne!(&text[signs[1].clone()], position);
+        text.replace_range(signs[1].clone(), &position);
+        Document::parse(text).unwrap();
+        assert!(publish(&file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn the_unwritten_way_points_at_the_whole_keyword() {
+    with_compiler("21/perhaps", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        // Change every copy of this token on every participating
+        // column. The code panel itself still prints both letters.
+        assert!(p.timeline_panel.contains("[[[5,4,6]]]"));
+        p.timeline_panel = p.timeline_panel.replace("[[[5,4,6]]]", "[[[5,4,5]]]");
+        assert!(publish(&file, &records, p).is_err());
+    });
+}

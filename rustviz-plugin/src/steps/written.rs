@@ -102,6 +102,10 @@ pub(super) struct Binding {
 #[derive(Serialize)]
 pub(super) struct Statement {
     pub site: Site,
+    /// Last row before the following break. An optional trailing
+    /// semicolon can be on a later row than the closing brace.
+    #[serde(skip)]
+    pub complete: usize,
     pub action: Action,
 }
 
@@ -792,8 +796,20 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 _ => return Err((UnsupportedStatement, stmt.span)),
             };
+            let complete = match &action {
+                Action::Evaluate(e)
+                    if e.ty == Kind::UNIT
+                        && matches!(e.form, Form::Choose { .. } | Form::Block(_))
+                        && e.site.start == statement.start
+                        && self.file.snippet(e.site).ends_with('}') =>
+                {
+                    e.site.last
+                }
+                _ => statement.last,
+            };
             statements.push(Statement {
                 site: statement,
+                complete,
                 action,
             });
         }

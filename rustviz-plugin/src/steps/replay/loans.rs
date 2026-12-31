@@ -171,7 +171,7 @@ struct Walk<'a, 'tcx> {
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
     /// First place outside each local's storage on the ordinary path.
-    dead: BTreeMap<Local, usize>,
+    dead: &'a BTreeMap<Local, usize>,
     issued: BTreeMap<usize, Id>,
     evidence: Evidence,
 }
@@ -212,7 +212,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         points: &m.points,
         carriers: BTreeMap::new(),
         saved: BTreeMap::new(),
-        dead: BTreeMap::new(),
+        dead: &m.dead,
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
@@ -492,11 +492,6 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
                 continue;
             };
-            if let S::StorageDead(l) = s.kind {
-                if self.dead.insert(l, i + 1).is_some() {
-                    return Err(bad(i, "two storage ends"));
-                }
-            }
             let S::Assign(a) = &s.kind else { continue };
             let dest = a.0.local;
             if !b.local_decls[dest].ty.is_ref() || self.formats.private.contains_key(&dest) {
@@ -886,26 +881,10 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok(())
     }
 
-    fn storage(&self, g: &Gap, bracket: super::control::Bracket) -> Check<(usize, usize)> {
-        let (mut lo, mut hi) = (bracket.first, bracket.last);
-        for v in &self.outline.vars {
-            if let Some(&dead) = self.dead.get(&v.local) {
-                if v.scope.last < g.first {
-                    lo = lo.max(dead);
-                } else {
-                    hi = hi.min(dead - 1);
-                }
-            }
-        }
-        if lo > hi || hi >= self.path.len() {
-            return Err(bad(lo, "empty gap interval"));
-        }
-        Ok((lo, hi))
-    }
-
     fn questions(&self, m: &Machine<'_, '_>, h: &mut History) -> Check<()> {
         for g in &mut h.gaps {
-            let (mut lo, hi) = self.storage(g, m.bracket(g, &h.events, &h.turns)?)?;
+            let bracket = m.bracket(g, &h.events, &h.turns)?;
+            let (mut lo, hi) = (bracket.first, bracket.last);
             // A direct &x can still be forwarded through a private
             // reborrow before the next argument starts. Its final
             // operand has already been saved at the insertion.

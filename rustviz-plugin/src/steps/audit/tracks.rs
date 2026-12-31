@@ -5,7 +5,18 @@ use super::captions::Fact;
 use super::*;
 
 type Point = (Px, Px);
-type Stamp = (Id, usize, usize);
+// At a common byte and cut, an entire close precedes the fork.
+// Ranks within it cannot double as another kind of boundary.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Close(usize),
+    Literal,
+    Split,
+    Join(std::cmp::Reverse<usize>),
+    Event,
+    Release(usize),
+}
+type Stamp = (Id, usize, Phase);
 
 fn cut(p: Subject) -> Px {
     match p {
@@ -73,13 +84,16 @@ impl Geometry {
                         continue;
                     }
                     if let history::Element::Constant { cut, .. } = f.element {
-                        literals.insert(Fact::Element(id, i), (cut, f.field.expression.end, 1));
+                        literals.insert(
+                            Fact::Element(id, i),
+                            (cut, f.field.expression.end, Phase::Literal),
+                        );
                     }
                 }
             }
         }
         let at = |fact| match fact {
-            Fact::Event(i) => Ok((i, usize::MAX, 0)),
+            Fact::Event(i) => Ok((i, usize::MAX, Phase::Event)),
             _ => literals.get(&fact).copied().context("unknown input time"),
         };
         let mut reserved = BTreeMap::new();
@@ -146,7 +160,7 @@ impl Geometry {
     pub fn invalid(&self, h: &History, origin: history::Origin, loss: history::Loss) -> Result<Px> {
         use history::Loss::*;
         match loss {
-            Move(k) | Replace(k) | Borrow(k) => self.order.get(&(k, usize::MAX, 0)),
+            Move(k) | Replace(k) | Borrow(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
             Activation(call) => {
                 let history::Origin::Issue(k) = origin else {
                     bail!("no local supplier")
@@ -180,10 +194,10 @@ impl Geometry {
             (
                 *self.releases.get(end).context("unaccounted release")?,
                 usize::MAX,
-                end + 1,
+                Phase::Release(end),
             )
         } else {
-            (index, usize::MAX, 0)
+            (index, usize::MAX, Phase::Event)
         };
         ensure!(
             self.order.insert(key, y).is_none_or(|old| old == y),
@@ -192,12 +206,31 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn boundary(&mut self, at: Id, byte: usize, priority: usize, y: Px) -> Result<()> {
+    pub fn boundaries(
+        &mut self,
+        index: usize,
+        t: &history::Turn,
+        top: Px,
+        bottom: Px,
+    ) -> Result<()> {
+        let split = (t.start, t.fork.test.end, Phase::Split);
+        let join = (
+            t.end,
+            t.fork.extent.end,
+            Phase::Join(std::cmp::Reverse(index)),
+        );
         ensure!(
-            self.order.insert((at, byte, priority), y).is_none(),
+            self.order.insert(split, top).is_none() && self.order.insert(join, bottom).is_none(),
             "repeated choice boundary"
         );
         Ok(())
+    }
+
+    pub fn event_height(&self, id: Id) -> Result<Px> {
+        self.order
+            .get(&(id, usize::MAX, Phase::Event))
+            .copied()
+            .context("undated transfer")
     }
 
     pub fn dot(&mut self, s: Slot, x: Px, y: Px, changes: &[Change]) -> Result<()> {
@@ -208,7 +241,7 @@ impl Geometry {
             } else if matches!(effect.words[0].fact, Fact::End(_)) {
                 self.closed.insert(s, y);
                 let &(end, rank) = self.closing.get(&s).context("missing scope")?;
-                let key = (effect.order, end, rank);
+                let key = (effect.order, end, Phase::Close(rank));
                 ensure!(
                     self.order.insert(key, y).is_none_or(|at| at == y),
                     "split closure"
@@ -257,10 +290,7 @@ impl Geometry {
             let Some(&a) = starts.get(&slot) else {
                 continue;
             };
-            let &b = self
-                .order
-                .get(&(last, usize::MAX, 0))
-                .context("missing last argument")?;
+            let b = self.event_height(last)?;
             ensure!(a <= b, "argument before its borrow");
             if matches!(
                 states.range(a..b).next_back(),
@@ -518,15 +548,15 @@ impl Geometry {
         }
         ensure!(self.order.values().is_sorted(), "effects out of order");
         let mut previous: Option<(Px, bool)> = None;
-        for (&(event, close, release), &y) in &self.order {
-            let ended_here = close == usize::MAX && release != 0;
+        for (&(event, _, phase), &y) in &self.order {
+            let ended_here = matches!(phase, Phase::Release(_));
             if let Some((z, ended)) = previous {
                 ensure!(
                     z < y || (!ended_here && !ended),
                     "effect sharing a return track"
                 );
             }
-            let joined = close == usize::MAX && self.joined.contains_key(&event);
+            let joined = (phase == Phase::Event || ended_here) && self.joined.contains_key(&event);
             previous = Some((y, ended_here || joined));
         }
         for (&y, xs) in &self.signs {

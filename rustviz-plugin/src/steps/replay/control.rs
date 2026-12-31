@@ -236,6 +236,21 @@ impl<'tcx> Machine<'_, 'tcx> {
                 next.checked_sub(1).ok_or(Error::Order)?
             });
         }
+        // Even a Copy local has a storage end, with no public
+        // destruction to date it. Stay on the same side of every
+        // such end as the written insertion. This also puts a gap
+        // after a nested scope beyond all its silent deaths.
+        for v in &self.outline.vars {
+            if let Some(&dead) = self.dead.get(&v.local) {
+                if v.scope.last < g.first {
+                    first = first.max(dead);
+                } else if g.last <= v.scope.last {
+                    last = last.min(dead - 1);
+                } else {
+                    return Err(Error::Scope);
+                }
+            }
+        }
         if first > last {
             return Err(Error::Order);
         }
@@ -374,4 +389,66 @@ pub(super) fn join(
         }
     }
     Ok(())
+}
+
+#[test]
+fn every_point_in_the_bracket_preserves_the_active_roots() {
+    use crate::steps::compiler_test::with_compiler;
+    for source in ["21/positions", "21/frontiers", "21/braces", "22/messages"] {
+        with_compiler(source, move |tcx| {
+            let file = File::select(tcx, None).unwrap();
+            let mut caught = BTreeSet::new();
+            for def in tcx.hir_body_owners() {
+                let name = tcx.def_path_str(def);
+                let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let facts =
+                    rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+                let b = &facts.body;
+                let elaboration = runtime::Runtime::new(tcx, b).unwrap();
+                let mut census = places::Census::new(tcx, b, &program).unwrap();
+                let mut spans = vec![];
+                for path in program.normal.iter() {
+                    let mut m =
+                        Machine::for_path(tcx, &file, def, &program, &path.via, &elaboration)
+                            .unwrap();
+                    let h = m.trace().unwrap();
+                    census.visit(&m, &h).unwrap();
+                    for g in &h.gaps {
+                        let r = m.bracket(g, &h.events, &h.turns).unwrap();
+                        if (name == "copied" && g.first == 6)
+                            || (name == "called" && g.first == 12)
+                            || (name == "inside" && g.first == 19)
+                        {
+                            assert_eq!(r.first, r.last, "{name}");
+                            caught.insert(g.first);
+                        }
+                        let points = (r.first..=r.last)
+                            .map(|n| r.point(&m.path, b, n).unwrap())
+                            .collect::<Vec<_>>();
+                        spans.push((g.first, g.active.clone(), points));
+                    }
+                }
+                let verified = census.verify(tcx, b).unwrap();
+                for (row, active, points) in spans {
+                    for s in active {
+                        let start = verified.bits(points[0], s).unwrap();
+                        if name == "inside" && row == 22 && program.roots[s].name == "a" {
+                            assert_eq!(start, (false, true));
+                            caught.insert(row);
+                        }
+                        for &p in &points {
+                            assert_eq!(
+                                verified.bits(p, s).unwrap(),
+                                start,
+                                "{name} at L{row} slot {s} {p:?}"
+                            );
+                        }
+                    }
+                }
+            }
+            if source == "21/positions" {
+                assert_eq!(caught, BTreeSet::from([6, 12, 19, 22]));
+            }
+        });
+    }
 }

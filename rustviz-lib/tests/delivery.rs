@@ -192,6 +192,18 @@ fn accounting(
             );
             assert_eq!(rv.notes().len(), 4);
         }
+        "braces" => {
+            assert!(gap(r, "right", 7) && !gap(r, "x", 10));
+            assert!(gap(r, "c", 36));
+            assert!(!r.gaps.iter().any(|g| g.row == 35));
+        }
+        "positions" => {
+            assert!(gap(r, "u", 5) && gap(r, "x", 11));
+            assert!(gap(r, "s", 18) && !gap(r, "s", 21) && gap(r, "a", 21));
+            for row in [26, 27, 35, 36] {
+                assert!(!gap(r, "x", row));
+            }
+        }
         "messages" => {
             assert!(gap(r, "text", 4) && !gap(r, "text", 9));
             assert!(!gap(r, "s", 4) && gap(r, "s", 9) && gap(r, "s", 12));
@@ -290,6 +302,21 @@ fn accounting(
 #[test]
 fn moves_and_omissions_reach_the_library() {
     let examples = [
+        (
+            "braces",
+            include_str!("../../rustviz-plugin/steps/21/braces.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "positions",
+            include_str!("../../rustviz-plugin/steps/21/positions.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "parallel_calls",
+            include_str!("../../rustviz-plugin/steps/21/parallel_calls.rs"),
+            (2, 0, 0),
+        ),
         (
             "messages",
             include_str!("../../rustviz-plugin/steps/22/messages.rs"),
