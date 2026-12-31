@@ -167,6 +167,18 @@ boundaries, with all earlier cases unchanged.
   siblings are disjoint and evaluation is left to right. The direct
   assignment target is a place. Neither its evaluation nor a cleanup
   inserts a sibling on the ordinary path.
+* The head of a tuple is the opening parenthesis still enclosing
+  the **first separator**. In `((format!("{x}")), x)` the call site
+  can lose the first element's grouping. The first reader takes the
+  opening tokens before the argument, then cancels one for each
+  closing token between the argument and its comma. The second
+  counts actual balanced parentheses from the start of the whole
+  expression, stopping at the first comma past the argument's end.
+  Both ignore punctuation inside comments and strings. In either
+  case all inner pairs are gone at that comma. The innermost
+  remaining open therefore belongs to the tuple, even for one
+  element. Enclosing parentheses and the [boundary of a block
+  tail](2-values.md) have separate roles.
 * In `rustc_mir_build/src/builder/expr`, `as_operand.rs` and
   `into.rs` evaluate explicit inputs in written order. `into.rs`
   collects a record by field index. `as_rvalue.rs` collects a tuple

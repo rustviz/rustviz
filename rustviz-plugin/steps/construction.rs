@@ -299,3 +299,75 @@ fn calls(mut x:i32) { take(&x, Some(x)); }
     assert!(text.contains("println! supplies field printed of Tag"));
     assert!(text.contains("take has returned, so this immutable borrow of x ends here."));
 }
+
+#[test]
+fn tuple_link_is_the_opening_that_contains_the_separator() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("tuple_links.rs");
+    let text = r#"#![allow(unused)]
+fn string(x:i32) -> (String,i32) { ((format!("{x}")), x) }
+fn unit() -> ((),) { ((( /* head */ ( ( /* ( */ println!() ) ) /* ) */, ))) }
+fn plain(x:i32) -> (i32,i32) { ((( /* first */ ((x)), x ))) }
+fn nested(x:i32) -> ((String,),()) {
+    (
+        (
+            ((format!("(, {} )", x))),
+        ),
+        ()
+    )
+}
+"#;
+    std::fs::write(&path, text).unwrap();
+    let heads = [
+        &["((format!"][..],
+        &["( /* head */"],
+        &["( /* first */"],
+        &["(\n            ((format!", "(\n        (\n"],
+    ];
+    let rows = trace_path("checked", "tuple_links", &path);
+    assert_eq!(rows.len(), heads.len());
+    for (r, markers) in rows.iter().zip(heads) {
+        assert_eq!(r["decision"], "Inside", "{r}");
+        assert!(r["proof"]["Ok"].is_object(), "{r}");
+        let builds: Vec<_> = r["values"]["Ok"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["op"] == "Build")
+            .collect();
+        assert_eq!(builds.len(), markers.len());
+        for (e, expected) in builds.iter().zip(markers) {
+            let start = text.find(expected).unwrap();
+            let head = &e["shape"]["head"];
+            assert_eq!(head["start"], start);
+            assert_eq!(head["end"], start + 1);
+        }
+    }
+    let page = output("page", "tuple_links", &path);
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["drawn"] == true));
+}
+
+#[test]
+fn a_forwarded_first_element_is_an_outside_invocation() {
+    let rows = membership(
+        "forwarded_input",
+        r#"
+macro_rules! id { ($x:expr) => { $x }; }
+fn before(x:i32) -> (i32,) { (x,) }
+fn hidden(x:i32) -> (i32,) { (id!(x),) }
+fn after(x:i32) -> (String,) { ((format!("{x}")),) }
+"#,
+    );
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("before", "Inside"),
+            ("hidden", "Outside"),
+            ("after", "Inside")
+        ]
+    );
+}

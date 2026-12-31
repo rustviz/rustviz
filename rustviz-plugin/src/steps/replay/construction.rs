@@ -55,27 +55,39 @@ pub(super) fn locate(
     };
     let (head, named, inputs) = match e.kind {
         E::Tup(args) => {
-            // Grouping need not have survived in HIR. The last token
-            // before the first field, ignoring trivia, must open it.
+            // Recover the unmatched open at the first field
+            // separator. Ignore commas up to the written end of
+            // the argument, including ones inside macro calls.
             use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-            let first = args.first().ok_or(Error::Source)?;
-            let prefix = site(file, e.span.with_hi(first.span.source_callsite().lo()))?;
-            let mut end = e.span.lo();
-            let mut last = None;
-            for t in tokenize(file.snippet(prefix), FrontmatterAllowed::No) {
-                let start = end;
-                end = end + rustc_span::BytePos(t.len);
-                if !matches!(
-                    t.kind,
-                    K::Whitespace | K::BlockComment { .. } | K::LineComment { .. }
-                ) {
-                    last = Some((t.kind, e.span.with_lo(start).with_hi(end)));
+            let first_end = args
+                .first()
+                .ok_or(Error::Source)?
+                .span
+                .source_callsite()
+                .hi();
+            let mut at = e.span.lo();
+            let mut stack = vec![];
+            let mut head = None;
+            for t in tokenize(file.snippet(outer), FrontmatterAllowed::No) {
+                let end = at + rustc_span::BytePos(t.len);
+                match t.kind {
+                    K::OpenParen => stack.push(e.span.with_lo(at).with_hi(end)),
+                    K::CloseParen => {
+                        stack.pop().ok_or(Error::Source)?;
+                    }
+                    K::Comma if at >= first_end => {
+                        head = stack.pop();
+                        break;
+                    }
+                    _ => (),
                 }
+                at = end;
             }
-            let Some((K::OpenParen, at)) = last else {
-                return Err(Error::Source);
-            };
-            (site(file, at)?, None, positional(args)?)
+            (
+                site(file, head.ok_or(Error::Source)?)?,
+                None,
+                positional(args)?,
+            )
         }
         E::Call(
             f @ hir::Expr {

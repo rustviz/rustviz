@@ -6,23 +6,45 @@ use rustc_hir::def::CtorKind;
 use rustc_span::BytePos;
 
 impl<'tcx> Reader<'_, 'tcx> {
-    // Grouping can enlarge the enclosing span by several pairs. Only
-    // the last opening token before the first element starts this tuple.
+    // The comma belongs to the tuple. A macro's call site need
+    // not include grouping parentheses around the first argument.
+    // Peel those pairs, keeping the tuple's own opening token.
     fn parenthesis(&self, e: &hir::Expr<'_>, first: &hir::Expr<'_>) -> Check<Site> {
-        let prefix = e.span.with_hi(first.span.source_callsite().lo());
-        let mut at = prefix.lo();
-        let mut open = None;
+        let first = first.span.source_callsite();
+        let before = e.span.with_hi(first.lo());
+        let after = e.span.with_lo(first.hi());
+        let mut opens = Vec::new();
+        let mut at = before.lo();
         for t in tokenize(
-            self.file.snippet(self.file.written(prefix)?),
+            self.file.snippet(self.file.written(before)?),
             FrontmatterAllowed::No,
         ) {
             let end = at + BytePos(t.len);
-            if t.kind == K::OpenParen {
-                open = Some(prefix.with_lo(at).with_hi(end));
+            match t.kind {
+                K::OpenParen => opens.push(before.with_lo(at).with_hi(end)),
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+                _ => return Err((MissingSource, before)),
             }
             at = end;
         }
-        self.file.written(open.ok_or((MissingSource, prefix))?)
+        for t in tokenize(
+            self.file.snippet(self.file.written(after)?),
+            FrontmatterAllowed::No,
+        ) {
+            match t.kind {
+                K::CloseParen => {
+                    opens.pop().ok_or((MissingSource, after))?;
+                }
+                K::Comma => {
+                    return self
+                        .file
+                        .written(opens.pop().ok_or((MissingSource, before))?)
+                }
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+                _ => break,
+            }
+        }
+        Err((MissingSource, e.span))
     }
 
     // Only the field result needs a distinct constant witness. Look
@@ -130,17 +152,22 @@ impl<'tcx> Reader<'_, 'tcx> {
             if args.is_empty() || args.len() != types.len() {
                 return Err(bad);
             }
-            let head = self.parenthesis(e, &args[0])?;
-            let shape = Shape {
-                head,
-                constructor: Constructor::Tuple,
-            };
             let fields = args
                 .iter()
                 .zip(types.iter())
                 .enumerate()
                 .map(|(index, (arg, ty))| self.ingredient(index, None, arg, ty))
                 .collect::<Check<_>>()?;
+            // A forwarding macro can leave the inner name with its
+            // original site. Check for a remaining invocation before
+            // relying on the tokens around the first expression.
+            if self.bangs.range(e.span.lo()..e.span.hi()).next().is_some() {
+                return Err((Expansion, e.span));
+            }
+            let shape = Shape {
+                head: self.parenthesis(e, &args[0])?,
+                constructor: Constructor::Tuple,
+            };
             return Ok(Form::Build { shape, fields });
         }
 
