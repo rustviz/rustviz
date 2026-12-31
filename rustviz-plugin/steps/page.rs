@@ -1670,14 +1670,14 @@ fn a_type_path_can_be_ambiguous_even_when_only_one_type_is_used() {
         .collect::<Vec<_>>()
         .join("\n");
     for label in [
-        "a: m::X (L8). This type isn’t Copy.",
-        "b: m::X (L4). This type isn’t Copy.",
-        "pair: (m::X (L8), Option<m::X (L4)>). This type isn’t Copy.",
-        "borrow: &(m::X (L8), Option<m::X (L4)>). This type is Copy.",
-        "x: m::X (L8). This type isn’t Copy.",
-        "y: &m::X (L4). This type is Copy.",
-        "first: n::E (L26, C44). This type isn’t Copy.",
-        "second: n::E (L26, C18). This type isn’t Copy.",
+        "a: m::X (L8), which can be moved.",
+        "b: m::X (L4), which can be moved.",
+        "pair: (m::X (L8), Option<m::X (L4)>), which can be moved.",
+        "borrow: &(m::X (L8), Option<m::X (L4)>), which can be copied.",
+        "x: m::X (L8), which can be moved.",
+        "y: &m::X (L4), which can be copied.",
+        "first: n::E (L26, C44), which can be moved.",
+        "second: n::E (L26, C18), which can be moved.",
     ] {
         assert!(text.contains(label), "missing {label}\n{text}");
     }
@@ -1912,5 +1912,5 @@ fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
     }
     assert!(!a.contains("(L11)") && !a.contains("(L15)"));
     let art = page["timeline_panel"].as_str().unwrap();
-    assert!(art.contains("x: i32. This type is Copy."));
+    assert!(art.contains("x: i32, which can be copied."));
 }

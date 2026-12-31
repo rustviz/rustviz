@@ -331,8 +331,8 @@ impl Reader<'_> {
         match claim {
             Function(f) => return self.take(f),
             Heading(x, t) => {
-                self.take(format!("{x}: {}. This type ", spelled(t)))?;
-                self.take(if moves(t) { "isn’t Copy" } else { "is Copy" })?;
+                self.take(format!("{x}: {}, which can be ", spelled(t)))?;
+                self.take(if moves(t) { "moved" } else { "copied" })?;
             }
             Fixed(x) => {
                 self.take(x)?;
@@ -577,11 +577,7 @@ mod tests {
             ),
             (mutable, "can’t", "can"),
             (Claim::Fixed("x".into()), "isn’t mut", "is mut"),
-            (
-                Claim::Heading("v".into(), v.clone()),
-                "isn’t Copy",
-                "is Copy",
-            ),
+            (Claim::Heading("v".into(), v.clone()), "moved", "copied"),
             (Claim::Full("v".into(), v.clone()), "Vec<i32>", "Box<i32>"),
             (Claim::Parameter("v".into(), v.clone()), "moves", "copies"),
             (
