@@ -46,6 +46,10 @@ struct Member<'a> {
     instance: Option<&'a str>,
     f: &'a Function,
     visits: Vec<&'a History>,
+    iteration: Option<(
+        &'a super::loops::compiler::Program,
+        &'a super::loops::compiler::Proof,
+    )>,
 }
 
 impl Member<'_> {
@@ -83,6 +87,41 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
             r.name
         );
         let (drawn, why) = match r.decision {
+            Decision::Inside if matches!(&r.lowered, Ok(super::Code::Loop(_))) => {
+                let f = r.written.as_ref().ok().context("missing cyclic function")?;
+                let Ok(super::Code::Loop(program)) = &r.lowered else {
+                    bail!("missing loop program")
+                };
+                let evidence = r.iteration.as_ref().context("missing loop evidence")?;
+                let proof = evidence
+                    .proof
+                    .as_ref()
+                    .and_then(|p| p.as_ref().ok())
+                    .context("unverified loop")?;
+                let syntax = f.iteration.as_ref().context("missing written loop")?;
+                ensure!(
+                    program.agrees(f, syntax)
+                        && proof.loans == 0
+                        && proof.observed.newlines == program.newlines
+                        && evidence.values.as_ref().ok() == Some(&proof.observed),
+                    "changed loop evidence"
+                );
+                let shared = records
+                    .iter()
+                    .filter(|r| r.heading.start == entry.heading.start)
+                    .take(2)
+                    .count()
+                    == 2;
+                bodies.push(Member {
+                    owner: r.owner,
+                    top: r.heading.first,
+                    instance: shared.then_some(&r.name),
+                    f,
+                    visits: vec![],
+                    iteration: Some((program, proof)),
+                });
+                (true, None)
+            }
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
                 let f = r.written.as_ref().ok().context("missing function")?;
                 // The artist reads the source proposal. Derive this
@@ -105,6 +144,7 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                     instance: shared.then_some(&r.name),
                     f,
                     visits,
+                    iteration: None,
                 });
                 (true, None)
             }

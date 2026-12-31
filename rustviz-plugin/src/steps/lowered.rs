@@ -78,7 +78,7 @@ fn root_map<S: serde::Serializer>(roots: &[Root], s: S) -> Result<S::Ok, S::Erro
 #[derive(Serialize, Default)]
 pub(super) struct Size {
     #[serde(skip)]
-    ways: usize,
+    pub(super) ways: usize,
     locals: usize,
     locations: usize,
     rows: usize,
@@ -150,7 +150,7 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     (locations, count.0)
 }
 
-fn size(
+pub(super) fn size(
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>,
     rows: usize,
 ) -> Check<(Size, Vec<usize>)> {
@@ -248,7 +248,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
     Err((Type, at))
 }
 
-fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
+pub(super) fn signature(tcx: TyCtxt<'_>, id: DefId, at: Span) -> Check<()> {
     if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
         return Err((FunctionItem, at));
     }

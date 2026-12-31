@@ -324,6 +324,33 @@ impl Plan {
         if body.branches.is_some() {
             return flow::arrange(body, rows, left);
         }
+        if let Some(chart) = &body.iteration {
+            let mut edge = left + body.instance.as_ref().map_or(0, |n| 16 * n.width() + 16);
+            let mut x = vec![];
+            for column in &body.columns {
+                let room = 8 * column.label.width() + 6;
+                x.push(edge + room.max(64));
+                edge = x.last().unwrap() + room.max(106);
+            }
+            edge = edge.max(x[1] + chart.width());
+            rows[body.top].header = true;
+            for row in &mut rows[chart.syntax.outer.first..=body.bottom] {
+                row.fork = true;
+            }
+            for &(row, track) in chart.beats.values() {
+                rows[row].tracks = rows[row].tracks.max(track + 1);
+            }
+            return (
+                Self {
+                    body,
+                    left,
+                    x,
+                    rows: BTreeMap::new(),
+                    links: None,
+                },
+                edge,
+            );
+        }
         let mut right = left;
         if let Some(name) = &body.instance {
             right += 16 * name.width() + 16;
@@ -425,6 +452,7 @@ impl Plan {
         }
         match self.links {
             Some(links) => links.draw(&mut fig, rows),
+            None if fig.body.iteration.is_some() => (),
             None => fig.connect(rows),
         }
         fig

@@ -133,3 +133,229 @@ unexpanded unit discard only for the terminated form, distinct from
 the generated discard with the same extent. In elaborated MIR expect
 a common flag for the two conditional drops of AT and no replacement
 drop in TA.
+## Crossing the two readings
+
+The [source reader](../src/steps/written/iteration.rs) uses the existing
+binding, resolution, block and call checks. It accepts the new production
+at the top of the function only. It locates the written keyword, test,
+braces, helper paths, owner tokens and statement endpoints, accounting for
+any intervening tokens. [Evaluation](../src/steps/loops/source.rs)
+gets just those records, the file and the source function. The actions
+have one public transfer apiece. One step is an ordered payment with its
+input, result, replaced receipt if any, and continuation.
+
+The [compiler reader](../src/steps/loops/compiler/mod.rs) gets its own
+typed HIR, the selected file and the body with borrowck facts. Write G
+for that MIR. Keep the provider and invocation of [3](3-instructions.md).
+The outline identifies the generated wrapper, unit if, two coercions
+from never, target of the generated break, desugaring kind and call
+site. Only the user test and body return to ordinary syntax checks.
+It gets the binding names independently. No guessed names or call effects
+enter the comparison. It checks direct calls by identity at the call
+instruction and on the HIR path.
+
+For every newline the source uses inclusive row intervals split by
+comment interiors. The compiler uses a token cursor in the two written
+blocks. A third count in [coverage](../src/steps/loops/compiler/coverage.rs)
+classifies bytes against the verified extents. A line in a comment is
+never a gap. The outside interval reopens at the loop brace. It cannot
+reopen in the header or before an action semicolon. Adding a statement
+in the outside interval can redirect an unaddressed unit result to a
+discard. Both possible marker schedules end before closing the parameters.
+Nothing used by the edit can observe that redirection. Reusing a question
+at two such bytes keeps a separate address, mark and link at each.
+
+### One trip in G
+
+[The recognizer](../src/steps/loops/compiler/skeleton.rs) consumes the
+entry, FalseUnwind, bool scratch, copy, two labelled switch successors,
+body, closing work on test failure, Return and cleanup. It checks every
+declaration and occurrence. A terminated loop has a written unit discard
+with the very same byte interval as the generated discard. Only the
+written one receives the result. Span contexts and the complete use
+schedules distinguish them. The two unused destinations of the never
+coercions are interchangeable.
+
+P is before entry, test is the FalseUnwind header, 0 the body successor,
+i follows the last private work of action i, and Z precedes the outside
+drop. There is no other entry into the private work within one step.
+[Replay](../src/steps/loops/compiler/replay.rs) follows only ordinary
+successors there. It saves a returned operand of A, accounts for the
+potential old drop, then matches the move of that very scratch into s.
+For T it removes the receipt at the save and requires that operand in the
+call. A moved scratch has no payment left. No pending operand, unspent
+candidate or test read can silently cross a port. One transition of the
+source thus expands to the checked instruction segment and contracting
+that segment recovers the original transition. The only choice is the
+test. The two resulting successors are checked separately. In particular
+there is no implicit edge from fallthrough to Z.
+
+### Compiler facts, edited demands and retained drops
+
+[Places](../src/steps/loops/compiler/places.rs) gathers all move paths.
+Each is a whole local here. It checks the move and initialization tables
+against the operands, then propagates missing places and prior
+initializations. Drops and moves remove occupants. Only storage end
+forgets the earlier installs. A call installs on the success edge.
+Each transfer subtracts and adds fixed sets, so distributes over
+nonempty unions. Decomposing finite prefixes by their last edge gives a
+solution. Induction on prefix length puts that solution in every one
+containing entry. The worklist finds this least solution. Compare it with
+rustc's own two analyses before and after primary effects and on outgoing
+edges before merging. Include all cleanup. Cleanup has no path back to
+an ordinary port. The named unions at those ports must therefore agree
+with the ordinary rows. The loan, activation, issue, kill and invalidation
+inventories must all be empty. With no issue there is no live loan at
+any phase, including on an infinite walk.
+
+For [an edit in G](../src/steps/loops/compiler/edits.rs) give the insertion
+its own phase. Carry missing and arrival to a fixed point, recording
+every predecessor. Stop only the affected continuation at a failed
+input. From each failure follow the missing bit backwards to successful
+moves. Here a route with a missing input has no unconstrained whole trip
+between the loss and the demand. If both are inside, each trip reaches
+the demand or a refill. If a loss from inside reaches Z, another trip
+would first have to refill or fail. If E at P is the source then the
+first trip either needs the value, restores it or has no demand at all.
+Consequently tracing a visited cursor once per failure preserves every
+different causal route. The two arrivals of T that can explain a loss
+at Z have distinct predecessors. The success and refusal arguments above
+explain why deleting the private effects of k, including its drop at
+scope end, preserves all these questions. In particular no diagnostic
+text is taken as the set of reasons.
+
+[Runtime comparison](../src/steps/loops/compiler/runtime.rs) labels
+candidate drops, calls and the dispatch in a private copy. Run the pin's
+analysis-to-runtime passes on that copy and a plain copy and compare
+instructions, successors and locals. Pair G with the elaborated body,
+including actual flag values and occupancy. Only explicit flag writes and
+ordinary gotos may be skipped. A private cycle is an error. Check the
+flag at its test, including the labelled destination, instead of assuming
+it always equals occupancy during a transfer. Require exactly one
+retained destruction on an owed visit and none on a dead one. Both
+bodies take the same ordinary alternatives, keep call operands and stores,
+and must finish together on Leave. The product is finite. A repeated
+pair has the same future payments even if a new occurrence of a site
+supplied the String. In AT the same flag guards replacement and function
+close. In TA the replacement is absent on both visits.
+
+## D1, D2 and E · What can be spent together
+
+For n actions there are n + 3 structural questions, including those
+with no physical break. P has one arrival. The test and the other
+questions have two apiece. There are 2n + 7 reachable records in all.
+[Coverage](../src/steps/loops/compiler/coverage.rs) demands the full
+domain and both test outcomes independently of list equality. It
+also requires the question cases to enumerate those same records.
+The comparison checks reachability, ranks and exact step, successor,
+payment, state, answer and reason equality. An answer alone cannot
+certify any of its reasons.
+
+There are exactly two active, visible bindings at every port. The
+argument dates precede all edit dates. No new name can hide either
+parameter. The bool is full at every test, is copied and has no
+destructor. The String has exactly one receipt or one loss with its
+responsible site and age. Neither binding carries a loan. P, the
+dispatch, the actions and the close exhaust the possible public uses
+and installations. This assigns every owed fact to an observation
+or the following printed conventions.
+
+* The stroke answers the two short borrows. The bool stroke also gives
+  the copy and assignment answers. String move and assignment have
+  separate cells. At a loss the wording ranges over all arrivals at
+  that same spelling. The move at L7 links both the helper and the
+  argument on L7. A return to a use higher up links that input and
+  the route back. In the empty body the threatened use is E itself.
+* Each row carries the owner or loss at the test, the ordered list
+  on entering the body and the separate consequence of Leave. At a
+  replacement the arrow, call sign, dot and optional triangle describe
+  one transfer. A hollow triangle has its exact support written beside
+  it. It concerns the old value only. Even an empty s closes before c.
+* A thin connector carries no edit. Private argument and result moves
+  belong to their calls. Erase private storage markers, unit delivery
+  and unwind cleanup from the drawing. They have already been checked.
+  No named destruction, restriction or possible ordinary outcome has
+  been erased.
+
+Use two header records as the multiplier in the inherited space bounds,
+counting private work, occurrences and cleanup. Charge written names,
+transfers and control at their tokens once. The number of ports, cut
+types, private instructions, flags, registers, and states of each edit
+is bounded here. Additional copies of a break cost their own rows and
+links. No bound counts trips around the loop.
+## F · Reading back the drawing
+
+[Placement](../src/steps/page/iteration.rs) uses the written history.
+[The reader](../src/steps/audit/marks/iteration.rs) uses compiler visits,
+the file and the actual panels. It sees no chart, tracks or list of
+obligations from the artist. First check the inventory and source
+spelling, including each declaration, test and occurrence of a helper.
+For every new member require a successful comparison even if an
+omission notice was substituted. Then read each element in layer order
+under the closed XML and style rules of [5](5-delivery.md). Check both
+forms of each caption, the represented fact, ordered links, selection
+support, geometry and visible ink. A transparent hit stroke alone
+cannot stand for a rail. An extra child or attribute fails too.
+
+The aligned Entry and Again ports denote the **same arrival** across the
+two lanes. Read the bool dot before the fork, take one labelled outcome
+from the selected row and follow the targets. The table reader checks
+each successor record up to Back or through Leave to the terminal close.
+Back must match Again 1 on both lanes and in the graph. Only Leave has a
+downward successor at After. The table and endpoints are checked against
+the same transitions, including opposite outcomes from the same arrival.
+With the first row fixed, each finite sequence of choices now determines
+one reading, and each reading determines that sequence. Induct over
+successive ports. Returning to a checked pair reuses its continuations
+without asserting an eventual exit.
+
+Route the three vertical intervals in each lane separately. In each
+interval consume one stroke per eligible newline in order. Require thin
+continuations up to each stroke and at the end, with the exact two
+endpoints. Neither an overpass through a body nor a second question on
+Back can pass. The two edit boxes spend that same byte in the String
+lane. Selection changes emphasis on the row and triangle only. It
+cannot restrict the domain of a question.
+
+The [display assumptions](delivery-proof.md) apply. The following
+bounds also use 8 pixels per cell for the short fixed labels in 12 px
+monospace type and at most 16 per name cell. Column centres leave at
+least 64 pixels west and 106 east apiece. The outermost side rail is
+92 east, with an 11 wide hit strip. A call sign is 46 from its centre
+with a 20 by 26 box, touching its own shaft at the edge. The longest
+Back label ends at most 82 east. The table starts 112 east. Its widths
+include space for the line numbers and the longest action list. The
+reader checks those widths and that the edit labels fit.
+
+The grid reserves 36 pixels between actions even on the same line,
+with at least 54 between neighbouring lines in the block. The nearest
+edit midpoint is at least 27 away from a track. Its extent of 12.5
+including the border and the table's half height of 13 leave clearance.
+Each stroke hit begins and ends 9 from the nearest track, beyond the
+radius 8 conditional dot. Ring centres are shared endpoints. The fixed
+layering keeps their joins underneath and the ink of the routes visible.
+The checks include headings, module instances, reserved side space and
+both outside margins. Browser shaping, hover behaviour and a student's
+interpretation remain display premises or matters for observation.
+
+## Checks and reproduction
+
+Run `cargo test --locked -p rustviz-plugin --lib --test steps` under the
+job's build wrapper. [The integration checks](iterations.rs) run the
+driver and edit the five accepted examples in three layouts. They
+attribute the pin's JSON diagnostics by primary span. Each function
+gets exactly one insertion. The 528 edits gave the predicted 183
+refusals. The six additional T and TT functions got E0382. These are
+finite tests of the insertion argument. They do not enumerate spelling,
+layout or paths. The token tests vary the placement of comments,
+line breaks, trailing commas, empty statements and split paths. There
+are separate one-line and excluded examples.
+
+[Changes to copies of our records and SVGs](../src/steps/loops/tests.rs)
+cover missing reasons, age, backwards links, payment, control, ink,
+hits, text and selection. Compiler-side tests alter extracted roles,
+cleanup, conflicts and flags. The offline example uses the two published
+SVG strings unchanged, with the existing browser helpers. Pipe the
+driver's page JSON for [the example file](50/while_examples.rs) to
+[show_while.py](50/show_while.py) to reproduce it. The two rejected
+functions are source listings outside the panels.

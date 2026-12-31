@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 mod branch;
 mod describe;
+mod iteration;
 mod layout;
 mod model;
 mod svg;
@@ -75,6 +76,20 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             Decision::Crowded { .. } => Some(Notice::Crowded),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
+            Decision::Inside if r.iteration.is_some() => {
+                let e = r.iteration.as_ref().unwrap();
+                match (&r.written, &e.values, &e.proof) {
+                    (Ok(f), Ok(h), Some(Ok(_))) => {
+                        let mut body = iteration::describe(file, r.owner, r.heading, f, h);
+                        if counts[&r.heading.start] > 1 {
+                            body.instance = Some(r.name.clone());
+                        }
+                        bodies.push(body);
+                        None
+                    }
+                    _ => Some(Notice::Unchecked),
+                }
+            }
             Decision::Inside => match (
                 &r.written,
                 r.values.as_ref().and_then(|v| v.as_ref().ok()),

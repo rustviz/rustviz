@@ -1,6 +1,7 @@
 //! Consume the exact set of visible marks. Check the actual ink
 //! for each one, including connectors without hovers.
 mod branch;
+mod iteration;
 use super::*;
 use super::{
     captions::{Caption, Fact},
@@ -719,6 +720,7 @@ pub(super) fn inspect(
     for m in members {
         let group = groups.next().context("missing body")?;
         let area = match m.visits.as_slice() {
+            [] if m.iteration.is_some() => iteration::read(file, grid, m, group, width),
             [h] => {
                 let contract = Contract::derive(file, m.f, h, grid, &[])
                     .with_context(|| format!("history {}", m.owner))?;

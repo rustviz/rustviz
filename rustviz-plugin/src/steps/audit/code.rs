@@ -165,6 +165,26 @@ impl Links {
                     list.push((m.owner, subject));
                 }
             };
+            if let Some((program, _)) = m.iteration {
+                for (i, b) in program.names.iter().enumerate() {
+                    add(b.token.start, Subject::Slot(i));
+                }
+                add(program.syntax.test.start, Subject::Slot(0));
+                for action in &program.syntax.actions {
+                    add(action.variable.start, Subject::Slot(1));
+                    let id = action.helper.start;
+                    let call = Subject::Call(id);
+                    grid.call_colors.entry(id).or_insert(call.color());
+                    let mut at = id;
+                    for token in tokenize(file.snippet(action.helper), FrontmatterAllowed::No) {
+                        if matches!(token.kind, K::Ident | K::RawIdent) {
+                            add(at, call);
+                        }
+                        at += token.len as usize;
+                    }
+                }
+                continue;
+            }
             for (i, b) in m.f.bindings.iter().enumerate() {
                 add(b.token.start, Subject::Slot(i));
             }
@@ -338,12 +358,15 @@ pub(super) fn inspect(
         .filter(|m| m.has_columns())
         .map(|m| m.top)
         .collect();
-    let ends: BTreeSet<_> = bodies
+    let mut ends: BTreeSet<_> = bodies
         .iter()
         .flat_map(|m| &m.visits)
         .flat_map(|h| &h.turns)
         .flat_map(|t| [t.fork.test.last, t.fork.extent.last])
         .collect();
+    for (p, _) in bodies.iter().filter_map(|m| m.iteration) {
+        ends.extend(p.syntax.outer.first..=p.syntax.outer.last);
+    }
     let mut spans = Spans::new();
     let mut rows: Vec<Row> = vec![];
     let digits = (file.lines.len() - file.hidden.len()).to_string().len();

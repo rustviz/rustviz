@@ -9,7 +9,7 @@ use crate::steps::words::{
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Loss, Mode, Origin, State};
 
-fn path(file: &File, site: Site) -> String {
+pub(super) fn path(file: &File, site: Site) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = file.snippet(site);
     let mut name = String::new();
@@ -303,6 +303,7 @@ pub(super) fn body(
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
         branches: None,
+        iteration: None,
     };
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();

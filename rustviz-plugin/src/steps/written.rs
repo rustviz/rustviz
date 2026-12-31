@@ -4,6 +4,7 @@ mod borrowing;
 mod branches;
 mod construction;
 mod format;
+mod iteration;
 mod vector;
 
 use super::expansion::Invocation;
@@ -31,6 +32,8 @@ pub(super) type Slot = usize;
 pub(super) struct Function {
     #[serde(skip)]
     pub ways: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration: Option<super::loops::Syntax>,
     #[serde(flatten)]
     pub body: Scope,
     #[serde(skip)]
@@ -1122,7 +1125,19 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let scope = r.block(block, true, Use::Finish)?;
+    let iteration = r.iteration(block, &result)?;
+    let scope = if iteration.is_some() {
+        // The whole expression and both its endpoints are in the
+        // cyclic production. It has no linear prefix or suffix.
+        Scope {
+            block: site,
+            statements: vec![],
+            tail: None,
+            enclosure: None,
+        }
+    } else {
+        r.block(block, true, Use::Finish)?
+    };
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }
@@ -1142,7 +1157,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
-    let ways = if r.branching {
+    let ways = if iteration.is_some() {
+        2 // Entry and Again
+    } else if r.branching {
         branches::check(&scope, &r.bindings, &r.discards, r.second, block.span)?
     } else if let Some(span) = r.second {
         return Err((SecondReference, span));
@@ -1180,6 +1197,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     }
     Ok(Function {
         ways,
+        iteration,
         body: scope,
         discards: r.discards,
         in_comment,

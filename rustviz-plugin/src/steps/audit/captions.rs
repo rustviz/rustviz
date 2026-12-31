@@ -713,6 +713,30 @@ impl Caption {
         Ok(cap)
     }
 
+    pub(super) fn single(&self, grid: &Grid, fact: Fact, text: &str, sites: &[Site]) -> Result<()> {
+        let [item] = &self.items[..] else {
+            bail!("expected one linked claim")
+        };
+        ensure!(
+            item.fact == fact && item.text == text,
+            "wrong claim for {fact:?}"
+        );
+        let mut links = vec![];
+        for &site in sites {
+            let spans = grid.ranges(site)?;
+            if !links.contains(&spans) {
+                links.push(spans);
+            }
+        }
+        ensure!(
+            !links.is_empty()
+                && links == self.pieces
+                && item.pieces.iter().copied().eq(1..=links.len()),
+            "wrong evidence for {fact:?}"
+        );
+        Ok(())
+    }
+
     // First occurrence gives a range its number. Every later
     // occurrence must refer to that very entry, in either order.
     pub fn verify<'a>(
