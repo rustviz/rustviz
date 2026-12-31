@@ -359,3 +359,26 @@ SVG strings unchanged, with the existing browser helpers. Pipe the
 driver's page JSON for [the example file](50/while_examples.rs) to
 [show_while.py](50/show_while.py) to reproduce it. The two rejected
 functions are source listings outside the panels.
+## Revision for 4001 · before changing the picture
+
+The header rows are proof records. To recover the graph on a page,
+start on the stem from the arguments. At the top ring join the returning
+arrow. Follow the central stem past the read to the fork. The central
+line enters the body. At the lower end of the body its only continuation
+is the arrow back. The other route from the fork goes around the body
+and joins the stem to the function end. This gives one reading from
+entry for every finite word of choices, by induction, with the same
+label on both lanes. Entry and return are distinguished by the incoming
+edge. No text between the columns, selection or printed table is needed.
+
+At every exposed newline keep the move and replacement propositions
+separate in the history and comparison. Spend both in the hover of that
+same stretch of line along with the two short borrow answers. Require
+the specific source ranges for each reason. A hollow triangle has its
+own frequency and explanation, including the responsible loss on the
+other arrivals. The old String at L6 drops only on the first iteration.
+The other hollow triangle describes zero iterations at function close.
+Both facts follow from ordinary prefixes, regardless of any selection.
+Expect no change to compiler answers, links to L7 and the next iteration
+at L13, and all 44 permission strokes. Expect ten arrows back and ten
+out, none at an unfinished action.
