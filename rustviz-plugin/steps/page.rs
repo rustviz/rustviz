@@ -217,99 +217,56 @@ fn a_qualified_path_is_visible_in_both_hovers() {
 }
 
 #[test]
-fn two_readings_of_one_module_have_separate_columns_and_shared_source_tokens() {
+fn every_use_of_the_selected_file_counts_against_a_single_edit() {
     use std::{fs, process::Command};
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();
-    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("src/other")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[package]\nname='twice'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
     )
     .unwrap();
-    fs::write(root.join("src/lib.rs"), include_str!("5/modules.rs")).unwrap();
     fs::write(root.join("src/shared.rs"), include_str!("5/shared.rs")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
-        .current_dir(root)
-        .env("CARGO_NET_OFFLINE", "true")
-        .env("CARGO_TARGET_DIR", root.join("target"))
-        .args(["rv-plugin", "--lesson", "page", "--file", "src/shared.rs"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let page: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(page.get("notes").is_none());
-    assert_eq!(
-        page["inventory"]
-            .as_array()
-            .unwrap()
+    for spelling in ["shared.rs", "other/../shared.rs"] {
+        let src = include_str!("5/modules.rs").replacen("shared.rs", spelling, 1);
+        fs::write(root.join("src/lib.rs"), src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
+            .current_dir(root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_TARGET_DIR", root.join("target"))
+            .args(["rv-plugin", "--lesson", "page", "--file", "src/shared.rs"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{spelling}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let page: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let inventory = page["inventory"].as_array().unwrap();
+        assert_eq!(inventory.len(), 6);
+        assert!(inventory.iter().all(|r| r["drawn"] == false));
+        let relays = inventory
             .iter()
-            .filter(|r| r["decision"] == "Author")
-            .count(),
-        4
-    );
-    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let source = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        timeline
+            .filter(|r| r["name"].as_str().unwrap().ends_with("::relay"))
+            .map(|r| {
+                assert_eq!(r["notice"], "Repeated");
+                r["name"].as_str().unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(relays, ["a::m::relay", "b::m::relay"]);
+        assert!(page["notes"][0]
+            .as_str()
+            .unwrap()
+            .contains("this file is used more than once"));
+        let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let source = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+        assert!(marks(&timeline, "header").next().is_none());
+        assert!(!source
             .descendants()
-            .filter(|e| e.attribute("class") == Some("instance"))
-            .map(|e| e.text().unwrap())
-            .collect::<Vec<_>>(),
-        ["a::m::relay", "b::m::relay"]
-    );
-    let xs = marks(&timeline, "header")
-        .map(|h| {
-            h.first_element_child()
-                .unwrap()
-                .attribute("x")
-                .unwrap()
-                .parse::<usize>()
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(xs.len(), 6);
-    assert!(xs.windows(2).all(|p| p[0] < p[1]));
-    let mut calls = BTreeSet::new();
-    for el in marks(&timeline, "fn") {
-        calls.insert(el.attribute("data-hash").unwrap());
+            .any(|e| matches!(e.attribute("class"), Some("fn" | "var"))));
     }
-    assert_eq!(calls.len(), 2);
-    let mut seen = 0;
-    for el in source.descendants() {
-        match el.attribute("class") {
-            Some("fn") => {
-                assert_eq!(
-                    el.attribute("hash")
-                        .unwrap()
-                        .split_whitespace()
-                        .collect::<BTreeSet<_>>(),
-                    calls
-                );
-                seen += 1;
-            }
-            Some("var") => assert_eq!(
-                el.attribute("data-hash")
-                    .unwrap()
-                    .split_whitespace()
-                    .count(),
-                2
-            ),
-            _ => {}
-        }
-    }
-    assert_eq!(seen, 2);
-    assert_eq!(
-        marks(&timeline, "dot")
-            .filter(|n| n.has_attribute("data-rv-destruction"))
-            .count(),
-        1
-    );
-    assert!(!page["code_panel"].as_str().unwrap().contains("hidden"));
 }
 
 #[test]

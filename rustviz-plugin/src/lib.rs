@@ -17,7 +17,6 @@ extern crate rustc_span;
 
 use clap::Parser;
 use rustc_plugin::{CrateFilter, RustcPlugin, RustcPluginArgs, Utf8Path};
-use rustc_utils::mir::borrowck_facts;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, env};
 
@@ -116,7 +115,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
             }];
             config.opts.incremental = None;
         }
-        config.override_queries = Some(borrowck_facts::override_queries);
+        config.override_queries = Some(steps::facts::override_queries);
         if self.args.stage.is_some() {
             steps::selection::track(config);
         }

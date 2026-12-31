@@ -82,15 +82,11 @@ struct Axis<'a> {
     strokes: Vec<Mark<'a>>,
 }
 
-fn heading(el: Element<'_>, y: Px, name: &str, instance: bool) -> Result<Px> {
+fn heading(el: Element<'_>, y: Px, name: &str) -> Result<Px> {
     let mut t = Tag::open(el, "text")?;
     ensure!(text(el)? == name, "wrong label");
-    if instance {
-        t.expect("class", "instance")?;
-    } else {
-        t.expect("class", "label")?;
-        t.expect("text-anchor", "middle")?;
-    }
+    t.expect("class", "label")?;
+    t.expect("text-anchor", "middle")?;
     t.expect("y", y.to_string())?;
     let x = t.coord("x")?;
     t.finish()?;
@@ -528,15 +524,6 @@ fn body(
     let mut geo = Geometry::new(width, member.h, &contract)?;
     let mut serial = 0;
     let y = grid.first(member.top) - 36 + 5;
-    if let Some(label) = member.instance {
-        let x = heading(
-            contents.next().context("missing module name")?,
-            y,
-            label,
-            true,
-        )?;
-        geo.bounds.include(x, x + 16 * label.width() as Px + 16);
-    }
     let mut columns = vec![];
     for (s, col) in contract.columns.iter().enumerate() {
         let mut m = Mark::read(
@@ -554,7 +541,7 @@ fn body(
         }
         m.tag.finish()?;
         let [label] = children(m.el)?;
-        let x = heading(label, y, &col.label, false)?;
+        let x = heading(label, y, &col.label)?;
         let room = (8 * col.label.width() as Px + 4).max(52);
         ensure!(x - room >= geo.bounds.right, "overlapping labels");
         geo.bounds.include(x - room, x + room);

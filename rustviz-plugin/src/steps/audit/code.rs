@@ -80,7 +80,7 @@ impl Grid {
     }
 }
 
-fn visible_text(raw: &str) -> String {
+pub(super) fn visible_text(raw: &str) -> String {
     raw.chars()
         .map(|c| match c {
             '\u{fffe}' | '\u{ffff}' => '\u{fffd}',

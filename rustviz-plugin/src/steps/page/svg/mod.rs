@@ -239,16 +239,6 @@ impl Artist<'_> {
 
     fn paint(&mut self) {
         let fig = self.fig;
-        if let Some(name) = &fig.body.instance {
-            write!(
-                self.out,
-                r#"<text class="instance" x="{}" y="{}">{}</text>"#,
-                fig.left,
-                fig.header + 5,
-                xml(name)
-            )
-            .unwrap();
-        }
         for (slot, column) in fig.body.columns.iter().enumerate() {
             let x = fig.x[slot];
             let y = fig.header + 5;

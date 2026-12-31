@@ -1,0 +1,153 @@
+//! Recover the editable definitions from rustc, before using the
+//! proposed inventory. Several rustc byte ranges can have one path
+//! and several modules can have one rustc byte range.
+use super::*;
+use crate::steps::{facts, Reason};
+use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
+use rustc_middle::ty::TyCtxt;
+use rustc_span::{ExpnKind, FileName, MacroKind, Span};
+
+pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Result<()> {
+    let sm = tcx.sess.source_map();
+    let selected = file.path.as_ref().map(std::fs::canonicalize).transpose()?;
+    let root = tcx.def_span(CRATE_DEF_ID);
+    let mut first = BTreeSet::new();
+    for source in sm.files().iter().filter(|s| !s.is_imported()) {
+        let matches = match (&selected, &source.name) {
+            (Some(path), FileName::Real(name)) => {
+                name.local_path()
+                    .and_then(|n| std::fs::canonicalize(n).ok())
+                    .as_ref()
+                    == Some(path)
+            }
+            (None, _) => source.contains(root.lo()),
+            _ => false,
+        };
+        if matches {
+            ensure!(
+                source.src.as_deref() == Some(&file.text),
+                "different source contents"
+            );
+            first.insert(source.start_pos);
+        }
+    }
+    ensure!(!first.is_empty(), "no selected file");
+    let locate = |span: Span| {
+        if span.is_dummy() {
+            return None;
+        }
+        let source = sm.lookup_source_file(span.lo());
+        if !first.contains(&source.start_pos) || !source.contains(span.hi()) {
+            return None;
+        }
+        let start = (span.lo() - source.start_pos).0 as usize;
+        let end = (span.hi() - source.start_pos).0 as usize;
+        file.range(start, end)
+    };
+    // Enumerate item definitions, including provided methods and
+    // nested functions. A merely declared signature has no body.
+    let mut entries = usize::from(locate(root).is_some());
+    let mut expected = vec![];
+    let mut headings = BTreeSet::new();
+    let mut duplicate = false;
+    for def in tcx.hir_crate_items(()).definitions() {
+        match tcx.def_kind(def) {
+            DefKind::Mod if def != CRATE_DEF_ID => {
+                if let rustc_hir::Node::Item(item) = tcx.hir_node_by_def_id(def) {
+                    if let ItemKind::Mod(_, m) = item.kind {
+                        if locate(item.span).is_none() && locate(m.spans.inner_span).is_some() {
+                            entries += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+            DefKind::Fn | DefKind::AssocFn if tcx.hir_maybe_body_owned_by(def).is_some() => {}
+            _ => continue,
+        }
+        let span = tcx.def_span(def);
+        let Some(top) = locate(span.source_callsite()) else {
+            continue;
+        };
+        let written = match tcx.expn_that_defined(def.to_def_id()).expn_data().kind {
+            ExpnKind::Macro(MacroKind::Derive, _) => continue,
+            ExpnKind::Root => true,
+            _ => false,
+        };
+        if written && !headings.insert(top.start) {
+            duplicate = true;
+        }
+        expected.push((top, def, written));
+    }
+    let repeated = first.len() > 1 || entries > 1 || duplicate;
+    expected.sort_by_key(|(s, d, _)| (s.start, d.local_def_index.as_u32()));
+    ensure!(
+        expected.len() == records.len(),
+        "wrong number of compiled functions"
+    );
+    for ((top, def, written), r) in expected.into_iter().zip(records) {
+        ensure!(
+            r.def == def
+                && r.owner == def.local_def_index.as_u32()
+                && r.name == tcx.def_path_str(def)
+                && r.heading == top,
+            "wrong definition or source interval"
+        );
+        let boundary = if repeated {
+            Some(Reason::Repeated)
+        } else if !written {
+            Some(Reason::Expansion)
+        } else {
+            // The signature span ends before the first brace.
+            let span = match tcx.hir_node_by_def_id(def) {
+                rustc_hir::Node::Item(item) => item.span,
+                rustc_hir::Node::ImplItem(item) => item.span,
+                rustc_hir::Node::TraitItem(item) => item.span,
+                _ => bail!("missing item"),
+            };
+            ensure!(
+                span.contains(tcx.hir_body_owned_by(def).value.span),
+                "function span does not cover body"
+            );
+            let changed = locate(span).is_some_and(|s| {
+                let input = file.snippet(s);
+                code::visible_text(input) != input
+            });
+            if changed {
+                Some(Reason::Substitution)
+            } else {
+                facts::drop_hint(tcx, def).map(|_| Reason::DropHint)
+            }
+        };
+        if let Some(why) = boundary {
+            ensure!(
+                matches!(r.decision, Decision::Outside | Decision::Author { .. })
+                    && r.written.as_ref().is_err_and(|e| e.reason == why)
+                    && r.lowered.as_ref().is_err_and(|e| e.reason == why),
+                "no unique, faithful input"
+            );
+        } else {
+            ensure!(
+                !r.written.as_ref().is_err_and(|e| matches!(
+                    e.reason,
+                    Reason::Repeated | Reason::Substitution | Reason::DropHint
+                )),
+                "unjustified exclusion"
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn notice(r: &Record) -> Result<Notice> {
+    let excluded = r.written.as_ref().err().context("outside with no reason")?;
+    Ok(match excluded.reason {
+        Reason::Repeated => Notice::Repeated,
+        Reason::Substitution => Notice::Substitution,
+        Reason::DropHint => Notice::DropHint,
+        Reason::If => Notice::If,
+        Reason::Match => Notice::Match,
+        Reason::BlockAssignment => Notice::BlockAssignment,
+        _ => Notice::Outside,
+    })
+}

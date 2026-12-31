@@ -40,6 +40,10 @@ fn output(mode: &str, example: &str, source: &Path) -> Value {
 }
 
 fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Value {
+    output_as(mode, example, source, flags, EDITION)
+}
+
+fn output_as(mode: &str, example: &str, source: &Path, flags: &[&str], edition: &str) -> Value {
     let name = format!(
         "lesson_{}_{}",
         mode,
@@ -53,7 +57,7 @@ fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Valu
     let output = Command::new(env!("CARGO_BIN_EXE_rv-plugin-driver"))
         .arg(format!("-Cextra-filename=-{}-{unique}", std::process::id()))
         .args([
-            EDITION,
+            edition,
             "--crate-type=lib",
             "--emit=metadata",
             "--crate-name",
@@ -278,6 +282,18 @@ fn cargo_answers_once_for_the_selected_file_even_on_a_repeat() {
     let none = run("src/orphan.rs");
     assert!(!none.status.success() && none.stdout.is_empty());
     assert!(String::from_utf8_lossy(&none.stderr).contains("unavailable"));
+    // The library has no priority over a second reading of
+    // those same bytes in a binary target.
+    let main = root.join("src/main.rs");
+    fs::write(&main, "mod shapes; fn main() {}").unwrap();
+    let both = run("src/shapes.rs");
+    assert!(!both.status.success() && both.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&both.stderr).contains("multiple targets"));
+    fs::write(&main, "#[path=\"lib.rs\"] mod lib_root; fn main() {}").unwrap();
+    let default = run("");
+    assert!(!default.status.success() && default.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&default.stderr).contains("multiple targets"));
+    fs::write(&main, "mod other; fn main() {}").unwrap();
     // Both binaries own this module. Never pick the one that happens
     // to finish first. A binary with errors must also block all output.
     fs::create_dir(root.join("src/bin")).unwrap();
@@ -2065,4 +2081,91 @@ fn compound(mut n:i32){ n+={1}; }
         assert_eq!(row["written"]["Err"]["reason"], why, "{row}");
     }
     assert_eq!(rows.len(), 4);
+}
+
+#[test]
+fn no_separate_body_belongs_to_a_derive() {
+    let rows = membership(
+        "derive",
+        r#"
+        #[derive(Clone,Copy,Debug,Eq,PartialEq)]
+        struct X(u8);
+        impl X { fn f(self){} }
+        fn actual(x: X) { let y=x; }
+    "#,
+    );
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["decision"], "Outside");
+    assert_eq!(rows[1]["name"], "actual");
+    assert_eq!(rows[1]["decision"], "Inside");
+}
+
+#[test]
+fn only_the_function_with_a_substitution_loses_its_picture() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let src = dir.path().join("source.rs");
+    std::fs::write(
+        &src,
+        concat!(
+            "fn before() {}\n",
+            "fn byte()->(u8,){ (b'\0',) }\n",
+            "fn vertical(){ let\u{b}x=1; }\n",
+            "fn escaped()->(u8,){ (b'\\0',) }\n",
+            "fn symbol()->char{ '␀' }\n",
+            "fn after(){}\n",
+            "pub\u{c}fn in_heading() {}\n",
+            "fn in_comment() { /*\u{ffff}*/ }\n",
+        ),
+    )
+    .unwrap();
+    let page = output("page", "substitutions", &src);
+    let rows = page["inventory"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    for (k, r) in rows.iter().enumerate() {
+        if matches!(k, 1 | 2 | 6 | 7) {
+            assert_eq!(r["notice"], "Substitution", "{r}");
+            assert_eq!(r["drawn"], false);
+        } else {
+            assert_eq!(r["drawn"], true, "{r}");
+        }
+    }
+}
+
+#[test]
+fn compatibility_hints_only_stop_the_body_that_needs_them() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let src = dir.path().join("editions.rs");
+    for lint in ["tail_expr_drop_order", "rust_2024_compatibility"] {
+        std::fs::write(
+            &src,
+            format!(
+                "#![warn({lint})]\n{}",
+                r#"
+            fn see(x: &i32) {}
+            fn tail(x: i32) { see(&x) }
+            fn semi(x: i32) { see(&x); }
+            fn outside() -> usize { String::new().len() }
+            fn after() -> i32 { 1 }
+            fn nested() { let _f = || { let x = 5; see(&x) }; }
+        "#
+            ),
+        )
+        .unwrap();
+        for edition in ["--edition=2021", EDITION] {
+            let p = output_as("page", "editions", &src, &[], edition);
+            let rows = p["inventory"].as_array().unwrap();
+            assert_eq!(rows.len(), 6);
+            for &k in &[0, 2, 4] {
+                assert_eq!(rows[k]["drawn"], true, "{edition}: {rows:?}");
+            }
+            if edition == EDITION {
+                assert_eq!(rows[1]["drawn"], true);
+                assert_eq!(rows[3]["notice"], "Outside");
+            } else {
+                assert_eq!(rows[1]["notice"], "DropHint", "{rows:?}");
+                assert_eq!(rows[3]["notice"], "DropHint", "{rows:?}");
+                assert_eq!(rows[5]["notice"], "DropHint", "{rows:?}");
+            }
+        }
+    }
 }

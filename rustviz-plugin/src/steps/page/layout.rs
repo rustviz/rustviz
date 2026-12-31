@@ -65,7 +65,6 @@ pub(super) struct Route {
 
 pub(super) struct Figure {
     pub body: Body,
-    pub left: usize,
     pub x: Vec<usize>,
     pub header: usize,
     pub dots: Vec<At<Dot>>,
@@ -83,7 +82,6 @@ pub(super) struct Scene {
 
 struct Plan {
     body: Body,
-    left: usize,
     x: Vec<usize>,
     rows: BTreeMap<usize, Vec<Track>>,
 }
@@ -267,9 +265,6 @@ impl Track {
 impl Plan {
     fn build(mut body: Body, rows: &mut [Row], left: usize) -> (Self, usize) {
         let mut right = left;
-        if let Some(name) = &body.instance {
-            right += 16 * name.width() + 16;
-        }
         let mut x = vec![];
         // A same-row argument stands to the right of the consuming
         // call's result sign. Reserve the largest group in each column.
@@ -298,7 +293,7 @@ impl Plan {
             right += 2 * half + pad;
         }
         let end = right;
-        rows[body.top].header |= !x.is_empty() || body.instance.is_some();
+        rows[body.top].header |= !x.is_empty();
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {
@@ -328,7 +323,6 @@ impl Plan {
         (
             Self {
                 body,
-                left,
                 x,
                 rows: bands,
             },
@@ -340,7 +334,6 @@ impl Plan {
         let mut fig = Figure {
             header: rows[self.body.top].first.saturating_sub(PITCH),
             body: self.body,
-            left: self.left,
             x: self.x,
             dots: vec![],
             arrows: vec![],

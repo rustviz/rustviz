@@ -63,10 +63,6 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
-    let mut counts = BTreeMap::<_, usize>::new();
-    for r in records {
-        *counts.entry(r.heading.start).or_default() += 1;
-    }
     for r in records {
         let notice = match &r.decision {
             Decision::Author { .. } => None,
@@ -76,11 +72,7 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (&r.written, &r.values, &r.proof) {
                 (Ok(f), Some(Ok(h)), Some(Ok(_))) => {
-                    let mut body = describe::body(file, &lines, r.owner, r.heading, f, h);
-                    if counts[&r.heading.start] > 1 {
-                        body.instance = Some(r.name.clone());
-                    }
-                    bodies.push(body);
+                    bodies.push(describe::body(file, &lines, r.owner, r.heading, f, h));
                     None
                 }
                 _ => Some(Notice::Unchecked),

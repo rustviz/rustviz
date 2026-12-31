@@ -10,7 +10,7 @@ use rustc_span::{BytePos, FileName};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct File {
-    start: BytePos,
+    starts: Vec<BytePos>,
     pub path: Option<std::path::PathBuf>,
     pub text: String,
     pub lines: Vec<usize>,
@@ -38,6 +38,9 @@ impl File {
                 map.files()
                     .iter()
                     .find(|f| {
+                        if f.is_imported() || f.src.is_none() {
+                            return false;
+                        }
                         let FileName::Real(real) = &f.name else {
                             return false;
                         };
@@ -52,12 +55,38 @@ impl File {
         let text = file.src.as_deref()?.clone();
         let mut lines = vec![0];
         lines.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let path = match &file.name {
+            FileName::Real(real) => real.local_path().map(|p| p.to_owned()),
+            _ => None,
+        };
+        // Two module paths can allocate different SourceFiles for
+        // the same bytes. Normalize every matching range. Refuse a
+        // selection whose contents changed between those readings.
+        let mut starts = vec![file.start_pos];
+        if let Some(selected) = path.as_ref().and_then(|p| std::fs::canonicalize(p).ok()) {
+            for other in map.files().iter() {
+                if other.start_pos == file.start_pos || other.is_imported() {
+                    continue;
+                }
+                if let FileName::Real(real) = &other.name {
+                    if real
+                        .local_path()
+                        .and_then(|p| std::fs::canonicalize(p).ok())
+                        .as_ref()
+                        == Some(&selected)
+                    {
+                        if other.src.as_deref() != Some(&text) {
+                            return None;
+                        }
+                        starts.push(other.start_pos);
+                    }
+                }
+            }
+        }
+        starts.sort_unstable();
         let mut selected = Self {
-            start: file.start_pos,
-            path: match &file.name {
-                FileName::Real(real) => real.local_path().map(|p| p.to_owned()),
-                _ => None,
-            },
+            starts,
+            path,
             text,
             lines,
             hidden: BTreeSet::new(),
@@ -99,9 +128,38 @@ impl File {
         if span.is_dummy() {
             return None;
         }
-        let start = span.lo().0.checked_sub(self.start.0)? as usize;
-        let end = span.hi().0.checked_sub(self.start.0)? as usize;
+        let n = self.starts.partition_point(|&b| b <= span.lo());
+        let base = self.starts.get(n.checked_sub(1)?)?.0;
+        let start = span.lo().0.checked_sub(base)? as usize;
+        let end = span.hi().0.checked_sub(base)? as usize;
         self.range(start, end)
+    }
+
+    // rustc can also reuse one SourceFile for several modules.
+    // Count entries into this file, excluding inline modules.
+    pub fn reused(&self, tcx: TyCtxt<'_>) -> bool {
+        if self.starts.len() > 1 {
+            return true;
+        }
+        let root = usize::from(self.site(tcx.def_span(CRATE_DEF_ID)).is_some());
+        let modules = tcx.hir_free_items().filter(|&id| {
+            let item = tcx.hir_item(id);
+            matches!(item.kind, rustc_hir::ItemKind::Mod(_, m)
+                if self.site(m.spans.inner_span).is_some() && self.site(item.span).is_none())
+        });
+        root + modules.take(2).count() > 1
+    }
+
+    // XML 1.0 cannot carry every source character. A substitution
+    // inside a function could change its only visible literal.
+    pub fn substitution(&self, span: Span) -> bool {
+        self.site(span).is_some_and(|s| {
+            self.snippet(s).chars().any(|c| {
+                matches!(c,
+                    '\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}'
+                )
+            })
+        })
     }
 
     pub fn range(&self, start: usize, end: usize) -> Option<Site> {

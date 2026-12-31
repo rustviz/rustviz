@@ -6,7 +6,7 @@ pub(super) fn with_compiler(source: &str, test: impl FnOnce(TyCtxt<'_>) + Send) 
     struct Probe<F>(Option<F>);
     impl<F: FnOnce(TyCtxt<'_>) + Send> rustc_driver::Callbacks for Probe<F> {
         fn config(&mut self, cfg: &mut rustc_interface::Config) {
-            cfg.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+            cfg.override_queries = Some(super::facts::override_queries);
         }
         fn after_analysis<'tcx>(
             &mut self,

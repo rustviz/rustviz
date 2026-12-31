@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod captions;
 mod code;
 mod contract;
+mod listing;
 mod marks;
 #[cfg(test)]
 mod tests;
@@ -43,15 +44,13 @@ struct Verified<'a> {
 struct Member<'a> {
     owner: u32,
     top: usize,
-    instance: Option<&'a str>,
     f: &'a Function,
     h: &'a History,
 }
 
 impl Member<'_> {
     fn has_columns(&self) -> bool {
-        self.instance.is_some()
-            || !self.f.bindings.is_empty()
+        !self.f.bindings.is_empty()
             || self.h.events.iter().any(|e| {
                 matches!(
                     e.action,
@@ -71,7 +70,7 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
         "incomplete inventory"
     );
     let mut groups = BTreeMap::<Notice, Vec<String>>::new();
-    for (i, (r, entry)) in records.iter().zip(&page.inventory).enumerate() {
+    for (r, entry) in records.iter().zip(&page.inventory) {
         ensure!(
             r.owner == entry.owner
                 && r.heading == entry.heading
@@ -91,22 +90,16 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                     .and_then(|v| v.as_ref().ok())
                     .context("missing replay")?
                     .observed;
-                let shared = [i.wrapping_sub(1), i + 1].into_iter().any(|j| {
-                    records
-                        .get(j)
-                        .is_some_and(|other| other.heading.start == r.heading.start)
-                });
                 bodies.push(Member {
                     owner: r.owner,
                     top: r.heading.first,
-                    instance: shared.then_some(&r.name),
                     f,
                     h,
                 });
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
-            Decision::Outside => (false, Some(r.outside_notice())),
+            Decision::Outside => (false, Some(listing::notice(r)?)),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
@@ -132,7 +125,13 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
 
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
-pub(super) fn publish(file: &File, records: &[Record], page: Page<'_>) -> Result<String> {
+pub(super) fn publish(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
+    file: &File,
+    records: &[Record],
+    page: Page<'_>,
+) -> Result<String> {
+    listing::inspect(tcx, file, records)?;
     let bodies = members(records, &page)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");

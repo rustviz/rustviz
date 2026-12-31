@@ -253,7 +253,6 @@ pub(super) fn body(
 ) -> Body {
     let mut b = Body {
         owner,
-        instance: None,
         top: heading.first,
         bottom: f.body.block.last,
         columns: vec![],

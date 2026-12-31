@@ -605,6 +605,9 @@ pub enum Notice {
     If,
     Match,
     BlockAssignment,
+    Repeated,
+    Substitution,
+    DropHint,
     Crowded,
     TooLong,
     Unchecked,
@@ -620,6 +623,12 @@ impl Notice {
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
             Self::BlockAssignment => "an assignment has a block on the right",
+            Self::Repeated => "this file is used more than once",
+            Self::Substitution if one => "some characters in its source can’t be shown exactly",
+            Self::Substitution => "some characters in their source can’t be shown exactly",
+            Self::DropHint => {
+                "RustViz can’t check the tail-expression drop-order lint on this edition"
+            }
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",

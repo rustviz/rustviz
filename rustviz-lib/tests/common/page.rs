@@ -650,6 +650,10 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
                 }
+                Some(Notice::Substitution) => {
+                    assert!(normalized.chars().any(|c|matches!(c,'\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}')));
+                    Some(Notice::Substitution)
+                }
                 _ => Some(Notice::Outside),
             },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
@@ -674,6 +678,11 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Match if names.len() == 1 => "it has a `match`",
             Notice::Match => "each has a `match`",
             Notice::BlockAssignment => "an assignment has a block on the right",
+            Notice::Repeated | Notice::DropHint => panic!("single-file 2024 example"),
+            Notice::Substitution if names.len() == 1 => {
+                "some characters in its source can’t be shown exactly"
+            }
+            Notice::Substitution => "some characters in their source can’t be shown exactly",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",

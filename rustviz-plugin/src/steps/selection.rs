@@ -106,6 +106,29 @@ pub(super) fn write(
     let path = dir.join(format!("{rank}-{}", std::process::id()));
     fs::create_dir(&path)?;
     fs::write(path.join("result"), text)?;
+    if !args.snippet {
+        // A default library root can also be a module of a binary.
+        // Record all paths while each rustc still has its source map.
+        let selected = source.map(fs::canonicalize).transpose()?;
+        let mut inputs = vec![];
+        for s in tcx
+            .sess
+            .source_map()
+            .files()
+            .iter()
+            .filter(|s| !s.is_imported())
+        {
+            if let rustc_span::FileName::Real(name) = &s.name {
+                if let Some(p) = name.local_path().and_then(|p| fs::canonicalize(p).ok()) {
+                    inputs.push(p);
+                }
+            }
+        }
+        fs::write(
+            path.join("inputs"),
+            serde_json::to_vec(&(selected, inputs))?,
+        )?;
+    }
     if let Some(name) = save {
         fs::write(path.join("source"), serde_json::to_vec(&name)?)?;
     }
@@ -120,10 +143,23 @@ impl Request {
                 .iter()
                 .filter(|f| f.file_name().to_string_lossy().starts_with(prefix));
             if let Some(file) = matching.next() {
-                if matching.next().is_some() {
-                    return Err(io::Error::other(
-                        "multiple targets match, use --file with a unique source file",
-                    ));
+                let ambiguous = || {
+                    io::Error::other("multiple targets match, use --file with a unique source file")
+                };
+                if matching.next().is_some() || (self.file.is_some() && files.len() > 1) {
+                    return Err(ambiguous());
+                }
+                if files.len() > 1 {
+                    let inputs = |dir: &Path| -> io::Result<(Option<PathBuf>, Vec<PathBuf>)> {
+                        Ok(serde_json::from_slice(&fs::read(dir.join("inputs"))?)?)
+                    };
+                    let chosen = inputs(&file.path())?.0.ok_or_else(ambiguous)?;
+                    for other in &files {
+                        if other.path() != file.path() && inputs(&other.path())?.1.contains(&chosen)
+                        {
+                            return Err(ambiguous());
+                        }
+                    }
                 }
                 return Ok(file.path());
             }
