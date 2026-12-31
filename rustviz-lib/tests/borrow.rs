@@ -1,6 +1,6 @@
-//! The ten original borrow and field examples. This lesson cannot
-//! explain a reference, a projection, a struct or a formatting macro.
-//! Each such function needs a notice. A simple caller can still appear.
+//! The ten original borrow and field examples. A whole Rectangle
+//! can be made and borrowed. Reading its width and height in a
+//! separate function still requires a notice there.
 mod common;
 
 #[test]
@@ -148,18 +148,42 @@ fn main() {
     .map(|(name, src)| (name.to_owned(), src.to_owned(), ()));
     common::run("borrow", &cases, "RV_JOBS", |case, _, page, report| {
         assert_eq!(report.author, 0);
-        assert_eq!(page.notes().len(), 1);
-        assert!(page
-            .inventory()
-            .iter()
-            .any(|f| f.notice == Some(rustviz_lib::Notice::Outside)));
+        let both = matches!(case, "parameter" | "field_reference" | "method");
+        let whole = matches!(case, "shared" | "two_shared" | "print_scalars");
+        assert_eq!(page.notes().len(), usize::from(!whole));
+        assert_eq!(
+            page.inventory()
+                .iter()
+                .any(|f| f.notice == Some(rustviz_lib::Notice::Outside)),
+            !whole
+        );
         for f in page.inventory() {
-            let caller = case == "field_reference" && f.name == "main";
+            let caller = (both || whole) && f.name == "main";
             assert_eq!(f.drawn, caller, "{f:?}");
             if !caller {
                 assert_eq!(f.decision, rustviz_lib::Decision::Outside);
             }
         }
-        assert_eq!(report.drawn, usize::from(case == "field_reference"));
+        assert_eq!(report.drawn, usize::from(both || whole));
+        let panel = page.timeline_panel_string();
+        if case == "method" {
+            assert!(panel.contains("r now holds a Rectangle."));
+            assert!(panel.contains("print_area borrows r immutably until it returns."));
+            assert!(!panel.contains("data-rv-drop="));
+        }
+        for variable in match case {
+            "shared" => &["r", "x"][..],
+            "two_shared" => &["y", "z"],
+            "parameter" => &["x"],
+            "print_scalars" => &["n", "s"],
+            _ => &[],
+        } {
+            assert!(
+                panel.contains(&format!(
+                    "println! borrows {variable} immutably until it returns."
+                )),
+                "{case} {variable}"
+            );
+        }
     });
 }

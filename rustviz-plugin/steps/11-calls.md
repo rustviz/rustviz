@@ -1,5 +1,9 @@
 # Shared references in calls
 
+[Formatting](12-formatting.md) extends this rule to standard
+macros. Taking the address of a reference can also require the
+loan behind it.
+
 Start in [arguments](11/arguments.rs). In `send`, try to borrow x
 mutably just before `let k`. The last written r is already behind us.
 Rust refuses the edit but accepts a mutable borrow of r there.
@@ -93,37 +97,44 @@ borrow can start later on the same line as an end, as in `renew`.
 The date promises no new permission. A copy passed to the last
 reader earns a copy arrow and a dashed arrow back from the call.
 
-**A single dot can account for both a direct address and its end.**
-An outgoing dashed arrow says the call borrows until it returns.
-Use that dot for the end too if the transfer is on the return row
-and no mark or insertion comes between them. In `between`, moving y
-keeps the end of the borrow of x separate. A later argument with a
-statement gap also keeps the end separate. Either way the following
-result or destruction must be lower.
+**A direct borrow can share its mark with its end.** Read the
+outgoing dashed arrow as “until it returns”. On the return row,
+look back over the final run of arguments borrowed or copied into
+that very call. Each direct address in that run can include its
+end. In `pair(&x, &x, ())` on line 29 of [holders](11/holders.rs)
+both arrows and both dots identify their own issue and end. The
+two arrows need separate heights. The stroke between stays double.
 
-The writer looks back from the return to the last mark. The
-[reader](../src/steps/audit/contract.rs) instead collects the
-required transfers, signs, changes, closes and ends from the
-compiler history. These cover every mark that could intervene.
-A receipt belongs to its supplying transfer or its own write.
-A sign grouped with an input or a result cannot straddle the
-direct borrow, since that grouping requires consecutive events.
-A closing dot is due at its own cut. An earlier end has its own
-date. Both checks exclude intervening insertions.
-Count every written block close too, even without a newline or
-a declaration. An empty block in `h(&x, {})` could still take a
-statement while h holds the address. The source walk records the
-close on leaving each block. The compiler walk counts the effects
-through its closing brace. Only the blocks with declarations owe
-closing dots of their own.
+**No other operation or insertion may intervene.** In `between` on
+the returns page, moving y keeps the end of the borrow of x separate.
+A drop, a calculation or a nested call also breaks the run, even
+if its result has no mark. A literal supplies no event. Count every
+written block close, even without a newline or a declaration. An
+empty block in `h(&x, {})` could still take a statement while h holds
+the address. The source walk records the close on leaving each
+block. The compiler walk counts the effects through its closing
+brace. Both check every close and insertion since the borrow.
 
-Ends at the same return are simultaneous. Only the final direct
-argument can have the last mark. Its dot and arrow then identify
-both issue and end. The other ends keep separate tracks in issue
-order. No stroke is owed between the two halves of a joint mark.
-All other live loans still restrict the stroke below it. Thus
-`pair(&x, &x, ())` has two outgoing arrows and one separate end
-dot, and only that last dot can restore write access.
+The writer accounts for every event number back to the issue with
+a nonmoving arrow from a column into this call. The
+[reader](../src/steps/audit/contract.rs) requires the same interval
+of event numbers in the compiler's operand list, in order. Only a
+direct address or a copied variable satisfies both checks. Neither
+can end a loan in the middle of the run. A reference input keeps
+its supplier until the return. Passing these inputs installs no
+value in a binding and needs no drop or result sign.
+
+**All these ends are simultaneous at the return.** Siblings on
+different columns can share a height. If an argument repeats a
+column, the last input can be lower, even for a copy. In
+`choose(&x, y, y)` the double stroke on mutable x reaches the
+second y. The writer dates the change by that last arrow. The
+[reader](../src/steps/audit/tracks.rs) measures the first direct
+borrow of each owner and the event just before completion. It
+requires read-only access between those heights. Other live loans
+continue to restrict the stroke. Separate ends still have their
+own tracks in issue order. A result or destruction must stand
+below the last input and all separate ends.
 
 **An end says when this borrow ends.** In `share` on the holders
 page, the outer call keeps x borrowed after the inner one returns.

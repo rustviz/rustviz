@@ -101,7 +101,7 @@ fn the_other_installation_has_to_match_too() {
             .find(|&d| tcx.def_path_str(d) == "tuple")
             .unwrap();
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
-        assert!(blocks(tcx, &facts.body).is_ok());
+        assert!(blocks(&facts.body).is_ok());
         for arm in [false, true] {
             let mut b = facts.body.clone();
             let pair = b
@@ -119,7 +119,7 @@ fn the_other_installation_has_to_match_too() {
                 })
                 .unwrap();
             pair.raw.swap(0, 1);
-            assert!(matches!(blocks(tcx, &b), Err((Cleanup, _))));
+            assert!(matches!(blocks(&b), Err((Cleanup, _))));
         }
     });
 }

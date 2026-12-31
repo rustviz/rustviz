@@ -102,6 +102,12 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         intravisit::walk_block(self, b);
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        // The generated bindings belong to the instruction reader.
+        // Keep only the written invocation in the lexical outline.
+        if e.span.from_expansion() {
+            self.calls.push(e);
+            return;
+        }
         match e.kind {
             E::Assign(..) => self.assignments.push(e),
             E::AddrOf(_, _, p) => self.addresses.push(p),
@@ -137,6 +143,9 @@ fn receipt(
     mut brace: Option<Site>,
 ) -> Check<(usize, Option<Site>)> {
     while let E::Block(b, _) = e.kind {
+        if e.span.from_expansion() {
+            break;
+        }
         let scope = site(file, b.span)?;
         brace = Some(scope);
         let Some(tail) = b.expr else {
@@ -144,7 +153,7 @@ fn receipt(
         };
         e = tail;
     }
-    let point = site(file, e.span)?.end;
+    let point = site(file, e.span.source_callsite())?.end;
     Ok((
         if unit {
             brace.map_or(point, |s| s.end - 1)
@@ -161,6 +170,7 @@ impl Outline {
         file: &File,
         def: LocalDefId,
         b: &Body<'tcx>,
+        formats: &crate::steps::formatting::instructions::Program,
     ) -> Check<Self> {
         let body = tcx.hir_body_owned_by(def);
         let E::Block(block, _) = body.value.kind else {
@@ -208,7 +218,9 @@ impl Outline {
             let mut start = scope.start + 1;
             let mut row = scope.first;
             for s in frame.stmts {
-                let next = site(file, s.span)?;
+                let next = file
+                    .statement(s.span, matches!(s.kind, S::Semi(_)))
+                    .map_err(|_| Error::Source)?;
                 intervals.push(Between { start, row, next });
                 (start, row) = (next.end, next.last);
                 match s.kind {
@@ -223,13 +235,13 @@ impl Outline {
                 }
             }
             if let Some(e) = frame.expr {
-                let next = site(file, e.span)?;
+                let next = site(file, e.span.source_callsite())?;
                 intervals.push(Between { start, row, next });
                 if !types.expr_ty(e).is_unit() {
                     continue;
                 }
                 (start, row) = (next.end, next.last);
-                if scope != outer && matches!(e.kind, E::Call(..)) {
+                if scope != outer && (e.span.from_expansion() || matches!(e.kind, E::Call(..))) {
                     unit_calls.insert(e.hir_id, scope.last);
                 }
             }
@@ -246,6 +258,9 @@ impl Outline {
             let VarDebugInfoContents::Place(p) = debug.value else {
                 return Err(Error::Binding);
             };
+            if formats.bindings.contains(&p.local) {
+                continue;
+            }
             let name = token(file, debug.source_info.span, false)?;
             roots.push((name, debug.name, p.local));
         }
@@ -291,7 +306,9 @@ impl Outline {
                 uninitialized,
                 local,
                 initializer_close: match init.map(|e| &e.kind) {
-                    Some(E::Block(frame, _)) => Some(site(file, frame.span)?.last),
+                    Some(E::Block(frame, _)) if !frame.span.from_expansion() => {
+                        Some(site(file, frame.span)?.last)
+                    }
                     _ => None,
                 },
             });
@@ -376,7 +393,32 @@ impl Outline {
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
+        let mut generated = formats
+            .calls
+            .iter()
+            .map(|op| (op.site.start, op))
+            .collect::<BTreeMap<_, _>>();
         for e in syntax.calls {
+            if e.span.from_expansion() {
+                let outer = site(file, e.span.source_callsite())?;
+                let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
+                let wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
+                if op.site != outer
+                    || calls
+                        .insert(
+                            op.path.start,
+                            Call {
+                                point: outer.end,
+                                finish: outer.last,
+                                wait,
+                            },
+                        )
+                        .is_some()
+                {
+                    return Err(Error::Operand);
+                }
+                continue;
+            }
             let (callee, args) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
@@ -392,6 +434,9 @@ impl Outline {
             let mut wait = unit_calls.get(&e.hir_id).copied().unwrap_or(0);
             for arg in args {
                 if let E::Block(b, _) = arg.kind {
+                    if arg.span.from_expansion() {
+                        continue;
+                    }
                     wait = wait.max(site(file, b.span)?.last);
                 }
             }
@@ -411,6 +456,9 @@ impl Outline {
             {
                 return Err(Error::Operand);
             }
+        }
+        if !generated.is_empty() {
+            return Err(Error::Operand);
         }
         let mut builds = vec![];
         for e in syntax.potential {

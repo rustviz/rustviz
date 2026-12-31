@@ -243,3 +243,56 @@ fn different(l: left::Item, r: right::Item) { l; r; }
         vars[1]["ty"]["Whole"]["definitions"]
     );
 }
+
+#[test]
+fn formatting_keeps_its_own_operand_language() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("show.rs");
+    std::fs::write(
+        &path,
+        r#"
+#![allow(unused)]
+#[derive(Debug)]
+struct Label;
+fn custom(x:Label) { println!("{x:?}"); }
+fn via_ref(x:&Label) { println!("{x:?}"); }
+fn nested(x:Vec<Option<String>>) { println!("{x:?}"); }
+fn tuple(x:(i32,bool)) { println!("{x:?}"); }
+fn box_text(x:String) -> Box<String> { Box::new(format!("{x}")) }
+fn unit(n:i32) -> Box<()> { Box::new(println!("{n}")) }
+fn see(r:&Vec<String>, text:String) {}
+fn mix(p:Vec<String>, text:String) { see(&p, format!("{text}")); }
+"#,
+    )
+    .unwrap();
+    let rows = trace_path("checked", "show", &path);
+    let mut count = 0;
+    for r in &rows {
+        match r["name"].as_str().unwrap() {
+            "custom" | "via_ref" | "nested" | "tuple" => {
+                assert_eq!(r["decision"], "Outside", "{r}");
+                assert!(
+                    r["written"]["Err"].is_object() && r["lowered"]["Err"].is_object(),
+                    "{r}"
+                );
+            }
+            "box_text" | "unit" | "mix" | "see" => {
+                assert_eq!(r["decision"], "Inside", "{r}");
+                assert!(r["proof"]["Ok"].is_object(), "{r}");
+            }
+            _ => continue,
+        }
+        count += 1;
+    }
+    assert_eq!(count, 8);
+    let page = output("page", "show", &path);
+    assert!(
+        page["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["drawn"] == true)
+            .count()
+            == 4
+    );
+}

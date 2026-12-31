@@ -78,16 +78,23 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
         };
         match name {
             "testMove" => {
-                assert!(drawn("main") && !drawn("takes_and_drops"));
+                assert!(drawn("main") && drawn("takes_and_drops"));
                 let timeline = page.timeline_panel_string();
                 assert!(timeline.contains("String::from moves a String into s."));
                 assert!(timeline.contains("s moves into takes_and_drops."));
+                assert!(timeline.contains("println! borrows a immutably until it returns."));
             }
             "ownershipFunctions" => {
-                assert!(drawn("main"));
+                assert!(drawn("main") && drawn("takes_ownership") && drawn("makes_copy"));
                 let timeline = page.timeline_panel_string();
                 assert!(timeline.contains("s moves into takes_ownership."));
                 assert!(timeline.contains("x is copied into makes_copy."));
+                assert!(
+                    timeline.contains("println! borrows some_string immutably until it returns.")
+                );
+                assert!(
+                    timeline.contains("println! borrows some_integer immutably until it returns.")
+                );
             }
             "return_shared_ref" => {
                 assert!(drawn("make") && !drawn("first_word") && !drawn("pick") && !drawn("main"));

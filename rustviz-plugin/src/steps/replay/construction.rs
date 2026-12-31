@@ -30,7 +30,7 @@ pub(super) fn locate(
 ) -> Check<SiteOfBuild> {
     let outer = site(file, e.span)?;
     let argument = |a: &hir::Expr<'_>, label| {
-        let expr = site(file, a.span)?;
+        let expr = site(file, a.span.source_callsite())?;
         let immediate_row = match a.kind {
             E::Lit(_)
             | E::Unary(
@@ -59,7 +59,7 @@ pub(super) fn locate(
             // before the first field, ignoring trivia, must open it.
             use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
             let first = args.first().ok_or(Error::Source)?;
-            let prefix = site(file, e.span.with_hi(first.span.lo()))?;
+            let prefix = site(file, e.span.with_hi(first.span.source_callsite().lo()))?;
             let mut end = e.span.lo();
             let mut last = None;
             for t in tokenize(file.snippet(prefix), FrontmatterAllowed::No) {

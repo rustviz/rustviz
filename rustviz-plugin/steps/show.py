@@ -25,9 +25,15 @@ svg { display: block; }
 @media (prefers-color-scheme: dark) { body { color: #ddd; background: #151920; } }
 </style>
 <h1>Moves, copies and immutable borrows</h1>
-<p>Hover over a name, line, dot, arrow or <i>ƒ</i> on the right to read its explanation.
-Numbers link each statement to its source.</p>
-<p>A dashed arrow shows an immutable borrow. The arrow back shows where it ends.
+<p>Hover over a mark on the right to read its explanation.
+Numbers in the explanation link each statement to its source.</p>
+<p>Thick arrows move values. Thin arrows pass copies. <i>ƒ</i> marks a call.
+A triangle marks where Rust drops a whole value. A numbered diamond
+identifies one construction in this function. Follow the inputs in
+and the result out. For a new variable the inputs can go straight to
+its column.</p>
+<p>A dashed arrow shows an immutable borrow. An arrow back or an end dot shows where it ends.
+A short borrow by a call can show its end on the outgoing arrow.
 Short double dashes mean there is no usable value. Round dots mean a different variable now has that name.
 A read used only in a calculation or comparison has no mark.</p>""")
 for note in page.get("notes", []):

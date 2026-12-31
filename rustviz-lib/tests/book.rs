@@ -26,14 +26,18 @@ fn book_corpus() {
     }
     common::run("book", &cases, "RV_BOOK_JOBS", |id, _, page, report| {
         if id == "c4_05_gives_ownership" {
-            assert_eq!((report.bodies, report.drawn), (2, 1));
+            assert_eq!((report.bodies, report.drawn), (2, 2));
             let [gives, main] = page.inventory() else {
                 panic!("missing function")
             };
             assert_eq!(gives.name, "gives_ownership");
             assert!(gives.drawn);
             assert_eq!(main.name, "main");
-            assert_eq!(main.notice, Some(rustviz_lib::Notice::Outside));
+            assert!(main.drawn && main.notice.is_none());
+            assert!(page.notes().is_empty());
+            assert!(page
+                .timeline_panel_string()
+                .contains("println! borrows s1 immutably until it returns."));
             assert!(page
                 .timeline_panel_string()
                 .contains("some_string moves to the caller."));

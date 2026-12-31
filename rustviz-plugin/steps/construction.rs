@@ -260,3 +260,42 @@ fn many() {
     assert!(panel.contains("◇10"));
     assert!(panel.contains("Option&lt;String&gt;::Some"));
 }
+
+#[test]
+fn the_tuple_of_formatting_addresses_is_not_a_public_field() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("format_fields.rs");
+    std::fs::write(
+        &path,
+        r#"
+#![allow(unused)]
+struct Tag { label: String, printed: () }
+fn show(x:String) -> Tag { Tag { printed: println!("{x}"), label: format!("{x}") } }
+fn pair(x:String) -> ((),String) { (println!("{x}"), x) }
+fn block(x:String) -> Option<String> { Some({format!("{x}")}) }
+fn take(p: &i32, q: Option<i32>) {}
+fn calls(mut x:i32) { take(&x, Some(x)); }
+"#,
+    )
+    .unwrap();
+    let rows = trace_path("checked", "format_fields", &path);
+    assert_eq!(rows.len(), 5);
+    for r in &rows {
+        assert_eq!(r["decision"], "Inside", "{r}");
+        assert!(r["proof"]["Ok"].is_object(), "{r}");
+    }
+    for row in &rows[..3] {
+        let h = &row["values"]["Ok"];
+        let events = h["events"].as_array().unwrap();
+        assert_eq!(events.iter().filter(|e| e["op"] == "Build").count(), 1);
+        let fields = event(h, "Build")["fields"].as_array().unwrap();
+        for field in fields {
+            let k = field["element"]["Produced"].as_u64().unwrap() as usize;
+            assert!(events[k]["format"].is_object() || events[k]["op"] == "Read");
+        }
+    }
+    let panel = output("page", "format_fields", &path);
+    let text = panel["timeline_panel"].as_str().unwrap();
+    assert!(text.contains("println! supplies field printed of Tag"));
+    assert!(text.contains("take has returned, so this immutable borrow of x ends here."));
+}

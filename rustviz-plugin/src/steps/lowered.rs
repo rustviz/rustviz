@@ -2,6 +2,7 @@
 //! normal chain is ordered by successors, never by block number.
 mod aggregate;
 
+use super::formatting::instructions::Program as Formats;
 use super::words::Ground;
 use super::{Check, DefKind, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
@@ -16,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Chain {
     #[serde(skip)]
     pub arithmetic: super::arithmetic::Program,
+    #[serde(skip)]
+    pub formats: Formats,
     pub normal: Vec<usize>,
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
@@ -422,10 +425,8 @@ fn string_method<'tcx>(
 /// A normal drop, assertion or call can have an unwind edge without introducing
 /// a second ordinary path. Every such edge must lead into cleanup.
 /// There is no forgotten suffix after return and no unwritten loop.
-fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
     let mut twins = BTreeSet::new();
-    let mut installed: BTreeSet<_> = b.args_iter().collect();
-    let mut string_borrows = BTreeSet::new();
     let mut normal = Vec::new();
     let mut unwind_blocks = BTreeSet::new();
     let mut visited = BTreeSet::new();
@@ -450,40 +451,12 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
             } else {
                 normal.push(bb.index());
             }
-            for (index, s) in block.statements.iter().enumerate() {
-                statement(tcx, b, s, cleanup)?;
-                if let S::Assign(pair) = &s.kind {
-                    if cleanup && (index != 0 || !twins.remove(&bb)) {
+            if cleanup {
+                for (index, s) in block.statements.iter().enumerate() {
+                    if matches!(s.kind, S::Assign(_)) && (index != 0 || !twins.remove(&bb)) {
                         return Err((Cleanup, s.source_info.span));
                     }
-                    let dst = pair.0.local;
-                    if b.local_decls[dst].ty.is_ref() && !installed.insert(dst) {
-                        return Err((SecondReference, s.source_info.span));
-                    }
-                    if let Rvalue::Ref(_, _, p) = pair.1 {
-                        let decl = &b.local_decls[p.local];
-                        if !p.projection.is_empty() {
-                            let dest = b.local_decls[dst].ty;
-                            if !matches!((decl.ty.kind(),dest.kind()),
-                              (ty::Ref(_,a,mir::Mutability::Not),ty::Ref(_,b,mir::Mutability::Not)) if a==b)
-                            {
-                                return Err((Projection, s.source_info.span));
-                            }
-                        } else if decl.ty.is_ref()
-                            || !(decl.is_user_variable()
-                                || (1..=b.arg_count).contains(&p.local.index()))
-                        {
-                            return Err((UnsupportedValue, s.source_info.span));
-                        } else if classify(tcx, decl.ty, s.source_info.span) == Ok(Kind::STRING)
-                            && !b.local_decls[dst].is_user_variable()
-                        {
-                            string_borrows.insert(dst);
-                        }
-                    }
                 }
-            }
-            if at.from_expansion() {
-                return Err((Expansion, at));
             }
             let (target, unwind) = match &term.kind {
                 T::Assert {
@@ -522,58 +495,11 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
                     (*target, *unwind)
                 }
                 T::Call {
-                    func,
-                    args,
-                    destination,
                     target: Some(target),
                     unwind,
                     call_source: mir::CallSource::Normal,
                     ..
-                } if !cleanup => {
-                    let Operand::Constant(f) = func else {
-                        return Err((Call, at));
-                    };
-                    let ty::FnDef(id, params) = *f.const_.ty().kind() else {
-                        return Err((Call, at));
-                    };
-                    place(*destination, at)?;
-                    if (params.is_empty() && signature(tcx, id, at).is_ok())
-                        || container(
-                            tcx,
-                            b,
-                            id,
-                            params,
-                            args,
-                            b.local_decls[destination.local].ty,
-                        )
-                    {
-                        for arg in args.iter() {
-                            operand(tcx, &arg.node, arg.span)?;
-                        }
-                    } else if string_method(
-                        tcx,
-                        id,
-                        params,
-                        b.local_decls[destination.local].ty,
-                        at,
-                    ) {
-                        if !matches!(&args[..],[arg] if matches!(arg.node,Operand::Move(p) if p.projection.is_empty() && string_borrows.remove(&p.local)))
-                        {
-                            return Err((Call, at));
-                        }
-                    } else if args.len() != 1
-                        || !construction(
-                            tcx,
-                            id,
-                            params,
-                            &args[0].node,
-                            b.local_decls[destination.local].ty,
-                        )
-                    {
-                        return Err((Call, at));
-                    }
-                    (*target, *unwind)
-                }
+                } if !cleanup => (*target, *unwind),
                 T::Call { .. } => return Err((Call, at)),
                 _ => return Err((Branch, at)),
             };
@@ -599,6 +525,113 @@ fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSe
     Ok((normal, unwind_blocks))
 }
 
+fn instructions<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    normal: &[usize],
+    cleanup: &BTreeSet<usize>,
+    forms: &Formats,
+) -> Check<()> {
+    let mut installed: BTreeSet<_> = b.args_iter().collect();
+    let mut string_borrows = BTreeSet::new();
+    for &n in normal.iter().chain(cleanup) {
+        let bb = mir::BasicBlock::from_usize(n);
+        let block = &b[bb];
+        let term = block.terminator();
+        let at = term.source_info.span;
+        let cleanup = block.is_cleanup;
+        for (statement_index, s) in block.statements.iter().enumerate() {
+            let loc = mir::Location {
+                block: bb,
+                statement_index,
+            };
+            if forms.steps.contains_key(&loc) || forms.support.contains(&loc) {
+                continue;
+            }
+            statement(tcx, b, s, cleanup)?;
+            if let S::Assign(pair) = &s.kind {
+                let dst = pair.0.local;
+                if b.local_decls[dst].ty.is_ref() && !installed.insert(dst) {
+                    return Err((SecondReference, s.source_info.span));
+                }
+                if let Rvalue::Ref(_, _, p) = pair.1 {
+                    let decl = &b.local_decls[p.local];
+                    if !p.projection.is_empty() {
+                        let dest = b.local_decls[dst].ty;
+                        if !matches!((decl.ty.kind(),dest.kind()),
+                              (ty::Ref(_,a,mir::Mutability::Not),ty::Ref(_,b,mir::Mutability::Not)) if a==b)
+                        {
+                            return Err((Projection, s.source_info.span));
+                        }
+                    } else if decl.ty.is_ref()
+                        || !(decl.is_user_variable()
+                            || (1..=b.arg_count).contains(&p.local.index()))
+                    {
+                        return Err((UnsupportedValue, s.source_info.span));
+                    } else if classify(tcx, decl.ty, s.source_info.span) == Ok(Kind::STRING)
+                        && !b.local_decls[dst].is_user_variable()
+                    {
+                        string_borrows.insert(dst);
+                    }
+                }
+            }
+        }
+        let last = b.terminator_loc(bb);
+        if forms.steps.contains_key(&last) || forms.support.contains(&last) {
+            continue;
+        }
+        if at.from_expansion() {
+            return Err((Expansion, at));
+        }
+
+        if let T::Call {
+            func,
+            args,
+            destination,
+            ..
+        } = &term.kind
+        {
+            let Operand::Constant(f) = func else {
+                return Err((Call, at));
+            };
+            let ty::FnDef(id, params) = *f.const_.ty().kind() else {
+                return Err((Call, at));
+            };
+            place(*destination, at)?;
+            if (params.is_empty() && signature(tcx, id, at).is_ok())
+                || container(
+                    tcx,
+                    b,
+                    id,
+                    params,
+                    args,
+                    b.local_decls[destination.local].ty,
+                )
+            {
+                for arg in args.iter() {
+                    operand(tcx, &arg.node, arg.span)?;
+                }
+            } else if string_method(tcx, id, params, b.local_decls[destination.local].ty, at) {
+                if !matches!(&args[..],[arg] if matches!(arg.node,Operand::Move(p) if p.projection.is_empty() && string_borrows.remove(&p.local)))
+                {
+                    return Err((Call, at));
+                }
+            } else if args.len() != 1
+                || !construction(
+                    tcx,
+                    id,
+                    params,
+                    &args[0].node,
+                    b.local_decls[destination.local].ty,
+                )
+            {
+                return Err((Call, at));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
     signature(tcx, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
@@ -616,6 +649,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     use rustc_lexer::TokenKind as K;
     let mut at = b.span.lo();
     let mut function = false;
+    let mut bangs = BTreeSet::new();
     for token in rustc_lexer::tokenize(&snippet, rustc_lexer::FrontmatterAllowed::No) {
         let end = at + rustc_span::BytePos(token.len);
         let here = b.span.with_lo(at).with_hi(end);
@@ -626,7 +660,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
                 doc_style: Some(_), ..
             } => return Err((Attribute, here)),
             K::Bang if !snippet[(end - b.span.lo()).0 as usize..].starts_with('=') => {
-                return Err((Expansion, here))
+                bangs.insert(at);
             }
             K::Ident if token.len == 2 => {
                 let start = (at - b.span.lo()).0 as usize;
@@ -646,9 +680,16 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         return Err((Header, b.span));
     }
 
+    let (normal, cleanup) = blocks(b)?;
+    let formats = Formats::read(tcx, file, b, &normal, bangs)?;
+    instructions(tcx, b, &normal, &cleanup, &formats)?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
+        if matches!(info.value,mir::VarDebugInfoContents::Place(p) if formats.bindings.contains(&p.local))
+        {
+            continue;
+        }
         let at = info.source_info.span;
         if at.from_expansion() {
             return Err((Expansion, at));
@@ -678,8 +719,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         return Err((Name, b.span));
     }
     for (l, d) in b.local_decls.iter_enumerated() {
+        if formats.private.contains_key(&l) {
+            continue;
+        }
         let at = d.source_info.span;
-        if at.from_expansion() {
+        if at.from_expansion() && !formats.results.contains(&l) {
             return Err((Expansion, at));
         }
         let named = d.is_user_variable() || (1..=b.arg_count).contains(&l.index());
@@ -714,10 +758,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             }
         }
     }
-    let (normal, cleanup) = blocks(tcx, b)?;
     let (size, counts) = size(facts, snippet.lines().count())?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Chain {
+        formats,
         arithmetic,
         normal,
         cleanup,
@@ -801,10 +845,11 @@ mod tests {
                 .unwrap();
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
             fn accepts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
-                let Ok((normal, _)) = blocks(tcx, body) else {
+                let Ok((normal, cleanup)) = blocks(body) else {
                     return false;
                 };
-                arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
+                instructions(tcx, body, &normal, &cleanup, &Formats::default()).is_ok()
+                    && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()
             }
             assert!(accepts(tcx, &facts.body));
             for change in [

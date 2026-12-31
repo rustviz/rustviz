@@ -1,6 +1,7 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
 mod construction;
+mod format;
 
 use super::history::{Constant, Field, Shape};
 use super::words::Ground;
@@ -13,6 +14,7 @@ use rustc_hir::{
 };
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_middle::ty::{self, Ty};
+use rustc_span::BytePos;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
@@ -125,6 +127,12 @@ pub(super) enum Form {
         target: Place,
         value: Box<Expr>,
     },
+    Format {
+        path: Site,
+        definition: String,
+        args: Vec<Place>,
+        format: super::formatting::Format,
+    },
     Call {
         path: Site,
         definition: String,
@@ -201,7 +209,7 @@ fn source(tcx: TyCtxt<'_>, id: hir::HirId, span: Span) -> Check<()> {
 // An identity macro can forward every inner span unchanged and cfg
 // can erase entire statements. Lex the original item in addition to
 // walking the surviving nodes. Never search raw comments or strings.
-fn syntax(tcx: TyCtxt<'_>, span: Span) -> Check<()> {
+fn syntax(tcx: TyCtxt<'_>, span: Span, bangs: &mut BTreeSet<BytePos>) -> Check<()> {
     let text = tcx
         .sess
         .source_map()
@@ -211,10 +219,11 @@ fn syntax(tcx: TyCtxt<'_>, span: Span) -> Check<()> {
     for token in tokenize(&text, FrontmatterAllowed::No) {
         let end = start + rustc_span::BytePos(token.len);
         let reason = match token.kind {
-            // A joint != is an operator. A separate ! still rules
-            // out a macro that forwarded all its argument spans.
+            // A joint != is an operator. Every other bang needs
+            // its own resolved standard invocation.
             K::Bang if text.as_bytes().get((end - span.lo()).0 as usize) != Some(&b'=') => {
-                Some(Expansion)
+                bangs.insert(start);
+                None
             }
             K::Pound
             | K::LineComment { doc_style: Some(_) }
@@ -254,7 +263,7 @@ impl<'hir> Visitor<'hir> for WrittenTypes {
 
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
-fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
+fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: Option<&mut BTreeSet<BytePos>>) -> Check<Kind> {
     let span = tcx.def_span(d);
     let hir::Node::Item(item) = tcx.hir_node_by_def_id(d) else {
         return Err((FunctionItem, span));
@@ -269,8 +278,8 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
         return Err((FunctionItem, span));
     };
     source(tcx, item.hir_id(), span)?;
-    if root {
-        syntax(tcx, item.span)?;
+    if let Some(bangs) = root {
+        syntax(tcx, item.span, bangs)?;
     }
     if sig.decl.opt_delegation_sig_id().is_some()
         || !sig.header.is_safe()
@@ -349,6 +358,7 @@ enum Use {
 }
 
 struct Reader<'a, 'tcx> {
+    bangs: BTreeSet<BytePos>,
     cx: TyCtxt<'tcx>,
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
@@ -565,7 +575,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (args, text) = match role {
             DefKind::Fn => {
                 let local = id.as_local().ok_or((Call, f.span))?;
-                signature(self.cx, local, false).map_err(|(reason, _)| match reason {
+                signature(self.cx, local, None).map_err(|(reason, _)| match reason {
                     TypeLimit(..) => (reason, f.span),
                     _ => (Call, f.span),
                 })?;
@@ -658,7 +668,18 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut terminal = None;
         let mut tail = block.expr;
         for (i, stmt) in block.stmts.iter().enumerate() {
-            source(self.cx, stmt.hir_id, stmt.span)?;
+            let here = match stmt.kind {
+                S::Semi(e) | S::Expr(e)
+                    if stmt.span.from_expansion() && e.span.from_expansion() =>
+                {
+                    super::formatting::Invocation::read(self.cx, e.span)?.span
+                }
+                _ => stmt.span,
+            };
+            source(self.cx, stmt.hir_id, here)?;
+            let statement = self
+                .file
+                .statement(stmt.span, matches!(stmt.kind, S::Semi(_)))?;
             let action = match stmt.kind {
                 S::Let(l)
                     if l.els.is_none()
@@ -689,7 +710,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // The never-typed control node has no value. Preserve
                     // its own boundary and check the actual operand below.
                     source(self.cx, e.hir_id, e.span)?;
-                    terminal = Some(self.file.written(stmt.span)?);
+                    terminal = Some(statement);
                     tail = Some(*operand);
                     break;
                 }
@@ -707,14 +728,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                     }
                     if value.ty.marked_result() {
-                        self.discards.push(self.file.written(stmt.span)?);
+                        if !self.file.snippet(statement).ends_with(';') {
+                            return Err((UnsupportedStatement, here));
+                        }
+                        self.discards.push(statement);
                     }
                     Action::Evaluate(value)
                 }
                 _ => return Err((UnsupportedStatement, stmt.span)),
             };
             statements.push(Statement {
-                site: self.file.written(stmt.span)?,
+                site: statement,
                 action,
             });
         }
@@ -845,6 +869,9 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
+        if e.span.from_expansion() {
+            return self.format(e);
+        }
         let base = self.pending.len();
         let site = self.plain(e)?;
         let ty = kind(
@@ -894,7 +921,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             // Replacement of a value after an inner close cannot
             // share a row with a move made before that close.
-            E::Assign(_, rhs, _) if matches!(rhs.kind, E::Block(..)) => {
+            E::Assign(_, rhs, _)
+                if !rhs.span.from_expansion() && matches!(rhs.kind, E::Block(..)) =>
+            {
                 return Err((Block, rhs.span))
             }
             E::Assign(left, right, _) => {
@@ -926,12 +955,14 @@ impl<'tcx> Reader<'_, 'tcx> {
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
-    let result = signature(tcx, def, true)?;
+    let mut bangs = BTreeSet::new();
+    let result = signature(tcx, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
     if let ControlFlow::Break(at) = WrittenTypes.visit_body(body) {
         return Err((Type, at));
     }
     let mut r = Reader {
+        bangs,
         cx: tcx,
         types: tcx.typeck(def),
         file,
@@ -957,6 +988,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.charge(r.bindings[slot].token);
     }
     let scope = r.block(block, true, Use::Finish)?;
+    if !r.bangs.is_empty() {
+        return Err((Expansion, block.span));
+    }
     use ty::adjustment::{Adjust, Adjustment as Coercion};
     // The function body ending in a return diverges. This adjustment
     // applies only to the block, never to the value being returned.

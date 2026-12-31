@@ -601,7 +601,8 @@ fn body(
     // A self-transfer dates the move at the arrow and the write
     // at the dot. Either date may be required by another column.
     arrows(grid, &mut geo, owner, &contract, routes)?;
-    for (slot, (states, paths)) in lines.into_iter().enumerate() {
+    for (slot, (mut states, paths)) in lines.into_iter().enumerate() {
+        geo.joined_loans(slot, &mut states)?;
         let invalid = member
             .h
             .shared

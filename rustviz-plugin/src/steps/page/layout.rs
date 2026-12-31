@@ -229,14 +229,11 @@ impl Track {
         x: &[usize],
         edge: &mut usize,
     ) {
-        // A joined return can follow earlier effects on this track,
-        // but a result or replacement must still stand below it.
+        // Sibling arguments may share a track. A result or
+        // replacement must stand below the last of them.
         self.closed = self.closed
             || Self::releases(&dots)
-            || dots
-                .iter()
-                .flat_map(|d| &d.words)
-                .any(|w| matches!(w.fact, Fact::Direct(..)));
+            || route.as_ref().is_some_and(|r| !r.arrow.returns.is_empty());
         for mut d in dots {
             let at = x[d.slot];
             if let Some(previous) = self.dots.get_mut(&at) {
@@ -415,11 +412,23 @@ impl Figure {
                 dates.insert(word.fact, dot.y);
             }
         }
+        // Repeated inputs can force the last argument lower than
+        // the direct borrow, even on another column.
+        let mut returns = vec![std::collections::BTreeSet::new(); self.x.len()];
+        for route in &self.arrows {
+            for &s in &route.item.arrow.returns {
+                returns[s].insert(route.y);
+            }
+        }
         let mut hidden = vec![false; self.x.len()];
         let mut cursor = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
             if let Some((mut start, brush)) = cursor[slot] {
+                let wait = returns[slot]
+                    .range((Excluded(start), Excluded(dot.y)))
+                    .next()
+                    .copied();
                 let invalid = self.body.columns[slot]
                     .invalid
                     .map(|fact| dates[&fact])
@@ -437,6 +446,11 @@ impl Figure {
                             bottom = bottom.min(invalid);
                             if hidden[slot] && brush != Brush::Missing {
                                 Brush::Hidden
+                            } else if let Some(y) =
+                                wait.filter(|&y| start < y && brush == Brush::Full)
+                            {
+                                bottom = bottom.min(y);
+                                Brush::Double
                             } else {
                                 brush
                             }

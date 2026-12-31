@@ -134,6 +134,10 @@ drop. At a replacement with no such drop it is the write. There is
 no edit between the actions in either row of the table.
 
 The [carrier argument](11-calls.md) applies throughout production.
+Assembly breaks the final run of copied or borrowed arguments into
+a call, even for a Copy product. No end of a direct borrow can move
+up past that assembly. A later argument that is a literal inside a
+construction still has the completion of that construction after it.
 Retain the entire enclosing stack of waiting call arguments. In
 [waiting](14/waiting.rs) the saved argument of `see` still needs the
 original loan of `p` above line 10. A mutable borrow there fails. In
@@ -186,7 +190,11 @@ boundaries, with all earlier cases unchanged.
   Consume each operand once. Check the producer lies in that field.
   A zero-input constructor still determines a type and variant.
   The private overflow pair remains on the separate checked
-  arithmetic path.
+  arithmetic path. The [formatting check](12-formatting.md) consumes
+  its private tuple too. A direct invocation in a field counts once,
+  at its written call site. Even the generated printing block has a
+  producer, the public call returning unit. It cannot count as an
+  implicit unit constant as well.
 * `stmt.rs` evaluates the RHS as an rvalue. In `as_rvalue.rs` an
   ADT already uses a completed scratch. A tuple is the actual
   installing rvalue. In the latter case check the target, the next

@@ -9,7 +9,7 @@ impl<'tcx> Reader<'_, 'tcx> {
     // Grouping can enlarge the enclosing span by several pairs. Only
     // the last opening token before the first element starts this tuple.
     fn parenthesis(&self, e: &hir::Expr<'_>, first: &hir::Expr<'_>) -> Check<Site> {
-        let prefix = e.span.with_hi(first.span.lo());
+        let prefix = e.span.with_hi(first.span.source_callsite().lo());
         let mut at = prefix.lo();
         let mut open = None;
         for t in tokenize(
@@ -34,6 +34,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             last = token.first;
         }
         let (site, value) = loop {
+            // A checked macro is a producer, even if the expanded
+            // expression is a block with an implicit unit result.
+            if e.span.from_expansion() {
+                return Ok(None);
+            }
             let site = self.file.written(e.span)?;
             let (lit, neg) = match e.kind {
                 E::Block(b, _) => match b.expr {

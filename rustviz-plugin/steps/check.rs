@@ -1633,5 +1633,174 @@ fn the_default_checker_is_required_even_for_an_unnamed_literal() {
     }
 }
 
+#[test]
+fn a_format_argument_is_evaluated_once_per_address_in_compiler_order() {
+    let rows = checked("12/templates");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("mix", "Inside"),
+            ("sizes", "Inside"),
+            ("unicode", "Inside"),
+            ("count_ref", "Outside")
+        ]
+    );
+    let mix = &rows[0]["values"]["Ok"]["events"];
+    let sizes = &rows[1]["values"]["Ok"]["events"];
+    let records = |e: &Value| {
+        e["format"]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| json!([r["argument"], r["constructor"]]))
+            .collect::<Vec<_>>()
+    };
+    // y is explicit and evaluated before the capture x. The four
+    // placeholders need just three records and two addresses.
+    assert_eq!(mix[2]["source"]["slot"], 1);
+    assert_eq!(mix[3]["source"]["slot"], 0);
+    assert_eq!(mix[5]["args"], json!([{"From":2},{"From":3}]));
+    assert_eq!(
+        records(&mix[5]),
+        [
+            json!([1, "new_display"]),
+            json!([0, "new_display"]),
+            json!([1, "new_debug"])
+        ]
+    );
+    assert_eq!(
+        records(&mix[8]),
+        [json!([0, "new_display"]), json!([0, "new_lower_hex"])]
+    );
+    assert_eq!(records(&mix[11]), [json!([0, "new_display"])]);
+    // The precision capture is evaluated before the width. Their
+    // constructor order in the record array is the reverse.
+    assert_eq!(sizes[4]["source"]["slot"], 2);
+    assert_eq!(sizes[5]["source"]["slot"], 1);
+    assert_eq!(
+        records(&sizes[7]),
+        [
+            json!([0, "new_display"]),
+            json!([2, "from_usize"]),
+            json!([1, "from_usize"])
+        ]
+    );
+    assert_eq!(
+        records(&sizes[11]),
+        [json!([1, "new_display"]), json!([0, "from_usize"])]
+    );
+    assert_eq!(rows[3]["written"]["Err"]["reason"], "Adjustment");
+}
+
+#[test]
+fn a_direct_macro_can_have_an_alias_or_no_inputs() {
+    let rows = checked("12/printing");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("write", "Inside"),
+            ("blank", "Inside"),
+            ("qualified", "Inside")
+        ]
+    );
+    let h = &rows[0]["values"]["Ok"];
+    assert_eq!(
+        ops(h)[5..9],
+        [("Borrow", 7), ("Borrow", 7), ("Complete", 7), ("Call", 7)]
+    );
+    assert_eq!(
+        h["events"][5]["source"]["slot"],
+        h["events"][6]["source"]["slot"]
+    );
+    assert_ne!(
+        h["events"][5]["source"]["token"],
+        h["events"][6]["source"]["token"]
+    );
+    assert_eq!(
+        ops(&rows[1]["values"]["Ok"]),
+        [("Call", 14), ("Call", 15), ("Call", 16)]
+    );
+    let proof = &rows[1]["proof"]["Ok"]["loans"];
+    assert_eq!(proof["issues"], json!({}));
+    assert_eq!(proof["formatting"].as_array().unwrap().len(), 3);
+    let names = &rows[2]["values"]["Ok"]["events"];
+    assert_eq!(names[3]["definition"], "std::println");
+    assert_eq!(names[6]["definition"], names[3]["definition"]);
+}
+
+#[test]
+fn formatting_an_owned_result_keeps_the_borrow_before_the_drop() {
+    let rows = checked("12/formatting");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("label", "Inside"),
+            ("replace", "Inside"),
+            ("consume", "Inside"),
+            ("together", "Inside"),
+            ("indirect", "Outside"),
+            ("expression", "Outside")
+        ]
+    );
+    for r in &rows[4..] {
+        assert_eq!(r["written"]["Err"]["reason"], "Expansion");
+        assert_eq!(r["lowered"]["Err"]["reason"], "Expansion");
+    }
+    let h = &rows[1]["values"]["Ok"];
+    assert_eq!(
+        ops(h)[1..8],
+        [
+            ("Borrow", 8),
+            ("Complete", 8),
+            ("Call", 8),
+            ("Drop", 8),
+            ("Write", 8),
+            ("Call", 9),
+            ("Drop", 9)
+        ]
+    );
+    assert_eq!(h["shared"]["ends"][0]["after"], 2);
+    assert_eq!(h["events"][5]["input"], json!({"From":3}));
+    assert_eq!(
+        ops(&rows[3]["values"]["Ok"])[5..9],
+        [("Borrow", 15), ("Complete", 15), ("Call", 16), ("Call", 16)]
+    );
+}
+
+#[test]
+fn printing_a_reference_can_keep_two_loans_until_one_return() {
+    let rows = checked("12/borrowed");
+    let h = &rows[0]["values"]["Ok"];
+    assert_eq!(
+        h["shared"]["arguments"],
+        json!({
+            "7":{"issue":7,"call":10,"through":1},
+            "8":{"issue":8,"call":10,"through":1}
+        })
+    );
+    let proof = &rows[0]["proof"]["Ok"]["loans"];
+    let issues = proof["issues"].as_object().unwrap();
+    let call = &proof["formatting"][0];
+    assert_eq!(issues.len(), 3);
+    assert!(issues
+        .values()
+        .all(|i| i["index"] != call["array"]["index"]));
+    let ends = proof["ends"].as_array().unwrap();
+    assert_eq!(ends.len(), 3);
+    assert!(ends.iter().all(|e| e["after"] == call["sink"]));
+    assert_eq!(gap(h, 6)[0]["demands"].as_array().unwrap().len(), 2);
+    assert_eq!(gap(h, 7)[0]["exclusive"], true);
+    let later = &rows[1]["values"]["Ok"];
+    assert_eq!(gap(later, 13)[0]["exclusive"], false);
+    assert_eq!(gap(later, 14)[0]["exclusive"], true);
+    assert_eq!(later["shared"]["ends"][1]["after"], 9);
+    let external = &rows[2]["values"]["Ok"]["shared"]["arguments"];
+    assert!(external
+        .as_object()
+        .unwrap()
+        .values()
+        .all(|a| a.get("through").is_none()));
+}
+
 mod construction;
 mod wholes;
