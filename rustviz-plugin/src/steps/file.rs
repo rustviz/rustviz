@@ -178,6 +178,10 @@ impl File {
         let mut items = BTreeMap::new();
         for d in tcx.hir_body_owners() {
             let owner = tcx.typeck_root_def_id_local(d);
+            // A local in a constant cannot silence a function.
+            if !matches!(tcx.def_kind(owner), DefKind::Fn | DefKind::AssocFn) {
+                continue;
+            }
             decl.owner = owner.local_def_index.as_u32();
             let body = tcx.hir_body_owned_by(d);
             if let Some(sig) = tcx.hir_node_by_def_id(d).fn_sig() {

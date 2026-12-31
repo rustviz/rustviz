@@ -22,6 +22,7 @@ extern crate rustc_interface;
 extern crate rustc_lexer;
 extern crate rustc_middle;
 extern crate rustc_span;
+extern crate rustc_session;
 extern crate rustc_borrowck;
 extern crate polonius_engine;
 extern crate rustc_mir_dataflow;
@@ -52,7 +53,11 @@ pub mod rustviz_library;
 pub mod svg_generator;
 
 
-pub struct RVPlugin;
+pub use steps::selection::cli;
+#[derive(Default)]
+pub struct RVPlugin<'a> {
+  stage: Option<&'a std::cell::OnceCell<tempfile::TempDir>>,
+}
 
 #[derive(Parser, Serialize, Deserialize, Debug)]
 pub struct RVPluginArgs {
@@ -67,6 +72,9 @@ pub struct RVPluginArgs {
   #[arg(long, value_enum, conflicts_with = "write_to_cwd")]
   #[serde(default)]
   lesson: Option<steps::Trace>,
+  #[arg(skip)]
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  stage: Option<std::path::PathBuf>,
 }
 
 
@@ -90,7 +98,7 @@ fn forget_cached_check_if_args_changed(target_dir: &Utf8Path, args: &RVPluginArg
 }
 
 // https://github.com/cognitive-engineering-lab/rustc_plugin
-impl RustcPlugin for RVPlugin {
+impl RustcPlugin for RVPlugin<'_> {
   type Args = RVPluginArgs;
 
   fn version(&self) -> Cow<'static, str> { 
@@ -102,9 +110,16 @@ impl RustcPlugin for RVPlugin {
   }
 
   fn args(&self, target_dir: &Utf8Path) -> RustcPluginArgs<Self::Args> {
-    let args = RVPluginArgs::parse_from(env::args().skip(1));//read command line arguments
+    let mut args = RVPluginArgs::parse_from(env::args().skip(1));
     forget_cached_check_if_args_changed(target_dir, &args);
-    let filter = CrateFilter::AllCrates; //decide which crate to compile
+    let filter = if let (Some(_), Some(cell)) = (args.lesson, self.stage) {
+      if let Err(e) = steps::selection::prepare(&mut args, cell) {
+        clap::Error::raw(clap::error::ErrorKind::Io, format!("rustviz: {e}\n")).exit();
+      }
+      CrateFilter::OnlyWorkspace
+    } else {
+      CrateFilter::AllCrates
+    };
     RustcPluginArgs { args, filter }
   }
 
@@ -136,6 +151,9 @@ impl rustc_driver::Callbacks for RVCallbacks {
     fn config(&mut self, config: &mut rustc_interface::Config) {
       // You MUST configure rustc to ensure `get_body_with_borrowck_facts` will work.
       config.override_queries = Some(borrowck_facts::override_queries);
+      if self.args.stage.is_some() {
+        steps::selection::track(config);
+      }
     }
 
     fn after_analysis<'tcx>(
@@ -144,7 +162,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
       tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
       match catch_plugin_panic(|| match self.args.lesson {
-        Some(trace) => steps::emit(tcx, self.args.file.as_deref(), trace),
+        Some(trace) => steps::emit(tcx, &self.args, trace),
         None => plugin::rv_visitor(tcx, &self.args),
       }) {
         // allow compilation to continue.

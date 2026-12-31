@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod file;
 mod lowered;
+pub(crate) mod selection;
 mod written;
 use file::{File, Site};
 
@@ -168,8 +169,16 @@ fn read(tcx: TyCtxt<'_>, file: &File) -> Vec<Record> {
         .into_iter()
         .map(|(d, heading)| {
             let owner = d.local_def_index.as_u32();
-            let written = written::read(tcx, file, d);
-            let lowered = lowered::read(tcx, d);
+            // A macro can keep the original spans of every token it
+            // forwards, even when it discards or reorders other tokens.
+            // Ask the resolver which expansion created the definition.
+            let (written, lowered) =
+                if tcx.expn_that_defined(d.to_def_id()) == rustc_span::ExpnId::root() {
+                    (written::read(tcx, file, d), lowered::read(tcx, d))
+                } else {
+                    let why = (Reason::Expansion, tcx.def_span(d));
+                    (Err(why), Err(why))
+                };
             let decision = decide(omissions.get(&owner).copied(), &written, &lowered);
             Record {
                 name: tcx.def_path_str(d),
@@ -183,11 +192,14 @@ fn read(tcx: TyCtxt<'_>, file: &File) -> Vec<Record> {
         .collect()
 }
 
-pub(super) fn emit(tcx: TyCtxt<'_>, wanted: Option<&str>, trace: Trace) {
+pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
     if tcx.dcx().has_errors().is_some() {
         return;
     }
-    let Some(file) = File::select(tcx, wanted) else {
+    let Some(file) = File::select(tcx, args.file.as_deref()) else {
+        if args.stage.is_some() {
+            return;
+        }
         tcx.dcx()
             .err("rustviz: the requested source file is unavailable in this crate");
         return;
@@ -197,7 +209,15 @@ pub(super) fn emit(tcx: TyCtxt<'_>, wanted: Option<&str>, trace: Trace) {
         Trace::Membership => serde_json::to_string(&records),
     };
     match output {
-        Ok(text) => println!("{text}"),
+        Ok(text) => match &args.stage {
+            None => println!("{text}"),
+            Some(dir) => {
+                if let Err(e) = selection::write(tcx, dir, text) {
+                    tcx.dcx()
+                        .err(format!("rustviz: cannot save lesson trace: {e}"));
+                }
+            }
+        },
         Err(error) => {
             tcx.dcx()
                 .err(format!("rustviz: cannot serialize lesson trace: {error}"));
