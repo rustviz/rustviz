@@ -41,12 +41,26 @@ still require the same loan independently.
 
 [Evaluation](../src/steps/values/carriers.rs) pairs each saved
 occurrence with its consumer. [Replay](../src/steps/replay/loans.rs)
-finds the actual MIR local at that argument position. Check its
-definition, the region path into it and the last compiler use at
-the call. The private forwarding of an address into that local
-finishes before a gap in a later argument. At every instruction
-require agreement with the whole compiler loan set. At every gap
-also compare the individual carriers. In [holders](11/holders.rs),
+finds the actual MIR local at that argument position. The private
+forwarding of an address into that local finishes before a gap in
+a later argument. [Check each argument](../src/steps/replay/loans/calls.rs),
+including a reference parameter or a string literal, even when the
+caller has no local loans. The special constructor above takes its
+literal directly and has no such forwarding.
+
+**Each ordinary reference argument reaches a separate input.**
+The compiler instantiates each elided lifetime afresh. At the call
+it compares the saved operand with that input. A shared reference
+to a ground type or str gives one outlives edge. The input has no
+other occurrence in the signature, so the edge ends at a fresh
+leaf. Check the definition and region path into the saved operand,
+its last use and the single outgoing edge to that leaf at the
+terminator. Keep the call, argument position, location, local and
+target region. Check that no two positions share a target.
+
+At every instruction require agreement with the whole compiler
+loan set. At every gap also compare the individual carriers. In
+[holders](11/holders.rs),
 `pair(r, r, …)` needs two operands for one loan. `pair(&x, &x, …)`
 needs two loans. Both can end on one return.
 

@@ -1583,3 +1583,26 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     assert_eq!(replace["shared"]["ends"][1]["after"], 6);
     assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
 }
+
+#[test]
+fn the_default_checker_is_required_even_for_an_unnamed_literal() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("only.rs");
+    std::fs::write(&file, r#"fn g(s:&str){} fn f(){g("x");}"#).unwrap();
+    let records = trace_path("checked", "literal", &file);
+    assert_eq!(ledger(&records), [("g", "Inside"), ("f", "Inside")]);
+    let h = &records[1]["proof"]["Ok"]["loans"];
+    assert_eq!(h["issues"], json!({}));
+    assert_eq!(h["reborrows"].as_object().unwrap().len(), 1);
+    let inputs = h["formals"].as_array().unwrap();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["argument"], 0);
+    assert_eq!(inputs[0]["call"], 1);
+    let other = output_with("checked", "literal", &file, &["-Zpolonius=next"]);
+    for row in other.as_array().unwrap() {
+        assert_eq!(
+            row["proof"]["Err"]["Loan"]["reason"],
+            "requires default NLL"
+        );
+    }
+}

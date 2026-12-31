@@ -1,6 +1,7 @@
 //! Demand independently reconstructed on the actual analysis MIR.
 //! A reaching value tells us which issue a variable holds. A region
 //! path and a real use tell us why rustc still requires that issue.
+mod calls;
 mod relations;
 
 use super::{Check, Error, Machine, Outline};
@@ -30,6 +31,9 @@ pub(super) struct Evidence {
     issues: BTreeMap<Id, Witness>,
     /// Destination local -> path from the supplier region to its region.
     flows: BTreeMap<usize, Vec<usize>>,
+    /// Formal inputs for all shared arguments, including literals.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    formals: Vec<calls::Formal>,
     /// Public argument -> actual operand local used on the return edge.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     arguments: BTreeMap<Id, usize>,
@@ -39,6 +43,7 @@ impl Evidence {
     pub(super) fn empty(&self) -> bool {
         self.issues.is_empty()
             && self.flows.is_empty()
+            && self.formals.is_empty()
             && self.arguments.is_empty()
             && self.ends.is_empty()
             && self.reborrows.is_empty()
@@ -187,7 +192,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         evidence: Evidence::default(),
     };
     walk.suppliers(h, input)?;
-    walk.arguments(h)?;
+    walk.arguments(m.tcx, h, input)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h)?;
     walk.questions(h)?;
@@ -482,88 +487,6 @@ impl<'tcx> Walk<'_, 'tcx> {
                     return Err(bad(last, "broken reaching value"));
                 }
                 a.last = Some(last);
-            }
-        }
-        Ok(())
-    }
-
-    // The compiler can save a copy (or a reborrow) of r, then
-    // destroy r's storage while preparing a later argument. Identify
-    // the actual operand by position and its last use at the terminator.
-    fn arguments(&mut self, h: &mut History) -> Check<()> {
-        let b = &self.facts.body;
-        for (i, &loc) in self.path.iter().enumerate() {
-            let block = &b[loc.block];
-            if loc.statement_index != block.statements.len() {
-                continue;
-            }
-            let mir::TerminatorKind::Call { args, .. } = &block.terminator().kind else {
-                continue;
-            };
-            let Some(end) = self
-                .events(i)
-                .find(|&k| matches!(h.events[k].action, Complete { .. }))
-            else {
-                continue;
-            };
-            let Complete { call } = h.events[end].action else {
-                unreachable!()
-            };
-            if call <= end || !self.events(i).contains(&call) {
-                return Err(bad(i, "return edge"));
-            }
-            let Call { args: inputs, .. } = &h.events[call].action else {
-                return Err(bad(i, "missing delivery"));
-            };
-            if inputs.len() != args.len() {
-                return Err(bad(i, "argument count"));
-            }
-            for (arg, input) in args.iter().zip(inputs) {
-                let (Operand::Move(p) | Operand::Copy(p)) = arg.node else {
-                    continue;
-                };
-                let Some(c) = self.carriers.get(&p.local) else {
-                    continue;
-                };
-                let Origin::Issue(issue) = c.origin else {
-                    continue;
-                };
-                let Input::From(operand) = *input else {
-                    return Err(bad(i, "lost argument"));
-                };
-                if !p.projection.is_empty()
-                    || self.outline.named(p.local).is_some()
-                    || c.last != Some(i)
-                    || operand >= end
-                    || self.points[operand] > c.first
-                {
-                    return Err(bad(i, "argument lifetime"));
-                }
-                match h.events[operand].action {
-                    Borrow { .. } if operand == issue => {}
-                    Read {
-                        source,
-                        mode: Mode::Copy,
-                        receipt,
-                    } if h
-                        .shared
-                        .references
-                        .get(&receipt)
-                        .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
-                    _ => return Err(bad(i, "argument supplier")),
-                }
-                if self
-                    .saved
-                    .insert(p.local, Holder::Argument { operand, call })
-                    .is_some()
-                    || h.shared
-                        .arguments
-                        .insert(operand, Waiting { issue, call })
-                        .is_some()
-                {
-                    return Err(bad(i, "reused argument"));
-                }
-                self.evidence.arguments.insert(operand, p.local.index());
             }
         }
         Ok(())
