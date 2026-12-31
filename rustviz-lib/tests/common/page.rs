@@ -4,7 +4,6 @@
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, Function, Notice, Rustviz};
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -157,7 +156,6 @@ struct Source<'a> {
     physical: Vec<usize>,
     visible: Vec<String>,
     baselines: Vec<usize>,
-    punctuation: OnceCell<BTreeSet<usize>>,
 }
 
 impl<'a> Source<'a> {
@@ -197,7 +195,6 @@ impl<'a> Source<'a> {
             physical,
             visible,
             baselines,
-            punctuation: OnceCell::new(),
         }
     }
 
@@ -218,35 +215,6 @@ impl<'a> Source<'a> {
             }
             assert_eq!(units, offset, "broken source link on line {n}");
         }
-    }
-
-    // Another tokenizer than the plugin's, with its own row numbers.
-    fn punctuation(&self, row: usize) -> bool {
-        use proc_macro2::{TokenStream, TokenTree};
-        self.punctuation
-            .get_or_init(|| {
-                let shebang = self.text.starts_with("#!") && !self.text.starts_with("#![");
-                let text = format!("{}{}", if shebang { "//" } else { "" }, self.text);
-                let mut pending = vec![text.parse::<TokenStream>().expect("tokenize fixture")];
-                let (mut bare, mut words) = (BTreeSet::new(), BTreeSet::new());
-                while let Some(stream) = pending.pop() {
-                    for token in stream {
-                        match token {
-                            TokenTree::Group(g) => {
-                                bare.insert(g.span_open().start().line);
-                                bare.insert(g.span_close().end().line);
-                                pending.push(g.stream());
-                            }
-                            TokenTree::Punct(p) if matches!(p.as_char(), ',' | ';') => {
-                                bare.insert(p.span().start().line);
-                            }
-                            t => words.extend(t.span().start().line..=t.span().end().line),
-                        }
-                    }
-                }
-                &bare - &words
-            })
-            .contains(&row)
     }
 
     fn token(&self, [n, from, to]: [usize; 3]) -> String {
@@ -500,9 +468,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let kind = mark.attribute("data-rv-kind").unwrap();
         let slot = mark.attribute("data-rv-var").unwrap();
         let name = mark.attribute("data-rv-label").unwrap();
-        // A line without an insertion answer is faded, except beside
-        // a row with nothing but punctuation. The exact choice there
-        // depends on the history and is checked in the plugin.
+        // A line without an insertion answer can have full ink if its
+        // state is known there. The history decides that, so the
+        // plugin checks it. An unfinished let is never one of them.
         let bare = kind == "connector" && !mark.has_attribute("opacity");
         if matches!(kind, "scope" | "connector") && !bare {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
@@ -522,7 +490,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let row = (0..source.baselines.len())
                 .min_by_key(|&i| y.abs_diff(source.baselines[i]))
                 .unwrap();
-            assert!(source.punctuation(row + 1), "full ink on L{}", row + 1);
+            let unfinished = group.children().any(|m| {
+                m.attribute("data-rv-kind") == Some("scope")
+                    && m.attribute("data-rv-var") == Some(slot)
+                    && m.attribute("data-rv-line-end")
+                        .is_some_and(|last| row + 1 < last.parse().unwrap())
+            });
+            assert!(!unfinished, "full ink for {name} on L{}", row + 1);
         }
         if kind == "connector" {
             assert_eq!(mark.attribute("pointer-events"), Some("none"));

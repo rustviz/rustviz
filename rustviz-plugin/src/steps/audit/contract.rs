@@ -1008,10 +1008,18 @@ impl Contract {
         for (slot, b) in f.bindings.iter().enumerate() {
             let mut rows = Vec::from_iter(dead);
             let mut before = Access::None;
+            let mut seen = 0;
             for change in &self.columns[slot].changes {
+                // In s = s one dot stands for the move and the store.
+                if h.events[seen..change.order].iter().any(|e| {
+                    matches!(e.action, Action::Read { source, mode: history::Mode::Move, .. } if source.slot == slot)
+                }) {
+                    before = Access::None;
+                }
+                seen = change.order;
                 let Some(after) = change.after else { continue };
                 match h.events[change.order].action {
-                    Action::Enter { .. } => rows.push((change.row, b.scope.first - 1)),
+                    Action::Enter { .. } => rows.push((change.row, b.scope.first)),
                     Action::Write { target, .. } if target.slot == slot => {
                         if before == Access::None {
                             rows.push((change.row, finish(target.token)?));

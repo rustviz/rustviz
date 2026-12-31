@@ -244,9 +244,11 @@ fn strokes(
         );
         boundaries.extend([a, b]);
     }
-    // Beside a row of punctuation the line keeps its ink if each
-    // change shown above has happened there and no other has. Below
-    // a change on that very row, ask at the end of the row instead.
+    // Elsewhere ask at each row that starts between the two dots
+    // around this part. The line keeps its ink if each change shown
+    // above has happened there and no other has. The piece below a
+    // dot belongs to the next row. No row starts between two dots
+    // on the same one.
     let mut settled = BTreeSet::new();
     let cuts: Vec<_> = boundaries.iter().copied().collect();
     for w in cuts.windows(2) {
@@ -254,20 +256,29 @@ fn strokes(
         if starts.contains_key(&a) || scope.is_some_and(|(end, _, _)| a < end) {
             continue;
         }
-        for (row, from, to) in grid.beside_punctuation(a, b) {
-            let inside = row > 1 && from > grid.last(row - 1);
-            let known = !col.unsettled.iter().any(|&(mark, change)| {
-                if inside {
-                    (mark..change).contains(&row)
-                } else {
-                    (mark + 1..=change).contains(&row)
-                }
-            });
-            let more = states.range(from + 1..=grid.last(row)).next().is_some();
-            if known && !(inside && more) {
-                boundaries.extend([from, to]);
-                settled.insert(from);
+        let above = grid.row(*states.range(..=a).next_back().unwrap().0);
+        let below = grid.row(*states.range(b..).next().unwrap().0);
+        let (mut from, mut previous) = (a, None);
+        for row in above + 1..=below {
+            let to = if row == below {
+                b
+            } else {
+                grid.last(row).min(b)
+            };
+            if to <= from {
+                continue;
             }
+            let known = !col
+                .unsettled
+                .iter()
+                .any(|&(mark, change)| (mark + 1..=change).contains(&row));
+            if previous.replace(known) != Some(known) {
+                boundaries.insert(from);
+                if known {
+                    settled.insert(from);
+                }
+            }
+            from = to;
         }
     }
     let mut lines = strokes.into_iter();
