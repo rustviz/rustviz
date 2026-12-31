@@ -353,6 +353,32 @@ fn accounting(
         "replace_number" => {
             assert!(gap(r, "i", 7) && !gap(r, "x", 12) && gap(r, "x", 13));
         }
+        "flip" => {
+            assert!(gap(r, "r", 8) && gap(r, "r", 10) && !gap(r, "r", 12));
+            assert!(gap(r, "c", 12) && gap(r, "s", 2) && gap(r, "s", 15));
+        }
+        "count_again" => {
+            assert!(!gap(r, "r", 4) && !gap(r, "r", 9));
+        }
+        "ticket_back" => {
+            assert!(!gap(r, "r", 10) && gap(r, "s", 10) && !gap(r, "r", 15));
+        }
+        "two_rows" => {
+            assert!(!gap(r, "r", 7) && !gap(r, "r", 13));
+        }
+        "until_its_turn" => {
+            assert!(gap(r, "r", 6) && !gap(r, "r", 8) && !gap(r, "r", 13));
+        }
+        "two_waiting" => {
+            assert!(!gap(r, "r", 7) && !gap(r, "q", 7) && !gap(r, "r", 13) && !gap(r, "q", 13));
+        }
+        "after_s_moves" => {
+            assert!(!gap(r, "s", 6) && gap(r, "s", 11));
+        }
+        "which_assignment" => {
+            assert!(gap(r, "r", 4) && !gap(r, "r", 5) && gap(r, "r", 7) && !gap(r, "r", 9));
+            assert!(gap(r, "q", 15) && !gap(r, "q", 19) && !gap(r, "r", 19));
+        }
         "kept_value" => assert!(gap(r, "s", 5) && gap(r, "s", 13)),
         "last_on_a_leg" => {
             assert!(gap(r, "r", 5) && gap(r, "r", 7) && gap(r, "r", 8));
@@ -927,6 +953,46 @@ fn moves_and_omissions_reach_the_library() {
             "two_places",
             include_str!("../../rustviz-plugin/steps/29/two_places.rs"),
             (1, 0, 3),
+        ),
+        (
+            "flip",
+            include_str!("../../rustviz-plugin/steps/29/flip.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "count_again",
+            include_str!("../../rustviz-plugin/steps/29/count_again.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "ticket_back",
+            include_str!("../../rustviz-plugin/steps/29/ticket_back.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_rows",
+            include_str!("../../rustviz-plugin/steps/29/two_rows.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "until_its_turn",
+            include_str!("../../rustviz-plugin/steps/29/until_its_turn.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "two_waiting",
+            include_str!("../../rustviz-plugin/steps/29/two_waiting.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "after_s_moves",
+            include_str!("../../rustviz-plugin/steps/29/after_s_moves.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "which_assignment",
+            include_str!("../../rustviz-plugin/steps/29/which_assignment.rs"),
+            (2, 0, 0),
         ),
         (
             "in_an_argument",

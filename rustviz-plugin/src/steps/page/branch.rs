@@ -123,22 +123,19 @@ fn steps(
             a.to = port(h, a.to);
         }
         for d in &mut m.dots {
-            for w in &mut d.words {
-                let fact = w.fact;
-                word(w);
-                // A single call mark can pay for two occurrences.
-                // Either can prevent a later use of a reference.
-                let mut cut = |at| {
-                    if let Some(stale) = cuts.remove(&at) {
-                        lost.entry(w.fact).or_default().extend(stale);
-                    }
-                };
-                if let Fact::Direct(k, r) = fact {
-                    cut(Fact::Event(k));
-                    cut(Fact::Release(r));
-                } else {
-                    cut(fact);
+            // Keep the actual loss point on this visit. After the
+            // fold only the main caption is present on every way.
+            let mut expired = BTreeSet::new();
+            for at in d.dates() {
+                if let Some(stale) = cuts.remove(&at) {
+                    expired.extend(stale);
                 }
+            }
+            d.words.iter_mut().for_each(&mut word);
+            if !expired.is_empty() {
+                lost.entry(d.words.last().unwrap().fact)
+                    .or_default()
+                    .extend(expired);
             }
         }
         for s in &mut m.signs {
@@ -612,13 +609,13 @@ impl Fold {
             let mut older = d
                 .drop
                 .take()
-                .and_then(|_| d.installs.then(|| d.words.remove(0)));
+                .and_then(|_| d.install.is_some().then(|| d.words.remove(0)));
             for (bit, _, m) in &points {
                 let other = &m.dots[i];
                 debug_assert_eq!((slot, key), (other.slot, other.words.last().unwrap().fact));
                 if other.drop.is_some() {
                     destroyed |= *bit;
-                    if other.installs && older.is_none() {
+                    if other.install.is_some() && older.is_none() {
                         older = Some(other.words[0].clone());
                     }
                 }

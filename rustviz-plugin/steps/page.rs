@@ -2591,3 +2591,105 @@ fn omitted_choices_name_the_missing_form_and_only_its_functions() {
         "Not drawn, because a reference can get its value from two places: `choose`, `later`, `change`."
     ]));
 }
+
+#[test]
+fn a_reference_can_be_lost_at_an_installation_with_no_drop() {
+    let p = draw("29/flip");
+    assert!(p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|d| d["drawn"] == true));
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(marks(&doc, "fork").all(|n| n.attribute("data-rv-label") != Some("r")));
+    let dest = marks(&doc, "dot").find(|&n| at(n, "12", "c")).unwrap();
+    assert!(!dest.has_attribute("data-rv-drop"));
+    let old = marks(&doc, "line").find(|&n| at(n, "12", "r")).unwrap();
+    assert_eq!(old.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        old.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+    assert!(old
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .contains("c was reassigned on L8"));
+    assert_eq!(details(old)["pieces"][3], json!([[8, 4, 5]]));
+    for example in ["count_again", "ticket_back", "which_assignment"] {
+        let p = draw(&format!("29/{example}"));
+        assert!(p["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["drawn"] == true));
+    }
+}
+
+#[test]
+fn the_cause_names_the_left_side_even_when_the_dot_is_on_a_later_row() {
+    let p = draw("29/two_rows");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (after, operation, slot, anchor) in [
+        ("7", "6", "x", json!([5, 8, 9])),
+        ("13", "13", "n", json!([12, 4, 5])),
+    ] {
+        let lost = marks(&d, "line").find(|&n| at(n, after, "r")).unwrap();
+        assert_eq!(details(lost)["pieces"][3][0], anchor);
+        let expected = format!("reassigned on L{}", anchor[0]);
+        assert!(lost
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(&expected));
+        let dots = marks(&d, "dot")
+            .filter(|&n| at(n, operation, slot))
+            .collect::<Vec<_>>();
+        assert_eq!(dots.len(), if slot == "x" { 2 } else { 1 });
+        let dot = *dots.last().unwrap();
+        assert_eq!(details(dot)["pieces"][usize::from(slot == "n")][0], anchor);
+        assert_eq!(dot.has_attribute("data-rv-drop"), slot == "x");
+    }
+}
+
+#[test]
+fn the_reservation_explains_the_older_borrow_and_links_its_last_use() {
+    let p = draw("29/until_its_turn");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for kind in ["dot", "arrow"] {
+        let mark = marks(&d, kind)
+            .find(|&n| {
+                at(n, "7", "v")
+                    && n.attribute("data-tooltip-text")
+                        .unwrap()
+                        .starts_with("push reserves")
+            })
+            .unwrap();
+        assert_eq!(mark.attribute("data-tooltip-text"),Some("push reserves a mutable borrow of v. That’s allowed while r borrows v, because push only uses v after r’s last use."));
+        let links = &details(mark)["pieces"];
+        assert_eq!(
+            links,
+            &json!([
+                [[7, 8, 9]],
+                [[7, 10, 14]],
+                [[7, 20, 21]],
+                [[7, 15, 19]],
+                [[5, 13, 14]],
+                [[5, 8, 9]]
+            ])
+        );
+    }
+    let p = draw("29/two_waiting");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut found = 0;
+    for m in marks(&d, "arrow").filter(|n| {
+        n.attribute("data-tooltip-text")
+            .unwrap()
+            .contains("while r and q borrow v")
+    }) {
+        assert!(m
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains("after their last uses"));
+        found += 1;
+    }
+    assert_eq!(found, 2);
+}

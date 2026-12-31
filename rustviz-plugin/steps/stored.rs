@@ -143,3 +143,79 @@ fn writing_s_precedes_the_end_of_b_only_for_the_binding() {
         assert_eq!(gap(h, [9, 19][i])[4]["state"]["Full"], write);
     }
 }
+
+#[test]
+fn a_choice_supplies_the_write_that_first_excludes_the_earlier_reference() {
+    let rows = checked("29/flip");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("before", "Inside"),
+            ("flip", "Inside"),
+            ("after", "Inside")
+        ]
+    );
+    for (i, path) in rows[1]["values"]["Ok"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let h = &path["value"];
+        let turn = &h["turns"][0];
+        let join = turn["end"].as_u64().unwrap() as usize;
+        assert_eq!(h["events"][join - 1]["op"], "Save");
+        assert_eq!(h["events"][join]["op"], "Write");
+        assert_eq!(h["events"][join]["target"]["token"]["first"], 8);
+        assert_eq!(h["events"][join]["row"], 12);
+        assert_eq!(gap(h, if i == 0 { 9 } else { 11 })[1]["read"], true);
+        assert_eq!(gap(h, 13)[1]["invalid"], json!({"Replace":join}));
+        assert_eq!(gap(h, 13)[1]["read"], false);
+        assert_eq!(gap(h, 13)[0]["state"], json!({"Full":join}));
+    }
+}
+
+#[test]
+fn movement_in_one_arm_can_agree_in_effect_with_a_later_write() {
+    let rows = checked("29/ticket_back");
+    for (i, row) in rows.iter().enumerate() {
+        let paths = row["values"]["Ok"].as_array().unwrap();
+        assert_eq!(paths.len(), 3 - i);
+        for (arm, path) in paths.iter().enumerate() {
+            let h = &path["value"];
+            let t = &h["turns"][0];
+            let before = t["start"].as_u64().unwrap();
+            let write = t["end"].as_u64().unwrap();
+            let reference = gap(h, [11, 16][i]).as_array().unwrap().last().unwrap();
+            let reason = if i == 0 && arm == 1 {
+                json!({"Move":before})
+            } else {
+                json!({"Replace":write})
+            };
+            assert_eq!(reference["invalid"], reason);
+            assert_eq!(reference["read"], false);
+            assert!(!h["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["op"] == "Drop"));
+        }
+    }
+}
+
+#[test]
+fn the_first_operand_can_have_moved_s_before_the_result_is_supplied() {
+    let rows = checked("29/after_s_moves");
+    let h = &rows[1]["values"]["Ok"][0]["value"];
+    let open = gap(h, 7);
+    assert_eq!(open[1]["read"], false);
+    assert_eq!(open[1]["assign"], true);
+    assert_eq!(gap(h, 12)[1]["read"], true);
+    let es = h["events"].as_array().unwrap();
+    let from = open[1]["state"]["Moved"].as_u64().unwrap() as usize;
+    let call = es.iter().position(|e| e["op"] == "Call").unwrap();
+    assert_eq!(es[call]["args"][0]["From"], from);
+    assert_eq!(es[call + 1]["op"], "Save");
+    assert_eq!(es[call + 1]["input"]["From"], call);
+    assert!(call > from);
+}

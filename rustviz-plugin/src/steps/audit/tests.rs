@@ -1603,6 +1603,25 @@ fn dates_need_the_right_extent_and_one_cause_per_verb() {
             "mutably on L12 or L10",
         ),
         ("29/may_change", "on L5 or L7 or moved", "on L5 or moved"),
+        ("29/flip", "reassigned on L8", "reassigned on L12"),
+        ("29/two_rows", "reassigned on L5", "reassigned on L6"),
+        ("29/two_rows", "reassigned on L12", "reassigned on L13"),
+        ("29/which_assignment", "on L4 or L5", "on L5 or L9"),
+        (
+            "29/until_its_turn",
+            "That’s allowed while r borrows v, because push only uses v after r’s last use.",
+            "The reservation still allows reads.",
+        ),
+        (
+            "29/until_its_turn",
+            "after r’s last use.",
+            "before r’s last use.",
+        ),
+        (
+            "29/two_waiting",
+            "while r and q borrow v",
+            "while q and r borrow v",
+        ),
     ] {
         with_compiler(example, |tcx| {
             let mut file = File::select(tcx, None).unwrap();
@@ -1669,6 +1688,56 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
             // category, but the source of that body cannot justify it.
             let p = page::render(&file, &records);
             assert!(publish(&file, &records, p).is_err(), "{source} {changed:?}");
+        });
+    }
+}
+
+#[test]
+fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
+    for (source, kind, ways, usable) in [
+        ("29/flip", "connector", "3", true),
+        ("29/ticket_back", "rail", "2", false),
+    ] {
+        with_compiler(source, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let mut p = page::render(&file, &records);
+            let doc = Document::parse(&p.timeline_panel).unwrap();
+            let full = "partial_privilege";
+            let lost = "full_privilege_uninit";
+            let part = doc
+                .descendants()
+                .filter(|e| {
+                    e.attribute("data-rv-kind") == Some(kind)
+                        && e.attribute("data-rv-label") == Some("r")
+                        && e.attribute("data-rv-ways") == Some(ways)
+                        && e.attribute("data-rv-state") == Some(if usable { full } else { lost })
+                })
+                .last()
+                .unwrap();
+            // Start the dashes at the literal on the last leg, or keep
+            // the double line after the move on the middle leg. These
+            // are legal SVG strokes. Every answer at a break survives.
+            let double = r#"stroke-width="1.6""#;
+            let dashes = r#"stroke-width="1.6" stroke-dasharray="4 3""#;
+            let range = part.range();
+            let segment = &p.timeline_panel[range.clone()];
+            let other = if usable {
+                assert_eq!(segment.matches(double).count(), 2);
+                segment.replace(full, lost).replace(double, dashes)
+            } else {
+                assert_eq!(segment.matches(dashes).count(), 2);
+                segment.replace(lost, full).replace(dashes, double)
+            };
+            p.timeline_panel.replace_range(range, &other);
+            Document::parse(&p.timeline_panel).unwrap();
+            let err = publish(&file, &records, p).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong data-rv-state"),
+                "{err:#}"
+            );
         });
     }
 }

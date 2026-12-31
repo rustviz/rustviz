@@ -51,7 +51,7 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
     let reference = h.shared.references.values().find(|r| r.slot == slot)?;
     Some(match reference.lost? {
         Loss::Close(owner) => Fact::End(owner),
-        Loss::Move(id) | Loss::Borrow(id) => Fact::Event(id),
+        Loss::Move(id) | Loss::Borrow(id) | Loss::Replace(id) => Fact::Event(id),
         Loss::Activation(call) => {
             let Origin::Issue(issue) = reference.origin else {
                 unreachable!()
@@ -64,13 +64,6 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
             ).expect("a reservation has one end");
             Fact::Release(release)
         }
-        Loss::Replace(id) => match h.events[id].action {
-            Write {
-                input: Input::From(k),
-                ..
-            } => Fact::Event(k),
-            _ => Fact::Event(id),
-        },
     })
 }
 
@@ -141,6 +134,54 @@ impl Book<'_> {
         }
     }
 
+    // A reservation can start while an older named reference
+    // still keeps this owner borrowed. Find its last use during the
+    // arguments. A reference introduced later does not qualify.
+    fn readers(&self, start: Id, call: Id, owner: Slot) -> (Vec<String>, Vec<Site>) {
+        let h = self.h;
+        let mut current = BTreeMap::new();
+        for event in &h.events[start + 1..call] {
+            let (source, receipt) = match event.action {
+                Read {
+                    source, receipt, ..
+                }
+                | Borrow {
+                    source, receipt, ..
+                } if receipt < start => (source, receipt),
+                _ => continue,
+            };
+            let Some(reference) = h.shared.references.get(&receipt) else {
+                continue;
+            };
+            let Origin::Issue(issue) = reference.origin else {
+                continue;
+            };
+            if h.shared.loans[&issue].owner == owner {
+                let by = Holder::Named {
+                    slot: source.slot,
+                    receipt,
+                };
+                current.insert(source.slot, (history::Demand { issue, by }, source.token));
+            }
+        }
+        let mut names = vec![];
+        let mut links = vec![];
+        let mut demands = vec![];
+        for (slot, (demand, site)) in current {
+            names.push(self.f.bindings[slot].label.clone());
+            links.push(site);
+            let end = &h.shared.ends[self.until[&demand.issue]];
+            links.push(last_use(
+                self.f,
+                h,
+                end.last().expect("no choice within a reservation").after,
+            ));
+            demands.push(demand);
+        }
+        self.suppliers(&demands, &mut links);
+        (names, links)
+    }
+
     fn explanation(
         &self,
         lines: &Lines,
@@ -180,7 +221,9 @@ impl Book<'_> {
                             _ => None,
                         })
                         .expect("a replacement has an installation");
-                    (Change::Assignment, h.events[i].row, target.token)
+                    // Identify the assignment by its left-hand token.
+                    // The action itself can happen several rows later.
+                    (Change::Assignment, target.token.first, target.token)
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope)),
                 Loss::Borrow(i) => (Change::Borrow, h.events[i].row, argument(h, i)),
@@ -540,7 +583,7 @@ impl Book<'_> {
     fn named(&self, slot: Slot, word: Word, after: Brush) -> Dot {
         Dot {
             slot,
-            installs: false,
+            install: None,
             words: vec![word],
             drop: None,
             after: Some(after),
@@ -598,7 +641,7 @@ impl Book<'_> {
     fn receipt(&self, write: Id, target: Place, word: Word) -> Dot {
         let slot = target.slot;
         let mut dot = self.named(slot, word, held(self.f, slot));
-        dot.installs = true;
+        dot.install = Some(write);
         if let Some(prev) = self.replaced(write) {
             // The construction arrow already names both the old
             // drop and the incoming result, in that public order.
@@ -1082,7 +1125,7 @@ impl Book<'_> {
                     );
                     dots.push(Dot {
                         slot,
-                        installs: false,
+                        install: None,
                         words: vec![Word::new(Fact::End(slot), claim, last_byte(end.block))],
                         drop: dropped[slot],
                         after: None,
@@ -1128,14 +1171,24 @@ impl Book<'_> {
                 Borrow { source, access, .. } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
+                        let (readers, links) =
+                            if access.kind == BorrowKind::Reserved && !access.through {
+                                self.readers(id, call, source.slot)
+                            } else {
+                                (vec![], vec![])
+                            };
                         let claim = Claim::CallBorrow {
                             access: *access,
+                            readers,
                             joined: false,
                             still: false,
                             call: name.clone(),
                             owner: f.bindings[source.slot].label.clone(),
                         };
-                        let word = Word::new(fact, claim, source.token).also(*path);
+                        let mut word = Word::new(fact, claim, source.token).also(*path);
+                        for site in links {
+                            word = word.also(site);
+                        }
                         let dot = self.named(
                             source.slot,
                             word.clone(),
@@ -1230,7 +1283,7 @@ impl Book<'_> {
                     }
                     let leave = Dot {
                         slot: s,
-                        installs: false,
+                        install: None,
                         words: vec![word.clone()],
                         drop: None,
                         after: None,
@@ -1280,7 +1333,7 @@ impl Book<'_> {
                         .expect("each discarded value ends at a statement");
                     Dot {
                         slot,
-                        installs: false,
+                        install: None,
                         words: vec![Word::new(fact, end, token)],
                         drop: Some(id),
                         after: None,

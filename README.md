@@ -370,6 +370,12 @@ A thin grey line holds the result of the expression until the
 assignment. In [assignment](rustviz-plugin/steps/29/first_receipt.rs)
 `s` stays empty, so the grey line fits in its column. In `binding`,
 does `s` get its String before or after `b` goes out of scope?
+In [flip](rustviz-plugin/steps/29/flip.rs) point at `r` before
+each literal and after the assignment. What changes on L12?
+See [when a name gets the new value](rustviz-plugin/steps/29-receipts.md).
+In [add_size](rustviz-plugin/steps/29/until_its_turn.rs) follow
+the first arrow on L7. Why can `push` reserve a mutable borrow
+even though `size` still needs `r`?
 
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or

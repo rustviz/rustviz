@@ -75,11 +75,31 @@ pub(super) enum Brush {
 
 pub(super) struct Dot {
     pub slot: Slot,
-    // A new value must not merge into the previous dot.
-    pub installs: bool,
+    // The receipt can share the supplier's caption. Its own event
+    // still dates the installation and prevents a merge backwards.
+    pub install: Option<Id>,
     pub words: Vec<Word>,
     pub drop: Option<Id>,
     pub after: Option<Brush>,
+}
+
+impl Dot {
+    // All the dates paid by this dot, before merging visits or tracks.
+    // A single fact can cover several operations. Conversely the
+    // supplier of a saved value need not share its installation.
+    pub fn dates(&self) -> impl Iterator<Item = Fact> + '_ {
+        self.install
+            .into_iter()
+            .chain(self.drop)
+            .map(Fact::Event)
+            .chain(self.words.iter().flat_map(|w| {
+                let (issue, end) = match w.fact {
+                    Fact::Direct(i, r) => (Some(Fact::Event(i)), Some(Fact::Release(r))),
+                    _ => (None, None),
+                };
+                std::iter::once(w.fact).chain(issue).chain(end)
+            }))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

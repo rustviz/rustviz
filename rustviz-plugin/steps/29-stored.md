@@ -111,8 +111,11 @@ transfers, with the source history.
 
 ## B and C · Breaks and loans
 
-A break inside a supplying arm is before the expression that
-provides the value. There is no break after its non-unit tail.
+A break inside a supplying arm is before the expression
+providing the value **finishes**. A block in a later argument
+can already follow a move in an earlier one, as in
+[wait](29/after_s_moves.rs). There is no break after the
+non-unit tail of the arm.
 A break after the assignment is after the common write, including
 in a unit tail with the optional semicolon of 21. Thus no edit
 can name or interrupt the waiting result. A break before the

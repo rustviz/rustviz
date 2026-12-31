@@ -4,6 +4,7 @@
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod arms;
 mod construction;
+mod reservations;
 mod results;
 pub(super) use arms::arm_label;
 pub(super) use results::{results, ResultPlace};
@@ -349,6 +350,7 @@ impl Contract {
                         bail!("missing loan")
                     };
                     Claim::CallBorrow {
+                        readers: Vec::new(),
                         access,
                         joined: false,
                         still: false,
@@ -752,7 +754,9 @@ impl Contract {
                             ensure!(h.events[k].row == h.events[store].row, "split replacement");
                             ensure!(target.slot == x, "wrong replacement");
                             links.push(target.token);
-                            (Why::Assignment, h.events[k].row)
+                            // Name the written assignment, independently
+                            // of the height of its receipt.
+                            (Why::Assignment, target.token.first)
                         }
                         Loss::Borrow(k) => {
                             let Action::Borrow { source, access, .. } = h.events[k].action else {
@@ -983,6 +987,9 @@ impl Contract {
                 bail!("issue")
             };
             ensure!(source.slot == owner, "wrong release owner");
+            if access.kind == BorrowKind::Reserved && !access.through {
+                self.reservation(f, h, k, owner, point.0)?;
+            }
             let label = f.bindings[owner].label.clone();
             let mut sign = vec![];
             let (row, word, from) = match &end.point {

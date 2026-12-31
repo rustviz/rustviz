@@ -238,10 +238,9 @@ impl Track {
             // A receipt can lead a chain but cannot join one in
             // progress. This includes literal writes without arrows.
             crosses(at, at)
-                || self
-                    .dots
-                    .get(&at)
-                    .is_some_and(|old| d.installs || (d.drop.is_some() && old.drop.is_some()))
+                || self.dots.get(&at).is_some_and(|old| {
+                    d.install.is_some() || (d.drop.is_some() && old.drop.is_some())
+                })
         })
     }
 
@@ -468,17 +467,8 @@ impl Figure {
             .collect();
         let mut dates = BTreeMap::new();
         for dot in &self.dots {
-            // The triangle dates the drop even when the single
-            // receipt caption also describes the arriving value.
-            if let Some(id) = dot.item.drop {
-                dates.insert(Fact::Event(id), dot.y);
-            }
-            for word in &dot.item.words {
-                dates.insert(word.fact, dot.y);
-                if let Fact::Direct(issue, end) = word.fact {
-                    dates.insert(Fact::Event(issue), dot.y);
-                    dates.insert(Fact::Release(end), dot.y);
-                }
+            for fact in dot.item.dates() {
+                dates.insert(fact, dot.y);
             }
         }
         // Repeated inputs can force the last argument lower than

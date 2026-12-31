@@ -381,6 +381,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             call,
             owner,
             access,
+            readers,
             joined,
             still,
         } => {
@@ -391,8 +392,37 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 owner.clone()
             };
             if access.kind == BorrowKind::Reserved && !joined {
-                ensure!(!still && rest==format!(" reserves a mutable borrow of {target}. The reservation still allows reads."),"wrong reservation");
+                ensure!(!still, "reservation after return");
+                let reason = rest
+                    .strip_prefix(&format!(" reserves a mutable borrow of {target}. "))
+                    .context("wrong reservation")?;
+                if readers.is_empty() {
+                    ensure!(
+                        reason == "The reservation still allows reads.",
+                        "wrong reservation reason"
+                    );
+                } else {
+                    ensure!(!access.through, "named borrow of a pointee");
+                    let answer = reason
+                        .strip_prefix("That’s allowed while ")
+                        .context("missing overlap")?;
+                    let tail = holders_in_order(answer, readers)?;
+                    let (verb, end) = match readers.as_slice() {
+                        [one] => ("borrows", format!("{one}’s last use")),
+                        _ => ("borrow", "their last uses".into()),
+                    };
+                    ensure!(
+                        tail == format!(
+                            " {verb} {target}, because {call} only uses {target} after {end}."
+                        ),
+                        "wrong order of uses"
+                    );
+                }
             } else {
+                ensure!(
+                    readers.is_empty(),
+                    "overlap claim without a separate reservation"
+                );
                 let verb = if access.through {
                     " reborrows "
                 } else {

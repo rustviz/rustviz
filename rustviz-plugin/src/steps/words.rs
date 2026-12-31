@@ -362,6 +362,8 @@ pub enum Claim {
     },
     CallBorrow {
         access: Borrowing,
+        /// Older named references still needed at the reservation.
+        readers: Vec<String>,
         joined: bool,
         call: String,
         owner: String,
@@ -581,12 +583,18 @@ impl Claim {
                 call,
                 owner,
                 access,
+                readers,
                 joined,
                 still,
             } => {
                 let target = access.target(owner);
                 if access.kind == BorrowKind::Reserved && !joined {
-                    return format!("{call} reserves a mutable borrow of {target}. The reservation still allows reads.");
+                    let start = format!("{call} reserves a mutable borrow of {target}.");
+                    return match readers.as_slice() {
+                        [] => format!("{start} The reservation still allows reads."),
+                        [r] => format!("{start} That’s allowed while {r} borrows {target}, because {call} only uses {target} after {r}’s last use."),
+                        _ => format!("{start} That’s allowed while {} borrow {target}, because {call} only uses {target} after their last uses.",conjunction(readers)),
+                    };
                 }
                 let verb = if access.through {
                     "reborrows"
@@ -1050,6 +1058,7 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                readers: vec![],
                 access: Borrowing::SHARED,
                 joined: true,
                 call: "see".into(),
@@ -1059,6 +1068,26 @@ mod tests {
             .say(),
             "see borrows x immutably until it returns."
         );
+        let reserve = |readers| {
+            CallBorrow {
+                access: Borrowing {
+                    kind: BorrowKind::Reserved,
+                    through: false,
+                },
+                call: "push".into(),
+                owner: "v".into(),
+                joined: false,
+                still: false,
+                readers,
+            }
+            .say()
+        };
+        assert_eq!(
+            reserve(vec![]),
+            "push reserves a mutable borrow of v. The reservation still allows reads."
+        );
+        assert_eq!(reserve(vec!["r".into()]),"push reserves a mutable borrow of v. That’s allowed while r borrows v, because push only uses v after r’s last use.");
+        assert_eq!(reserve(vec!["r".into(),"q".into()]),"push reserves a mutable borrow of v. That’s allowed while r and q borrow v, because push only uses v after their last uses.");
         assert_eq!(
             Returned {
                 access: Borrowing::SHARED,
