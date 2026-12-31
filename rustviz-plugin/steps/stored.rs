@@ -219,3 +219,47 @@ fn the_first_operand_can_have_moved_s_before_the_result_is_supplied() {
     assert_eq!(es[call + 1]["input"]["From"], call);
     assert!(call > from);
 }
+
+#[test]
+fn a_reference_used_in_the_test_still_needs_the_date_of_the_receipt() {
+    let rows = checked("29/when_s_changes");
+    for (r, target, end) in [(&rows[1], 6, 9), (&rows[2], 14, 18), (&rows[3], 23, 27)] {
+        let paths = r["values"]["Ok"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        for path in paths {
+            let h = &path["value"];
+            let turn = &h["turns"][0];
+            let join = turn["end"].as_u64().unwrap() as usize;
+            let event = &h["events"][join];
+            assert_eq!(event["op"], "Write");
+            assert_eq!(event["target"]["token"]["first"], target);
+            assert_eq!(event["row"], end);
+            assert_eq!(gap(h, end + 1)[1]["invalid"], json!({"Replace":join}));
+            let ends = h["shared"]["ends"].as_array().unwrap();
+            assert_eq!(ends.len(), 1);
+            assert!(ends[0]["after"].as_u64().unwrap() < turn["start"].as_u64().unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_subpattern_can_be_a_wildcard_without_binding_a_name() {
+    let rows = checked("29/with_a_field");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("some", "Outside"),
+            ("empty", "Inside"),
+            ("choose", "Outside"),
+            ("read", "Outside")
+        ]
+    );
+    for (i, row, reason) in [
+        (0, 4, "PatternFields"),
+        (2, 13, "PatternFields"),
+        (3, 19, "PatternBinding"),
+    ] {
+        assert_eq!(rows[i]["written"]["Err"]["reason"], reason);
+        assert_eq!(rows[i]["written"]["Err"]["site"]["first"], row);
+    }
+}

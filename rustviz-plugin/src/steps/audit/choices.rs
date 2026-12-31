@@ -19,6 +19,7 @@ pub(in crate::steps) struct Witnesses {
     if_in_call: bool,
     match_in_call: bool,
     two_sources: bool,
+    field_pattern: bool,
 }
 
 struct Scan<'tcx> {
@@ -29,6 +30,22 @@ struct Scan<'tcx> {
 }
 
 impl Scan<'_> {
+    fn decision(&mut self, pat: &hir::Pat<'_>) {
+        if pat.span.from_expansion() {
+            return;
+        }
+        let fields = match pat.kind {
+            PatKind::Struct(_, fs, _) => fs.len(),
+            PatKind::TupleStruct(_, ps, _) => ps.len(),
+            _ => 0,
+        };
+        if fields > 0 {
+            let mut binds = false;
+            pat.each_binding(|_, _, _, _| binds = true);
+            self.seen.field_pattern |= !binds;
+        }
+    }
+
     fn writes(&mut self, id: hir::HirId) {
         if self.types.node_type_opt(id).is_some_and(|ty| ty.is_ref())
             && !self.initialized.insert(id)
@@ -66,7 +83,11 @@ impl<'tcx> Visitor<'tcx> for Scan<'tcx> {
                 self.seen.if_in_call |= self.argument;
                 self.seen.two_sources |= other.is_some() && self.types.expr_ty(e).is_ref();
             }
+            E::Let(l) => self.decision(l.pat),
             E::Match(_, arms, hir::MatchSource::Normal) => {
+                for arm in arms {
+                    self.decision(arm.pat);
+                }
                 self.seen.match_in_call |= self.argument;
                 self.seen.two_sources |= arms.len() >= 2 && self.types.expr_ty(e).is_ref();
             }
@@ -87,7 +108,12 @@ impl Witnesses {
     pub(in crate::steps) fn read(tcx: TyCtxt<'_>, def: LocalDefId, why: Option<Reason>) -> Self {
         if !matches!(
             why,
-            Some(Reason::IfArgument | Reason::MatchArgument | Reason::SecondReference)
+            Some(
+                Reason::IfArgument
+                    | Reason::MatchArgument
+                    | Reason::SecondReference
+                    | Reason::PatternFields
+            )
         ) {
             return Self::default();
         }
@@ -112,6 +138,9 @@ pub(super) fn outside(r: &Record) -> Result<Notice> {
     let why = r.written.as_ref().err().map(|e| e.reason);
     let found = &r.choice_witnesses;
     match (why, r.outside_notice()) {
+        (Some(Reason::PatternFields), Notice::PatternFields) if found.field_pattern => {
+            Ok(Notice::PatternFields)
+        }
         (Some(Reason::IfArgument), Notice::IfArgument) if found.if_in_call => {
             Ok(Notice::IfArgument)
         }
@@ -121,14 +150,25 @@ pub(super) fn outside(r: &Record) -> Result<Notice> {
         (Some(Reason::SecondReference), Notice::SecondReference) if found.two_sources => {
             Ok(Notice::SecondReference)
         }
-        (Some(Reason::IfArgument | Reason::MatchArgument | Reason::SecondReference), _) => {
+        (
+            Some(
+                Reason::IfArgument
+                | Reason::MatchArgument
+                | Reason::SecondReference
+                | Reason::PatternFields,
+            ),
+            _,
+        ) => {
             bail!("missing witness for a choice notice")
         }
         (_, n) => {
             ensure!(
                 !matches!(
                     n,
-                    Notice::IfArgument | Notice::MatchArgument | Notice::SecondReference
+                    Notice::IfArgument
+                        | Notice::MatchArgument
+                        | Notice::SecondReference
+                        | Notice::PatternFields
                 ),
                 "unexpected choice notice"
             );
@@ -139,6 +179,9 @@ pub(super) fn outside(r: &Record) -> Result<Notice> {
 
 pub(super) fn note(n: Notice, names: &[String]) -> String {
     let phrase = match n {
+        Notice::PatternFields => {
+            "this version doesn’t show patterns with fields, such as `Some(_)`"
+        }
         Notice::IfArgument => "an `if` stands inside an argument",
         Notice::MatchArgument => "a `match` stands inside an argument",
         Notice::SecondReference => "a reference can get its value from two places",

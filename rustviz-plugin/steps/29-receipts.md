@@ -195,3 +195,94 @@ and ordinary returning evaluations. The comparisons of
 [altered explanations](../src/steps/audit/tests.rs) exercise
 the distinction between a location, an occurrence and a line.
 They do not prove that a reader will recognize it unaided.
+
+## A heading and a triangle answer different questions
+
+Compare [back, close and replace](29/a_column_for_the_result.rs).
+All three need the extra column. In `back` both arms take the
+old String. In `close` one does. In `replace` neither does.
+The three receiving dots therefore have no triangle, a hollow
+triangle and a solid triangle, respectively.
+
+Here is a derivation of both the distinction and the words.
+For a written assignment to `s` let `V` be the nonempty set
+of visits reaching its right side. Write `I` for the subset of
+`V` on which `s` has a value at entry to that expression, and
+`J` for the set of inner writes to `s` performed on any such
+visit. Identify a write by the occurrence of its left token.
+The column test of 29 is exactly
+
+    I is nonempty or J is nonempty.
+
+Indeed `s` has to be in scope. It can have a value at entry,
+or first acquire one later. A write witnesses occupancy even if
+a move immediately follows. There is no other way to go from
+empty to occupied before the common installation. In particular
+the delivery to the waiting place changes nothing about `s`.
+
+For D1 and E the [writer](../src/steps/page/branch.rs)
+traverses each visit backwards from the delivery. It collects
+inner writes, disregards inner moves and stops at the last
+prior change to `s`. The decision at that change is immediate.
+It is occupied after a parameter or a prior write, empty after
+a move or an empty declaration. The token order separates an
+inner action from one completed before this expression. In
+particular the left token of an enclosing assignment can
+precede both. Its installation is still to come, so the scan
+cannot encounter it. Every inner write encountered has its
+token within this expression. The test of the choice is part
+of the expression too.
+
+If `I` is nonempty the heading says that `s` can **still**
+have a value. Link the assignment's left token and the
+keyword of its choice. If only `J` is nonempty, say that `s`
+**can** have a value. Also link every member of `J` once
+in written order. Both links inside [inside](29/starts_empty.rs)
+are necessary, including the one followed by the move.
+If both sets are empty there is no extra heading.
+
+For D2 and F the [reader](../src/steps/audit/contract/results.rs)
+starts from the named consumer on each visit, finds its
+supplier and the exact extent of the supplying choice, and
+computes the entry state **forwards**. It checks containment
+for each additional write. It then requires the heading, its
+variable, type, keyword, choice identity and all its links
+exactly when the disjunction holds. Thus it can tell apart
+two inner writes even if they are on one row.
+
+Now let `D` be the subset of `V` requiring a replacing drop.
+`D` is measured immediately before installation. Even with
+`I` equal to `V` it can be empty. When `D` is proper and
+nonempty, the hollow triangle's own “still” asks whether
+**every** visit had supplied the name by this point, as in 21.
+The heading asks whether **some** visit had supplied a value
+remaining at entry. The distinction matters also with an
+earlier choice feeding this one.
+
+On a replacing dot of a choice history, present the old
+destruction first and the incoming value second. The first
+clause is conditional exactly for a hollow triangle. The
+second holds on all visits to that dot. On `close` the
+reader therefore requires the conditional words, the old
+destruction on just one visit *and* the installation on both.
+The installation's links still include the choice keyword.
+The two claims share their occurrence of `s`. Requiring the
+ordered sequence and the selection of each part rules out
+an explanation with a correct set of words but a reversed
+order or a missing link.
+
+## A notice about a field
+
+A wildcard **in** a field still occurs in a pattern with
+a field. The rule for drawing is unchanged. In
+[with a field](29/with_a_field.rs) `None` names a unit
+variant. `Some(_)` names a constructor and specifies a field
+pattern. `Some(text)` additionally binds a name. Check for a
+binding first. On encountering an explicit nonempty list of
+field patterns on the outer tuple or record variant with no
+binding, report the field restriction. The [independent
+walk](../src/steps/audit/choices.rs) requires a witness in a
+written decision pattern, counting explicit fields and
+checking the absence of bindings throughout that pattern.
+The notice gives `Some(_)` as an example. It does not claim
+to list every obstacle in the function.

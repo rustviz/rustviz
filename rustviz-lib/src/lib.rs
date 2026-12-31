@@ -503,6 +503,7 @@ pub enum Notice {
     MatchArgument,
     SecondReference,
     PatternBinding,
+    PatternFields,
     BlockAssignment,
     Impl,
     Crowded,

@@ -353,6 +353,31 @@ fn accounting(
         "replace_number" => {
             assert!(gap(r, "i", 7) && !gap(r, "x", 12) && gap(r, "x", 13));
         }
+        "a_column_for_the_result" => {
+            assert!(gap(r, "s", 3) && gap(r, "s", 12) && gap(r, "s", 19));
+            let page = rv.timeline_panel_string();
+            assert!(page.contains("Then the result moves into s."));
+            assert!(page.contains("The old String of s is dropped."));
+        }
+        "starts_empty" => {
+            assert!(!gap(r, "s", 4) && gap(r, "s", 5) && gap(r, "s", 8));
+            assert!(!gap(r, "s", 14) && gap(r, "s", 15));
+        }
+        "when_s_changes" => {
+            for row in [9, 18, 27] {
+                assert!(!gap(r, "r", row) && gap(r, "s", row));
+            }
+        }
+        "with_a_field" => {
+            use rustviz_lib::Notice::{PatternBinding, PatternFields};
+            let reasons: Vec<_> = rv
+                .inventory()
+                .iter()
+                .filter_map(|v| v.notice.as_ref())
+                .collect();
+            assert_eq!(reasons, [&PatternFields, &PatternFields, &PatternBinding]);
+            assert!(gap(r, "s", 8) && gap(r, "n", 8));
+        }
         "flip" => {
             assert!(gap(r, "r", 8) && gap(r, "r", 10) && !gap(r, "r", 12));
             assert!(gap(r, "c", 12) && gap(r, "s", 2) && gap(r, "s", 15));
@@ -953,6 +978,26 @@ fn moves_and_omissions_reach_the_library() {
             "two_places",
             include_str!("../../rustviz-plugin/steps/29/two_places.rs"),
             (1, 0, 3),
+        ),
+        (
+            "when_s_changes",
+            include_str!("../../rustviz-plugin/steps/29/when_s_changes.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "with_a_field",
+            include_str!("../../rustviz-plugin/steps/29/with_a_field.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "a_column_for_the_result",
+            include_str!("../../rustviz-plugin/steps/29/a_column_for_the_result.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "starts_empty",
+            include_str!("../../rustviz-plugin/steps/29/starts_empty.rs"),
+            (2, 0, 0),
         ),
         (
             "flip",

@@ -1749,7 +1749,7 @@ fn three_tests_share_a_verdict_but_keep_distinct_drop_supports() {
     assert_eq!(tip(dot("5", "s")), "s moves into take.");
     assert_eq!(
         tip(dot("6", "s")),
-        "t moves into s. If s still owns a String, that String is dropped first."
+        "If s still owns a String, that String is dropped first. t moves into s."
     );
     assert_eq!(
         tip(dot("9", "s")),
@@ -1821,7 +1821,7 @@ fn nested_ways_and_moves_from_distinct_arms_survive_the_join() {
     );
     assert_eq!(
         dot("26").attribute("data-tooltip-text"),
-        Some("x moves into s. If s still owns a String, that String is dropped first.")
+        Some("If s still owns a String, that String is dropped first. x moves into s.")
     );
     let line = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
     assert_eq!(
@@ -1859,7 +1859,7 @@ fn distinguish_a_first_assignment_from_refilling_a_moved_slot() {
         assert_eq!(dot.attribute("data-rv-drop"), Some("may"));
         assert_eq!(
             dot.attribute("data-tooltip-text").unwrap(),
-            format!("{value} moves into s. If s owns a String, that String is dropped first.")
+            format!("If s owns a String, that String is dropped first. {value} moves into s.")
         );
     }
 }
@@ -2367,8 +2367,20 @@ fn a_result_column_gets_one_supply_per_arm_and_one_common_use() {
     for (file, row, mask) in [("replace_a_value", "7", "2"), ("close_a_local", "8", "1")] {
         let page = draw(&format!("29/{file}"));
         let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-        let header = marks(&d, "temporary").next().unwrap();
         let name = "if result";
+        let header = marks(&d, "header")
+            .find(|n| n.attribute("data-rv-label") == Some(name))
+            .unwrap();
+        assert_eq!(
+            header.attribute("data-tooltip-text"),
+            Some(
+                "s can still have a value here, so the result of the `if` has a column of its own."
+            )
+        );
+        assert_eq!(
+            details(header)["pieces"],
+            json!([[[3, 4, 5]], [[3, 8, 10]]])
+        );
         assert_eq!(header.attribute("data-rv-label"), Some(name));
         let result = header.attribute("data-rv-var");
         let dots = marks(&d, "dot")
@@ -2402,7 +2414,7 @@ fn a_result_column_gets_one_supply_per_arm_and_one_common_use() {
         let write = marks(&d, "dot").find(|&n| at(n, row, "s")).unwrap();
         assert_eq!(write.attribute("data-rv-drop"), Some("may"));
         assert_eq!(write.attribute("data-rv-drop-ways"), Some(mask));
-        assert_eq!(write.attribute("data-tooltip-text"),Some("The value of the if expression moves into s. If s still owns a String, that String is dropped first."));
+        assert_eq!(write.attribute("data-tooltip-text"),Some("If s still owns a String, that String is dropped first. Then the result moves into s."));
         assert_eq!(
             marks(&d, "arrow")
                 .filter(|n| n.attribute("data-rv-to") == result)
@@ -2426,7 +2438,10 @@ fn the_assignment_line_remembers_whether_the_place_ever_held_a_value() {
     let write = marks(&d, "dot").find(|&n| at(n, "9", "s")).unwrap();
     assert_eq!(write.attribute("data-rv-ways"), Some("f"));
     assert_eq!(write.attribute("data-rv-drop-ways"), Some("3"));
-    assert_eq!(write.attribute("data-tooltip-text"),Some("The value of the if expression moves into s. If s owns a String, that String is dropped first."));
+    assert_eq!(
+        write.attribute("data-tooltip-text"),
+        Some("If s owns a String, that String is dropped first. Then the result moves into s.")
+    );
 }
 
 #[test]
@@ -2449,6 +2464,9 @@ fn an_empty_name_can_share_a_column_with_the_waiting_result() {
     let page = draw("29/first_receipt");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert_eq!(marks(&d, "temporary").count(), 0);
+    assert!(
+        marks(&d, "header").all(|n| details(n)["items"][0]["fact"].get("ResultColumn").is_none())
+    );
     let dot = |row, s| marks(&d, "dot").find(|&n| at(n, row, s)).unwrap();
     let label = |n: Node<'_, '_>| n.attribute("data-tooltip-text").unwrap().to_owned();
     let y = |n: Node<'_, '_>| {
@@ -2488,12 +2506,27 @@ fn an_empty_name_can_share_a_column_with_the_waiting_result() {
 fn look_for_an_old_value_throughout_the_expression() {
     let page = draw("29/vacant_again");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    assert_eq!(marks(&d, "temporary").count(), 1);
+    let [header]: [_; 1] = marks(&d, "header")
+        .filter(|n| n.attribute("data-rv-label") == Some("if result"))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        header.attribute("data-tooltip-text"),
+        Some("s can have a value here, so the result of the `if` has a column of its own.")
+    );
+    assert_eq!(
+        details(header)["pieces"],
+        json!([[[9, 4, 5]], [[9, 8, 10]], [[10, 8, 9]]])
+    );
     assert!(marks(&d, "dot").all(|n| !at(n, "4", "if result")));
     assert!(marks(&d, "dot").any(|n| at(n, "11", "if result")));
     let install = marks(&d, "dot").find(|&n| at(n, "14", "s")).unwrap();
     assert_eq!(install.attribute("data-rv-drop-ways"), Some("1"));
-    assert_eq!(install.attribute("data-tooltip-text"),Some("The value of the if expression moves into s. If s owns a String, that String is dropped first."));
+    assert_eq!(
+        install.attribute("data-tooltip-text"),
+        Some("If s owns a String, that String is dropped first. Then the result moves into s.")
+    );
 }
 
 #[test]
@@ -2615,7 +2648,12 @@ fn a_reference_can_be_lost_at_an_installation_with_no_drop() {
         .unwrap()
         .contains("c was reassigned on L8"));
     assert_eq!(details(old)["pieces"][3], json!([[8, 4, 5]]));
-    for example in ["count_again", "ticket_back", "which_assignment"] {
+    for example in [
+        "count_again",
+        "ticket_back",
+        "which_assignment",
+        "when_s_changes",
+    ] {
         let p = draw(&format!("29/{example}"));
         assert!(p["inventory"]
             .as_array()
@@ -2692,4 +2730,86 @@ fn the_reservation_explains_the_older_borrow_and_links_its_last_use() {
         found += 1;
     }
     assert_eq!(found, 2);
+}
+
+#[test]
+fn a_grey_heading_explains_occupancy_while_a_triangle_tells_of_a_drop() {
+    let p = draw("29/a_column_for_the_result");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let heads = marks(&d, "header")
+        .filter(|n| {
+            details(*n)["items"][0]["fact"]
+                .get("ResultColumn")
+                .is_some()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(heads.len(), 3);
+    for (i, (keyword, start, row, mask)) in [
+        ("if", 3, "3", None),
+        ("if", 7, "12", Some("1")),
+        ("match", 16, "19", Some("3")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let h = heads[i];
+        let why=format!("s can still have a value here, so the result of the `{keyword}` has a column of its own.");
+        assert_eq!(h.attribute("data-tooltip-text"), Some(why.as_str()));
+        assert_eq!(
+            details(h)["pieces"],
+            json!([[[start, 4, 5]], [[start, 8, 8 + keyword.len()]]])
+        );
+        let s = marks(&d, "dot")
+            .filter(|&n| at(n, row, "s"))
+            .last()
+            .unwrap();
+        assert_eq!(s.attribute("data-rv-drop-ways"), mask);
+        let words = details(s);
+        let items = words["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1 + usize::from(mask.is_some()));
+        if let Some(mask) = mask {
+            assert_eq!(items[0]["fact"]["Prior"], items[1]["fact"]["At"]);
+            assert_eq!(items[0]["pieces"], json!([1]));
+            assert_eq!(items[1]["pieces"], json!([1, 2]));
+            assert_eq!(
+                items[0]["text"],
+                if mask == "1" {
+                    "If s still owns a String, that String is dropped first."
+                } else {
+                    "The old String of s is dropped."
+                }
+            );
+            assert_eq!(items[1]["text"], "Then the result moves into s.");
+        } else {
+            assert_eq!(
+                items[0]["text"],
+                "The value of the if expression moves into s."
+            );
+        }
+    }
+    let p = draw("29/starts_empty");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let [result]: [_; 1] = marks(&d, "header")
+        .filter(|n| n.attribute("data-rv-label") == Some("if result"))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        details(result)["pieces"],
+        json!([[[4, 4, 5]], [[4, 8, 10]], [[5, 8, 9]], [[8, 8, 9]]])
+    );
+    assert!(result
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .starts_with("s can have"));
+}
+
+#[test]
+fn the_notice_distinguishes_a_field_pattern_from_a_binding() {
+    let p = draw("29/with_a_field");
+    assert_eq!(p["notes"],json!([
+        "Not drawn, because this version doesn’t show patterns that bind a name: `read`.",
+        "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `some`, `choose`."
+    ]));
+    assert_eq!(p["inventory"][1]["drawn"], true);
 }

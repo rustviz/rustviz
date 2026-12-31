@@ -456,6 +456,13 @@ pub enum Claim {
     },
     Assigned(String, Kind),
     Provides(Kind),
+    ResultColumn {
+        name: String,
+        keyword: &'static str,
+        still: bool,
+    },
+    OldValue(String, Kind),
+    AfterDrop(String),
     Install {
         name: String,
         keyword: &'static str,
@@ -876,6 +883,23 @@ impl Claim {
             }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Provides(ty) => format!("This arm supplies {}.", ty.noun()),
+            ResultColumn {
+                name,
+                keyword,
+                still,
+            } => {
+                let qualifier = if *still { " still" } else { "" };
+                format!("{name} can{qualifier} have a value here, so the result of the `{keyword}` has a column of its own.")
+            }
+            OldValue(name, ty) => {
+                let noun = if *ty == Kind::STRING {
+                    "String"
+                } else {
+                    "value"
+                };
+                format!("The old {noun} of {name} is dropped.")
+            }
+            AfterDrop(name) => format!("Then the result moves into {name}."),
             Install {
                 name,
                 keyword,
@@ -976,6 +1000,7 @@ pub enum Notice {
     MatchArgument,
     SecondReference,
     PatternBinding,
+    PatternFields,
     BlockAssignment,
     Impl,
     Crowded,
@@ -996,6 +1021,9 @@ impl Notice {
             Self::MatchArgument => "a `match` stands inside an argument",
             Self::SecondReference => "a reference can get its value from two places",
             Self::PatternBinding => "this version doesn’t show patterns that bind a name",
+            Self::PatternFields => {
+                "this version doesn’t show patterns with fields, such as `Some(_)`"
+            }
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::Impl if one => "it’s inside an `impl`",
             Self::Impl => "each is inside an `impl`",
@@ -1552,6 +1580,11 @@ mod tests {
                 Notice::PatternBinding,
                 "Not drawn, because this version doesn’t show patterns that bind a name: `a`.",
                 "Not drawn, because this version doesn’t show patterns that bind a name: `a`, `m::b`.",
+            ),
+            (
+                Notice::PatternFields,
+                "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `a`.",
+                "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `a`, `m::b`.",
             ),
             (
                 Notice::BlockAssignment,

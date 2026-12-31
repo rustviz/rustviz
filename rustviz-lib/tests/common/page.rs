@@ -500,6 +500,35 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     list.push(ways);
                 }
             }
+            "header" if details.items[0].fact["ResultColumn"].is_u64() => {
+                assert_eq!(details.items.len(), 1);
+                assert!(details.pieces.len() >= 2);
+                let [keyword] = details.pieces[1][..] else {
+                    panic!("split result keyword")
+                };
+                let word = source.token(keyword);
+                assert!(matches!(word.as_str(), "if" | "match"));
+                assert!(name.starts_with(&format!("{word} result")));
+                let [left] = details.pieces[0][..] else {
+                    panic!("split assignment name")
+                };
+                for site in &details.pieces[2..] {
+                    let [token] = site[..] else {
+                        panic!("split inner assignment name")
+                    };
+                    assert_eq!(
+                        source.token(left).trim_start_matches("r#"),
+                        source.token(token).trim_start_matches("r#")
+                    );
+                }
+                assert_eq!(
+                    details.items[0].text.contains("can still have a value"),
+                    details.pieces.len() == 2
+                );
+                assert!(details.items[0].text.ends_with(&format!(
+                    "the result of the `{word}` has a column of its own."
+                )));
+            }
             "header" => {
                 let [token] = details.pieces[0][..] else {
                     panic!("declaration on several rows")
@@ -950,6 +979,12 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     );
                     Some(Notice::PatternBinding)
                 }
+                Some(Notice::PatternFields) => {
+                    let tail = &normalized[f.heading.end..];
+                    assert!(tail.contains("match") || tail.contains("let"));
+                    assert!(tail.contains('(') || tail.contains('{'));
+                    Some(Notice::PatternFields)
+                }
                 Some(Notice::BlockAssignment) => {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
@@ -985,6 +1020,9 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::MatchArgument => "a `match` stands inside an argument",
             Notice::SecondReference => "a reference can get its value from two places",
             Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
+            Notice::PatternFields => {
+                "this version doesn’t show patterns with fields, such as `Some(_)`"
+            }
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
             Notice::Impl => "each is inside an `impl`",

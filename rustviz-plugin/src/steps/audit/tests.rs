@@ -1671,6 +1671,8 @@ fn the_holder_cannot_stand_in_for_its_supplier_at_a_break() {
 fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
     use crate::steps::Reason;
     for (source, row, changed) in [
+        ("29/in_an_argument", 0, Reason::PatternFields),
+        ("29/with_a_field", 3, Reason::PatternFields),
         ("29/in_an_argument", 0, Reason::MatchArgument),
         ("29/in_an_argument", 2, Reason::SecondReference),
         ("29/two_places", 1, Reason::IfArgument),
@@ -1740,4 +1742,80 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
             );
         });
     }
+}
+
+#[test]
+fn the_order_on_a_replacing_dot_is_checked_even_when_every_link_is_present() {
+    with_compiler("29/a_column_for_the_result", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for row in ["12", "19"] {
+            let mut p = draft();
+            let xml = &mut p.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let mark = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(row) && n.has_attribute("data-rv-drop")
+                })
+                .unwrap();
+            let details = mark.attribute_node("data-rv-details").unwrap();
+            let tip = mark.attribute_node("data-tooltip-text").unwrap();
+            let mut d: serde_json::Value = serde_json::from_str(details.value()).unwrap();
+            let items = d["items"].as_array_mut().unwrap();
+            assert_eq!(items.len(), 2);
+            items.reverse();
+            let text = items
+                .iter()
+                .map(|i| i["text"].as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut changes = [
+                (details.range_value(), d.to_string().replace('"', "&quot;")),
+                (tip.range_value(), text),
+            ];
+            changes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+            for (part, replacement) in changes {
+                xml.replace_range(part, &replacement);
+            }
+            Document::parse(xml).unwrap();
+            assert!(publish(&file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn an_empty_name_on_entry_needs_an_inner_write_to_explain_a_separate_column() {
+    with_compiler("29/starts_empty", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for (a, b) in [
+            ("can have a value here", "can still have a value here"),
+            ("[[5,8,9]]", "[[8,8,9]]"),
+            ("[[8,8,9]]", "[[5,8,9]]"),
+        ] {
+            let mut p = draft();
+            let doc = Document::parse(&p.timeline_panel).unwrap();
+            let range = doc
+                .descendants()
+                .find(|e| {
+                    e.attribute("data-rv-kind") == Some("header")
+                        && e.attribute("data-rv-label") == Some("if result")
+                })
+                .unwrap()
+                .range();
+            let part = &p.timeline_panel[range.clone()];
+            assert!(part.contains(a));
+            let altered = part.replace(a, b);
+            p.timeline_panel.replace_range(range, &altered);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err());
+        }
+    });
 }

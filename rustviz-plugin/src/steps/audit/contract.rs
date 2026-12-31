@@ -1233,7 +1233,7 @@ impl Contract {
                 .iter()
                 .filter(|r| r.slot >= f.bindings.len())
                 .enumerate()
-                .map(|(i, r)| r.column(i)),
+                .map(|(i, r)| r.column(f, i)),
         );
         c.constructions(f, h)?;
         let mut discards = f.discards.iter();

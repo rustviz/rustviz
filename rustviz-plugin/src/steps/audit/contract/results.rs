@@ -9,6 +9,10 @@ pub(in crate::steps::audit) struct ResultPlace {
     pub(super) keyword: &'static str,
     pub(super) anchor: Site,
     kind: Kind,
+    target: written::Place,
+    // A nonempty list witnesses occupancy strictly inside a choice
+    // that starts with the destination empty on every visit.
+    inner: Vec<Site>,
 }
 
 pub(in crate::steps::audit) fn results(
@@ -18,7 +22,8 @@ pub(in crate::steps::audit) fn results(
     visits: &[&History],
 ) -> Result<Vec<ResultPlace>> {
     let mut places = BTreeMap::new();
-    let mut separate = BTreeSet::new();
+    let mut initial = BTreeSet::new();
+    let mut inside = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
     for &h in visits {
         let mut used = BTreeSet::new();
         for (i, e) in h.events.iter().enumerate() {
@@ -61,14 +66,27 @@ pub(in crate::steps::audit) fn results(
                 _ => bail!("unknown choice"),
             };
             let anchor = grid.control(file, choice.start, root.fork.test.start, keyword)?;
-            // Follow the lifetime of the old occupant. A move before
-            // this expression clears the place. A move during the
-            // expression proves it needed the column on the way in.
+            // Find the occupant at entry. A move during the expression
+            // cannot undo that witness. Count every inner write too,
+            // even one followed by an immediate move.
             let mut occupied = false;
             for event in &h.events[..k] {
                 match event.action {
                     Action::Enter { slot } if slot == target.slot => occupied = true,
-                    Action::Write { target: p, .. } if p.slot == target.slot => occupied = true,
+                    Action::Write { target: p, .. } if p.slot == target.slot => {
+                        if p.token.end <= choice.start {
+                            occupied = true;
+                        } else {
+                            ensure!(
+                                choice.start <= p.token.start && p.token.end <= choice.end,
+                                "write outside choice"
+                            );
+                            inside
+                                .entry(choice.start)
+                                .or_default()
+                                .insert(p.token.start, p.token);
+                        }
+                    }
                     Action::Read {
                         source,
                         mode: Mode::Move,
@@ -80,7 +98,7 @@ pub(in crate::steps::audit) fn results(
                 }
             }
             if occupied {
-                separate.insert(choice.start);
+                initial.insert(choice.start);
             }
             let expected = ResultPlace {
                 slot: target.slot,
@@ -88,6 +106,8 @@ pub(in crate::steps::audit) fn results(
                 keyword,
                 anchor,
                 kind,
+                target,
+                inner: vec![],
             };
             if let Some(prior) = places.get(&choice.start) {
                 ensure!(prior == &expected, "different results on one occurrence");
@@ -98,7 +118,13 @@ pub(in crate::steps::audit) fn results(
     }
     let mut next = f.bindings.len();
     for place in places.values_mut() {
-        if separate.contains(&place.choice.start) {
+        let start = place.choice.start;
+        if !initial.contains(&start) {
+            if let Some(writes) = inside.remove(&start) {
+                place.inner.extend(writes.into_values());
+            }
+        }
+        if initial.contains(&start) || !place.inner.is_empty() {
             place.slot = next;
             next += 1;
         }
@@ -116,15 +142,26 @@ pub(super) fn find(places: &[ResultPlace], choice: Site) -> Result<&ResultPlace>
 }
 
 impl ResultPlace {
-    pub(super) fn column(&self, i: usize) -> Column {
+    pub(super) fn column(&self, f: &Function, i: usize) -> Column {
         let mut label = format!("{} result", self.keyword);
         if i != 0 {
             label.push_str(&crate::steps::words::number(i + 1));
         }
+        let mut title = Sentence::at(
+            Fact::ResultColumn(self.choice.start),
+            Claim::ResultColumn {
+                name: f.bindings[self.target.slot].label.clone(),
+                keyword: self.keyword,
+                still: self.inner.is_empty(),
+            },
+            self.target.token,
+        )
+        .to(Some(self.anchor));
+        title.sites.extend_from_slice(&self.inner);
         Column {
             kind: self.kind.clone(),
             label,
-            title: vec![],
+            title: vec![title],
             intervals: vec![],
             shadows: vec![],
             changes: vec![],

@@ -5,6 +5,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    ResultColumn(usize),
     Fixed(Slot),
     Event(Id),
     /// A branching page identifies the marked occurrence in each
@@ -238,6 +239,36 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 }
             }
         }
+        Claim::ResultColumn {
+            name,
+            keyword,
+            still,
+        } => {
+            let subject = if *still {
+                format!("{name} can still")
+            } else {
+                format!("{name} can")
+            };
+            ensure!(
+                matches!(*keyword,"if"|"match") &&
+                text == format!("{subject} have a value here, so the result of the `{keyword}` has a column of its own."),
+                "wrong reason for the separate column"
+            );
+        }
+        Claim::OldValue(name, ty) => {
+            let what = match *ty {
+                Kind::STRING => "String",
+                _ => "value",
+            };
+            ensure!(
+                ty.needs_drop() && text == format!("The old {what} of {name} is dropped."),
+                "wrong preceding drop"
+            );
+        }
+        Claim::AfterDrop(name) => ensure!(
+            text == format!("Then the result moves into {name}."),
+            "wrong arrival after drop"
+        ),
         Claim::Provides(Kind::Value(ty)) => {
             let noun = text
                 .strip_prefix("This arm supplies ")

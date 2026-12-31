@@ -373,6 +373,9 @@ does `s` get its String before or after `b` goes out of scope?
 In [flip](rustviz-plugin/steps/29/flip.rs) point at `r` before
 each literal and after the assignment. What changes on L12?
 See [when a name gets the new value](rustviz-plugin/steps/29-receipts.md).
+In [back, close and replace](rustviz-plugin/steps/29/a_column_for_the_result.rs)
+point at the grey heading in each function. Why does `back`
+need two columns even though it drops no String at the assignment?
 In [add_size](rustviz-plugin/steps/29/until_its_turn.rs) follow
 the first arrow on L7. Why can `push` reserve a mutable borrow
 even though `size` still needs `r`?

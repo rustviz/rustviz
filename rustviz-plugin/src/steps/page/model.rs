@@ -6,6 +6,7 @@ use crate::steps::words::{Borrowing, Claim};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    ResultColumn(usize),
     Fixed(Slot),
     Event(Id),
     /// A branching page identifies the marked occurrence in each
@@ -59,6 +60,14 @@ pub(super) struct Column {
     pub heading: Vec<Word>,
     pub invalid: Option<Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
+}
+
+impl Column {
+    pub fn result(&self) -> bool {
+        self.heading
+            .first()
+            .is_some_and(|word| matches!(word.fact, Fact::ResultColumn(_)))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

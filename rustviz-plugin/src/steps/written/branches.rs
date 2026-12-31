@@ -57,6 +57,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         let pattern = self.file.written(pat.span)?;
         let selector = match pat.kind {
             P::Wild => Selector::Rest,
+            // A wildcard in a field is still a field pattern.
+            // A binding was reported separately by no_binding.
+            P::TupleStruct(_, ps, _) if !ps.is_empty() => return Err((PatternFields, pat.span)),
+            P::Struct(_, fs, _) if !fs.is_empty() => return Err((PatternFields, pat.span)),
             P::Expr(p) => {
                 source(self.cx, p.hir_id, p.span)?;
                 match (p.kind, *ty.kind()) {

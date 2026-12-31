@@ -429,10 +429,10 @@ pub(super) fn body(
         b.tokens.push((var.token, Port::Column(slot)));
     }
 
-    for (_, label) in &plan.columns {
+    for result in &plan.columns {
         b.columns.push(Column {
-            label: label.clone(),
-            heading: vec![],
+            label: result.label.clone(),
+            heading: vec![result.heading.clone()],
             invalid: None,
             hidden: vec![],
         });

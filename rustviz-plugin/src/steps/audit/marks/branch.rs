@@ -551,16 +551,9 @@ pub(super) fn read(
             &mut serial,
         )?;
         mark.subject(grid, m.owner, common, Subject::Slot(s))?;
-        if c.result() {
-            ensure!(
-                mark.kind == "temporary" && c.title.is_empty(),
-                "wrong result column"
-            );
-        } else {
-            ensure!(mark.kind == "header", "wrong column title");
-            mark.dates(grid, m.top, m.top)?;
-            mark.caption()?.verify(grid, &c.title)?;
-        }
+        ensure!(mark.kind == "header", "wrong column title");
+        mark.dates(grid, m.top, m.top)?;
+        mark.caption()?.verify(grid, &c.title)?;
         mark.tag.finish()?;
         let [label] = children(mark.el)?;
         let title = if c.result() {

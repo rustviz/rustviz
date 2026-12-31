@@ -233,8 +233,7 @@ impl Artist<'_> {
     fn subject(&self, p: Port) -> String {
         let id = hash(self.fig.body.owner, p);
         let label = xml(&self.label(p));
-        if matches!(p, Port::Column(s) if self.fig.body.branches.is_some() && self.fig.body.columns[s].heading.is_empty())
-        {
+        if matches!(p, Port::Column(s) if self.fig.body.columns[s].result()) {
             return format!(
                 r#"data-rv-var="{id}" data-rv-label="{label}" data-hash="{id}" style="--ink:var(--rv-arrow)""#
             );
@@ -273,7 +272,7 @@ impl Artist<'_> {
             } else {
                 self.attributes("header", fig.body.top, fig.body.top, &column.heading)
             };
-            let style = if column.heading.is_empty() && fig.body.branches.is_some() {
+            let style = if column.result() {
                 r#" style="font-style:italic""#
             } else {
                 ""

@@ -163,18 +163,18 @@ or destruction of its own.
 The [drawing](../src/steps/page/branch.rs) can put the waiting
 result in the named column exactly when the name is empty
 throughout evaluation of the choice on **all** visiting words.
-For one word look back from the supply to the last action
-changing the occupant. There is one, at least the parameter or
-declaration. An installation or parameter witnesses occupancy.
-An empty declaration rules it out. A move witnesses occupancy
-just before the move. If the move preceded the expression and
-nothing has since been installed, the place stayed empty.
-If the move was in the expression, a separate column is needed.
-These cases exhaust the changes. In particular the left place
-is in scope throughout and cannot itself be going out of scope.
-There is no later change before installation except the very
-replacement under consideration. Take the disjunction over the
-words. Thus [a move before the assignment](29/vacant_again.rs)
+On one word look back from the supply. Collect the writes
+to this place inside the choice and find the last action
+changing the occupant before entry. There is one, at least
+the parameter or declaration. An installation or parameter
+witnesses occupancy at entry. An empty declaration or a move
+rules it out. A write inside the expression witnesses occupancy
+during evaluation even if a move follows it. These cases
+exhaust the changes. In particular the left place is in
+scope throughout and cannot itself be going out of scope.
+Nothing changes it after supply before the replacement under
+consideration. Take the disjunction over the words.
+Thus [a move before the assignment](29/vacant_again.rs)
 can free the column. Even an installation in just one arm can
 make it necessary to use two.
 
@@ -200,7 +200,9 @@ tracks of 21 preserve the order even on one line.
   of its result column at an enclosing choice. Keep the
   ordinary bare fork wherever a full pair of rings would be
   missing. Order the extra columns by expression starts after
-  the named columns. At the common installation close this
+  the named columns. The [heading](29-receipts.md) links
+  the destination to the choice and explains why they need
+  distinct columns. At the common installation close this
   stroke and transfer to the name with the usual move or copy
   sign. The name's own old stroke, even a stroke showing a
   possible loss, has continued up to that dot.
@@ -209,7 +211,8 @@ For either layout use the support of visits to the installation
 and the subset with an old drop as in 21. A proper nonempty subset
 requires a hollow triangle. This is about the value **before**
 installation. Every visiting word gives a new receipt to the name.
-The word “still” requires an earlier occupant on every such word.
+The word “still” on a hollow triangle requires an earlier
+occupant on every such word.
 [Compare the two arms](29/may_have_one.rs) of the preceding
 choice. This distinction depends on the earlier visits even if
 the second choice and its entire continuation look the same.
@@ -230,9 +233,10 @@ Start with the [consumer](../src/steps/audit/contract/results.rs)
 in each checked visit. Verify the assignment, its incoming
 result, the selected arm interval and the keyword recovered from
 the code. Scan **forward** for occupancy. Count a parameter or
-write as occupied and cancel it at a move only if the move
-preceded this expression. This computes the required disjunction
-by the last-change argument. Require identical type and name
+write before this expression as occupied and cancel it at a
+move before this expression. Retain every inner write. This
+computes both parts of the disjunction by the last-change
+argument. Require identical type and name
 across the visits. An incoming change to a named column must
 find it empty. A separate column must have no earlier change.
 Check one supply, the conservation of every incoming operand,

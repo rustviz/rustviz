@@ -157,9 +157,15 @@ impl Dot {
             vec![exits.link(word)]
         } else if let Some(mut old) = before {
             let b = f.bindings.get(s).context("replacing an unnamed result")?;
-            if self.destroyed == self.ways {
-                vec![old, word]
-            } else {
+            if let Claim::Install { name, moved, .. } = &word.claim {
+                ensure!(
+                    *moved && *name == b.label && b.ty.needs_drop(),
+                    "wrong incoming replacement"
+                );
+                word.claim = Claim::AfterDrop(b.label.clone());
+                old.claim = Claim::OldValue(b.label.clone(), b.ty.clone());
+            }
+            if self.destroyed != self.ways {
                 let still = self.changes.iter().all(|&(v, i)| {
                     let visit = &visits[v];
                     let store = visit.c.columns[s].changes[i].order;
@@ -176,8 +182,8 @@ impl Dot {
                     ty: b.ty.clone(),
                     still,
                 };
-                vec![word, old]
             }
+            vec![old, word]
         } else {
             vec![word]
         };

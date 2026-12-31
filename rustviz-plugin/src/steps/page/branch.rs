@@ -393,11 +393,17 @@ pub(super) struct ResultSlot {
     pub keyword: &'static str,
 }
 
+pub(super) struct ResultColumn {
+    pub choice: Site,
+    pub label: String,
+    pub heading: Word,
+}
+
 /// Information that needs all visits before drawing any one of them.
 #[derive(Default)]
 pub(super) struct Plan {
     pub last_read: BTreeMap<Slot, usize>,
-    pub columns: Vec<(Site, String)>,
+    pub columns: Vec<ResultColumn>,
     pub places: BTreeMap<usize, ResultSlot>,
 }
 
@@ -405,7 +411,10 @@ impl Plan {
     fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
         let mut result = Self::default();
         let mut sites = BTreeMap::new();
-        let mut separate = BTreeSet::new();
+        // Being occupied on entry and receiving a first value inside
+        // the expression are distinct witnesses for a separate column.
+        let mut occupied = BTreeSet::new();
+        let mut supplied = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
         for path in paths.iter() {
             let h = &path.value;
             for e in &h.events {
@@ -424,26 +433,38 @@ impl Plan {
                     continue;
                 };
                 let slot = target.slot;
-                // Inspect the last change to this name before supply.
-                // Moving the old value during this very expression
-                // still needs the column for the departing value.
-                let occupied = h.events[..k]
+                // Walk back through changes inside the choice before
+                // asking the last change on its approach. If it was
+                // empty then, only a write can make the name necessary.
+                let before = h.events[..k]
                     .iter()
                     .rev()
                     .find_map(|e| match e.action {
+                        Action::Write { target, .. } if target.slot == slot => {
+                            if target.token.start < choice.start {
+                                Some(true)
+                            } else {
+                                supplied
+                                    .entry(choice.start)
+                                    .or_default()
+                                    .insert(target.token.start, target.token);
+                                None
+                            }
+                        }
                         Action::Read {
                             source,
                             mode: history::Mode::Move,
                             ..
-                        } if source.slot == slot => Some(source.token.start >= choice.start),
-                        Action::Write { target, .. } if target.slot == slot => Some(true),
+                        } if source.slot == slot && source.token.start < choice.start => {
+                            Some(false)
+                        }
                         Action::Enter { slot: s } if s == slot => Some(true),
                         Action::Empty { slot: s } if s == slot => Some(false),
                         _ => None,
                     })
                     .expect("declared before assignment");
-                if occupied {
-                    separate.insert(choice.start);
+                if before {
+                    occupied.insert(choice.start);
                 }
                 sites.entry(choice.start).or_insert_with(|| {
                     let t = h.turns.iter().find(|t| t.fork.extent == choice).unwrap();
@@ -457,6 +478,7 @@ impl Plan {
                         .expect("keyword of a checked choice");
                     (
                         choice,
+                        target,
                         ResultSlot {
                             slot,
                             token,
@@ -466,15 +488,30 @@ impl Plan {
                 });
             }
         }
-        for (start, (choice, mut place)) in sites {
-            if separate.contains(&start) {
+        for (start, (choice, target, mut place)) in sites {
+            let still = occupied.contains(&start);
+            if still || supplied.contains_key(&start) {
                 let i = result.columns.len();
                 let mut label = format!("{} result", place.keyword);
                 if i > 0 {
                     label.push_str(&crate::steps::words::number(i + 1));
                 }
                 place.slot = f.bindings.len() + i;
-                result.columns.push((choice, label));
+                let claim = Claim::ResultColumn {
+                    name: f.bindings[target.slot].label.clone(),
+                    keyword: place.keyword,
+                    still,
+                };
+                let mut heading =
+                    Word::new(Fact::ResultColumn(start), claim, target.token).also(place.token);
+                if !still {
+                    heading.pieces.extend(supplied[&start].values().copied());
+                }
+                result.columns.push(ResultColumn {
+                    choice,
+                    label,
+                    heading,
+                });
             }
             result.places.insert(start, place);
         }
@@ -624,22 +661,32 @@ impl Fold {
                 self.drops.insert((slot, key), destroyed);
             }
             if let Some(mut old) = older {
-                if destroyed == ways {
-                    d.words.insert(0, old);
-                } else {
-                    let Claim::Replaced(name, ty) = old.claim else {
-                        unreachable!()
-                    };
-                    old.claim = Claim::MaybeReplaced {
+                let Claim::Replaced(name, ty) = old.claim else {
+                    unreachable!()
+                };
+                // This dot gives the old and the new receipt in time
+                // order, even when the old one exists on just one way.
+                let incoming = d.words.last_mut().unwrap();
+                let result = matches!(incoming.claim, Claim::Install { .. });
+                if result {
+                    debug_assert!(ty.moves() && ty.needs_drop());
+                    incoming.claim = Claim::AfterDrop(name.clone());
+                }
+                old.claim = if destroyed != ways {
+                    Claim::MaybeReplaced {
                         name,
                         ty,
                         still: self
                             .supplied
                             .get(&slot)
                             .is_some_and(|&seen| seen & ways == ways),
-                    };
-                    d.words.push(old);
-                }
+                    }
+                } else if result {
+                    Claim::OldValue(name, ty)
+                } else {
+                    Claim::Replaced(name, ty)
+                };
+                d.words.insert(0, old);
             } else if matches!(key, Fact::End(_)) {
                 let mut states = States::default();
                 states.add(history, history.exit[slot]);
@@ -765,7 +812,7 @@ impl Fold {
                                 self.plan
                                     .columns
                                     .get(s - f.bindings.len())
-                                    .is_none_or(|(choice, _)| choice.start <= fork.extent.start)
+                                    .is_none_or(|result| result.choice.start <= fork.extent.start)
                             };
                             if before {
                                 split.insert(s);
