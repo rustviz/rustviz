@@ -47,7 +47,7 @@ pub enum Ground {
 }
 
 fn whole_noun(name: &str) -> String {
-    let article = if name.starts_with(['A', 'E', 'I', 'O']) {
+    let article = if name.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) {
         "an"
     } else {
         "a"

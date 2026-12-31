@@ -702,6 +702,36 @@ fn two_ends(case: &Case, rv: &rustviz_lib::Rustviz) {
     }
 }
 
+/// #1781. A local String has a qualified name and no destructor.
+fn user_string(rv: &rustviz_lib::Rustviz) {
+    assert_eq!(rv.inventory().len(), 2);
+    assert!(rv.inventory().iter().all(|f| f.drawn));
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    let mut moves = Vec::new();
+    let mut calls = Vec::new();
+    assert!(!doc.descendants().any(|n| n.attribute("data-rv-drop") == Some("true")));
+    for mark in doc.descendants().filter(|n| n.has_attribute("data-rv-details")) {
+        let label = mark.attribute("data-rv-label").unwrap();
+        let text = mark.attribute("data-tooltip-text").unwrap();
+        assert!(!text.starts_with("String::from moves") && !text.contains("is dropped"));
+        match mark.attribute("data-rv-kind") {
+            Some("fn") => calls.push((label, text)),
+            Some("arrow") if mark.attribute("data-rv-line") == Some("8")
+                || mark.attribute("data-rv-line") == Some("9") => {
+                assert_eq!(mark.attribute("data-rv-event"), Some("move"));
+                moves.push((label, mark.attribute("data-rv-to-label").unwrap(), text));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(calls, [("other::String::from", "other::String::from")]);
+    assert_eq!(moves, [
+        ("other::String::from", "s", "other::String::from moves an other::String into s."),
+        ("s", "t", "s moves into t."),
+    ]);
+}
+
 #[test]
 fn rv3_issue_cases_against_pages() {
     let all = cases();
@@ -721,9 +751,8 @@ fn rv3_issue_cases_against_pages() {
                 same_line(&case, rv);
             }
             "1781_user_string_from" => {
-                let main = rv.inventory().iter().find(|f| f.name == "main").unwrap();
-                assert_eq!(main.decision, rustviz_lib::Decision::Outside);
-                assert!(!rv.timeline_panel_string().contains("String::from moves"));
+                assert_eq!(matched, case.state.len() + case.oracle.as_ref().unwrap().states.len());
+                user_string(rv);
             }
             _ => {}
         }

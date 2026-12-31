@@ -22,7 +22,9 @@ use its signature even if its body needs a notice.
 `crate::Box`. Only the second invokes the standard box operation.
 The source walk uses path resolution. Replay reads the function and
 actual operands from the call instruction. Link the entire qualified
-name, also when written `Self::new`.
+name, also when written `Self::new`. [Issue 1781](../../rustviz-lib/tests/rv3_issues.rs)
+checks that `other::String::from` keeps its qualification, moves
+an `other::String` and leaves no destructor to run.
 
 **A constructor supplies all the fields of one value.** In
 [spellings](33/spellings.rs), `Self(text)` and `Self { tag, count }`
