@@ -643,3 +643,123 @@ fn interpretation_keeps_the_ledger_and_only_extends_members() {
     }
     assert_eq!(actual, original);
 }
+
+fn checked(file: &str) -> Vec<Value> {
+    let rows = trace("checked", file);
+    let mut errors = Vec::new();
+    for r in &rows {
+        if r["decision"] == "Inside" {
+            let proof = &r["proof"]["Ok"];
+            if !proof.is_object() {
+                errors.push(format!(
+                    "{} {:?} {:?}",
+                    r["name"], r["values"]["Err"], r["proof"]
+                ));
+                continue;
+            }
+            let h = &r["values"]["Ok"];
+            assert_eq!(proof["events"], h["events"].as_array().unwrap().len());
+            assert_eq!(proof["gaps"], h["gaps"].as_array().unwrap().len());
+            let drops = h["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["op"] == "Drop")
+                .count();
+            assert_eq!(proof["drops"].as_array().unwrap().len(), drops);
+        } else {
+            assert!(r.get("proof").is_none());
+        }
+    }
+    assert!(errors.is_empty(), "{file} {errors:?}");
+    rows
+}
+
+#[test]
+fn check_each_previous_example_against_the_instructions() {
+    for file in [
+        "1/admit",
+        "1/authors",
+        "1/boundary",
+        "1/room",
+        "2/pending",
+        "2/gaps",
+        "2/results",
+        "2/dates",
+    ] {
+        checked(file);
+    }
+}
+
+#[test]
+fn elaboration_removes_vacant_drops_without_conflating_replacements_and_exit() {
+    let p = checked("3/replace");
+    assert_eq!(ledger(&p), [("take", "Inside"), ("fresh", "Inside")]);
+    let h = &p[1]["values"]["Ok"];
+    let drops: Vec<_> = h["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["op"] == "Drop")
+        .map(|e| (&e["row"], &e["cause"]))
+        .collect();
+    assert_eq!(
+        json!(drops),
+        json!([[10,{"Replace":0}],[12,"Discard"],[13,{"Exit":1}]])
+    );
+    assert_eq!(p[1]["proof"]["Ok"]["drops"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn repeated_operands_preserve_evaluation_order_even_on_different_rows() {
+    let p = checked("3/copies");
+    assert_eq!(ledger(&p), [("together", "Inside"), ("copies", "Inside")]);
+    let e = &p[1]["values"]["Ok"]["events"];
+    assert_eq!(e[1]["receipt"], 0);
+    assert_eq!(e[3]["receipt"], 2);
+    assert_eq!(e[4]["args"], json!([{"From":1},"Constant",{"From":3}]));
+    assert_eq!(e[4]["row"], 13);
+}
+
+#[test]
+fn compiler_spans_recover_raw_names_and_qualified_calls() {
+    let p = checked("3/paths");
+    assert_eq!(
+        ledger(&p),
+        [
+            ("keep", "Inside"),
+            ("paths", "Inside"),
+            ("adjusted", "Outside")
+        ]
+    );
+    assert_eq!(p[2]["written"]["Err"]["reason"], "Adjustment");
+    assert_eq!(p[2]["lowered"]["Err"]["reason"], "Type");
+    let e = &p[1]["values"]["Ok"]["events"];
+    assert_eq!(e[1]["row"], 10);
+    assert_eq!(e[2]["path"]["first"], 8);
+    assert_eq!(e[2]["row"], 10);
+    assert_eq!(e[4]["row"], 12);
+}
+
+#[test]
+fn an_assignment_contributes_a_date_even_when_the_operand_is_unit() {
+    let p = checked("3/unit");
+    assert_eq!(ledger(&p), [("last", "Inside"), ("unit", "Inside")]);
+    let h = &p[1]["values"]["Ok"];
+    assert_eq!(
+        ops(h),
+        [
+            ("Enter", 5),
+            ("Enter", 5),
+            ("Write", 8),
+            ("Write", 8),
+            ("Call", 8),
+            ("Write", 8),
+            ("Read", 14),
+            ("Write", 14),
+            ("Write", 14),
+            ("Read", 16),
+            ("Return", 16),
+        ]
+    );
+}

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 mod file;
 mod history;
 mod lowered;
+mod replay;
 pub(crate) mod selection;
 mod values;
 mod written;
@@ -20,6 +21,7 @@ use file::{File, Site};
 pub(crate) enum Trace {
     Membership,
     Values,
+    Checked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -88,6 +90,8 @@ enum Decision {
 
 #[derive(Serialize)]
 struct Record {
+    #[serde(skip)]
+    def: LocalDefId,
     name: String,
     owner: u32,
     heading: Site,
@@ -97,6 +101,8 @@ struct Record {
     lowered: Result<lowered::Chain, Exclusion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Result<history::History, values::Error>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proof: Option<Result<replay::Proof, replay::Error>>,
 }
 
 // The first point at which the two recognizers meet. The name
@@ -186,6 +192,7 @@ fn read(tcx: TyCtxt<'_>, file: &File) -> Vec<Record> {
                 };
             let decision = decide(omissions.get(&owner).copied(), &written, &lowered);
             Record {
+                def: d,
                 name: tcx.def_path_str(d),
                 owner,
                 heading,
@@ -193,6 +200,7 @@ fn read(tcx: TyCtxt<'_>, file: &File) -> Vec<Record> {
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
                 values: None,
+                proof: None,
             }
         })
         .collect()
@@ -211,10 +219,14 @@ pub(super) fn emit(tcx: TyCtxt<'_>, args: &crate::RVPluginArgs, trace: Trace) {
         return;
     };
     let mut records = read(tcx, &file);
-    if let Trace::Values = trace {
+    if let Trace::Values | Trace::Checked = trace {
         for record in &mut records {
             if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
-                record.values = Some(values::evaluate(f));
+                let result = values::evaluate(f);
+                if let (Trace::Checked, Ok(proposed)) = (trace, &result) {
+                    record.proof = Some(replay::check(tcx, &file, record.def, f, proposed));
+                }
+                record.values = Some(result);
             }
         }
     }

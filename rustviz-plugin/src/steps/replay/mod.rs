@@ -1,0 +1,450 @@
+//! Reconstruct the history from the compiler's actual operands,
+//! ordinary successors and elaborated drops. The proposed events
+//! enter only in compare(). No calls into the source interpreter.
+mod outline;
+mod questions;
+mod runtime;
+
+use super::{
+    file::{File, Site},
+    history::{Action::*, *},
+    lowered,
+    written::{Function, Place, Slot},
+    Kind, LocalDefId, TyCtxt,
+};
+use outline::{site, token, Outline};
+use rustc_middle::mir::{
+    self, BasicBlock, Body, Local, Operand, Rvalue, StatementKind as S, TerminatorKind as T,
+};
+use rustc_span::Span;
+use serde::Serialize;
+use std::collections::{BTreeSet, VecDeque};
+
+#[derive(Debug, Serialize)]
+pub(super) enum Error {
+    Source,
+    Binding,
+    Scope,
+    RuntimePath,
+    RuntimeDrop,
+    Ownership,
+    Operand,
+    Destination,
+    Order,
+    Different {
+        section: &'static str,
+        index: usize,
+        observed: String,
+    },
+}
+
+type Check<T> = Result<T, Error>;
+
+#[derive(Debug, Serialize)]
+pub(super) struct Proof {
+    events: usize,
+    gaps: usize,
+    answers: usize,
+    /// Original blocks in the order that rustc retained these drops.
+    drops: Vec<usize>,
+}
+
+struct Value {
+    input: Input,
+    row: Option<usize>,
+}
+
+struct Machine<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    file: &'a File,
+    body: &'a Body<'tcx>,
+    outline: Outline,
+    events: Vec<Event>,
+    parts: Vec<usize>,
+    /// A named local holds its entry or last installing instruction.
+    named: Vec<Option<Id>>,
+    /// A scratch carries its producer through to the consuming operand.
+    scratch: Vec<Option<Value>>,
+    /// A Drop terminator in front of a store has no new value operand
+    /// itself. Wait for the store to identify the replacement row.
+    replacement: Option<(Slot, Id, usize)>,
+    retained: VecDeque<BasicBlock>,
+    last_store: Option<(Site, usize)>,
+}
+
+impl<'tcx> Machine<'_, 'tcx> {
+    fn record(&mut self, part: usize, row: usize, action: Action) -> Id {
+        let id = self.events.len();
+        self.events.push(Event { row, action });
+        self.parts.push(part);
+        id
+    }
+
+    fn operand(&mut self, operand: &Operand<'tcx>, span: Span) -> Check<Value> {
+        let local = match operand {
+            Operand::Copy(p) | Operand::Move(p) => p.local,
+            Operand::Constant(c) => {
+                // rustc gives the unit constant after an assignment
+                // that expression's span. Only a store *inside* this
+                // span can contribute. Never use a sibling argument.
+                let row = if c.const_.ty().is_unit() {
+                    let outer = site(self.file, c.span)?;
+                    self.last_store
+                        .filter(|(at, _)| outer.start <= at.start && at.end <= outer.end)
+                        .map(|(_, row)| row)
+                } else {
+                    None
+                };
+                return Ok(Value {
+                    input: Input::Constant,
+                    row,
+                });
+            }
+            _ => return Err(Error::Operand),
+        };
+        let Some(slot) = self.outline.named(local) else {
+            return self.scratch[local.index()].take().ok_or(Error::Operand);
+        };
+        let token = token(self.file, span, false)?;
+        let part = self.outline.part(token)?;
+        let receipt = self.named[slot].ok_or(Error::Ownership)?;
+        let mode = if matches!(operand, Operand::Move(_)) {
+            self.named[slot] = None;
+            Mode::Move
+        } else {
+            Mode::Copy
+        };
+        let source = Place { slot, token };
+        let id = self.record(
+            part,
+            token.first,
+            Read {
+                source,
+                receipt,
+                mode,
+            },
+        );
+        Ok(Value {
+            input: Input::From(id),
+            row: Some(token.first),
+        })
+    }
+
+    fn store(&mut self, dst: Local, value: Value, span: Span) -> Check<()> {
+        if dst == mir::RETURN_PLACE {
+            let row = match value.row {
+                _ if self.body.return_ty().is_unit() && value.input == Input::Constant => {
+                    return Ok(())
+                }
+                Some(row) => row,
+                None => token(self.file, span, false)?.first,
+            };
+            let part = self.outline.tail.ok_or(Error::Scope)?;
+            self.record(part, row, Return { input: value.input });
+        } else if let Some(slot) = self.outline.named(dst) {
+            let target = self.outline.stores.pop_front().ok_or(Error::Destination)?;
+            if target.slot != slot {
+                return Err(Error::Destination);
+            }
+            let part = self.outline.part(target.token)?;
+            let row = value.row.unwrap_or(target.token.first);
+            if let Some((prior, old, at)) = self.replacement.take() {
+                if prior != slot || at != self.events.len() {
+                    return Err(Error::Order);
+                }
+                self.record(
+                    part,
+                    row,
+                    Drop {
+                        value: old,
+                        cause: Cause::Replace(slot),
+                    },
+                );
+            }
+            if self.named[slot].is_some() && self.outline.vars[slot].kind == Kind::String {
+                return Err(Error::Ownership);
+            }
+            let receipt = self.record(
+                part,
+                row,
+                Write {
+                    target,
+                    input: value.input,
+                },
+            );
+            self.named[slot] = Some(receipt);
+            self.last_store = Some((target.token, row));
+        } else if self.scratch[dst.index()].replace(value).is_some() {
+            return Err(Error::Destination);
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self, s: &mir::Statement<'tcx>) -> Check<()> {
+        let span = s.source_info.span;
+        match &s.kind {
+            S::Assign(a) => {
+                let value = match &a.1 {
+                    Rvalue::Use(arg) => self.operand(arg, span)?,
+                    // Membership permits just the zero-field tuple.
+                    Rvalue::Aggregate(..) => Value {
+                        input: Input::Constant,
+                        row: None,
+                    },
+                    _ => return Err(Error::Operand),
+                };
+                self.store(a.0.local, value, span)?;
+            }
+            S::StorageLive(local) => {
+                if let Some(slot) = self.outline.named(*local) {
+                    let var = &self.outline.vars[slot];
+                    if var.uninitialized {
+                        self.record(var.intro, var.token.first, Empty { slot });
+                    }
+                }
+            }
+            S::StorageDead(local) => {
+                if self.scratch[local.index()].take().is_some()
+                    && self.body.local_decls[*local].ty.is_adt()
+                {
+                    return Err(Error::Ownership);
+                }
+            }
+            S::Nop | S::FakeRead(..) | S::AscribeUserType(..) => {}
+            _ => return Err(Error::Operand),
+        }
+        Ok(())
+    }
+
+    fn destruction(&mut self, bb: BasicBlock, local: Local, replace: bool) -> Check<()> {
+        let survives = self.retained.front() == Some(&bb);
+        if survives {
+            self.retained.pop_front();
+        }
+        if let Some(slot) = self.outline.named(local) {
+            let live = self.named[slot].take();
+            if survives != live.is_some() {
+                return Err(Error::RuntimeDrop);
+            }
+            if let Some(value) = live {
+                if replace {
+                    if self
+                        .replacement
+                        .replace((slot, value, self.events.len()))
+                        .is_some()
+                    {
+                        return Err(Error::Order);
+                    }
+                } else {
+                    self.record(
+                        self.outline.items.len() + 1,
+                        self.outline.block.last,
+                        Drop {
+                            value,
+                            cause: Cause::Exit(slot),
+                        },
+                    );
+                }
+            }
+        } else {
+            let temp = self.scratch[local.index()].take();
+            if survives != temp.is_some() {
+                return Err(Error::RuntimeDrop);
+            }
+            if let Some(value) = temp {
+                let Input::From(value) = value.input else {
+                    return Err(Error::Ownership);
+                };
+                let part = self.parts[value];
+                let row = self.outline.items[part - 1].last;
+                self.record(
+                    part,
+                    row,
+                    Drop {
+                        value,
+                        cause: Cause::Discard,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn walk(mut self) -> Check<History> {
+        for slot in 0..self.body.arg_count {
+            let row = self.outline.vars[slot].token.first;
+            let receipt = self.record(0, row, Enter { slot });
+            self.named[slot] = Some(receipt);
+        }
+
+        let body = self.body;
+        let mut bb = mir::START_BLOCK;
+        let mut seen = BTreeSet::new();
+        loop {
+            let block = &body[bb];
+            if block.is_cleanup || !seen.insert(bb) {
+                return Err(Error::Order);
+            }
+            for s in &block.statements {
+                self.statement(s)?;
+            }
+            let t = block.terminator();
+            bb = match &t.kind {
+                T::Goto { target } => *target,
+                T::Drop {
+                    place,
+                    target,
+                    replace,
+                    ..
+                } => {
+                    self.destruction(bb, place.local, *replace)?;
+                    *target
+                }
+                T::Call {
+                    func,
+                    args,
+                    destination,
+                    target: Some(target),
+                    ..
+                } => {
+                    let Operand::Constant(c) = func else {
+                        return Err(Error::Operand);
+                    };
+                    let rustc_middle::ty::FnDef(id, _) = *c.const_.ty().kind() else {
+                        return Err(Error::Operand);
+                    };
+                    let definition = self.tcx.def_path_str(id);
+                    // fn_span can cover the arguments too. The function
+                    // operand carries the path itself, possibly grouped.
+                    let path = token(self.file, c.span, true)?;
+                    let part = self.outline.part(path)?;
+                    let mut inputs = Vec::new();
+                    let mut row = path.first;
+                    for arg in args.iter() {
+                        let v = self.operand(&arg.node, arg.span)?;
+                        if let Some(at) = v.row {
+                            row = row.max(at);
+                        }
+                        inputs.push(v.input);
+                    }
+                    let ty = self.body.local_decls[destination.local].ty;
+                    let result = lowered::classify(self.tcx, ty, t.source_info.span)
+                        .map_err(|_| Error::Operand)?;
+                    let id = self.record(
+                        part,
+                        row,
+                        Call {
+                            path,
+                            definition,
+                            args: inputs,
+                            result,
+                        },
+                    );
+                    self.store(
+                        destination.local,
+                        Value {
+                            input: Input::From(id),
+                            row: Some(row),
+                        },
+                        t.source_info.span,
+                    )?;
+                    *target
+                }
+                T::Return => break,
+                _ => return Err(Error::Order),
+            };
+        }
+        if !self.retained.is_empty() || self.replacement.is_some() {
+            return Err(Error::RuntimeDrop);
+        }
+        if !self.outline.stores.is_empty() {
+            return Err(Error::Destination);
+        }
+        if self
+            .named
+            .iter()
+            .zip(&self.outline.vars)
+            .any(|(value, var)| value.is_some() && var.kind == Kind::String)
+            || self
+                .scratch
+                .iter()
+                .zip(self.body.local_decls.iter())
+                .any(|(value, local)| value.is_some() && local.ty.is_adt())
+        {
+            return Err(Error::Ownership);
+        }
+        questions::finish(&self.outline, self.events, self.parts)
+    }
+}
+
+fn compare<T: PartialEq + std::fmt::Debug>(
+    section: &'static str,
+    proposed: &[T],
+    observed: &[T],
+) -> Check<()> {
+    if proposed != observed {
+        let index = proposed
+            .iter()
+            .zip(observed)
+            .take_while(|(a, b)| a == b)
+            .count();
+        return Err(Error::Different {
+            section,
+            index,
+            observed: format!("{:?}", observed.get(index)),
+        });
+    }
+    Ok(())
+}
+
+fn agree(proposed: &History, observed: &History) -> Check<()> {
+    compare("events", &proposed.events, &observed.events)?;
+    compare("gaps", &proposed.gaps, &observed.gaps)?;
+    compare("exit", &proposed.exit, &observed.exit)
+}
+
+pub(super) fn check(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    def: LocalDefId,
+    f: &Function,
+    proposed: &History,
+) -> Check<Proof> {
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+    let body = &facts.body;
+    let outline = Outline::read(tcx, file, def, body)?;
+    if outline.vars.len() != f.bindings.len()
+        || outline.block != f.block
+        || outline.vars.iter().zip(&f.bindings).any(|(v, b)| {
+            v.name != b.name || v.token != b.token || v.kind != b.ty || v.mutable != b.mutable
+        })
+    {
+        return Err(Error::Binding);
+    }
+    let retained = runtime::drops(tcx, body)?;
+    let drops = retained.iter().map(|bb| bb.index()).collect();
+    let observed = Machine {
+        tcx,
+        file,
+        body,
+        named: vec![None; outline.vars.len()],
+        scratch: (0..body.local_decls.len()).map(|_| None).collect(),
+        outline,
+        retained,
+        replacement: None,
+        last_store: None,
+        events: Vec::new(),
+        parts: Vec::new(),
+    }
+    .walk()?;
+    agree(proposed, &observed)?;
+    Ok(Proof {
+        events: observed.events.len(),
+        gaps: observed.gaps.len(),
+        answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
+        drops,
+    })
+}
+
+#[cfg(test)]
+mod tests;

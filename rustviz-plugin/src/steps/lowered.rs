@@ -114,7 +114,7 @@ fn scalar(t: Ty<'_>) -> bool {
     t.is_unit() || t.is_bool() || matches!(t.kind(), ty::Int(ty::IntTy::I32))
 }
 
-fn classify(tcx: TyCtxt<'_>, t: Ty<'_>, at: Span) -> Check<Kind> {
+pub(super) fn classify(tcx: TyCtxt<'_>, t: Ty<'_>, at: Span) -> Check<Kind> {
     if t.is_unit() {
         return Ok(Kind::Unit);
     }
