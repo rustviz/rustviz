@@ -2,7 +2,8 @@
 //! normal chain is ordered by successors, never by block number.
 mod aggregate;
 mod interface;
-pub(super) use interface::signature;
+use super::{Interfaces, Lifetime, Signature};
+use interface::signature;
 
 use super::formatting::instructions::Program as Formats;
 use super::words::Ground;
@@ -17,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize)]
 pub(super) struct Chain {
+    pub interfaces: Interfaces,
     #[serde(skip)]
     pub arithmetic: super::arithmetic::Program,
     #[serde(skip)]
@@ -587,7 +589,8 @@ fn instructions<'tcx>(
     normal: &[usize],
     cleanup: &BTreeSet<usize>,
     forms: &Formats,
-) -> Check<()> {
+) -> Check<Interfaces> {
+    let mut interfaces = Interfaces::new();
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut string_borrows = BTreeSet::new();
     for &n in normal.iter().chain(cleanup) {
@@ -675,8 +678,7 @@ fn instructions<'tcx>(
                 {
                     return Err((Call, at));
                 }
-            } else if (params.iter().all(|arg| arg.as_region().is_some())
-                && signature(tcx, id, at).is_ok())
+            } else if id.is_local()
                 || container(
                     tcx,
                     b,
@@ -686,6 +688,13 @@ fn instructions<'tcx>(
                     b.local_decls[destination.local].ty,
                 )
             {
+                if id.is_local() {
+                    if params.iter().any(|arg| arg.as_region().is_none()) {
+                        return Err((Call, at));
+                    }
+                    let declared = signature(tcx, id, at).map_err(|_| (Call, at))?;
+                    interfaces.insert(id.index.as_u32(), declared);
+                }
                 for arg in args.iter() {
                     operand(tcx, &arg.node, arg.span)?;
                 }
@@ -707,11 +716,11 @@ fn instructions<'tcx>(
             }
         }
     }
-    Ok(())
+    Ok(interfaces)
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
-    signature(tcx, id.to_def_id(), tcx.def_span(id))?;
+    let own = signature(tcx, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {
@@ -760,7 +769,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
 
     let (normal, cleanup) = blocks(b)?;
     let formats = Formats::read(tcx, file, b, &normal, bangs)?;
-    instructions(tcx, b, &normal, &cleanup, &formats)?;
+    let mut interfaces = instructions(tcx, b, &normal, &cleanup, &formats)?;
+    interfaces.insert(id.local_def_index.as_u32(), own);
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -839,6 +849,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     let (size, counts) = size(tcx, facts, snippet.lines().count())?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Chain {
+        interfaces,
         formats,
         arithmetic,
         normal,

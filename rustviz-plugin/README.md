@@ -27,7 +27,7 @@ and `()`. It also shows [immutable references and their copies](steps/10-shared.
 including [calls, String::len and String::clone](steps/11-calls.md),
 [inherent functions such as P::new](steps/33-associated.md) and
 [functions returning shared references](steps/30-results.md) with
-[lifetime bounds](steps/31-bounds.md), plus
+[lifetime bounds](steps/31-bounds.md) and [static inputs](steps/35-constraints.md), plus
 [shared String slices](steps/32-slices.md) and [conversions from
 `&String` to `&str`](steps/34-coercions.md). It assumes
 ordinary execution reaches each operation.

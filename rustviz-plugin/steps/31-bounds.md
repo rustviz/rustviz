@@ -33,7 +33,7 @@ input. Both calls still have a result to show.
 
 ## Compare the two readings
 
-**The written and lowered graphs have the same vertices and edges.**
+**Both readers must select the same input positions.**
 The [source reader](../src/steps/written/interface.rs) identifies the
 outer references by their resolved lifetime declarations and reads
 the bounds on those declarations. It walks forward from each input.
@@ -44,6 +44,9 @@ early parameter is indexed in the item arguments, a late parameter
 in the signature binder. Elision has already been resolved. Ground
 referents have no further region to relate. No higher-ranked,
 projection or type obligation is accepted as an outlives bound.
+[Step 35](35-constraints.md) additionally compares each vertex and
+direct edge and checks the bounds of functions and calls without
+any reference values.
 
 **At the definition the bounds are assumptions.** On the pinned
 compiler, `UniversalRegionsBuilder` allocates static, the item's
@@ -63,7 +66,9 @@ predicates. Subtyping the actuals and the destination supplies the
 input and output edges as in step 30. Read the early arguments from
 the MIR function item. Match each late region to the actual operand
 edges by binder position. Require distinct, private instances. Check
-every required edge at Mid, including edges touching static. For every
+every required edge at Mid for these free functions, including
+edges touching static. For a qualified path, see the
+[annotation rule](35-constraints.md). For every
 private vertex check the entire incoming and outgoing incidence in
 `subset_base`. This includes a region with no corresponding operand.
 A missing edge or a shortcut fails even if the computed set of

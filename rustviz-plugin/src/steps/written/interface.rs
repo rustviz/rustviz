@@ -3,11 +3,7 @@
 //! lifetime declaration, regardless of whether rustc binds it early.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Name {
-    Static,
-    Parameter(u32),
-}
+use super::super::Lifetime as Name;
 
 #[derive(Default)]
 struct Lifetimes {
@@ -100,7 +96,7 @@ pub(super) fn signature(
     tcx: TyCtxt<'_>,
     d: LocalDefId,
     root: Option<&mut BTreeSet<BytePos>>,
-) -> Check<(Kind, Vec<usize>)> {
+) -> Check<(Kind, Signature)> {
     let span = tcx.def_span(d);
     let (sig, generics, site, id) = match tcx.hir_node_by_def_id(d) {
         hir::Node::Item(item) => {
@@ -177,18 +173,33 @@ pub(super) fn signature(
         inputs.push(lifetimes.outer(syntax, &kind(tcx, d, t, syntax.span)?)?);
     }
     let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
-    let mut selected = vec![];
-    if let hir::FnRetTy::Return(syntax) = sig.decl.output {
-        if let Some(output) = lifetimes.outer(syntax, &result)? {
-            for (i, input) in inputs.into_iter().enumerate() {
-                if input.is_some_and(|v| lifetimes.contributes(v, output)) {
-                    selected.push(i);
-                }
-            }
-        }
-    }
+    let output = match sig.decl.output {
+        hir::FnRetTy::Return(syntax) => lifetimes.outer(syntax, &result)?,
+        _ => None,
+    };
     if lifetimes.used != lifetimes.declared {
         return Err((Generic, sig.span));
     }
-    Ok((result, selected))
+    let mut selected = vec![];
+    if let Some(output) = output {
+        for (i, input) in inputs.iter().enumerate() {
+            if input.is_some_and(|v| lifetimes.contributes(v, output)) {
+                selected.push(i);
+            }
+        }
+    }
+    let mut bounds = BTreeSet::new();
+    for (from, shorter) in lifetimes.outlives {
+        bounds.extend(shorter.into_iter().map(|to| [from, to]));
+    }
+    Ok((
+        result,
+        Signature {
+            parameters: lifetimes.declared,
+            inputs,
+            output,
+            bounds,
+            selected,
+        },
+    ))
 }

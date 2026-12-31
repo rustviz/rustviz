@@ -87,6 +87,20 @@ fn owners_on_page(mut text: &str, expected: &[String]) -> Result<()> {
     Ok(())
 }
 
+// Read the type from a position that denotes a shared referent.
+// In particular, &str does not say that its contents are a literal.
+fn referent(ty: &crate::steps::words::Ground, text: &str) -> Result<()> {
+    use crate::steps::words::Ground;
+    let noun = match ty {
+        Ground::Unit => "unit value",
+        Ground::Str => "string slice",
+        _ => ty.spelling(),
+    };
+    let object = text.strip_prefix("a ").or_else(|| text.strip_prefix("an "));
+    ensure!(object == Some(noun), "wrong shared referent");
+    Ok(())
+}
+
 fn names(claim: &Claim, text: &str) -> Result<()> {
     use crate::steps::words::{
         Assembly, Change, Delivery, Product, Receipt, Referent, ResultForm, Supply, To,
@@ -348,6 +362,24 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 owners_on_page(kept, owners)?;
             }
         }
+        Claim::Parameter(name, Kind::Shared(ty)) => {
+            let object = text
+                .strip_prefix("The caller copies an immutable reference to ")
+                .and_then(|s| s.strip_suffix(&format!(" into {name}.")))
+                .context("wrong parameter transfer")?;
+            referent(ty, object)?;
+        }
+        Claim::Reference(name, Referent::External(ty)) => {
+            let object = text
+                .strip_prefix(&format!("{name} is an immutable reference to "))
+                .and_then(|s| s.strip_suffix('.'))
+                .context("wrong shared parameter")?;
+            referent(ty, object)?;
+        }
+        Claim::Reference(name, Referent::Literal) => ensure!(
+            text == format!("{name} is an immutable reference to a string literal."),
+            "wrong literal"
+        ),
         Claim::Reference(name, Referent::Result(call)) => ensure!(
             text == format!("{name} holds the immutable reference returned by {call}."),
             "wrong result"
@@ -509,5 +541,33 @@ impl Caption {
             "extra text or range"
         );
         Ok(())
+    }
+}
+
+#[test]
+fn read_parameter_and_referent_without_using_the_writer() {
+    use crate::steps::words::{Ground, Referent};
+    let x = "x".to_string();
+    let claims = [
+        Claim::Parameter(x.clone(), Kind::Shared(Ground::String)),
+        Claim::Reference(x.clone(), Referent::External(Ground::String)),
+        Claim::Reference(x.clone(), Referent::External(Ground::Str)),
+        Claim::Reference(x, Referent::Literal),
+    ];
+    for (i, line) in [
+        "The caller copies an immutable reference to a String into x.",
+        "x is an immutable reference to a String.",
+        "x is an immutable reference to a string slice.",
+        "x is an immutable reference to a string literal.",
+        "The caller moves an immutable reference to a String into x.",
+        "The caller copies an immutable reference to a String into y.",
+        "The caller copies an immutable reference to a string literal into x.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, claim) in claims.iter().enumerate() {
+            assert_eq!(names(claim, line).is_ok(), i == j, "{claim:?} / {line}");
+        }
     }
 }

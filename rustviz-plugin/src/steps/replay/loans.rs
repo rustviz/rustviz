@@ -199,18 +199,30 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
     ) {
         return Err(bad(0, "requires default NLL"));
     }
-    if !m.body.local_decls.iter().any(|d| d.ty.is_ref())
-        && m.facts.borrow_set.location_map().is_empty()
-        && m.program.formats.calls.is_empty()
-    {
-        return Ok(Evidence::default());
-    }
+    // A definition or call can carry bounds even when every
+    // value is ground. Always visit the universal and call edges.
     let input = m
         .facts
         .input_facts
         .as_deref()
         .ok_or(bad(0, "missing facts"))?;
     prove(m, input, h)
+}
+
+fn literal(c: &mir::ConstOperand<'_>, i: usize) -> Check<usize> {
+    let mir::Const::Val(mir::ConstValue::Slice { .. }, kind) = c.const_ else {
+        return Err(bad(i, "literal constant"));
+    };
+    let ty::Ref(r, t, mir::Mutability::Not) = *kind.kind() else {
+        return Err(bad(i, "literal reference"));
+    };
+    let ty::ReVar(v) = r.kind() else {
+        return Err(bad(i, "literal region"));
+    };
+    if !t.is_str() {
+        return Err(bad(i, "literal type"));
+    }
+    Ok(v.as_usize())
 }
 
 fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<Evidence> {
@@ -537,18 +549,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     };
                     (Origin::Issue(k), region)
                 }
-                Rvalue::Use(Operand::Constant(c)) => {
-                    let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
-                        return Err(bad(i, "literal reference"));
-                    };
-                    let ty::ReVar(v) = r.kind() else {
-                        return Err(bad(i, "literal region"));
-                    };
-                    if !t.is_str() {
-                        return Err(bad(i, "literal type"));
-                    }
-                    (Origin::Literal, v.as_usize())
-                }
+                Rvalue::Use(Operand::Constant(c)) => (Origin::Literal, literal(c, i)?),
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty()
                         || (self.outline.named(p.local).is_some() && !matches!(o, Operand::Copy(_)))
@@ -1057,7 +1058,7 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 prove(&m, &input, &mut h)
             };
             attempt(|_| {}).unwrap();
-            let damage: [fn(&mut PoloniusInput); 5] = [
+            let alterations: [fn(&mut PoloniusInput); 5] = [
                 |raw| {
                     raw.loan_issued_at.pop().unwrap();
                 },
@@ -1066,10 +1067,10 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 |raw| raw.var_defined_at.clear(),
                 |raw| raw.subset_base.clear(),
             ];
-            for (i, change) in damage.into_iter().enumerate() {
+            for (i, change) in alterations.into_iter().enumerate() {
                 assert!(
                     matches!(attempt(change), Err(Error::Loan { .. })),
-                    "{name} damage {i}"
+                    "{name} alterations {i}"
                 );
             }
         }
