@@ -560,16 +560,41 @@ code {
   padding: 20px;
 }
 
+/* Use the space above the code, alongside the column labels. Keep the
+   button reachable when the student scrolls across a wide timeline. */
+.viz-key {
+  position: sticky;
+  left: 20px;
+  width: fit-content;
+  margin: -12px 0 -16px 12px;
+}
+.viz-key + .rv-note { margin-top: 24px; }
+
 /* Restore the side-by-side layout for the two SVG panels the plugin
    returns (code panel + timeline panel). */
 .flex-container {
   display: flex;
   flex-direction: row;
   align-items: flex-start;
-  gap: 8px;
 }
 .code_panel { flex-shrink: 0; }
-.tl_panel { flex-shrink: 0; }
+.tl_panel { flex-shrink: 0; margin-left: 8px; }
+
+/* Measure just the space after the two panels. Even a wide screen
+   can have a very wide drawing. In that case open over the editor. */
+@media screen {
+  .viz-row { display: flex; }
+  .viz-key-space { container: key-space / inline-size; flex: 1; }
+}
+.viz-key-space .rv-key { inset: 8px 0 auto; }
+@container key-space (min-width: 340px) {
+  .viz-key-space .rv-key {
+    inset: 54px 12px 10px;
+    margin: auto 0 auto auto;
+    max-height: calc(100dvh - 64px);
+    width: min(500px, 100cqw);
+  }
+}
 
 /* ─── Resize handles ────────────────────────────────────────────── */
 
@@ -718,7 +743,7 @@ a.titlebar-overflow-item:hover {
 /* Narrow: phones in portrait. Tighten toolbar/titlebar/description
    padding and drop the redundant "Example:" label (the dropdown's
    selected value already names what's loaded). */
-@media (max-width: 540px) {
+@media screen and (max-width: 540px) {
   .titlebar { padding: 0 12px; gap: 10px; }
   .theme-picker-label { display: none; }
 
@@ -728,6 +753,17 @@ a.titlebar-overflow-item:hover {
 
   .description { padding: 16px; }
   .viz-content { padding: 12px; }
+  .viz-key { margin-top: -6px; left: 12px; }
+  .viz-key-space .rv-key { max-height: 43dvh; }
+
+  /* Let long source lines scroll without sending the entire drawing
+     off the right edge of a phone. Keep both panels at the same scale. */
+  .viz-row:has(.viz-key-space) .flex-container { min-width: 0; }
+  .viz-row:has(.viz-key-space) .code_panel {
+    flex-shrink: 1;
+    min-width: 38%;
+    overflow-x: auto;
+  }
 }
 
 /* Touch devices (typically phones / tablets) — bump the resize
@@ -738,4 +774,32 @@ a.titlebar-overflow-item:hover {
 @media (pointer: coarse) {
   .resize-handle-horizontal { height: 12px; }
   .resize-handle-vertical { width: 12px; }
+}
+
+/* Let the drawing and its key use the paper beyond the split panes.
+   Panel sizes and overflow are inline styles set by the resizer. */
+@media print {
+  body:has(.viz-key) { overflow: visible; }
+  .app-shell:has(.viz-key) .titlebar,
+  .main-split:has(.viz-key) > :not(.viz-panel),
+  .viz-key, #svg_tooltip { display: none !important; }
+  .app-shell:has(.viz-key), .main-split:has(.viz-key),
+  .viz-panel:has(.viz-key), .viz-content:has(.viz-key) {
+    display: block !important;
+    height: auto !important;
+    width: auto;
+    overflow: visible !important;
+    padding: 0;
+  }
+  /* Shrink both SVGs by the same factor. Otherwise an overwide
+     drawing makes the browser scale the entire printout, key included. */
+  .viz-row:has(.viz-key-space) .ex2 {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .viz-row:has(.viz-key-space) .ex2 svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+  }
 }

@@ -4,6 +4,8 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod key;
+
 fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("steps")
@@ -13,6 +15,9 @@ fn draw(example: &str) -> Value {
     let mut ids = BTreeSet::new();
     for field in ["code_panel", "timeline_panel"] {
         let doc = Document::parse(page[field].as_str().unwrap()).unwrap();
+        if field == "timeline_panel" {
+            key::check_coverage(&doc);
+        }
         let height = format!("{}px", page["height"]);
         assert_eq!(
             doc.root_element().attribute("height"),

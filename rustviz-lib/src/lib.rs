@@ -159,6 +159,14 @@ const DEFAULT_RUNNER_IMAGE: &str = "rustviz/rustviz-runner:latest";
 /// ships a byte-identical copy.
 pub const HELPERS_JS: &str = include_str!("helpers.js");
 
+/// The drawing key shared with the playground. Include one popover per
+/// page, a button per drawing and the renderer's stylesheet alongside CSS.
+pub mod key {
+    pub const BUTTON: &str = include_str!("key/button.html");
+    pub const POPOVER: &str = include_str!("key/key.html");
+    pub const CSS: &str = include_str!("key/key.css");
+}
+
 /// The usage-logging client, `rv-telemetry.js`, as a raw JS string. It does
 /// nothing unless the page sets `window.RV_TELEMETRY_CONFIG.endpoint`
 /// first, and nothing in this crate or the CLI includes it: only
