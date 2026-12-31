@@ -59,11 +59,21 @@ struct Edge {
 pub(super) struct Links {
     edges: Vec<Edge>,
     splits: Vec<(Tick, Tick, Junction)>,
+    stems: Vec<(Tick, usize, Ways, Stem)>,
 }
 
 impl Links {
     pub(super) fn draw(self, fig: &mut Figure, rows: &[Row]) {
         let branches = fig.body.branches.as_ref().unwrap();
+        for (t, x, ways, item) in self.stems {
+            fig.stems.push(At {
+                x,
+                y: t.y(rows),
+                row: t.row,
+                ways,
+                item,
+            });
+        }
         for (a, b, mut j) in self.splits {
             j.start = a.y(rows);
             j.end = b.y(rows);
@@ -239,10 +249,76 @@ impl Drawing<'_> {
         self.right = self.right.max(edge);
     }
 
+    // Keep a single call sign and a common stem. Each tip is
+    // paid by just its own issuing leg. The owner's vertical
+    // permission belongs to both arrivals at this return.
+    fn either(&mut self, stem: Word, tips: [(Ways, Moment); 2], ways: Ways) {
+        let highest = tips.iter().map(|(_, m)| m.dots[0].slot).max().unwrap();
+        let ring = self.x[highest] + 76;
+        // At least one of the two neighbouring columns splits.
+        // This leaves 137px or more between the common centres.
+        debug_assert!(ring + 40 + 18 <= self.x[highest + 1]);
+        let again = tips[0].1.dots[0].slot == tips[1].1.dots[0].slot;
+        let row = tips[0].1.row;
+        let [(a, mut top), (b, bottom)] = tips;
+        let sign = top.signs.pop().unwrap();
+        let from = sign.port;
+        let high = self.allocate(
+            row,
+            Track {
+                ways: a,
+                ..Track::default()
+            },
+        );
+        let middle = self.allocate(
+            row,
+            Track {
+                ways,
+                signs: vec![(ring + 40, sign)],
+                ..Track::default()
+            },
+        );
+        self.links
+            .stems
+            .push((middle, ring, ways, Stem { from, word: stem }));
+        let low = self.allocate(
+            row,
+            Track {
+                ways: b,
+                ..Track::default()
+            },
+        );
+        for (upper, when, mut m) in [(true, high, top), (false, low, bottom)] {
+            let dot = m.dots.pop().unwrap();
+            let s = dot.slot;
+            let prior = self.pen[s].unwrap();
+            self.edge(s, prior, when, 0);
+            let brush = if prior.brush == Brush::Missing || (upper && again) {
+                prior.brush
+            } else {
+                dot.after.unwrap()
+            };
+            self.pen[s] = Some(Pen {
+                when,
+                brush,
+                ..prior
+            });
+            let t = &mut self.bands.get_mut(&row).unwrap()[when.track];
+            t.dots.insert(self.x[s], dot);
+            t.arrows.push(Route {
+                start: ring,
+                end: self.x[s],
+                arrow: m.arrow.unwrap(),
+                upper: Some(upper),
+            });
+        }
+    }
+
     fn trail(&mut self, trail: Trail) {
         for step in trail.stages {
             match step {
                 Stage::Point(m) => self.point(m, trail.ways),
+                Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
                 Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
             }
         }
@@ -352,7 +428,12 @@ impl Drawing<'_> {
                 self.x[s] = leg.x;
                 self.edge(s, pen, bottom, shoulder);
                 if after != pen.brush {
-                    after = Brush::Missing;
+                    after = match (after, pen.brush) {
+                        (Brush::Full, Brush::Double) | (Brush::Double, Brush::Full) => {
+                            Brush::Double
+                        }
+                        _ => Brush::Missing,
+                    };
                 }
             }
             self.x[s] = j.x;
@@ -371,6 +452,7 @@ fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
             Stage::Point(m) => Room::include(pad, m),
+            Stage::Return { .. } => {}
             Stage::Split { arms, .. } => {
                 for arm in arms {
                     space(arm, pad);

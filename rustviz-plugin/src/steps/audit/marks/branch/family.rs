@@ -1,6 +1,7 @@
 //! Obligations before looking at the figure. Partition by what is owed
 //! at a particular column and occurrence, then require every marked
 //! group to account for exactly the contributing local event IDs.
+mod fresh;
 use super::*;
 use crate::steps::{
     history::{Action, Mode, State},
@@ -178,6 +179,7 @@ pub(super) struct Gap {
     loss: Losses,
     // The verdict is common, the evidence need not be.
     reasons: Vec<(Ways, Sentence)>,
+    alternative: Option<Sentence>,
 }
 
 impl Gap {
@@ -289,6 +291,9 @@ impl Gap {
     pub fn word(&self, grid: &Grid, f: &Function, slot: Slot) -> Result<Sentence> {
         let b = &f.bindings[slot];
         let name = b.label.clone();
+        if let Some(w) = &self.alternative {
+            return Ok(w.clone());
+        }
         if !self.reasons.is_empty() {
             ensure!(
                 self.reasons.iter().fold(0, |sum, (bit, _)| sum | bit) == self.ways,
@@ -406,6 +411,7 @@ pub(super) struct Family<'a> {
     pub dots: BTreeMap<(Slot, Fact), Dot>,
     pub gaps: BTreeMap<(Slot, usize), Gap>,
     pub glyphs: BTreeMap<Fact, Ways>,
+    pub paired: Option<fresh::Return>,
 }
 
 impl<'a> Family<'a> {
@@ -521,6 +527,7 @@ impl<'a> Family<'a> {
                         state: g.state,
                         loss: Losses::default(),
                         reasons: vec![],
+                        alternative: None,
                     });
                     ensure!(
                         group.ways & bit == 0 && group.last == g.last && group.state == g.state,
@@ -564,6 +571,7 @@ impl<'a> Family<'a> {
                 );
             }
         }
+        family.paired = fresh::derive(f, grid, &mut family)?;
         Ok(family)
     }
 }

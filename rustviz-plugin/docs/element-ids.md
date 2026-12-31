@@ -123,6 +123,18 @@ analysis walk order. Use the issue to match them. A single
 entrance can collect transitions from two edges of a pattern
 candidate in the opposite order.
 
+For [two fresh suppliers](../steps/28-fresh.md) the end at
+the final call has one common `stem`, including its open ring.
+Its `OneEnd` lists the call offset and both issuing offsets in
+arm order. Read it with two `end_borrow` arrows. The higher tip
+has the first leg's support and the lower one has the second's.
+Each tip carries `ReleaseAt` for its own issuing offset and the
+common call. Even two tips aimed at the same name have different
+keys. On a common gap, links to both issues distinguish the
+incoming addresses. In the instruction proof `loans.joint`
+lists all indices reaching each common carrier’s region. On
+one visit only the selected issue is in `loans.issues`.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

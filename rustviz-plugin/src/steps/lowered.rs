@@ -5,6 +5,8 @@ mod borrowing;
 pub(super) use borrowing::access;
 mod flow;
 use flow::blocks;
+mod paired;
+pub(super) use paired::Pair;
 
 use super::formatting::instructions::Program as Formats;
 use super::vectors::instructions::Program as Vectors;
@@ -27,6 +29,8 @@ pub(super) struct Program {
     #[serde(skip)]
     pub vectors: Vectors,
     pub normal: Paths<Vec<usize>>,
+    #[serde(skip)]
+    pub pair: Option<Pair>,
     #[serde(skip)]
     pub switches: BTreeMap<mir::BasicBlock, flow::Switch>,
     #[serde(skip)]
@@ -438,7 +442,8 @@ fn instructions<'tcx>(
     forms: &Formats,
     vectors: &Vectors,
     controls: &BTreeSet<mir::Location>,
-) -> Check<()> {
+) -> Check<Option<(mir::Local, Span)>> {
+    let mut second = None;
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut receivers = BTreeMap::new();
     for &n in normal.iter().chain(cleanup) {
@@ -464,7 +469,10 @@ fn instructions<'tcx>(
             statement(tcx, b, s, cleanup)?;
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
-                if b.local_decls[dst].ty.is_ref() && !installed.insert(dst) {
+                if b.local_decls[dst].ty.is_ref()
+                    && !installed.insert(dst)
+                    && second.replace((dst, s.source_info.span)).is_some()
+                {
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
@@ -512,7 +520,9 @@ fn instructions<'tcx>(
             }
         }
     }
-    Ok(())
+    // A second installation is a debt, paid in full before
+    // acceptance by checking both paths and all their carriers.
+    Ok(second)
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Program> {
@@ -650,7 +660,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     }
     let (mut size, counts) = size(facts, snippet.lines().count())?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts)?;
-    instructions(
+    let second = instructions(
         tcx,
         b,
         &normal,
@@ -659,12 +669,18 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &vectors,
         &routes.controls,
     )?;
+    let pair = second
+        .map(|(local, span)| {
+            paired::read(b, &roots, &routes.paths, local).ok_or((SecondReference, span))
+        })
+        .transpose()?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Program {
         formats,
         vectors,
         arithmetic,
         normal: routes.paths,
+        pair,
         switches: routes.switches,
         controls: routes.controls,
         cleanup,

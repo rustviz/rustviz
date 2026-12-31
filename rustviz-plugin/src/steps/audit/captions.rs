@@ -14,6 +14,7 @@ pub(super) enum Fact {
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
     ReleaseAt(usize, usize),
+    OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
     Element(Id, usize),
@@ -414,6 +415,52 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 ),
                 BorrowKind::Mutable => ensure!(!still && text==format!("{call} has returned, so this mutable borrow of {target} ends here."),"wrong mutable end"),
                 BorrowKind::Reserved => ensure!(!still && text==format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),"wrong activation"),
+            }
+        }
+        Claim::OneReturn(call) => ensure!(
+            text == format!("{call} has returned. One immutable borrow ends here."),
+            "wrong number of ends"
+        ),
+        Claim::SelectedEnd(x) => ensure!(
+            text == format!("The immutable borrow of {x} ends here on this way."),
+            "wrong alternative"
+        ),
+        Claim::EitherOwner {
+            name,
+            first,
+            second,
+        } => ensure!(
+            text == format!("{name} is an immutable reference to {first} or {second}."),
+            "wrong owners"
+        ),
+        Claim::MaybeBorrowed {
+            owner,
+            holder,
+            moved,
+            mutable,
+        } => {
+            let by = format!("borrowed immutably by {holder}");
+            let (fact, consequence) = match moved {
+                None => (
+                    format!("{owner} may be {by}"),
+                    "borrow it mutably here".to_owned(),
+                ),
+                Some(line) => (
+                    format!(
+                        "{owner} may have moved on L{line}, so you can’t use {owner} here. \
+                             On the other way {owner} is {by}"
+                    ),
+                    format!("assign to {owner} either"),
+                ),
+            };
+            let rest = text.strip_prefix(&fact).context("wrong alternatives")?;
+            if *mutable {
+                ensure!(
+                    rest == format!(", so you can’t {consequence}."),
+                    "wrong restriction"
+                );
+            } else {
+                ensure!(rest == ".", "extra restriction on a fixed owner");
             }
         }
         Claim::MutableReference(name, referent) => {

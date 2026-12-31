@@ -1392,3 +1392,104 @@ fn both_names_and_remaining_borrows_are_visible() {
         });
     }
 }
+
+#[test]
+fn one_common_return_requires_both_tips_and_their_exact_support() {
+    with_compiler("28/either_owner", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for change in 0..11 {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            let d = Document::parse(text).unwrap();
+            let target = |kind: &str, bit: &str| {
+                d.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some(kind)
+                            && n.attribute("data-rv-ways") == Some(bit)
+                            && (kind == "stem"
+                                || n.attribute("data-rv-event") == Some("end_borrow"))
+                    })
+                    .unwrap()
+            };
+            let stem = target("stem", "3");
+            let top = target("arrow", "1");
+            let bottom = target("arrow", "2");
+            let mark = match change {
+                0..=4 => stem,
+                5..=7 => top,
+                _ => bottom,
+            };
+            let before = mark.range();
+            let ink = &text[before.clone()];
+            let replacement = match change {
+                0 | 5 | 8 => String::new(),
+                1 => ink.replace("data-rv-ways=\"3\"", "data-rv-ways=\"2\""),
+                2 => ink.replace("r=\"5\"", "r=\"6\""),
+                3 => ink.replace("One immutable borrow ends", "Two immutable borrows end"),
+                4 => {
+                    let x = stem
+                        .descendants()
+                        .find(|n| n.has_tag_name("circle"))
+                        .unwrap()
+                        .attribute("cx")
+                        .unwrap();
+                    ink.replace(&format!("cx=\"{x}\""), "cx=\"10\"")
+                }
+                6 => ink.replace("data-rv-ways=\"1\"", "data-rv-ways=\"3\""),
+                7 => ink.replace("of a ends", "of b ends"),
+                9 => ink.replace("data-rv-ways=\"2\"", "data-rv-ways=\"1\""),
+                _ => {
+                    let path = bottom
+                        .descendants()
+                        .find(|n| n.has_tag_name("polyline"))
+                        .unwrap()
+                        .attribute("points")
+                        .unwrap();
+                    let left = top
+                        .descendants()
+                        .find(|n| n.has_tag_name("polyline"))
+                        .unwrap()
+                        .attribute("points")
+                        .unwrap();
+                    ink.replace(path, left)
+                }
+            };
+            assert_ne!(ink, replacement, "{change}");
+            text.replace_range(before, &replacement);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{change}");
+        }
+    });
+}
+
+#[test]
+fn the_two_origins_and_any_missing_value_have_to_be_read_back() {
+    for (source, before, after) in [
+        ("28/either_owner", "reference to a or b", "reference to a"),
+        ("28/either_owner", "a may be borrowed", "a is borrowed"),
+        ("28/other_owner", "On the other way a", "On the other way b"),
+        (
+            "28/other_owner",
+            "can’t assign to a either",
+            "can assign to a",
+        ),
+        ("28/opposite_arms", "b may have moved", "b moved"),
+    ] {
+        with_compiler(source, |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(&file, &records, page::render(&file, &records)).unwrap();
+            let mut p = page::render(&file, &records);
+            let text = &mut p.timeline_panel;
+            assert!(text.contains(before), "{source} {before}");
+            *text = text.replace(before, after);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{source} {after}");
+        });
+    }
+}

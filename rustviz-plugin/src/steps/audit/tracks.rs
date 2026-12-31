@@ -51,6 +51,8 @@ pub(super) struct Geometry {
     pub bounds: Bounds,
     pub columns: Vec<Px>,
     pub rightmost_lane: Option<Px>,
+    /// Measured stem ring and tip height for the selected issue.
+    pub joint: Option<(Px, Px, Px)>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<Stamp, Px>,
@@ -128,6 +130,7 @@ impl Geometry {
                     }
                 })
                 .collect(),
+            joint: None,
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
             barriers: h.departures().map(|c| c.cut).collect(),
@@ -391,6 +394,7 @@ impl Geometry {
                 | Claim::Release { .. }
                 | Claim::Away { .. }
                 | Claim::Returned { .. }
+                | Claim::SelectedEnd(_)
         ) {
             attrs.push(("stroke-dasharray", "5 3"));
         }
@@ -415,6 +419,39 @@ impl Geometry {
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
                 "three visible dashes"
             );
+        }
+        if matches!(t.word.claim, Claim::SelectedEnd(_)) {
+            let (Call(_), Slot(slot)) = (t.from, t.to) else {
+                bail!("wrong issuing endpoints")
+            };
+            let (x, y, tip) = self.joint.take().context("no common ring")?;
+            let (to, h) = self.axis(slot, id)?;
+            ensure!(h == tip && x >= to + 76, "wrong owner or tip");
+            // Two 45 degree shoulders leave the open ring. Both
+            // the visible and the wider hit path start outside it.
+            let inside = if tip < y { y - 5 } else { y + 5 };
+            ensure!(
+                points == [(x - 5, inside), (x - 36, tip), (to + 6, tip)],
+                "detached or reversed tip"
+            );
+            leaf(
+                head,
+                "polygon",
+                &[
+                    ("class", "arrow-head"),
+                    ("points", "0,0 -9,-5 -9,5"),
+                    (
+                        "transform",
+                        &format!("translate({} {tip}) rotate(180.000)", to + 6),
+                    ),
+                ],
+            )?;
+            self.date(id, tip)?;
+            self.anchor(t.from, id, x + 40, y)?;
+            self.bounds.include(to - 6, x + 50);
+            self.spans.entry(tip).or_default().push((to, x));
+            self.spans.entry(y).or_default().push((x, x + 40));
+            return Ok(tip);
         }
         let ((a, y), b) = match (t.from, t.to) {
             (Slot(s), Slot(d)) => {
@@ -540,6 +577,7 @@ impl Geometry {
             "clipped diagram"
         );
         ensure!(self.pending.is_empty(), "missing sign");
+        ensure!(self.joint.is_none(), "unspent return stem");
         // Only the final input of a direct construction may share a
         // receipt. A split receipt shares only its own installation
         // and (in the indicated order) the one replacing drop.

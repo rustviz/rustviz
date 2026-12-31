@@ -7,6 +7,7 @@ use super::*;
 pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
     Return(Px),
+    Pass(Px),
     Lost(Px, bool),
     Open(Px, Px, Px, Ways, Option<Px>),
     Close(Px, Px, Px, Ways, Px),
@@ -18,6 +19,7 @@ impl Stop {
             Stop::Dot(y, ..)
             | Stop::Lost(y, _)
             | Stop::Return(y)
+            | Stop::Pass(y)
             | Stop::Open(y, ..)
             | Stop::Close(y, ..) => y,
         }
@@ -186,6 +188,10 @@ impl Lines {
                             "wrong cause of invalidation"
                         );
                         active = Some((at, Access::None));
+                    }
+                    Stop::Pass(_) => {
+                        let (_, prior) = active.context("tip outside owner's lifetime")?;
+                        active = Some((at, prior));
                     }
                     Stop::Return(_) => {
                         ensure!(

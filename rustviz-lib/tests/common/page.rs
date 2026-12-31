@@ -264,6 +264,9 @@ struct Question<'a> {
     fixed: bool,
     through: Option<bool>,
     active: Vec<Bytes>,
+    // The same owner can be moved on the other leg. Reading
+    // must meet the move, writing must meet both obstacles.
+    spent: Option<Bytes>,
     invalid: Option<Conflict>,
 }
 
@@ -298,6 +301,7 @@ impl Question<'_> {
         let mut expired = BTreeSet::new();
         let mut reasons = BTreeSet::new();
         let mut loan = false;
+        let mut moved = false;
         for err in &errors {
             let code = err["code"]["code"].as_str().unwrap_or("");
             let spans = err["spans"].as_array().unwrap();
@@ -370,7 +374,11 @@ impl Question<'_> {
             } else {
                 assert!(primary(&inserted), "{}", context());
                 match code {
-                    "E0381" | "E0382" if !self.read && self.invalid.is_none() => {}
+                    "E0382" if self.spent.as_ref().is_some_and(secondary) => {
+                        moved = true;
+                    }
+                    "E0381" | "E0382"
+                        if !self.read && self.invalid.is_none() && self.spent.is_none() => {}
                     "E0596" if mutable && self.fixed && !pointed => {}
                     "E0499" if mutable && self.active.iter().any(secondary) => {
                         loan = true;
@@ -386,7 +394,10 @@ impl Question<'_> {
             assert_eq!(expired.len(), c.lost.len(), "{}", context());
             assert_eq!(reasons, c.codes, "{}", context());
         }
-        if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
+        if self.spent.is_some() {
+            assert!(moved, "{}", context());
+            assert_eq!(loan, mutable, "{}", context());
+        } else if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
             assert!(loan, "{}", context());
         }
     }
@@ -500,6 +511,53 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .insert(slot, (a, name, token, reference, pointer, fixed))
                     .is_none());
             }
+            "stem" => {
+                assert_eq!(mask(mark, "data-rv-ways"), 3);
+                assert_eq!(details.pieces.len(), 4);
+                assert_eq!(details.items[0].fact["OneEnd"].as_array().unwrap().len(), 3);
+                let tips = group
+                    .children()
+                    .filter(|n| {
+                        n.attribute("data-rv-event") == Some("end_borrow")
+                            && n.attribute("data-rv-var") == Some(slot)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(tips.len(), 2);
+                let height = number(
+                    mark.children().find(|n| n.has_tag_name("circle")).unwrap(),
+                    "cy",
+                );
+                for (i, t) in tips.into_iter().enumerate() {
+                    let evidence = caption(t, source);
+                    assert_eq!(mask(t, "data-rv-ways"), 1 << i);
+                    assert_eq!(
+                        evidence.pieces,
+                        [
+                            details.pieces[0].clone(),
+                            details.pieces[2 + i].clone(),
+                            details.pieces[1].clone()
+                        ]
+                    );
+                    let shaft = t
+                        .children()
+                        .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+                        .unwrap();
+                    let points = shaft
+                        .attribute("points")
+                        .unwrap()
+                        .split_whitespace()
+                        .collect::<Vec<_>>();
+                    assert_eq!(points.len(), 3);
+                    let tip = points[2]
+                        .split_once(',')
+                        .unwrap()
+                        .1
+                        .parse::<usize>()
+                        .unwrap();
+                    assert_eq!(tip.abs_diff(height), 36);
+                    assert_eq!(tip < height, i == 0);
+                }
+            }
             "arrow" => {
                 assert!(mark.has_attribute("data-rv-to"));
                 assert!(mark.has_attribute("data-rv-event"));
@@ -583,8 +641,28 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let shift = f.heading.first - heading;
                 let mut active = vec![];
                 let mut invalid = None;
+                let mut spent = None;
                 let active_mut = sentence.contains(" is borrowed mutably by ");
-                if sentence.contains(" is borrowed immutably by ")
+                if sentence.contains(" may be borrowed immutably by ")
+                    || sentence.contains(". On the other way ")
+                {
+                    assert_eq!(mask(mark, "data-rv-ways"), 3);
+                    let both = sentence.contains(" may have moved on L");
+                    assert_eq!(details.pieces.len(), 4 + usize::from(both));
+                    assert_eq!(issues[slot], details.pieces[3]);
+                    active.push(source.bytes(shift, issues[slot][0]));
+                    if both {
+                        let [site] = details.pieces[4][..] else {
+                            panic!("missing other leg")
+                        };
+                        assert_eq!(
+                            source.token(site).trim_start_matches("r#"),
+                            spelling.trim_start_matches("r#")
+                        );
+                        assert!(sentence.contains(&format!("L{},", site[0])));
+                        spent = Some(source.bytes(shift, site));
+                    }
+                } else if sentence.contains(" is borrowed immutably by ")
                     || sentence.contains(" has reserved a mutable borrow of ")
                     || active_mut
                 {
@@ -660,7 +738,26 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         Some("full_privilege_uninit")
                     );
                 } else if reference && sentence.contains(" is an immutable reference to ") {
-                    assert!(matches!(details.pieces.len(), 1 | 2));
+                    if details.pieces.len() >= 4 {
+                        assert_eq!(mask(mark, "data-rv-ways"), 3);
+                        let n = details.pieces.len() - 2;
+                        assert_eq!(n, if sentence.contains(" or ") { 3 } else { 2 });
+                        for i in 0..2 {
+                            let [site] = details.pieces[n + i][..] else {
+                                panic!("missing issue")
+                            };
+                            let [owner] = details.pieces[1 + i % (n - 1)][..] else {
+                                panic!("missing owner")
+                            };
+                            assert_eq!(
+                                source.token(site).trim_start_matches("r#"),
+                                source.token(owner).trim_start_matches("r#")
+                            );
+                            assert!(issues.values().any(|a| a.contains(&site)));
+                        }
+                    } else {
+                        assert!(matches!(details.pieces.len(), 1 | 2));
+                    }
                 } else {
                     assert_eq!(details.pieces.len(), 1 + usize::from(other.is_some()));
                 }
@@ -677,7 +774,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     s => panic!("unknown line state {s}"),
                 };
                 if !active.is_empty() && other.is_none() {
-                    assert_eq!(read, !active_mut);
+                    assert_eq!(read, !active_mut && spent.is_none());
                     assert!(!exclusive);
                 }
                 if invalid.is_some() {
@@ -692,6 +789,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         sentence.ends_with(&format!("You can read or write through {label}.")),
                     ),
                     active,
+                    spent,
                     invalid,
                 };
                 // The gap from visible rows a through b offers insertion

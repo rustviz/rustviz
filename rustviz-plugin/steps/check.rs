@@ -32,6 +32,7 @@ mod direct;
 mod ends;
 mod matching;
 mod page;
+mod paired;
 mod results;
 mod suppliers;
 

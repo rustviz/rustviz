@@ -43,6 +43,11 @@ pub(super) struct Evidence {
     activations: BTreeMap<usize, [usize; 2]>,
     /// Destination local -> path from the supplier region to its region.
     flows: BTreeMap<usize, Vec<usize>>,
+    /// For a local reached from two fresh alternatives, the
+    /// complete borrow indices reaching its region on the graph.
+    /// `issues` still describes only this visit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    joint: BTreeMap<usize, BTreeSet<usize>>,
     /// Formal inputs for all shared arguments, including literals.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     formals: Vec<calls::Formal>,
@@ -59,6 +64,7 @@ impl Evidence {
             && self.activations.is_empty()
             && self.forwarded.is_empty()
             && self.flows.is_empty()
+            && self.joint.is_empty()
             && self.formals.is_empty()
             && self.formatting.is_empty()
             && self.arguments.is_empty()
@@ -176,6 +182,7 @@ impl Carrier {
 struct Walk<'a, 'tcx> {
     file: &'a super::File,
     visits: &'a [super::control::Visit],
+    pair: Option<&'a crate::steps::lowered::Pair>,
     live: relations::Live,
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
@@ -287,9 +294,22 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     if m.program.switches.is_empty() && reserved.len() != map.len() {
         return Err(bad(0, "issue outside the walk"));
     }
+    if let Some(pair) = &m.program.pair {
+        let [turn] = h.turns.as_slice() else {
+            return Err(Error::Choices);
+        };
+        if !pair
+            .issues
+            .get(turn.arm)
+            .is_some_and(|p| m.path.contains(p))
+        {
+            return Err(bad(0, "wrong arm at issue"));
+        }
+    }
     let mut walk = Walk {
         file: m.file,
         visits: &m.visits,
+        pair: m.program.pair.as_ref(),
         live: relations::Live::default(),
         facts: m.facts,
         outline: &m.outline,

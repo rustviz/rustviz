@@ -106,7 +106,7 @@ fn last_use_on_one_leg_or_beyond_the_join() {
         ledger(&examples),
         [
             ("here", "Inside"),
-            ("two", "Outside"),
+            ("two", "Inside"),
             ("bridge", "Outside"),
             ("read", "Inside")
         ]

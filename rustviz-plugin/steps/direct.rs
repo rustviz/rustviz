@@ -92,7 +92,7 @@ fn a_borrow_before_the_switch_ends_before_both_arms() {
             ("take", "Inside"),
             ("plain", "Inside"),
             ("holder", "Inside"),
-            ("carried", "Outside"),
+            ("carried", "Inside"),
             ("after", "Inside")
         ]
     );

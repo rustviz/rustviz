@@ -1,5 +1,6 @@
 //! The extra rule applies only to functions with a written choice.
 //! Count completions structurally, before any history is expanded.
+mod fresh;
 use super::*;
 use crate::steps::{
     history::{Label, Selector},
@@ -321,6 +322,7 @@ pub(super) fn check(
     body: &Scope,
     bindings: &[Binding],
     discards: &[Site],
+    second: Option<Span>,
     at: Span,
 ) -> Check<usize> {
     if !discards.is_empty() {
@@ -336,6 +338,12 @@ pub(super) fn check(
         {
             return Err((Name, at));
         }
+    }
+    if fresh::pair(body, bindings) {
+        return Ok(2);
+    }
+    if let Some(span) = second {
+        return Err((SecondReference, span));
     }
     let position =
         if body.ends_in_return() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {

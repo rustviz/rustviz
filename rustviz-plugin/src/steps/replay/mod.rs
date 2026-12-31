@@ -238,6 +238,13 @@ impl<'tcx> Machine<'_, 'tcx> {
             Input::From(i) => match self.events[i].action {
                 Call { path, .. } => path,
                 Read { source, .. } => source.token,
+                Borrow { source, access, .. }
+                    if self.program.pair.is_some()
+                        && access.direct_shared()
+                        && leaf.start < source.token.start =>
+                {
+                    source.token
+                }
                 _ => return Err(Error::Operand),
             },
         };
@@ -291,6 +298,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                 },
             );
             self.events[receipt].arm_value = leaf;
+            if leaf.is_some() {
+                self.delivery(dst, receipt)?;
+            }
             self.named[slot] = Some(receipt);
             self.last_store = Some((target.token, row));
         } else if self.scratch[dst.index()].replace(value).is_some() {

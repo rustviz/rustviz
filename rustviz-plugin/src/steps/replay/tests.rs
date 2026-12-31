@@ -910,3 +910,87 @@ fn an_address_can_have_two_departing_names_on_one_way() {
         }
     });
 }
+
+#[test]
+fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("28/either_owner", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "either")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let family = values::evaluate(&f).unwrap();
+        let program = || lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        check(tcx, &file, def, &f, &family, &program()).unwrap();
+        for n in 0..7 {
+            let mut p = program();
+            let pair = p.pair.as_mut().unwrap();
+            match n {
+                0 => pair.issues[1] = pair.issues[0],
+                1 => pair.joint[1] = pair.joint[0],
+                2 => pair.joint[0] = pair.joint[1],
+                3 => pair.owners.swap(0, 1),
+                4 => pair.owners[1] = pair.owners[0],
+                5 => pair.issues.swap(0, 1),
+                _ => p.pair = None,
+            }
+            assert!(check(tcx, &file, def, &f, &family, &p).is_err(), "{n}");
+        }
+        for way in 0..2 {
+            let mut wrong = values::evaluate(&f).unwrap();
+            let h = wrong.values_mut().nth(way).unwrap();
+            let g = h.gaps.iter_mut().find(|g| g.first == 10).unwrap();
+            assert_eq!(g.slots[way + 1].demands.len(), 1);
+            g.slots[way + 1].demands.clear();
+            assert!(matches!(
+                check(tcx, &file, def, &f, &wrong, &program()),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}
+
+#[test]
+fn a_common_coercion_preserves_the_supplier_and_the_actual_join() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("28/at_match", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "annotated")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut h = values::evaluate(&f).unwrap();
+        let mut p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let evidence = check(tcx, &file, def, &f, &h, &p).unwrap();
+        let [temporary, holder, _] = p.pair.as_ref().unwrap().joint[..] else {
+            panic!("coercion")
+        };
+        assert_eq!(holder.index(), p.roots[3].local);
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let join = p.switches.values().next().unwrap().join;
+        let S::Assign(a) = &facts.body[join].statements[0].kind else {
+            panic!("assignment")
+        };
+        assert!(
+            a.0.as_local() == Some(holder)
+                && matches!(a.1,Rvalue::Ref(_,mir::BorrowKind::Shared,l) if l.local==temporary)
+        );
+        for w in evidence.iter() {
+            let o = &w.value.observed;
+            let t = &o.turns[0];
+            assert!(matches!(o.events[t.end-1].action,Write{target,..} if target.slot==3));
+            assert!(matches!(o.events[t.end].action, Inspect { slot: 3, .. }));
+        }
+        p.pair.as_mut().unwrap().joint.remove(0);
+        assert!(check(tcx, &file, def, &f, &h, &p).is_err());
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        h.values_mut().next().unwrap().turns[0].end -= 1;
+        assert!(matches!(
+            check(tcx, &file, def, &f, &h, &p),
+            Err(Error::Different { .. })
+        ));
+    });
+}

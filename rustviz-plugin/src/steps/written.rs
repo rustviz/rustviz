@@ -437,6 +437,9 @@ struct Reader<'a, 'tcx> {
     transfers: BTreeMap<usize, usize>,
     changes: Vec<usize>,
     references: BTreeSet<Slot>,
+    // A second installation must be accounted for by the complete
+    // choice before it can pass the source rule.
+    second: Option<Span>,
     pending: Vec<(Slot, usize, Span)>,
 }
 
@@ -835,7 +838,10 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn installation(&mut self, slot: Slot, span: Span) -> Check<()> {
-        if self.bindings[slot].ty.is_reference() && !self.references.insert(slot) {
+        if self.bindings[slot].ty.is_reference()
+            && !self.references.insert(slot)
+            && self.second.replace(span).is_some()
+        {
             return Err((SecondReference, span));
         }
         Ok(())
@@ -1101,6 +1107,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         transfers: BTreeMap::new(),
         changes: vec![],
         references: BTreeSet::new(),
+        second: None,
         pending: vec![],
     };
     let e = body.value;
@@ -1136,7 +1143,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, block.span));
     }
     let ways = if r.branching {
-        branches::check(&scope, &r.bindings, &r.discards, block.span)?
+        branches::check(&scope, &r.bindings, &r.discards, r.second, block.span)?
+    } else if let Some(span) = r.second {
+        return Err((SecondReference, span));
     } else {
         1
     };

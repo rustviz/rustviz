@@ -6,7 +6,7 @@
 use super::{model::*, *};
 use crate::steps::{
     paths::Paths,
-    words::{Claim, Exit},
+    words::{Claim, Exit, Referent},
 };
 use history::{Action, Fork, Label, State};
 use std::collections::{BTreeSet, VecDeque};
@@ -31,6 +31,10 @@ pub(super) struct Trail {
 
 pub(super) enum Stage {
     Point(Moment),
+    Return {
+        stem: Word,
+        tips: Box<[(Ways, Moment); 2]>,
+    },
     Split {
         fork: Fork,
         slots: Vec<Slot>,
@@ -167,6 +171,9 @@ struct States {
     full: bool,
     empty: bool,
     losses: BTreeMap<usize, Site>,
+    // One incoming address, or the one address a name is
+    // keeping alive on this owner. Keep written order.
+    addresses: BTreeMap<usize, Site>,
 }
 
 impl States {
@@ -179,6 +186,39 @@ impl States {
                     unreachable!()
                 };
                 self.losses.insert(source.token.start, source.token);
+            }
+        }
+    }
+
+    fn at_gap(&mut self, h: &History, a: &history::Answer) {
+        self.add(h, a.state);
+        let State::Full(receipt) = a.state else {
+            return;
+        };
+        let id = if let Some(r) = h.shared.references.get(&receipt) {
+            let history::Origin::Issue(k) = r.origin else {
+                return;
+            };
+            k
+        } else if let [history::Demand {
+            issue,
+            by: history::Holder::Named { .. },
+        }] = a.demands.as_slice()
+        {
+            *issue
+        } else {
+            return;
+        };
+        let Action::Borrow { source, .. } = h.events[id].action else {
+            unreachable!()
+        };
+        self.addresses.insert(source.token.start, source.token);
+    }
+
+    fn addresses(&self, word: &mut Word) {
+        for &site in self.addresses.values() {
+            if !word.pieces.contains(&site) {
+                word.pieces.push(site)
             }
         }
     }
@@ -205,6 +245,56 @@ impl States {
         let (interval, rest) = intervals.split_first_mut().unwrap();
         let fact = Fact::Gap(interval.first, s);
         interval.word.fact = fact;
+        if let [other] = &*rest {
+            let a = &interval.word;
+            let b = &other.word;
+            // Only one returning borrow. Its two issuing sites
+            // can even name the same owner.
+            if let (
+                2,
+                Claim::Reference(name, Referent::Local(left)),
+                Claim::Reference(_, Referent::Local(right)),
+            ) = (self.addresses.len(), &a.claim, &b.claim)
+            {
+                let mut word = a.clone();
+                for &site in &b.pieces {
+                    word = word.also(site)
+                }
+                if left != right {
+                    word.claim = Claim::EitherOwner {
+                        name: name.clone(),
+                        first: left.clone(),
+                        second: right.clone(),
+                    };
+                }
+                self.addresses(&mut word);
+                interval.word = word;
+                return;
+            }
+            let possible = match (&a.claim, &b.claim) {
+                (Claim::Borrowed { .. }, Claim::Full(..) | Claim::Lost { .. }) => Some(a),
+                (Claim::Full(..) | Claim::Lost { .. }, Claim::Borrowed { .. }) => Some(b),
+                _ => None,
+            };
+            if let Some(w) = possible {
+                let Claim::Borrowed { owner, holders, .. } = &w.claim else {
+                    unreachable!()
+                };
+                let mut word = Word {
+                    fact,
+                    pieces: w.pieces.clone(),
+                    claim: Claim::MaybeBorrowed {
+                        owner: owner.clone(),
+                        holder: holders[0].clone(),
+                        moved: self.dates(lines).first().copied(),
+                        mutable: f.bindings[s].mutable,
+                    },
+                };
+                self.addresses(&mut word);
+                interval.word = self.link(word);
+                return;
+            }
+        }
         if let Claim::Borrowed { until, .. } = &mut interval.word.claim {
             for i in rest {
                 let Claim::Borrowed { until: ends, .. } = &i.word.claim else {
@@ -219,6 +309,9 @@ impl States {
             }
             until.sort_unstable();
             until.dedup();
+            if self.addresses.len() == 2 {
+                self.addresses(&mut interval.word);
+            }
             return;
         }
         if f.bindings[s].ty.is_reference() {
@@ -341,9 +434,56 @@ impl Fold {
                 *self.gap_paths.entry(i.first).or_default() |= bit;
                 let (intervals, states) = self.gaps.entry((slot, i.first)).or_default();
                 intervals.push(i);
-                states.add(h, answer.state);
+                states.at_gap(h, answer);
             }
         }
+    }
+
+    // End anchors agree at the return of the common call. The
+    // issuing occurrences, and only those, select the two tips.
+    fn either(visits: &mut [&mut Visit<'_>]) -> Option<Stage> {
+        let [a, b] = visits else { return None };
+        let end = |v: &Visit<'_>| {
+            let Next::Mark(m) = v.steps.front()? else {
+                return None;
+            };
+            let t = m.arrow.as_ref()?;
+            let Fact::ReleaseAt(issue, anchor) = t.word.fact else {
+                return None;
+            };
+            let Claim::Returned { call, .. } = &t.word.claim else {
+                return None;
+            };
+            Some((issue, anchor, call.clone()))
+        };
+        let (left, anchor, call) = end(a)?;
+        let (right, other, _) = end(b)?;
+        if left == right || anchor != other {
+            return None;
+        }
+        let tip = |v: &mut Visit<'_>| {
+            let Some(Next::Mark(mut m)) = v.steps.pop_front() else {
+                unreachable!()
+            };
+            let word = &mut m.arrow.as_mut().unwrap().word;
+            let Claim::Returned { owner, .. } = &word.claim else {
+                unreachable!()
+            };
+            word.claim = Claim::SelectedEnd(owner.clone());
+            m.dots[0].words[0] = word.clone();
+            (v.bit, m)
+        };
+        let tips = Box::new([tip(a), tip(b)]);
+        let links = |i: usize| &tips[i].1.arrow.as_ref().unwrap().word.pieces;
+        let stem = Word::new(
+            Fact::OneEnd(anchor, left, right),
+            Claim::OneReturn(call),
+            links(0)[0],
+        )
+        .also(links(0)[2])
+        .also(links(0)[1])
+        .also(links(1)[1]);
+        Some(Stage::Return { stem, tips })
     }
 
     fn common(&mut self, visits: &mut [&mut Visit<'_>], lines: &Lines, ways: Ways) -> Moment {
@@ -454,6 +594,10 @@ impl Fold {
                     break;
                 }
                 Some(Next::Mark(_)) => {
+                    if let Some(ret) = Self::either(visits) {
+                        out.stages.push(ret);
+                        continue;
+                    }
                     let m = self.common(visits, lines, ways);
                     for d in &m.dots {
                         out.widths.entry(d.slot).or_insert(1);

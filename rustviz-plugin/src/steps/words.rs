@@ -373,6 +373,20 @@ pub enum Claim {
         owner: String,
         still: bool,
     },
+    /// One named reference, two possible issuing arms.
+    OneReturn(String),
+    SelectedEnd(String),
+    EitherOwner {
+        name: String,
+        first: String,
+        second: String,
+    },
+    MaybeBorrowed {
+        owner: String,
+        holder: String,
+        moved: Option<usize>,
+        mutable: bool,
+    },
     Reference(String, Referent),
     MutableReference(String, Referent),
     Borrowed {
@@ -596,6 +610,36 @@ impl Claim {
                     BorrowKind::Reserved => format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),
                 }
             }
+            OneReturn(call) => format!("{call} has returned. One immutable borrow ends here."),
+            SelectedEnd(owner) => format!("The immutable borrow of {owner} ends here on this way."),
+            EitherOwner {
+                name,
+                first,
+                second,
+            } => format!("{name} is an immutable reference to {first} or {second}."),
+            MaybeBorrowed {
+                owner,
+                holder,
+                moved,
+                mutable,
+            } => match moved {
+                None => {
+                    let limit = if *mutable {
+                        ", so you can’t borrow it mutably here"
+                    } else {
+                        ""
+                    };
+                    format!("{owner} may be borrowed immutably by {holder}{limit}.")
+                }
+                Some(line) => {
+                    let limit = if *mutable {
+                        format!(", so you can’t assign to {owner} either")
+                    } else {
+                        String::new()
+                    };
+                    format!("{owner} may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is borrowed immutably by {holder}{limit}.")
+                }
+            },
             Reference(name, referent) | MutableReference(name, referent) => {
                 let object = match referent {
                     Referent::Local(x) => x.clone(),

@@ -15,6 +15,8 @@ pub(super) enum Fact {
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
     ReleaseAt(usize, usize),
+    /// One returning call, followed by its two possible issue sites.
+    OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
     Element(Id, usize),
@@ -100,9 +102,10 @@ impl Arrow {
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
             Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
-            Claim::Borrow { .. } | Claim::Release { .. } | Claim::Away { .. } => {
-                Some(Borrowing::SHARED)
-            }
+            Claim::Borrow { .. }
+            | Claim::Release { .. }
+            | Claim::Away { .. }
+            | Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
             _ => None,
         }
     }

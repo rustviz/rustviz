@@ -198,6 +198,73 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    // A choice can end in a shared coercion of the entire result.
+    // The arms have delivered their values to the first common local.
+    // A pure chain of reborrows immediately installs just that value
+    // in the binding. Include the delivery in the arm's public events
+    // but keep both the actual join and the actual write point.
+    pub(super) fn delivery(&mut self, dst: Local, receipt: Id) -> Check<()> {
+        let Some(pair) = &self.program.pair else {
+            return Ok(());
+        };
+        let Some(&first) = pair.joint.first() else {
+            return Err(Error::Destination);
+        };
+        if first == dst {
+            return Ok(());
+        }
+        let [visit] = self.visits.as_slice() else {
+            return Err(Error::Choices);
+        };
+        let [turn] = self.turns.as_mut_slice() else {
+            return Err(Error::Choices);
+        };
+        let e = &self.events[receipt];
+        let Write {
+            target,
+            input: Input::From(issue),
+        } = e.action
+        else {
+            return Err(Error::Destination);
+        };
+        if target.slot != pair.holder
+            || e.arm_value.is_none()
+            || turn.end != receipt
+            || issue + 1 != receipt
+            || !matches!(self.events[issue].action, Borrow { .. })
+            || self.points[issue] > visit.after
+            || !self.open.is_empty()
+        {
+            return Err(Error::Order);
+        }
+        let mut from = first;
+        for loc in self
+            .path
+            .get(visit.after..self.points[receipt])
+            .ok_or(Error::Order)?
+        {
+            let Some(S::Assign(a)) = self.body[loc.block]
+                .statements
+                .get(loc.statement_index)
+                .map(|s| &s.kind)
+            else {
+                return Err(Error::Destination);
+            };
+            let Rvalue::Ref(_, mir::BorrowKind::Shared, p) = a.1 else {
+                return Err(Error::Destination);
+            };
+            if p.local != from || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) {
+                return Err(Error::Destination);
+            }
+            from = a.0.as_local().ok_or(Error::Destination)?;
+        }
+        if from != dst {
+            return Err(Error::Destination);
+        }
+        turn.end = receipt + 1;
+        Ok(())
+    }
+
     // Between the previous public effect and the next one there
     // can be private work, or a change of arm with no public event.
     // An index n means just after n MIR operations on this visit.
@@ -325,8 +392,9 @@ struct Witnesses {
     used: bool,
     installed: bool,
     invalid: bool,
-    // Through a join one demanded name still has a single static
-    // supplier in this class. Its event numbers can differ.
+    // Normally the same written suppliers on every arrival,
+    // though the local event numbers can differ. For two fresh
+    // suppliers we check each case first, then take the union.
     holders: Option<Vec<Held>>,
 }
 
@@ -343,8 +411,81 @@ enum Keeping {
     Waiting { argument: Site, call: Site },
 }
 
+// On either arm the only possible demand is from the store
+// to the common read of the fresh address. Check the owner as
+// well as the identity of the actual installation on that arm.
+struct Fresh {
+    owner: Slot,
+    saved: Id,
+    read: Id,
+    demand: Demand,
+}
+
+impl Fresh {
+    fn on(pair: &lowered::Pair, h: &History, arm: usize) -> Check<Self> {
+        let [t] = h.turns.as_slice() else {
+            return Err(Error::Choices);
+        };
+        if t.arm != arm || arm >= 2 || h.shared.loans.len() != 1 || h.shared.references.len() != 1 {
+            return Err(Error::Choices);
+        }
+        let (&issue, loan) = h.shared.loans.first_key_value().ok_or(Error::Ownership)?;
+        let (&saved, r) = h
+            .shared
+            .references
+            .first_key_value()
+            .ok_or(Error::Ownership)?;
+        let reads_holder = |e: &Event| {
+            matches!(e.action, Read { source, receipt, .. }
+                if source.slot == pair.holder && receipt == saved)
+        };
+        let read = h
+            .events
+            .iter()
+            .position(reads_holder)
+            .ok_or(Error::Ownership)?;
+        if loan.owner != pair.owners[arm]
+            || r.slot != pair.holder
+            || r.origin != Origin::Issue(issue)
+            || t.start > issue
+            || issue >= saved
+            || saved >= t.end
+            || t.end > read
+        {
+            return Err(Error::Ownership);
+        }
+        Ok(Self {
+            owner: loan.owner,
+            saved,
+            read,
+            demand: Demand {
+                issue,
+                by: Holder::Named {
+                    slot: r.slot,
+                    receipt: saved,
+                },
+            },
+        })
+    }
+
+    fn check(&self, g: &Gap) -> Check<()> {
+        let expected =
+            (self.saved < g.cut && g.cut <= self.read).then_some((self.owner, &self.demand));
+        let actual = g
+            .active
+            .iter()
+            .zip(&g.slots)
+            .flat_map(|(&s, a)| a.demands.iter().map(move |d| (s, d)));
+        if actual.eq(expected) {
+            Ok(())
+        } else {
+            Err(Error::Ownership)
+        }
+    }
+}
+
 impl Witnesses {
-    fn holds(&mut self, h: &History, a: &Answer) -> Check<()> {
+    fn holds(&mut self, h: &History, a: &Answer, fresh: bool) -> Check<()> {
         self.invalid |= a.invalid.is_some();
         let mut all = Vec::new();
         for d in &a.demands {
@@ -402,7 +543,9 @@ impl Witnesses {
                 by,
             });
         }
-        if let Some(expected) = &self.holders {
+        if fresh {
+            self.holders.get_or_insert_with(Vec::new).extend(all);
+        } else if let Some(expected) = &self.holders {
             if *expected != all {
                 return Err(Error::Choices);
             }
@@ -428,7 +571,15 @@ pub(super) fn join(
         if path.value.cuts.len() != h.gaps.len() {
             return Err(Error::Scope);
         }
+        let fresh = program
+            .pair
+            .as_ref()
+            .map(|pair| Fresh::on(pair, h, i))
+            .transpose()?;
         for (g, &cut) in h.gaps.iter().zip(&path.value.cuts) {
+            if let Some(f) = &fresh {
+                f.check(g)?;
+            }
             let frontier = visits.entry((g.first, g.last)).or_insert_with(|| Frontier {
                 points: BTreeMap::new(),
                 slots: g
@@ -458,7 +609,7 @@ pub(super) fn join(
                 // For a full, unborrowed value only a future use
                 // prevents a take. The waiting inputs are checked
                 // separately and themselves prevent a take.
-                w.holds(h, a)?;
+                w.holds(h, a, fresh.is_some())?;
                 w.used |= matches!(a.state, State::Full(_))
                     && a.demands.is_empty()
                     && a.take == Some(false);

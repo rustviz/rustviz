@@ -356,6 +356,10 @@ on the skip. Can you copy `r` below the join? What about after
 can have several copies. In [read_again](rustviz-plugin/steps/27/read_again.rs)
 compare `let q = &x;` with `let q = r;`. Does the same borrow
 end on the skip?
+[Two fresh borrows](rustviz-plugin/steps/28-fresh.md) can supply
+one reference. In [either](rustviz-plugin/steps/28/either_owner.rs)
+follow the two tips of the dashed arrow after `show`. Only one tip
+belongs to each way. Why can you read `a` just above that call?
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

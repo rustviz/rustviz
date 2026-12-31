@@ -135,6 +135,7 @@ struct Ink<'a> {
     arrows: Vec<(Ways, Mark<'a>)>,
     glyphs: Vec<(Ways, Mark<'a>)>,
     signs: BTreeMap<Px, Vec<Px>>,
+    joint: Option<(Px, Px)>,
 }
 
 impl<'a> Ink<'a> {
@@ -235,6 +236,48 @@ impl<'a> Ink<'a> {
         family: &mut Family<'_>,
     ) -> Result<()> {
         let ways = mark.ways()?;
+        if mark.kind == "stem" {
+            let pair = family
+                .paired
+                .as_ref()
+                .context("stem without two suppliers")?;
+            ensure!(ways == 3, "common stem on only one arm");
+            mark.subject(grid, m.owner, &family.visits[0].c, Subject::Call(pair.call))?;
+            mark.dates(grid, pair.row, pair.row)?;
+            mark.caption()?.verify(grid, [&pair.stem])?;
+            mark.tag.finish()?;
+            let [hit, shaft, ring] = children(mark.el)?;
+            let mut c = Tag::open(ring, "circle")?;
+            let (x, y) = (c.coord("cx")?, c.coord("cy")?);
+            c.expect("r", "5")?;
+            c.expect("fill", "var(--rv-bg)")?;
+            c.expect("stroke", "var(--rv-arrow)")?;
+            c.expect("stroke-width", "2")?;
+            c.finish()?;
+            ensure!(
+                !ring.has_children() && self.joint.replace((x, y)).is_none(),
+                "extra ink at stem"
+            );
+            let path = format!("{},{y} {x},{y}", x + 30);
+            leaf(
+                hit,
+                "polyline",
+                &[("class", "hit"), ("points", &path), ("stroke-width", "11")],
+            )?;
+            leaf(
+                shaft,
+                "polyline",
+                &[
+                    ("class", "shaft arrow-shaft"),
+                    ("points", &path),
+                    ("stroke-width", "2"),
+                    ("stroke-dasharray", "5 3"),
+                ],
+            )?;
+            grid.use_track(pair.row, y)?;
+            self.reserve(y, Use::Transfer, ways)?;
+            return Ok(());
+        }
         if matches!(mark.kind, "arrow" | "fn") {
             let fact = mark.caption()?.items[0].fact;
             ensure!(
@@ -398,6 +441,36 @@ impl<'a> Ink<'a> {
         Ok(bounds)
     }
 
+    fn paired(&self, family: &mut Family<'_>, axes: &[Px]) -> Result<()> {
+        let Some(pair) = &family.paired else {
+            return Ok(());
+        };
+        let (x, y) = self
+            .joint
+            .context("two returns without their common stem")?;
+        let last = pair.owners[0].max(pair.owners[1]);
+        ensure!(
+            x == axes[last] + 76
+                && axes.get(last + 1).is_some_and(|&c| c > x + 56)
+                && self
+                    .signs
+                    .get(&y)
+                    .is_some_and(|signs| signs.as_slice() == [x + 40]),
+            "obstructed return or missing common call sign"
+        );
+        for i in 0..2 {
+            let at = if i == 0 { y - 36 } else { y + 36 };
+            ensure!(
+                self.marks.get(&at) == Some(&(Use::Step(pair.keys[i]), 1 << i)),
+                "wrong tip height or support"
+            );
+            family.visits[i].geo.joint = Some((x, y, at));
+            // At this height the other visit only continues straight.
+            family.visits[1 - i].stops[pair.owners[i]].push(Stop::Pass(at));
+        }
+        Ok(())
+    }
+
     fn route(
         &self,
         bit: Ways,
@@ -486,7 +559,7 @@ pub(super) fn read(
         let z = match mark.kind {
             "connector" | "rail" | "line" => 0,
             "leg" | "fork" => 1,
-            "arrow" => 2,
+            "arrow" | "stem" => 2,
             "dot" => 3,
             "fn" => 4,
             _ => bail!("unexpected branch mark"),
@@ -497,6 +570,7 @@ pub(super) fn read(
     }
     ensure!(family.dots.is_empty(), "missing branch dot");
     area = ink.lanes(grid, &family, &mut centers, area)?;
+    ink.paired(&mut family, &centers)?;
     // Check the whole row of 20 by 26 hit rectangles, before
     // selecting visits. Different tracks are at least 36 apart.
     for xs in ink.signs.values_mut() {

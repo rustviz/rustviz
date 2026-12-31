@@ -278,6 +278,9 @@ impl Artist<'_> {
         for a in &fig.arrows {
             self.arrow(a);
         }
+        for t in &fig.stems {
+            self.stem(t);
+        }
         for d in &fig.dots {
             self.dot(d);
         }
@@ -488,6 +491,15 @@ impl Artist<'_> {
         }
         let attrs = self.attributes("fn", s.row, s.row, &s.item.words) + &masks(s.ways);
         write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="{}" y="{}">ƒ</text></g>"#,s.x-10,s.y-13,s.x,s.y+6).unwrap();
+    }
+
+    fn stem(&mut self, t: &At<Stem>) {
+        let who = self.subject(t.item.from);
+        let attrs = self.attributes("stem", t.row, t.row, std::slice::from_ref(&t.item.word))
+            + &masks(t.ways);
+        let (x, y) = (t.x, t.y);
+        let path = format!("{},{y} {x},{y}", x + 30);
+        write!(self.out,r#"<g {attrs} {who}><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="2" stroke-dasharray="5 3"/><circle cx="{x}" cy="{y}" r="5" fill="var(--rv-bg)" stroke="var(--rv-arrow)" stroke-width="2"/></g>"#).unwrap();
     }
 
     fn arrow(&mut self, a: &At<Route>) {

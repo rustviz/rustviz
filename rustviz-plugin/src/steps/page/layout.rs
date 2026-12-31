@@ -70,6 +70,13 @@ pub(super) struct Route {
     pub arrow: Arrow,
     pub start: usize,
     pub end: usize,
+    // Upper or lower tip at one returning call.
+    upper: Option<bool>,
+}
+
+pub(super) struct Stem {
+    pub from: Port,
+    pub word: Word,
 }
 
 pub(super) struct Figure {
@@ -82,6 +89,7 @@ pub(super) struct Figure {
     pub signs: Vec<At<Sign>>,
     pub lines: Vec<Stroke>,
     pub junctions: Vec<Junction>,
+    pub stems: Vec<At<Stem>>,
 }
 
 pub(super) struct Scene {
@@ -143,6 +151,7 @@ impl Route {
             arrow: a,
             start,
             end,
+            upper: None,
         }
     }
 
@@ -156,7 +165,10 @@ impl Route {
 
     pub fn points(&self, y: usize) -> Vec<(usize, usize)> {
         let (a, b) = (self.start, self.end);
-        if a == b {
+        if let Some(upper) = self.upper {
+            let at = if upper { y + PITCH - 5 } else { y + 5 - PITCH };
+            vec![(a - 5, at), (a - PITCH, y), (b + 6, y)]
+        } else if a == b {
             vec![
                 (a - 4, y - 3),
                 (a - 15, y - 10),
@@ -377,6 +389,7 @@ impl Plan {
             signs: vec![],
             lines: vec![],
             junctions: vec![],
+            stems: vec![],
         };
         for (row, tracks) in self.rows {
             for (index, t) in tracks.into_iter().enumerate() {

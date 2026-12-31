@@ -179,7 +179,7 @@ impl Live {
     }
 }
 
-pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) -> Check<()> {
+pub(super) fn origins(w: &mut Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) -> Check<()> {
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
         graph
@@ -215,18 +215,46 @@ pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) 
             reach[b.as_usize()].extend(roots.iter().copied());
         }
     }
-    for c in w.carriers.values() {
+    // Exactly the common suffix has two supplying regions. Even
+    // there the selected value has only one issued ancestor.
+    let alternatives = if let Some(pair) = w.pair {
+        let map = w.facts.borrow_set.location_map();
+        let mut both = BTreeSet::new();
+        for p in &pair.issues {
+            both.insert(map.get_full(p).ok_or(bad(0, "no arm reservation"))?.0);
+        }
+        if both.len() != 2
+            || map.len() != 2
+            || w.reserved.len() != 1
+            || !w.reserved.is_subset(&both)
+            || pair.joint.iter().any(|l| !w.carriers.contains_key(l))
+        {
+            return Err(bad(0, "wrong arm reservations"));
+        }
+        Some((pair, both))
+    } else {
+        None
+    };
+    for (&l, c) in &w.carriers {
         let actual = &reach[component(c.region)?.as_usize()];
         let supplier = c.trail.iter().rev().find_map(|k| w.issued.get(k));
         let expected = match &c.origin {
             Origin::Issue(k) => Some(k),
             Origin::Parameter(_) | Origin::Literal => None,
         };
-        if supplier != expected
-            || actual.len() != c.trail.len()
-            || actual != &c.trail.iter().copied().collect::<BTreeSet<_>>()
-        {
+        let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
+        let all = match &alternatives {
+            Some((_, _)) if selected != w.reserved => {
+                return Err(bad(c.first, "wrong selected loan"))
+            }
+            Some((pair, both)) if pair.joint.contains(&l) => both,
+            _ => &selected,
+        };
+        if supplier != expected || selected.len() != c.trail.len() || actual != all {
             return Err(bad(c.first, "unrelated loan"));
+        }
+        if all != &selected {
+            w.evidence.joint.insert(l.index(), actual.clone());
         }
     }
     for &r in &raw.universal_region {

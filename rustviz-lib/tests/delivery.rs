@@ -312,7 +312,49 @@ fn accounting(
             assert!(gap(r, "title", 14) && gap(r, "title", 16) && gap(r, "r", 21));
         }
         "supply_limits" => {
-            assert!(gap(r, "r", 5) && r.gaps.iter().all(|g| g.row < 8));
+            assert!(gap(r, "r", 5) && !gap(r, "r", 9) && gap(r, "r", 10));
+            assert!(r.gaps.iter().all(|g| g.row < 14));
+        }
+        "either_owner" | "other_owner" => {
+            let at = if name == "either_owner" { 9 } else { 11 };
+            for s in ["a", "b"] {
+                for row in [at, at + 1] {
+                    let var = r.gaps.iter().find(|g| g.name == s && g.row == row).unwrap();
+                    assert_eq!(var.full, name == "either_owner");
+                    assert_eq!(var.exclusive, name == "either_owner" && row > at);
+                }
+            }
+            assert!(!gap(r, "r", 4) && gap(r, "r", at));
+        }
+        "same_address" => {
+            assert!(gap(r, "a", 9) && gap(r, "b", 9));
+            for g in r
+                .gaps
+                .iter()
+                .filter(|g| g.row == 9 && g.name != "c" && g.name != "r")
+            {
+                assert_eq!(g.exclusive, g.name == "b");
+            }
+        }
+        "picked_address" => {
+            assert!(gap(r, "r", 8) && gap(r, "r", 13));
+            assert!(r.gaps.iter().all(|g| g.row >= 8 || g.name != "r"));
+        }
+        "owners_in_order" => {
+            assert!(gap(r, "r", 9) && gap(r, "r", 12));
+        }
+        "fresh_only" => {
+            assert!(gap(r, "r", 5) && gap(r, "r", 23));
+            assert!(r.gaps.iter().all(|g| g.row < 9 || g.row >= 21));
+        }
+        "at_match" => {
+            assert!(gap(r, "r", 7) && gap(r, "r", 16) && gap(r, "r", 24));
+        }
+        "fresh_if_let" => {
+            assert!(gap(r, "r", 10) && gap(r, "a", 10) && !gap(r, "b", 10));
+        }
+        "opposite_arms" => {
+            assert!(gap(r, "r", 10) && !gap(r, "a", 10) && !gap(r, "b", 10));
         }
         "call_on_one" => {
             assert!(gap(r, "s", 8) && !gap(r, "s", 9));
@@ -381,7 +423,7 @@ fn accounting(
         "short_cases" => {
             assert!(gap(r, "s", 6) && gap(r, "s", 21));
             assert!(gap(r, "r", 11) && gap(r, "r", 12));
-            assert!(r.gaps.iter().all(|g| g.row < 15 || g.row >= 20));
+            assert!(gap(r, "r", 16) && gap(r, "x", 16) && gap(r, "y", 16));
         }
         "is_none" => {
             assert!(gap(r, "p", 7) && !gap(r, "s", 7));
@@ -693,7 +735,52 @@ fn moves_and_omissions_reach_the_library() {
         (
             "supply_limits",
             include_str!("../../rustviz-plugin/steps/26/supply_limits.rs"),
-            (2, 0, 2),
+            (3, 0, 1),
+        ),
+        (
+            "either_owner",
+            include_str!("../../rustviz-plugin/steps/28/either_owner.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "other_owner",
+            include_str!("../../rustviz-plugin/steps/28/other_owner.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "same_address",
+            include_str!("../../rustviz-plugin/steps/28/same_address.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "picked_address",
+            include_str!("../../rustviz-plugin/steps/28/picked_address.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "owners_in_order",
+            include_str!("../../rustviz-plugin/steps/28/owners_in_order.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "fresh_only",
+            include_str!("../../rustviz-plugin/steps/28/fresh_only.rs"),
+            (3, 0, 1),
+        ),
+        (
+            "at_match",
+            include_str!("../../rustviz-plugin/steps/28/at_match.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "fresh_if_let",
+            include_str!("../../rustviz-plugin/steps/28/fresh_if_let.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "opposite_arms",
+            include_str!("../../rustviz-plugin/steps/28/opposite_arms.rs"),
+            (3, 0, 0),
         ),
         (
             "call_on_one",
@@ -738,7 +825,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "short_cases",
             include_str!("../../rustviz-plugin/steps/25/short_cases.rs"),
-            (5, 0, 1),
+            (6, 0, 0),
         ),
         (
             "is_none",

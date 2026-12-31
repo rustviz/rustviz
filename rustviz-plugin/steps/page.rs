@@ -2259,3 +2259,97 @@ fn two_entrance_arrows_on_the_middle_leg_are_distinct() {
             .contains("still"));
     }
 }
+
+#[test]
+fn two_alternative_ends_share_one_stem_and_keep_their_own_issues() {
+    let page = draw("28/either_owner");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let rows = |n| {
+        details(n)["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p[0][0].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut stems = marks(&doc, "stem");
+    let stem = stems.next().unwrap();
+    assert!(stems.next().is_none());
+    assert_eq!(stem.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        stem.attribute("data-tooltip-text"),
+        Some("show has returned. One immutable borrow ends here.")
+    );
+    assert_eq!(rows(stem), [10, 10, 6, 8]);
+    let tips = marks(&doc, "arrow")
+        .filter(|n| n.attribute("data-rv-event") == Some("end_borrow"))
+        .collect::<Vec<_>>();
+    assert_eq!(tips.len(), 2);
+    for (tip, (mask, row, x)) in tips.into_iter().zip([("1", 6, "a"), ("2", 8, "b")]) {
+        assert_eq!(tip.attribute("data-rv-ways"), Some(mask));
+        assert_eq!(
+            tip.attribute("data-tooltip-text").unwrap(),
+            format!("The immutable borrow of {x} ends here on this way.")
+        );
+        assert_eq!(rows(tip), [10, row, 10]);
+    }
+    let answer = |row, x| marks(&doc, "line").find(|&n| at(n, row, x)).unwrap();
+    for (name, issue) in [("a", 6), ("b", 8)] {
+        let first = answer("9", name);
+        assert_eq!(
+            first.attribute("data-tooltip-text").unwrap(),
+            format!("{name} may be borrowed immutably by r, so you can’t borrow it mutably here.")
+        );
+        assert_eq!(rows(first), [3, 4, 10, issue]);
+        assert!(!answer("10", name)
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains("may be"));
+    }
+    for row in ["9", "10"] {
+        let both = answer(row, "r");
+        assert_eq!(
+            both.attribute("data-tooltip-text"),
+            Some("r is an immutable reference to a or b.")
+        );
+        assert_eq!(rows(both), [4, 3, 3, 6, 8]);
+    }
+}
+
+#[test]
+fn two_issuing_places_do_not_imply_two_different_owners() {
+    let page = draw("28/same_address");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "stem").count(), 2);
+    for (line, name) in [("9", "a"), ("14", "b")] {
+        let read = marks(&doc, "line").find(|&n| at(n, line, name)).unwrap();
+        let word = read.attribute("data-tooltip-text").unwrap();
+        assert!(!word.contains("may") && word.contains("borrowed"));
+        assert_eq!(details(read)["pieces"].as_array().unwrap().len(), 5);
+        let addr = marks(&doc, "line").find(|&n| at(n, line, "r")).unwrap();
+        assert!(!addr
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(" or "));
+        assert_eq!(details(addr)["pieces"].as_array().unwrap().len(), 4);
+    }
+    let page = draw("27/read_again");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "stem").count(), 0);
+}
+
+#[test]
+fn partly_missing_and_partly_borrowed_has_both_reasons() {
+    let page = draw("28/other_owner");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (name, moved, borrow) in [("a", 9, 6), ("b", 7, 10)] {
+        let possible = marks(&doc, "line").find(|&n| at(n, "11", name)).unwrap();
+        assert_eq!(possible.attribute("data-tooltip-text").unwrap(),format!("{name} may have moved on L{moved}, so you can’t use {name} here. On the other way {name} is borrowed immutably by r, so you can’t assign to {name} either."));
+        let d = details(possible);
+        assert_eq!(d["pieces"][3][0][0], borrow);
+        assert_eq!(d["pieces"][4][0][0], moved);
+        let after = marks(&doc, "line").find(|&n| at(n, "12", name)).unwrap();
+        let t = after.attribute("data-tooltip-text").unwrap();
+        assert!(t.contains("may have moved") && !t.contains("borrowed"));
+    }
+}
