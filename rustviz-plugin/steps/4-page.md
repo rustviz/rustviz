@@ -9,7 +9,7 @@ cargo rv-plugin --lesson page > page.json
 python3 "$STEPS/show.py" < page.json > page.html
 ```
 
-Open the local page. Hover over a name, stroke, dot, arrow or ƒ. A filled triangle marks a drop. A thick stroke gives read and mutable access. A double stroke gives read access. Short double dashes mean there is no usable value. Round dots mean the column still holds a value while a [different binding](8-scopes.md) has that name. Only a stroke with a hover offers an insertion. Its shape alone makes no promise about a future take or assignment. A read used only in a calculation or comparison has no mark. The history describes the ordinary path, conditional on reaching each step.
+Open the local page. Hover over a name, stroke, dot, arrow or ƒ. A filled triangle marks a drop. A thick stroke gives read and mutable access. A double stroke gives read access. Short double dashes mean there is no usable value. Round dots mean the column still holds a value while a [different binding](8-scopes.md) has that name. Only a stroke with a hover offers an insertion. Its shape alone makes no promise about a future take or assignment. A read used only in a calculation or comparison has no mark. Its [receipt must last until delivery](9-operators.md). The history describes the ordinary path, conditional on reaching each step.
 
 ## Which marks are owed?
 

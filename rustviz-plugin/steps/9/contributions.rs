@@ -10,10 +10,10 @@ fn through(s: String, x: i32) -> i32 {
 }
 
 fn two(x: i32, mut y: i32) -> i32 {
-    let z = y - {
+    let z = x - {
         let old = y;
-        y = x;
-        old
+        y = old + 1;
+        y
     };
     z + y
 }
@@ -30,3 +30,13 @@ fn store(mut x: i32, d: i32, s: String, kept: String) -> i32 {
     };
     x
 }
+
+fn earlier(mut x: i32) -> i32 {
+    let y = x + {
+        x = 5;
+        x
+    };
+    y
+}
+
+fn sum(a: i32) { let y = a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a; }

@@ -19,8 +19,7 @@ one literal. Overloads, shifts, bitwise and short-circuit operators,
 casts and a block immediately after an assignment operator stay outside.
 
 Induct on the expression. Each ordinary operand leaves a constant or
-a fresh occurrence in evaluation order. In `two` the earlier y retains
-its receipt when the later block changes y. A calculation consumes those
+a fresh occurrence in evaluation order. A calculation consumes those
 operands and leaves a fresh `Computed` occurrence. All its inputs are
 Copy. The operation itself changes no slot.
 
@@ -32,6 +31,56 @@ takes ordinary operands from constants or previously filled temporaries,
 each consumed once. A direct named operand must be a copy of the actual
 destination in this compound case. Its `Update` read shares the target
 token with the write.
+
+## When can a read have no mark?
+
+**At the delivery of a calculation's result each silent operand still
+has its original value in its original slot.** In `earlier` on line 35
+this fails. With x initially 1 the expression adds 1 and 5. Showing
+only the assignment of 5 and then the receipt of y would suggest 5
+and 5. The function therefore gets the usual notice. In `two`, only y
+changes under the subtraction. Its left operand is x, and its right
+operand reads the new y. Both are still there at the close.
+
+Define the boundary on the resolved source, before laying out a page.
+
+* A local used as an operand of an operator supplies a silent read,
+  including through block tails. A direct argument copy has an arrow.
+* Follow silent inputs through the surrounding arithmetic, comparisons
+  and scalar calls. A scalar call passed on as an argument can have no
+  result mark. Even a completed sum in the first argument of
+  `g(x + 1, x = 5)` still waits through the second argument.
+* Stop at the store or return the result reaches, at a String result
+  transfer, or at the last operation for a discarded result. A block
+  tail inherits its destination. A receipt directly into a let can
+  therefore precede the inner close. Every statement inside the block
+  has its own destination.
+* Check just before that boundary. A write to the same slot in between
+  or the slot's own close puts the function outside. Equal numerical
+  values do not identify two receipts. A shadow uses a different slot.
+  The boundary itself can be a write to the source, as in `x = x + 1`.
+
+The source walk saves the slot and its revision at each silent read.
+On returning from a nested statement it checks and removes exactly the
+reads introduced for that statement. An argument or enclosing operator
+passes its remaining reads up to the parent. Every write and close
+increments its own slot's revision. Thus by induction, equality of the
+two revisions excludes exactly those intervening actions. The implicit
+read in a compound assignment comes after the right side, immediately
+before its own update, so it cannot cross either action.
+
+The [compiler walk](../src/steps/replay/questions.rs) works backwards
+from actual consumers. Each operand has one consumer or ends at its
+own operation. Its boundary is the consumer's boundary unless the
+consumer itself completes the transfer. Reverse induction gives the
+same stop. At that cut the compiler's recorded receipt must still be
+the last installation and the declaration must still be open. This
+argument concerns which value contributes. It gives no license to
+reorder a call or an assertion.
+
+In `sum` on line 42 there are sixteen silent reads. All sixteen still
+need evidence. None needs arrow space. The [row limit](1-membership.md)
+charges the parameter once.
 
 ## Which instructions?
 

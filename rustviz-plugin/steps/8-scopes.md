@@ -102,7 +102,10 @@ Even with no drop it separates two function signs. On equal cuts the
 position. The two one-line calls in `operands` exercise both boundaries.
 
 A full hidden slot has round dots. Missing and moved ones retain short
-dashes. Their hovers link both declarations. For each new declaration,
+dashes. Their hovers link both declarations. The [caption reader](../src/steps/audit/captions.rs)
+also checks the first name and the two names after “here” directly
+against the declarations, even if the vocabulary changes.
+For each new declaration,
 hide the previous winner from the bottom of the declaring row to the
 top of the closing row, or until its own end if both close together.
 There is no insertion within one row. These intervals cannot overlap

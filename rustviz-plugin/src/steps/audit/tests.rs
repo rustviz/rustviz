@@ -275,12 +275,25 @@ fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
         let draft = || page::render(&file, &records);
         publish(&file, &records, draft()).unwrap();
         for (old, new) in [
+            ("x₁ still has", "x₂ still has"),
+            ("here x means x₃.", "here y means x₃."),
+            ("here x means x₃.", "here x means x₂."),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(old));
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            let error = publish(&file, &records, p).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("wrong hidden declaration"),
+                "{error:#}"
+            );
+        }
+        for (old, new) in [
             ("stroke-dasharray=\"0 7\"", "stroke-dasharray=\"4 3\""),
             (
                 "data-rv-state=\"hidden\"",
                 "data-rv-state=\"full_privilege\"",
             ),
-            ("here x means x₃.", "here x means x₂."),
             ("[[3,15,16]],[[6,12,13]]", "[[3,15,16]],[[9,12,13]]"),
             ("[[[10,4,5]]]", "[[[13,0,1]]]"),
         ] {

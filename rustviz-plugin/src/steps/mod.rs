@@ -48,6 +48,7 @@ pub(super) enum Reason {
     Block,
     UnsupportedStatement,
     Expression,
+    ChangedOperand,
     Adjustment,
     Call,
     Projection,

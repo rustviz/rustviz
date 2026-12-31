@@ -29,6 +29,10 @@ pub(super) enum Error {
     RuntimePath,
     RuntimeDrop,
     Ownership,
+    ChangedOperand {
+        read: Id,
+        at: Id,
+    },
     Operand,
     Destination,
     Order,
@@ -557,9 +561,8 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         f: &Function,
         program: &'a Program,
     ) -> Check<Self> {
-        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
-        let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body)?;
+        let machine = Self::from_compiler(tcx, file, def, program)?;
+        let outline = &machine.outline;
         if outline.vars.len() != f.bindings.len()
             || outline.block != f.body.block
             || outline.discards != f.discards
@@ -574,6 +577,18 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         {
             return Err(Error::Binding);
         }
+        Ok(machine)
+    }
+
+    fn from_compiler(
+        tcx: TyCtxt<'tcx>,
+        file: &'a File,
+        def: LocalDefId,
+        program: &'a Program,
+    ) -> Check<Self> {
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let body = &facts.body;
+        let outline = Outline::read(tcx, file, def, body)?;
         let retained = runtime::drops(tcx, body)?;
         Ok(Self {
             tcx,

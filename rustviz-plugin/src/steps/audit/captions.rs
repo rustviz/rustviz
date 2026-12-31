@@ -82,6 +82,20 @@ impl Caption {
         let mut actual = self.items.iter();
         for sentence in expected {
             let item = actual.next().context("missing sentence")?;
+            // Check the three name positions against the declarations
+            // even if the shared vocabulary itself swapped two names.
+            if let Claim::Shadow {
+                name, spelling, by, ..
+            } = &sentence.claim
+            {
+                ensure!(
+                    item.text.starts_with(&format!("{name} "))
+                        && item
+                            .text
+                            .ends_with(&format!(" here {spelling} means {by}.")),
+                    "wrong hidden declaration or selected name"
+                );
+            }
             ensure!(
                 item.fact == sentence.fact && item.text == sentence.claim.say(),
                 "wrong sentence or fact for {:?}",

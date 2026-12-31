@@ -242,6 +242,16 @@ fn signature(tcx: TyCtxt<'_>, d: LocalDefId, root: bool) -> Check<Kind> {
     kind(tcx, signature.output(), sig.decl.output.span())
 }
 
+// A local supplied to an operator is read without a mark. Keep
+// such inputs through the scalar calls and operators that pass
+// their result along. A store, return or discard finishes the chain.
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    Finish,
+    Argument,
+    Arithmetic,
+}
+
 struct Reader<'a, 'tcx> {
     cx: TyCtxt<'tcx>,
     types: &'tcx ty::TypeckResults<'tcx>,
@@ -251,9 +261,22 @@ struct Reader<'a, 'tcx> {
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
+    changes: Vec<usize>,
+    pending: Vec<(Slot, usize, Span)>,
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
+    // A nested statement delivers only its own inputs. A read
+    // waiting in an earlier operand survives that whole statement.
+    fn finish(&mut self, base: usize) -> Check<()> {
+        for (slot, version, span) in self.pending.drain(base..) {
+            if self.changes[slot] != version {
+                return Err((ChangedOperand, span));
+            }
+        }
+        Ok(())
+    }
+
     fn charge(&mut self, site: Site) {
         *self.transfers.entry(site.first).or_default() += 1;
     }
@@ -268,6 +291,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if self.locals.insert(id, slot).is_some() {
             return Err((Name, p.span));
         }
+        self.changes.push(0);
         self.bindings.push(Binding {
             name,
             declared: self.file.written(declared)?,
@@ -361,7 +385,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 signature(self.cx, local, false).map_err(|_| (Call, f.span))?;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg))
+                    .map(|arg| self.expr(arg, Use::Argument))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -394,7 +418,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    fn block(&mut self, block: &'tcx hir::Block<'tcx>, outer: bool) -> Check<Scope> {
+    fn block(&mut self, block: &'tcx hir::Block<'tcx>, outer: bool, usage: Use) -> Check<Scope> {
         source(self.cx, block.hir_id, block.span)?;
         if block.targeted_by_break || !matches!(block.rules, hir::BlockCheckMode::DefaultBlock) {
             return Err((Block, block.span));
@@ -414,7 +438,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // Reserve the lexical number now. Only a completed let
                     // can be found by a subsequent use of this spelling.
                     let slot = self.bind(l.pat, stmt.span, site)?;
-                    let value = l.init.map(|e| self.expr(e)).transpose()?;
+                    let value = l.init.map(|e| self.expr(e, Use::Finish)).transpose()?;
                     self.activate(slot);
                     Action::Let { slot, value }
                 }
@@ -432,7 +456,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     break;
                 }
                 S::Semi(e) | S::Expr(e) => {
-                    let value = self.expr(e)?;
+                    let value = self.expr(e, Use::Finish)?;
                     if value.ty == Kind::String {
                         self.discards.push(self.file.written(stmt.span)?);
                     }
@@ -446,9 +470,12 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
 
-        let tail = tail.map(|e| self.expr(e)).transpose()?;
+        let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
         for s in statements.iter().rev() {
             if let Action::Let { slot, .. } = s.action {
+                // A pending operand must not outlast its declaration.
+                // A shadow alone changes no receipt.
+                self.changes[slot] += 1;
                 self.visible
                     .get_mut(&self.bindings[slot].name)
                     .unwrap()
@@ -478,7 +505,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let (op, left, right, compound) = match e.kind {
             E::Unary(hir::UnOp::Neg, arg) => {
-                let arg = self.expr(arg)?;
+                let arg = self.expr(arg, Use::Arithmetic)?;
                 if arg.ty != ty
                     || !matches!(
                         ty,
@@ -537,26 +564,38 @@ impl<'tcx> Reader<'_, 'tcx> {
             if matches!(right.kind, E::Block(..)) {
                 return Err((Block, right.span));
             }
-            Ok(Form::Update {
-                target: self.place(left)?,
-                op,
-                value: Box::new(self.expr(right)?),
-            })
+            let target = self.place(left)?;
+            let base = self.pending.len();
+            let value = Box::new(self.expr(right, Use::Arithmetic)?);
+            // The implicit target read is here, after the RHS.
+            // Only inputs of this update finish before its own write.
+            self.finish(base)?;
+            self.changes[target.slot] += 1;
+            Ok(Form::Update { target, op, value })
         } else {
             Ok(Form::Calculate {
                 op,
-                args: vec![self.expr(left)?, self.expr(right)?],
+                args: vec![
+                    self.expr(left, Use::Arithmetic)?,
+                    self.expr(right, Use::Arithmetic)?,
+                ],
             })
         }
     }
 
-    fn expr(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+    fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
+        let base = self.pending.len();
         let site = self.plain(e)?;
         let ty = kind(self.cx, self.types.expr_ty(e), e.span)?;
         let form = match e.kind {
             E::Path(_) => {
                 let place = self.place(e)?;
-                self.charge(place.token);
+                if usage == Use::Arithmetic {
+                    self.pending
+                        .push((place.slot, self.changes[place.slot], e.span));
+                } else {
+                    self.charge(place.token);
+                }
                 Form::Read(place)
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
@@ -575,12 +614,14 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Assign(_, rhs, _) if matches!(rhs.kind, E::Block(..)) => {
                 return Err((Block, rhs.span))
             }
-            E::Assign(left, right, _) => Form::Assign {
-                value: Box::new(self.expr(right)?),
-                target: self.place(left)?,
-            },
+            E::Assign(left, right, _) => {
+                let value = Box::new(self.expr(right, Use::Finish)?);
+                let target = self.place(left)?;
+                self.changes[target.slot] += 1;
+                Form::Assign { value, target }
+            }
             E::Call(f, args) => self.call(f, args, ty)?,
-            E::Block(b, None) => Form::Block(Box::new(self.block(b, false)?)),
+            E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(..)
             | E::Match(..)
@@ -590,6 +631,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             | E::Ret(..) => return Err((Branch, e.span)),
             _ => return Err((Expression, e.span)),
         };
+        // A String result has a transfer even when forwarded to another
+        // call. A scalar result may have no intervening sign at all.
+        if usage == Use::Finish || ty == Kind::String {
+            self.finish(base)?;
+        }
         Ok(Expr { site, ty, form })
     }
 }
@@ -606,6 +652,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         locals: HashMap::new(),
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
+        changes: vec![],
+        pending: vec![],
     };
     let e = body.value;
     source(tcx, e.hir_id, e.span)?;
@@ -618,7 +666,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let scope = r.block(block, true)?;
+    let scope = r.block(block, true, Use::Finish)?;
     use ty::adjustment::{Adjust, Adjustment as Coercion};
     // The function body ending in a return diverges. This adjustment
     // applies only to the block, never to the value being returned.

@@ -1103,12 +1103,13 @@ fn compound_assignment_reads_after_its_rhs_and_updates_the_very_same_place() {
 fn an_operation_ending_with_a_block_follows_its_close() {
     let p = checked("9/contributions");
     let h = &p[3]["values"]["Ok"];
-    assert_eq!(h["closes"][0]["cut"], 8);
-    assert_eq!(h["events"][8]["operator"], "Sub");
-    assert_eq!(h["events"][8]["args"], json!([{"From":2},{"From":7}]));
-    assert_eq!(h["events"][8]["row"], 17);
-    assert_eq!(h["events"][2]["receipt"], 1);
-    assert_eq!(h["events"][11]["receipt"], 6);
+    assert_eq!(h["closes"][0]["cut"], 9);
+    assert_eq!(h["events"][9]["operator"], "Sub");
+    assert_eq!(h["events"][9]["args"], json!([{"From":2},{"From":8}]));
+    assert_eq!(h["events"][9]["row"], 17);
+    assert_eq!(h["events"][2]["receipt"], 0);
+    assert_eq!(h["events"][8]["receipt"], 7);
+    assert_eq!(h["events"][12]["receipt"], 7);
 
     // The divisor still reads the old x. Its block drops b before
     // division writes directly to x. kept survives both checks.
@@ -1134,4 +1135,67 @@ fn an_operation_ending_with_a_block_follows_its_close() {
     assert_eq!(e[10]["input"], json!({"Computed":9}));
     assert_eq!(e[11]["receipt"], 10);
     assert_eq!(e[13]["value"], 3);
+}
+
+#[test]
+fn a_silent_read_needs_its_receipt_at_the_result() {
+    let rows = membership(
+        "waiting",
+        r#"
+fn set(u: ()) -> i32 { 10 }
+fn id(n: i32) -> i32 { n }
+fn g(n: i32, u: ()) -> i32 { n }
+fn a(mut x: i32) { x = x + set(x = 5); }
+fn b(mut x: i32) { x += set(x = 5); }
+fn c(mut x: i32) { g(x + 1, x = 5); }
+fn d(mut x: i32) { (x + 1) * { x = 5; x }; }
+fn e(mut x: i32) { g(id(x + 1), x = 5); }
+fn f(mut x: i32) { x += x + set(x = 5); }
+fn visible(mut x: i32) { g(x, x = 5); }
+fn local(mut x: i32) { let v = x + 1; g(v, x = 5); }
+fn direct(mut x: i32) { x = x + 1; }
+fn shadow(x: i32) -> i32 { x + { let mut x = 4; x = 5; 1 } }
+fn expired() -> i32 { ({ let x = 4; x + 1 }) * 2 }
+fn before_close() -> i32 { let y = { let x = 4; x + 1 }; y }
+"#,
+    );
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("set", "Inside"),
+            ("id", "Inside"),
+            ("g", "Inside"),
+            ("a", "Outside"),
+            ("b", "Inside"),
+            ("c", "Outside"),
+            ("d", "Outside"),
+            ("e", "Outside"),
+            ("f", "Outside"),
+            ("visible", "Inside"),
+            ("local", "Inside"),
+            ("direct", "Inside"),
+            ("shadow", "Inside"),
+            ("expired", "Outside"),
+            ("before_close", "Inside")
+        ]
+    );
+    for r in rows.iter().filter(|r| r["decision"] == "Outside") {
+        assert_eq!(r["written"]["Err"]["reason"], "ChangedOperand");
+        assert!(r["lowered"]["Ok"].is_object());
+    }
+}
+
+#[test]
+fn only_transfers_need_room_on_their_row() {
+    let p = checked("9/contributions");
+    let changed = &p[6];
+    assert_eq!(changed["decision"], "Outside");
+    assert_eq!(changed["written"]["Err"]["reason"], "ChangedOperand");
+    assert_eq!(changed["written"]["Err"]["site"]["first"], 35);
+    let sum = &p[7];
+    assert_eq!(sum["decision"], "Inside");
+    assert_eq!(sum["written"]["Ok"]["busiest"], json!([42, 1]));
+    let events = sum["values"]["Ok"]["events"].as_array().unwrap();
+    assert_eq!(events.iter().filter(|e| e["op"] == "Read").count(), 16);
+    assert_eq!(events.iter().filter(|e| e["op"] == "Compute").count(), 15);
 }

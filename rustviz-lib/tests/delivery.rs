@@ -131,7 +131,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "contributions",
             include_str!("../../rustviz-plugin/steps/9/contributions.rs"),
-            (6, 0, 0),
+            (7, 0, 1),
         ),
         (
             "names",

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::steps::{
     file::File,
-    history::{Action, Answer, Close, Event, Gap, History, Mode, State},
+    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State},
     Kind,
 };
 
@@ -41,6 +41,67 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
         return Err(Error::Source);
     }
     Ok(spans)
+}
+
+// A silent read must still name the same receipt at the first
+// transfer of its result. Work back from the consumers of actual
+// MIR operands. Unconsumed calculations end at their own operation.
+fn silent_reads(events: &[Event], closes: &[Close], revisions: &[Vec<(Id, State)>]) -> Check<()> {
+    if !events
+        .iter()
+        .any(|e| matches!(e.action, Action::Compute { .. }))
+    {
+        return Ok(());
+    }
+    let mut close = vec![0; revisions.len()];
+    for end in closes {
+        for &slot in &end.slots {
+            close[slot] = end.cut;
+        }
+    }
+    let mut boundary: Vec<_> = (0..events.len()).collect();
+    for (i, event) in events.iter().enumerate().rev() {
+        let (inputs, at): (&[Input], _) = match &event.action {
+            Action::Compute { args, .. } => (args, boundary[i]),
+            Action::Call { args, result, .. } => (
+                args,
+                if *result == Kind::String {
+                    i
+                } else {
+                    boundary[i]
+                },
+            ),
+            Action::Write { input, .. } | Action::Return { input } => {
+                (std::slice::from_ref(input), i)
+            }
+            _ => continue,
+        };
+        for input in inputs {
+            let k = match *input {
+                Input::Constant => continue,
+                Input::From(k) | Input::Computed(k) if k < i => k,
+                _ => return Err(Error::Order),
+            };
+            boundary[k] = at;
+            if let (
+                Action::Compute { .. },
+                Action::Read {
+                    source, receipt, ..
+                },
+            ) = (&event.action, &events[k].action)
+            {
+                // The destination may be the source's own next write.
+                // Examine the state just before that instruction.
+                let slot = source.slot;
+                let changes = &revisions[slot];
+                let n = changes.partition_point(|&(id, _)| id < at);
+                if at >= close[slot] || n == 0 || changes[n - 1].1 != State::Full(*receipt) {
+                    return Err(Error::ChangedOperand { read: k, at });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn finish(
@@ -138,7 +199,8 @@ pub(super) fn finish(
             .slots
             .push(slot);
     }
-    let closes = by_end.into_values().collect();
+    let closes: Vec<_> = by_end.into_values().collect();
+    silent_reads(&events, &closes, &revisions)?;
     let exit = revisions
         .into_iter()
         .map(|changes| changes.last().map(|&(_, state)| state).ok_or(Error::Scope))

@@ -145,3 +145,21 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
         assert!(matches!(swapped.verify(&h), Err(Error::RuntimeDrop)));
     });
 }
+
+#[test]
+fn the_instructions_alone_find_the_intervening_write() {
+    crate::steps::compiler_test::with_compiler("9/contributions", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "earlier")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        // Enter x, read x, write 5, read x, add, write y.
+        let machine = Machine::from_compiler(tcx, &file, def, &chain.arithmetic).unwrap();
+        assert!(matches!(
+            machine.walk(),
+            Err(Error::ChangedOperand { read: 1, at: 5 })
+        ));
+    });
+}
