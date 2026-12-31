@@ -372,26 +372,21 @@ impl Artist<'_> {
         let to = hash(self.fig.body.owner, arrow.to);
         let label = xml(&self.label(arrow.to));
         let attrs = self.attributes("arrow", a.row, a.row, std::slice::from_ref(&arrow.word));
-        use crate::steps::words::Claim;
+        let loan = arrow.loan();
         let event = match arrow.from {
-            _ if matches!(
-                arrow.word.claim,
-                Claim::Borrow { .. } | Claim::CallBorrow { .. }
-            ) =>
-            {
-                "borrow"
-            }
             _ if matches!(arrow.word.fact, Fact::Release(_)) => "end_borrow",
+            _ if loan.is_some() => "borrow",
             Port::Caller => "init_ref_param",
             _ if arrow.moved => "move",
             _ => "copy",
         };
-        let dash = if matches!(event, "borrow" | "end_borrow") {
+        let dash = if loan.is_some() {
             r#" stroke-dasharray="5 3""#
         } else {
             ""
         };
-        let width = if arrow.moved { 4 } else { 2 };
+        let exclusive = loan.is_some_and(|a| a.kind != crate::steps::words::BorrowKind::Shared);
+        let width = if arrow.moved || exclusive { 4 } else { 2 };
         let points = a.item.points(a.y);
         let path = points
             .iter()

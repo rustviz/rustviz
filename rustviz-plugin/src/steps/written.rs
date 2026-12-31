@@ -1,5 +1,6 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+mod borrowing;
 mod construction;
 mod format;
 mod vector;
@@ -7,7 +8,7 @@ mod vector;
 use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Constant, Field, Shape};
+use super::history::{Access, BorrowKind, Constant, Field, Shape};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
@@ -146,7 +147,14 @@ pub(super) enum Form {
     },
     Literal(Site),
     Read(Place),
-    Borrow(Place),
+    Borrow {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Access::direct_shared")]
+        access: Access,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forward: Option<BorrowKind>,
+    },
     Assign {
         target: Place,
         value: Box<Expr>,
@@ -192,12 +200,13 @@ fn kind<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, t: Ty<'tcx>, span: Span) -> 
         ty::Tuple(_) | ty::Adt(..) => {
             super::whole::classify(tcx, ty::TypingEnv::non_body_analysis(tcx, owner), t, span)
         }
-        ty::Ref(_, inner, m) if !m.is_mut() => match inner.kind() {
-            ty::Str => Ok(Kind::STR),
-            ty::Ref(..) => Err((Type, span)),
+        ty::Ref(_, inner, m) => match inner.kind() {
+            ty::Str if !m.is_mut() => Ok(Kind::STR),
+            ty::Str | ty::Ref(..) => Err((Type, span)),
             _ => match kind(tcx, owner, *inner, span)? {
+                Kind::Value(ground) if m.is_mut() => Ok(Kind::Mutable(ground)),
                 Kind::Value(ground) => Ok(Kind::Shared(ground)),
-                Kind::Shared(_) => Err((Type, span)),
+                Kind::Shared(_) | Kind::Mutable(_) => Err((Type, span)),
             },
         },
         _ => Err((Type, span)),
@@ -540,60 +549,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((id, f, args))
     }
 
-    fn method(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
-        use ty::adjustment::{Adjust, Adjustment as Step, AutoBorrow, AutoBorrowMutability};
-        let E::MethodCall(segment, receiver, [], _) = e.kind else {
-            return Err((Call, e.span));
-        };
-        let id = self
-            .types
-            .type_dependent_def_id(e.hir_id)
-            .ok_or((Call, e.span))?;
-        let t = self.types.expr_ty(receiver);
-        let [Step {
-            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
-            target,
-        }] = self.types.expr_adjustments(receiver)
-        else {
-            return Err((Adjustment, receiver.span));
-        };
-        // A single shared autoref of the owned String itself. In
-        // particular no autoderef to str and no method on a reference.
-        if kind(self.cx, self.types.hir_owner.def_id, t, receiver.span)? != Kind::STRING
-            || !matches!(target.kind(),ty::Ref(_,inner,hir::Mutability::Not) if *inner==t)
-        {
-            return Err((Type, receiver.span));
-        }
-        if self.cx.lang_items().clone_fn() == Some(id) {
-            if ty != Kind::STRING {
-                return Err((Type, e.span));
-            }
-        } else if self.cx.item_name(id) != rustc_span::sym::len
-            || ty != Kind::Value(Ground::Usize)
-            || !self
-                .cx
-                .inherent_impl_of_assoc(id)
-                .is_some_and(|imp| self.cx.type_of(imp).instantiate_identity().skip_norm_wip() == t)
-        {
-            return Err((Call, e.span));
-        }
-        source(self.cx, receiver.hir_id, receiver.span)?;
-        let place = self.local(receiver)?;
-        let path = self.file.written(segment.ident.span)?;
-        self.charge(place.token);
-        self.charge(path);
-        Ok(Form::Call {
-            path,
-            definition: self.cx.def_path_str(id),
-            text: None,
-            args: vec![Expr {
-                site: self.file.written(receiver.span)?,
-                ty: Kind::Shared(Ground::String),
-                form: Form::Borrow(place),
-            }],
-        })
-    }
-
     // The ordinary and expanded spellings of the same library
     // call have the same instantiated signature obligation.
     fn container(
@@ -673,7 +628,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })?;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
+                    .map(|arg| self.argument(arg))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -685,9 +640,25 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.container(e, f, args, id)?;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
+                    .map(|arg| self.argument(arg))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
+            }
+            DefKind::AssocFn
+                if args.is_empty()
+                    && !id.is_local()
+                    && ty == Kind::STRING
+                    && self
+                        .cx
+                        .is_diagnostic_item(rustc_span::Symbol::intern("string_new"), id) =>
+            {
+                let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
+                    return Err((Call, f.span));
+                };
+                if def != id || !params.is_empty() {
+                    return Err((Call, f.span));
+                }
+                (vec![], None)
             }
             DefKind::AssocFn => {
                 let [arg] = args else {
@@ -753,6 +724,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // Reserve the lexical number now. Only a completed let
                     // can be found by a subsequent use of this spelling.
                     let slot = self.bind(l.pat, stmt.span, site)?;
+                    if self.bindings[slot].ty.is_mutable_reference() {
+                        return Err((Type, l.pat.span));
+                    }
                     if self.bindings[slot].ty.is_reference() {
                         if let Some(ty) = l.ty {
                             reference_type(ty)?;
@@ -787,7 +761,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
-                        if matches!(leaf.form, Form::Borrow(_)) {
+                        if matches!(leaf.form, Form::Borrow { .. }) {
                             return Err((Expression, e.span));
                         }
                     }
@@ -950,6 +924,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
+        if ty.is_mutable_reference() {
+            return Err((Expression, e.span));
+        }
         let form = match e.kind {
             E::Path(ref q)
                 if matches!(
@@ -975,7 +952,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                     return Err((Type, e.span));
                 }
                 self.charge(source.token);
-                Form::Borrow(source)
+                Form::Borrow {
+                    source,
+                    access: Access::SHARED,
+                    forward: None,
+                }
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(site),
@@ -1015,6 +996,17 @@ impl<'tcx> Reader<'_, 'tcx> {
             | E::Ret(..) => return Err((Branch, e.span)),
             _ => return Err((Expression, e.span)),
         };
+        // An opaque mutable call can have changed an owner even
+        // though rustc records no installation in the caller's slot.
+        if let Form::Call { args, .. } = &form {
+            for arg in args {
+                if let Form::Borrow { source, access, .. } = arg.form {
+                    if !access.through && access.kind != BorrowKind::Shared {
+                        self.changes[source.slot] += 1;
+                    }
+                }
+            }
+        }
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
         if usage == Use::Finish || ty.marked_result() {

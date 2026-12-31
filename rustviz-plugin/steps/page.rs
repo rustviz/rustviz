@@ -170,7 +170,7 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
     assert_eq!(
         page["notes"],
         json!([
-            "Not drawn, because this version only shows simple moves, copies and immutable borrows: `borrow`, `flow`.",
+            "Not drawn, because this version only shows simple moves, copies and borrows: `flow`.",
             "Not drawn, because too much happens on one line: `busy`."
         ])
     );
@@ -178,6 +178,7 @@ fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
     assert!(!code.contains("hidden"));
     assert!(code.contains("quiet"));
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(marks(&timeline, "header").any(|n| n.attribute("data-rv-label") == Some("v")));
     assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("11")));
     assert!(marks(&timeline, "line")
         .any(|n| n.attribute("data-tooltip-text") == Some("s moved on L10, so you can’t use s.")));
@@ -1542,4 +1543,104 @@ fn an_empty_list_can_use_its_fresh_binding_directly() {
             .contains("◇1 is an empty Vec<String>.")));
     draw("15/which_vec");
     draw("15/empty_arguments");
+}
+
+#[test]
+fn reading_during_a_reservation_has_its_own_mark_and_access() {
+    let page = draw("16/reservations");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut pair = marks(&doc, "arrow")
+        .filter(|&n| at(n, "4", "values"))
+        .collect::<Vec<_>>();
+    pair.sort_by_key(|n| {
+        n.first_element_child()
+            .unwrap()
+            .attribute("points")
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .split_once(',')
+            .unwrap()
+            .1
+            .parse::<usize>()
+            .unwrap()
+    });
+    assert_eq!(pair.len(), 2);
+    for (arrow, width) in pair.iter().zip(["4", "2"]) {
+        let path = arrow
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
+        assert_eq!(path.attribute("stroke-width"), Some(width));
+        assert_eq!(path.attribute("stroke-dasharray"), Some("5 3"));
+        let xs = path
+            .attribute("points")
+            .unwrap()
+            .split(' ')
+            .map(|xy| xy.split_once(',').unwrap().0.parse::<usize>().unwrap())
+            .collect::<Vec<_>>();
+        assert!(xs[0].abs_diff(xs[1]) >= 30);
+    }
+    assert_eq!(details(pair[0])["items"][0]["fact"], json!({"Event":1}));
+    assert_eq!(
+        details(pair[1])["items"][0]["fact"],
+        json!({"Direct":[2,0]})
+    );
+    for (row, call, owner) in [
+        ("4", "push", "values"),
+        ("33", "suffix", "s"),
+        ("40", "suffix", "r"),
+    ] {
+        let mut ends = marks(&doc, "arrow")
+            .filter(|&n| at(n, row, call) && n.attribute("data-rv-event") == Some("end_borrow"));
+        let end = ends.next().unwrap();
+        assert!(ends.next().is_none());
+        assert_eq!(end.attribute("data-rv-to-label"), Some(owner));
+        let shaft = end
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
+        assert_eq!(shaft.attribute("stroke-width"), Some("4"));
+        assert_eq!(shaft.attribute("stroke-dasharray"), Some("5 3"));
+        let release = &details(end)["items"][0];
+        assert!(release["fact"]["Release"].is_number());
+        assert!(marks(&doc, "dot").any(|n| at(n, row, owner) && &details(n)["items"][0] == release));
+    }
+    let mut dots = marks(&doc, "dot")
+        .filter(|&n| at(n, "4", "values"))
+        .map(|n| (center(n), details(n)))
+        .collect::<Vec<_>>();
+    dots.sort_by_key(|(y, _)| *y);
+    assert_eq!(dots.len(), 3);
+    read_only_between(&doc, "values", dots[0].0, dots[1].0);
+    read_only_between(&doc, "values", dots[1].0, dots[2].0);
+    assert_eq!(dots[2].1["items"][0]["fact"], json!({"Release":1}));
+    assert_eq!(
+        dots[2].1["items"][0]["text"],
+        "The borrow of values becomes exclusive for the call and ends when push returns."
+    );
+    let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+    assert_eq!(
+        line("18", "s").attribute("data-rv-state"),
+        Some("partial_privilege")
+    );
+    assert_eq!(
+        line("30", "s").attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+    let held = details(line("18", "s"));
+    let text = held["items"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("s is borrowed immutably by old.")
+            && text.contains("push_str has reserved a mutable borrow of s.")
+    );
+    assert_eq!(
+        details(line("21", "old"))["items"][0]["text"],
+        "s was borrowed exclusively on L21, so you can’t use old."
+    );
+    assert_eq!(
+        details(line("25", "s"))["items"][0]["text"],
+        "s is a mutable reference to a String. You can read or write through s."
+    );
 }

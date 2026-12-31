@@ -14,7 +14,7 @@ pub(super) fn operand(kind: &super::Kind) -> bool {
     use super::words::{Ground, Kind};
     !matches!(
         kind,
-        Kind::Value(Ground::Whole(_)) | Kind::Shared(Ground::Whole(_))
+        Kind::Value(Ground::Whole(_)) | Kind::Shared(Ground::Whole(_)) | Kind::Mutable(_)
     )
 }
 

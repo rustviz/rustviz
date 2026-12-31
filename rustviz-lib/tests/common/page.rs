@@ -262,6 +262,7 @@ struct Question<'a> {
     read: bool,
     exclusive: bool,
     fixed: bool,
+    through: Option<bool>,
     active: Vec<Bytes>,
     invalid: Option<Conflict>,
 }
@@ -278,8 +279,13 @@ impl Question<'_> {
     fn check(&self, source: &Source<'_>, row: usize, op: &str) {
         let name = self.spelling;
         let stmt = format!("; {op}{name};\n");
-        let mutable = op.ends_with("&mut ");
-        let allowed = if mutable { self.exclusive } else { self.read };
+        let pointed = op.ends_with('*');
+        let mutable = op.ends_with("&mut ") || op.ends_with("&mut *");
+        let allowed = match (pointed, mutable) {
+            (true, true) => self.through.expect("write through a pointer"),
+            (false, true) => self.exclusive,
+            (_, false) => self.read,
+        };
         let mut edit = source.text.to_owned();
         let offset = source.physical[row];
         edit.insert_str(offset, &stmt);
@@ -307,7 +313,7 @@ impl Question<'_> {
             if let Some(c) = self
                 .invalid
                 .as_ref()
-                .filter(|_| matches!(code, "E0505" | "E0506" | "E0597"))
+                .filter(|_| matches!(code, "E0505" | "E0506" | "E0597" | "E0502"))
             {
                 let later = spans.iter().any(|s| {
                     s["is_primary"] == false
@@ -348,6 +354,7 @@ impl Question<'_> {
                                 && c.issued.end <= start
                                 && stop <= offset
                                 && s["label"].as_str().is_some_and(|label| match code {
+                                    "E0502" => label.contains("mutable borrow"),
                                     "E0505" => label.contains("move out of"),
                                     "E0506" => label.contains("assigned to here"),
                                     _ => label.contains("dropped here"),
@@ -361,8 +368,11 @@ impl Question<'_> {
                 assert!(primary(&inserted), "{}", context());
                 match code {
                     "E0381" | "E0382" if !self.read && self.invalid.is_none() => {}
-                    "E0596" if mutable && self.fixed => {}
-                    "E0502" if mutable && self.active.iter().any(secondary) => {
+                    "E0596" if mutable && self.fixed && !pointed => {}
+                    "E0499" if mutable && self.active.iter().any(secondary) => {
+                        loan = true;
+                    }
+                    "E0502" if (mutable || !self.read) && self.active.iter().any(secondary) => {
                         loan = true;
                     }
                     _ => panic!("{}", context()),
@@ -370,7 +380,7 @@ impl Question<'_> {
             }
         }
         assert_eq!(expired, self.invalid.is_some(), "{}", context());
-        if mutable && !self.fixed && !self.active.is_empty() {
+        if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
             assert!(loan, "{}", context());
         }
     }
@@ -419,9 +429,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     panic!("declaration on several rows")
                 };
                 let reference = details.items[0].text.starts_with(&format!("{name}: &"));
+                let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
                 let fixed = details.items.len() == 2;
                 assert!(headers
-                    .insert(slot, (a, name, token, reference, fixed))
+                    .insert(slot, (a, name, token, reference, pointer, fixed))
                     .is_none());
             }
             "arrow" => {
@@ -467,7 +478,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
             }
             "line" => {
-                let &(heading, label, token, reference, fixed) =
+                let &(heading, label, token, reference, pointer, fixed) =
                     headers.get(slot).expect("stroke with no binding");
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
@@ -484,7 +495,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let shift = f.heading.first - heading;
                 let mut active = vec![];
                 let mut invalid = None;
-                if sentence.contains(" is borrowed immutably by ") {
+                let active_mut = sentence.contains(" is borrowed mutably by ");
+                if sentence.contains(" is borrowed immutably by ")
+                    || sentence.contains(" has reserved a mutable borrow of ")
+                    || active_mut
+                {
                     assert!(details.pieces.len() >= 2);
                     active = issues[slot]
                         .iter()
@@ -496,6 +511,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         "E0505"
                     } else if sentence.contains(" was reassigned on L") {
                         "E0506"
+                    } else if sentence.contains(" was borrowed mutably on L")
+                        || sentence.contains(" was borrowed exclusively on L")
+                    {
+                        "E0502"
                     } else {
                         assert!(sentence.contains(" went out of scope on L"));
                         "E0597"
@@ -509,6 +528,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         issued: source.bytes(shift, issue[0]),
                         lost: source.bytes(shift, loss[0]),
                     });
+                } else if pointer && sentence.contains(" is a mutable reference to ") {
+                    assert_eq!(details.pieces.len(), 1); // a parameter links to itself
+                    assert!(sentence.ends_with(&format!("You can read or write through {label}.")));
                 } else if reference && sentence.contains(" is an immutable reference to ") {
                     assert!(matches!(details.pieces.len(), 1 | 2));
                 } else {
@@ -527,7 +549,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     s => panic!("unknown line state {s}"),
                 };
                 if !active.is_empty() && other.is_none() {
-                    assert!(read && !exclusive);
+                    assert_eq!(read, !active_mut);
+                    assert!(!exclusive);
                 }
                 if invalid.is_some() {
                     assert!(!read && !exclusive);
@@ -537,6 +560,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     read,
                     exclusive,
                     fixed,
+                    through: pointer.then_some(
+                        sentence.ends_with(&format!("You can read or write through {label}.")),
+                    ),
                     active,
                     invalid,
                 };
@@ -570,7 +596,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         question.check(source, row, "let _ = &");
                         question.check(source, row, "let _ = &mut ");
                         r.probes += 2;
-                        if reference {
+                        if pointer {
+                            question.check(source, row, "let _ = &*");
+                            question.check(source, row, "let _ = &mut *");
+                            r.probes += 2;
+                        } else if reference {
                             question.check(source, row, "");
                             r.probes += 1;
                         }
@@ -654,7 +684,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     assert_eq!(reasons.len(), rv.notes().len());
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
-            Notice::Outside => "this version only shows simple moves, copies and immutable borrows",
+            Notice::Outside => "this version only shows simple moves, copies and borrows",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",

@@ -146,6 +146,8 @@ impl Contribution {
     }
 }
 
+pub(super) use super::words::{BorrowKind, Borrowing as Access};
+
 /// Each read is its own occurrence, even in pair(x, x). A receipt
 /// names an Enter or Write event. An operand names a Read, Call, Build or Compute.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -165,6 +167,8 @@ pub(super) enum Action {
     Borrow {
         source: Place,
         receipt: Id,
+        #[serde(skip_serializing_if = "Access::direct_shared")]
+        access: Access,
     },
     /// The inspection of a completed reference initializer follows
     /// any inner destructions, even without another written use.
@@ -283,6 +287,16 @@ pub(super) struct Answer {
     /// Copy types use the read question instead.
     pub take: Option<bool>,
     pub assign: bool,
+    /// Access to the pointee is independent of binding mutability
+    /// and of the permission to replace the reference in the slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through: Option<Through>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct Through {
+    pub read: bool,
+    pub write: bool,
 }
 
 /// Receipts, loans and ends have independent identities. The current
@@ -294,6 +308,10 @@ pub(super) struct Shared {
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
+    /// Reborrows through private temporaries in derivation order.
+    /// Keyed by the public operand they forward.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     /// In delivery order, with simultaneous ends in issue order.
     /// The index is the identity used on the page.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -307,6 +325,7 @@ impl Shared {
     fn empty(&self) -> bool {
         self.references.is_empty()
             && self.loans.is_empty()
+            && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.arguments.is_empty()
     }
@@ -326,6 +345,9 @@ pub(super) enum Loss {
     /// present, otherwise the write itself. Both use the same dot.
     Replace(Id),
     Close(Slot),
+    Borrow(Id),
+    /// Activation of a reservation at this call.
+    Activation(Id),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -333,6 +355,12 @@ pub(super) struct Reference {
     pub slot: Slot,
     pub origin: Origin,
     pub lost: Option<Loss>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct Forward {
+    pub kind: BorrowKind,
+    pub cut: usize,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

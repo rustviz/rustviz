@@ -111,6 +111,7 @@ impl Ground {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Kind {
     Shared(Ground),
+    Mutable(Ground),
     // Keep the representation of all earlier value types.
     #[serde(untagged)]
     Value(Ground),
@@ -125,6 +126,7 @@ impl Kind {
         match self {
             Self::Value(Ground::String) => Transfer::MoveWithDrop,
             Self::Value(Ground::Whole(w)) => w.transfer,
+            Self::Mutable(_) => Transfer::Move,
             _ => Transfer::Copy,
         }
     }
@@ -144,13 +146,18 @@ impl Kind {
     }
 
     pub fn is_reference(&self) -> bool {
-        matches!(self, Self::Shared(_))
+        matches!(self, Self::Shared(_) | Self::Mutable(_))
+    }
+
+    pub fn is_mutable_reference(&self) -> bool {
+        matches!(self, Self::Mutable(_))
     }
 
     pub fn spelling(&self) -> String {
         match self {
             Self::Value(t) => t.spelling().into(),
             Self::Shared(t) => format!("&{}", t.spelling()),
+            Self::Mutable(t) => format!("&mut {}", t.spelling()),
         }
     }
 
@@ -188,6 +195,7 @@ impl Kind {
         match self {
             Self::Value(t) => t.noun(),
             Self::Shared(t) => format!("an immutable reference to {}", t.noun()),
+            Self::Mutable(t) => format!("a mutable reference to {}", t.noun()),
         }
     }
 }
@@ -233,6 +241,51 @@ pub enum Change {
     Move,
     Assignment,
     End,
+    Borrow,
+    Activation,
+}
+
+/// A written `&mut` excludes readers immediately. A reservation
+/// permits them until the arguments have been evaluated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum BorrowKind {
+    Shared,
+    Mutable,
+    Reserved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Borrowing {
+    pub kind: BorrowKind,
+    /// The loan concerns `*r`, through the reference in r.
+    pub through: bool,
+}
+
+impl Borrowing {
+    pub const SHARED: Self = Self {
+        kind: BorrowKind::Shared,
+        through: false,
+    };
+
+    pub fn direct_shared(&self) -> bool {
+        *self == Self::SHARED
+    }
+    fn target(self, owner: &str) -> String {
+        if self.through {
+            format!("what {owner} points to")
+        } else {
+            owner.into()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct Restriction {
+    pub through: bool,
+    /// One reservation can coexist with several immutable borrows.
+    pub mutable: Option<(String, BorrowKind)>,
+    /// A loan through r can leave the binding itself replaceable.
+    pub replace: bool,
 }
 
 /// Only a construction with checked contents can claim a particular
@@ -306,17 +359,22 @@ pub enum Claim {
         owner: String,
     },
     CallBorrow {
+        access: Borrowing,
+        joined: bool,
         call: String,
         owner: String,
         still: bool,
     },
     Returned {
+        access: Borrowing,
         call: String,
         owner: String,
         still: bool,
     },
     Reference(String, Referent),
+    MutableReference(String, Referent),
     Borrowed {
+        restriction: Restriction,
         owner: String,
         holders: Vec<String>,
         several: bool,
@@ -344,6 +402,7 @@ pub enum Claim {
     },
     Heading(String, Kind),
     Fixed(String),
+    FixedReference(String),
     Parameter(String, Kind),
     Empty(String),
     Full(String, Kind),
@@ -426,53 +485,145 @@ impl Claim {
                 format!("{x}: {}, which can be {action}.", ty.spelling())
             }
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
+            FixedReference(x) => format!(
+                "{x} isn’t mut, so you can’t reassign it. You can still change what it points to."
+            ),
+            Parameter(x, ty) if ty.is_mutable_reference() => {
+                format!("The caller passes {} as {x}.", ty.noun())
+            }
             Parameter(x, ty) => {
                 let action = if ty.moves() { "moves" } else { "copies" };
                 format!("The caller {action} {} into {x}.", ty.noun())
             }
             Borrow { name, owner } => format!("{name} borrows {owner} immutably."),
-            CallBorrow { call, owner, still } => {
-                let mut text = format!("{call} borrows {owner} immutably until it returns.");
+            CallBorrow {
+                call,
+                owner,
+                access,
+                joined,
+                still,
+            } => {
+                let target = access.target(owner);
+                if access.kind == BorrowKind::Reserved && !joined {
+                    return format!("{call} reserves a mutable borrow of {target}. The reservation still allows reads.");
+                }
+                let verb = if access.through {
+                    "reborrows"
+                } else {
+                    "borrows"
+                };
+                let how = if access.kind == BorrowKind::Shared {
+                    "immutably"
+                } else {
+                    "mutably"
+                };
+                let mut text = format!("{call} {verb} {target} {how} until it returns.");
                 if *still {
-                    text.push_str(&format!(" After that, {owner} is still borrowed."));
+                    text.push_str(&format!(" After that, {target} is still borrowed."));
                 }
                 text
             }
-            Returned { call, owner, still } => {
-                format!("{call} has returned, so {}", end_of_borrow(owner, *still))
+            Returned {
+                call,
+                owner,
+                access,
+                still,
+            } => {
+                let target = access.target(owner);
+                match access.kind {
+                    BorrowKind::Shared => format!("{call} has returned, so {}", end_of_borrow(&target, *still)),
+                    BorrowKind::Mutable => format!("{call} has returned, so this mutable borrow of {target} ends here."),
+                    BorrowKind::Reserved => format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),
+                }
             }
-            Reference(name, referent) => {
+            Reference(name, referent) | MutableReference(name, referent) => {
                 let object = match referent {
                     Referent::Local(x) => x.clone(),
                     Referent::External(ty) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
                 };
-                format!("{name} is an immutable reference to {object}.")
+                if matches!(self, MutableReference(..)) {
+                    format!("{name} is a mutable reference to {object}. You can read or write through {name}.")
+                } else {
+                    format!("{name} is an immutable reference to {object}.")
+                }
             }
             Borrowed {
+                restriction,
                 owner,
                 holders,
                 several,
                 until,
                 hidden,
             } => {
-                let names = match holders.as_slice() {
-                    [first] => first.clone(),
-                    [a, b] => format!("{a} and {b}"),
-                    [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
-                    [] => unreachable!("a live loan has a holder"),
-                };
-                let loan = format!("{owner} is borrowed immutably by {names}.");
-                if let Some((spelling, by)) = hidden {
-                    format!("{owner} still has its value, but here {spelling} means {by}. {loan}")
+                let mut loan = Vec::new();
+                let through = restriction.through;
+                let target = if through {
+                    format!("what {owner} points to")
                 } else {
-                    let end = if *several {
-                        "The last of these borrows"
-                    } else {
-                        "This borrow"
+                    owner.clone()
+                };
+                if !holders.is_empty() {
+                    let names = match holders.as_slice() {
+                        [first] => first.clone(),
+                        [a, b] => format!("{a} and {b}"),
+                        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+                        [] => unreachable!(),
                     };
-                    format!("{loan} {end} ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.")
+                    loan.push(if through {
+                        format!("The value behind {owner} is borrowed immutably by {names}.")
+                    } else {
+                        format!("{owner} is borrowed immutably by {names}.")
+                    });
                 }
+                let mut active = false;
+                if let Some((by, kind)) = &restriction.mutable {
+                    active = *kind == BorrowKind::Mutable;
+                    loan.push(if active {
+                        if through {
+                            format!("The value behind {owner} is borrowed mutably by {by}.")
+                        } else if hidden.is_some() {
+                            format!("{owner} is borrowed mutably by {by}.")
+                        } else {
+                            format!("{owner} is borrowed mutably by {by}, so you can’t use {owner} here.")
+                        }
+                    } else {
+                        format!("{by} has reserved a mutable borrow of {target}.")
+                    });
+                }
+                if let Some((spelling, by)) = hidden {
+                    return format!(
+                        "{owner} still has its value, but here {spelling} means {by}. {}",
+                        loan.join(" ")
+                    );
+                }
+                let end = if *several {
+                    "The last of these borrows"
+                } else {
+                    "This borrow"
+                };
+                loan.push(format!("{end} ends on L{until}."));
+                if through {
+                    if restriction.replace {
+                        loan.push(format!("You can replace {owner}."));
+                    }
+                    loan.push(if active {
+                        format!("You can’t move {owner} or read or write through it here.")
+                    } else {
+                        format!("You can read through {owner}, but you can’t write through it or move it here.")
+                    });
+                } else if active {
+                    return loan.join(" ");
+                } else if restriction.mutable.is_some() {
+                    loan.push(format!(
+                        "You can still read {owner}, but you can’t change or move it here."
+                    ));
+                } else {
+                    loan.push(format!(
+                        "While it’s borrowed, you can only read {owner} or borrow it immutably."
+                    ));
+                }
+                loan.join(" ")
             }
             Release {
                 last,
@@ -494,6 +645,8 @@ impl Claim {
                     Change::Move => "moved",
                     Change::Assignment => "was reassigned",
                     Change::End => "went out of scope",
+                    Change::Borrow => "was borrowed mutably",
+                    Change::Activation => "was borrowed exclusively",
                 };
                 let mut sentence = format!("{owner} {change} on L{line}, so you can’t use {name}");
                 if let Some((spelling, by)) = hidden {
@@ -611,7 +764,7 @@ impl Notice {
     pub fn say(self, names: &[String]) -> String {
         let one = names.len() == 1;
         let reason = match self {
-            Self::Outside => "this version only shows simple moves, copies and immutable borrows",
+            Self::Outside => "this version only shows simple moves, copies and borrows",
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
@@ -671,6 +824,8 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                access: Borrowing::SHARED,
+                joined: true,
                 call: "see".into(),
                 still: false,
                 owner: x()
@@ -680,6 +835,7 @@ mod tests {
         );
         assert_eq!(
             Returned {
+                access: Borrowing::SHARED,
                 call: "see".into(),
                 still: false,
                 owner: x()
@@ -687,8 +843,24 @@ mod tests {
             .say(),
             "see has returned, so this immutable borrow of x ends here."
         );
+        assert_eq!(
+            Borrowed {
+                restriction: Restriction {
+                    mutable: Some((r(), BorrowKind::Mutable)),
+                    ..Default::default()
+                },
+                owner: x(),
+                holders: vec![],
+                until: 9,
+                several: false,
+                hidden: None,
+            }
+            .say(),
+            "x is borrowed mutably by r, so you can’t use x here. This borrow ends on L9."
+        );
         let active = |holders, several| {
             Borrowed {
+                restriction: Restriction::default(),
                 owner: x(),
                 holders,
                 until: 7,
@@ -705,6 +877,7 @@ mod tests {
         assert_eq!(active(vec![r(),"q".into(),"s".into()],false),"x is borrowed immutably by r, q, and s. This borrow ends on L7. While it’s borrowed, you can only read x or borrow it immutably.");
         assert_eq!(
             Borrowed {
+                restriction: Restriction::default(),
                 owner: "x₁".into(),
                 holders: vec![r()],
                 until: 7,
@@ -1091,8 +1264,8 @@ mod tests {
         for (notice, one, both) in [
             (
                 Notice::Outside,
-                "Not drawn, because this version only shows simple moves, copies and immutable borrows: `a`.",
-                "Not drawn, because this version only shows simple moves, copies and immutable borrows: `a`, `m::b`.",
+                "Not drawn, because this version only shows simple moves, copies and borrows: `a`.",
+                "Not drawn, because this version only shows simple moves, copies and borrows: `a`, `m::b`.",
             ),
             (
                 Notice::Crowded,

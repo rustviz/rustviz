@@ -141,6 +141,17 @@ fn accounting(
             assert!(!gap(r, "x", 9));
             assert!(gap(r, "x", 11));
         }
+        "permissions" => {
+            assert!(gap(r, "old", 11) && !gap(r, "old", 12));
+            assert!(!gap(r, "x₁", 25) && !gap(r, "x₁", 26));
+            assert!(gap(r, "x₂", 26) && gap(r, "x₁", 29));
+        }
+        "reservations" => {
+            assert!(gap(r, "old", 18) && gap(r, "old", 19) && !gap(r, "old", 21));
+            assert!(gap(r, "s", 18) && gap(r, "s", 19) && gap(r, "s", 21));
+            assert!(!gap(r, "s", 30) && !gap(r, "s", 31) && gap(r, "s", 33));
+            assert!(gap(r, "r", 37) && gap(r, "r", 38));
+        }
         "tokens" => {
             assert!(gap(r, "r#type", 17));
             assert!(!gap(r, "r#type", 18));
@@ -188,7 +199,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "neighbors",
             include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
-            (1, 2, 3),
+            (2, 2, 2),
         ),
         (
             "numbers",
@@ -364,6 +375,26 @@ fn moves_and_omissions_reach_the_library() {
             "which_vec",
             include_str!("../../rustviz-plugin/steps/15/which_vec.rs"),
             (3, 0, 3),
+        ),
+        (
+            "change",
+            include_str!("../../rustviz-plugin/steps/16/change.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "reservations",
+            include_str!("../../rustviz-plugin/steps/16/reservations.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "contents",
+            include_str!("../../rustviz-plugin/steps/16/contents.rs"),
+            (5, 0, 2),
+        ),
+        (
+            "permissions",
+            include_str!("../../rustviz-plugin/steps/16/permissions.rs"),
+            (7, 0, 0),
         ),
         (
             "tokens",

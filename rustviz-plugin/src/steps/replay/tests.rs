@@ -41,6 +41,7 @@ fn discarded() -> History {
                 cut: 1,
                 active: vec![0],
                 slots: vec![Answer {
+                    through: None,
                     demands: vec![],
                     invalid: None,
                     hidden_by: None,
@@ -57,6 +58,7 @@ fn discarded() -> History {
                 cut: 3,
                 active: vec![0],
                 slots: vec![Answer {
+                    through: None,
                     demands: vec![],
                     invalid: None,
                     hidden_by: None,
@@ -434,4 +436,86 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
             }
         }
     });
+}
+
+#[test]
+fn the_instruction_reader_receives_neither_the_access_nor_the_private_chain() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("16/reservations", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        for name in ["immediate", "through"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let observed = Machine::from_compiler(tcx, &file, def, &chain)
+                .unwrap()
+                .observe(chain.normal.single().unwrap())
+                .unwrap()
+                .observed;
+            let mut h = values::evaluate(&f).unwrap();
+            let proposed = h.single_mut();
+            agree(proposed, &observed).unwrap();
+            let Borrow { access, .. } = &mut proposed.events[1].action else {
+                panic!("no issue")
+            };
+            let original = access.kind;
+            access.kind = if name == "immediate" {
+                BorrowKind::Reserved
+            } else {
+                BorrowKind::Mutable
+            };
+            assert!(matches!(
+                agree(proposed, &observed),
+                Err(Error::Different {
+                    section: "events",
+                    index: 1,
+                    ..
+                })
+            ));
+            let Borrow { access, .. } = &mut proposed.events[1].action else {
+                unreachable!()
+            };
+            access.kind = original;
+            if name == "immediate" {
+                proposed.shared.forwarded.clear();
+                assert!(matches!(
+                    agree(proposed, &observed),
+                    Err(Error::Different {
+                        section: "shared",
+                        ..
+                    })
+                ));
+            } else {
+                proposed.gaps[1].slots[0].through.as_mut().unwrap().write = true;
+                assert!(matches!(
+                    agree(proposed, &observed),
+                    Err(Error::Different {
+                        section: "gaps",
+                        index: 1,
+                        ..
+                    })
+                ));
+            }
+        }
+    });
+}
+
+#[test]
+fn the_consumer_cannot_reach_past_an_opaque_write() {
+    crate::steps::compiler_test::with_compiler("16/contents", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "before")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        assert!(matches!(
+            machine.observe(chain.normal.single().unwrap()),
+            Err(Error::ChangedOperand { read: 1, .. })
+        ));
+    })
 }

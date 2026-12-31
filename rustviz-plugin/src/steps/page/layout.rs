@@ -20,11 +20,13 @@ pub(super) fn radius(port: Port) -> usize {
     }
 }
 
-fn arm(port: Port) -> usize {
-    if matches!(port, Port::Build(..)) {
-        26 + radius(port)
-    } else {
-        SIDE
+fn arm(port: Port, arrow: &Arrow) -> usize {
+    match port {
+        Port::Build(..) => 26 + radius(port),
+        // After the dot (6), sign (10) and arrowhead (9), leave
+        // at least three complete dashes on a call borrow.
+        Port::Function(_) if arrow.loan().is_some() => 50,
+        _ => SIDE,
     }
 }
 
@@ -106,11 +108,11 @@ impl Route {
         use Port::*;
         let (start, end) = match (a.from, a.to) {
             (Column(s), Column(t)) => (x[s], x[t]),
-            (Function(_) | Build(..) | Caller, Column(t)) => (x[t] + arm(a.from), x[t]),
-            (Column(s), Function(_) | Build(..) | Caller) => (x[s], x[s] - arm(a.to)),
+            (Function(_) | Build(..) | Caller, Column(t)) => (x[t] + arm(a.from, &a), x[t]),
+            (Column(s), Function(_) | Build(..) | Caller) => (x[s], x[s] - arm(a.to, &a)),
             (Build(..), Caller) => {
                 let end = *edge + 10;
-                let start = end + arm(a.from);
+                let start = end + arm(a.from, &a);
                 *edge = start + radius(a.from) + 5;
                 (start, end)
             }
@@ -278,8 +280,10 @@ impl Plan {
         for m in &body.moments {
             if let Some(a) = &m.arrow {
                 use Port::*;
-                if let (Column(s), p @ Build(..)) | (p @ Build(..), Column(s)) = (a.from, a.to) {
-                    arms[s] = arms[s].max(arm(p) + radius(p) + 4);
+                if let (Column(s), p @ (Build(..) | Function(_)))
+                | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
+                {
+                    arms[s] = arms[s].max(arm(p, a) + radius(p) + 4);
                 }
             }
             if let Some(Arrow {
@@ -415,6 +419,10 @@ impl Figure {
             }
             for word in &dot.item.words {
                 dates.insert(word.fact, dot.y);
+                if let Fact::Direct(issue, end) = word.fact {
+                    dates.insert(Fact::Event(issue), dot.y);
+                    dates.insert(Fact::Release(end), dot.y);
+                }
             }
         }
         // Repeated inputs can force the last argument lower than

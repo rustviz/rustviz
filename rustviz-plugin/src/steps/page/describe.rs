@@ -3,7 +3,9 @@
 mod construction;
 
 use super::{model::*, *};
-use crate::steps::words::{temporary, Change, Claim, Exit, Hidden, Referent, To};
+use crate::steps::words::{
+    temporary, BorrowKind, Change, Claim, Exit, Hidden, Referent, Restriction, To,
+};
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
 
@@ -46,15 +48,22 @@ fn held(f: &Function, slot: Slot) -> Brush {
 // A reference keeps the same supplier. Its column can nevertheless
 // become unusable at a dot on a different column, even within a row.
 fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
-    let loss = h
-        .shared
-        .references
-        .values()
-        .find(|r| r.slot == slot)?
-        .lost?;
-    Some(match loss {
+    let reference = h.shared.references.values().find(|r| r.slot == slot)?;
+    Some(match reference.lost? {
         Loss::Close(owner) => Fact::End(owner),
-        Loss::Move(id) => Fact::Event(id),
+        Loss::Move(id) | Loss::Borrow(id) => Fact::Event(id),
+        Loss::Activation(call) => {
+            let Origin::Issue(issue) = reference.origin else {
+                unreachable!()
+            };
+            let owner = h.shared.loans[&issue].owner;
+            let release=h.shared.ends.iter().position(|e|
+                h.shared.loans[&e.issue].owner==owner &&
+                matches!(e.by, Holder::Argument{call: c,..} if c==call) &&
+                matches!(h.events[e.issue].action,Borrow{access,..} if access.kind==BorrowKind::Reserved)
+            ).expect("a reservation has one end");
+            Fact::Release(release)
+        }
         Loss::Replace(id) => match h.events[id].action {
             Write {
                 input: Input::From(k),
@@ -130,6 +139,8 @@ impl Book<'_> {
                     (Change::Assignment, h.events[i].row, target.token)
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope)),
+                Loss::Borrow(i) => (Change::Borrow, h.events[i].row, argument(h, i)),
+                Loss::Activation(i) => (Change::Activation, h.events[i - 1].row, body.calls[&i].1),
             };
             let Borrow { source, .. } = h.events[k].action else {
                 unreachable!()
@@ -145,27 +156,42 @@ impl Book<'_> {
         } else if !answer.demands.is_empty() {
             let mut last = 0;
             let mut holders = Vec::new();
+            let mut restriction = Restriction {
+                replace: answer.assign,
+                ..Default::default()
+            };
             let mut calls = std::collections::BTreeSet::new();
             for d in &answer.demands {
                 last = last.max(self.until[&d.issue]);
-                match d.by {
+                let Borrow { access, .. } = h.events[d.issue].action else {
+                    unreachable!()
+                };
+                restriction.through = access.through;
+                let label = match d.by {
                     Holder::Named { slot: s, .. } => {
                         links.push(f.bindings[s].token);
-                        holders.push(f.bindings[s].label.clone());
+                        f.bindings[s].label.clone()
                     }
                     Holder::Argument { operand, call } => {
                         let (name, site) = &body.calls[&call];
                         links.extend([argument(h, operand), *site]);
-                        if calls.insert(call) {
-                            holders.push(name.clone());
+                        if !calls.insert(call) {
+                            continue;
                         }
+                        name.clone()
                     }
+                };
+                if access.kind == BorrowKind::Shared {
+                    holders.push(label);
+                } else {
+                    restriction.mutable = Some((label, access.kind));
                 }
             }
             if hidden.is_none() {
                 links.push(last_use(f, h, last));
             }
             Claim::Borrowed {
+                restriction,
                 owner: name,
                 holders,
                 several: answer
@@ -198,14 +224,18 @@ impl Book<'_> {
                         }
                         Origin::Parameter(s) => {
                             links.push(f.bindings[s].token);
-                            let Kind::Shared(kind) = &var.ty else {
+                            let (Kind::Shared(kind) | Kind::Mutable(kind)) = &var.ty else {
                                 unreachable!()
                             };
                             Referent::External(kind.clone())
                         }
                         Origin::Literal => Referent::Literal,
                     };
-                    Claim::Reference(name, target)
+                    if var.ty.is_mutable_reference() {
+                        Claim::MutableReference(name, target)
+                    } else {
+                        Claim::Reference(name, target)
+                    }
                 }
                 State::Full(_) => Claim::Full(name, var.ty.clone()),
                 State::Empty => Claim::Empty(name),
@@ -272,7 +302,11 @@ pub(super) fn body(
         if !var.mutable {
             heading.push(Word::new(
                 Fact::Fixed(slot),
-                Claim::Fixed(label.clone()),
+                if var.ty.is_mutable_reference() {
+                    Claim::FixedReference(label.clone())
+                } else {
+                    Claim::Fixed(label.clone())
+                },
                 var.token,
             ));
         }
@@ -402,7 +436,7 @@ pub(super) fn body(
     for (i, gap) in h.gaps.iter().enumerate() {
         for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
             let word = book.explanation(lines, i, slot, answer);
-            let brush = if answer.invalid.is_some() {
+            let brush = if answer.invalid.is_some() || answer.demands.iter().any(|d| matches!(h.events[d.issue].action, Borrow { access, .. } if access.kind==BorrowKind::Mutable)) {
                 Brush::Missing
             } else if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
                 Brush::Hidden
@@ -612,14 +646,22 @@ impl Book<'_> {
     }
 
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
-        if self.h.shared.ends.iter().enumerate().any(|(id, end)| {
-            let owner = self.h.shared.loans[&end.issue].owner;
-            owner == s && end.issue <= at.0 && at < (end.after, Some(id))
-        }) {
-            Brush::Double
-        } else {
-            held(self.f, s)
+        let mut brush = held(self.f, s);
+        for (id, end) in self.h.shared.ends.iter().enumerate() {
+            if self.h.shared.loans[&end.issue].owner == s
+                && end.issue <= at.0
+                && at < (end.after, Some(id))
+            {
+                let Borrow { access, .. } = self.h.events[end.issue].action else {
+                    unreachable!()
+                };
+                if access.kind == BorrowKind::Mutable {
+                    return Brush::Missing;
+                }
+                brush = Brush::Double;
+            }
         }
+        brush
     }
 
     // The final group of addresses and copies can share a return.
@@ -633,6 +675,15 @@ impl Book<'_> {
         still: bool,
     ) -> bool {
         let issue = end.issue;
+        let Borrow { access, .. } = self.h.events[issue].action else {
+            unreachable!()
+        };
+        // Show the reservation as a separate phase whenever any
+        // other operand intervenes. Do the same for an exclusive
+        // loan so its column is already unavailable at that operand.
+        if access.kind != BorrowKind::Shared && issue + 1 != end.after {
+            return false;
+        }
         let row = self.h.events[end.after].row;
         // Even an empty block on this row admits a new statement.
         let between = issue + 1..=end.after;
@@ -674,10 +725,16 @@ impl Book<'_> {
         let arrow = m.arrow.as_mut().unwrap();
         let both = Fact::Direct(issue, id);
         for word in [&mut arrow.word, &mut m.dots[0].words[0]] {
-            let Claim::CallBorrow { still: remains, .. } = &mut word.claim else {
+            let Claim::CallBorrow {
+                still: remains,
+                joined,
+                ..
+            } = &mut word.claim
+            else {
                 unreachable!()
             };
             *remains = still;
+            *joined = true;
             word.fact = both;
         }
         // A later argument can read this same owner. Only the last
@@ -708,6 +765,9 @@ impl Book<'_> {
             return;
         }
         let label = self.body.columns[owner].label.clone();
+        let Borrow { source, access, .. } = self.h.events[issue].action else {
+            unreachable!()
+        };
         let (from, claim) = match end.by {
             Holder::Named { slot: s, .. } => (
                 Port::Column(s),
@@ -721,14 +781,12 @@ impl Book<'_> {
             Holder::Argument { call, .. } => (
                 Port::Function(call),
                 Claim::Returned {
+                    access,
                     still,
                     call: self.body.calls[&call].0.clone(),
                     owner: label,
                 },
             ),
-        };
-        let Borrow { source, .. } = self.h.events[issue].action else {
-            unreachable!()
         };
         let mut word = Word::new(
             Fact::Release(id),
@@ -749,9 +807,10 @@ impl Book<'_> {
             Holder::Named { slot: s, .. } => {
                 dots.push(self.named(s, word.clone(), held(self.f, s)))
             }
-            // In see(&x) the incoming borrow already names its
-            // duration. Only a saved copy needs an arrow back.
-            Holder::Argument { .. } if direct => {
+            // For a direct immutable address the outgoing arrow
+            // already states the duration. A separate mutable end
+            // shows which call had the exclusive access.
+            Holder::Argument { .. } if direct && access.kind == BorrowKind::Shared => {
                 self.body.moments.push(Moment::dots(row, dots));
                 return;
             }
@@ -927,16 +986,22 @@ impl Book<'_> {
                     self.named(*slot, word, Brush::Missing)
                 }
                 Inspect { .. } | Complete { .. } => continue,
-                Borrow { source, .. } => {
+                Borrow { source, access, .. } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
                         let claim = Claim::CallBorrow {
+                            access: *access,
+                            joined: false,
                             still: false,
                             call: name.clone(),
                             owner: f.bindings[source.slot].label.clone(),
                         };
                         let word = Word::new(fact, claim, source.token).also(*path);
-                        let dot = self.named(source.slot, word.clone(), Brush::Double);
+                        let dot = self.named(
+                            source.slot,
+                            word.clone(),
+                            self.access(source.slot, (id, None)),
+                        );
                         self.transfer(
                             row,
                             Port::Column(source.slot),

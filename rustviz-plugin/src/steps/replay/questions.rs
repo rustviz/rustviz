@@ -8,6 +8,7 @@ use super::{
 use crate::steps::{
     file::File,
     history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State},
+    words::{Ground, Kind},
 };
 
 // Read only the text *between* successive compiled items. A newline
@@ -63,13 +64,36 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
     {
         return Ok(());
     }
+    let mut opaque = vec![Vec::new(); revisions.len()];
+    for (i, e) in events.iter().enumerate() {
+        let Action::Complete { call } = e.action else {
+            continue;
+        };
+        let Action::Call { args, .. } = &events[call].action else {
+            return Err(Error::Order);
+        };
+        for arg in args {
+            if let Input::From(id) = *arg {
+                if let Action::Borrow { source, access, .. } = events[id].action {
+                    if !access.through && access.kind != crate::steps::history::BorrowKind::Shared {
+                        opaque[source.slot].push(i);
+                    }
+                }
+            }
+        }
+    }
     let mut boundary: Vec<_> = (0..events.len()).collect();
     for (i, event) in events.iter().enumerate().rev() {
         let (inputs, at): (&[Input], _) = match &event.action {
             Action::Compute { args, .. } => (args, boundary[i]),
             Action::Call { args, result, .. } => (
                 args,
-                if result.marked_result() {
+                if matches!(
+                    result,
+                    Kind::Shared(_)
+                        | Kind::Mutable(_)
+                        | Kind::Value(Ground::String | Ground::Whole(_))
+                ) {
                     i
                 } else {
                     boundary[i]
@@ -99,7 +123,12 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
                 let slot = source.slot;
                 let changes = &revisions[slot];
                 let n = changes.partition_point(|&(id, _)| id < at);
-                if n == 0 || changes[n - 1].1 != State::Full(*receipt) {
+                let calls = &opaque[slot];
+                let next = calls.partition_point(|&id| id <= k);
+                if n == 0
+                    || changes[n - 1].1 != State::Full(*receipt)
+                    || calls.get(next).is_some_and(|&id| id < at)
+                {
                     return Err(Error::ChangedOperand { read: k, at });
                 }
             }
@@ -178,6 +207,10 @@ pub(super) fn finish(
                     invalid: None,
                     read,
                     exclusive: var.mutable && read,
+                    through: var
+                        .kind
+                        .is_mutable_reference()
+                        .then_some(crate::steps::history::Through { read, write: read }),
                     take,
                     assign: hidden_by.is_none() && (var.mutable || !installed[slot]),
                 });

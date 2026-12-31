@@ -1363,7 +1363,7 @@ fn unused(x:i32){&x;}
             ("explicit", "Outside"),
             ("local", "Outside"),
             ("nested", "Outside"),
-            ("change", "Outside"),
+            ("change", "Inside"),
             ("read", "Outside"),
             ("reborrow", "Outside"),
             ("converted", "Outside"),
@@ -2009,5 +2009,6 @@ fn after(x:i32) -> i32 { x }
 }
 
 mod construction;
+mod exclusive;
 mod vectors;
 mod wholes;

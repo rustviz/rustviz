@@ -117,7 +117,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             }
             E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
             E::Unary(_, arg) if !matches!(arg.kind, E::Lit(_)) => self.calculations.push((e, arg)),
-            E::MethodCall(_, receiver, [], _) => {
+            E::MethodCall(_, receiver, _, _) => {
                 self.addresses.push(receiver);
                 self.calls.push(e);
             }
@@ -362,6 +362,22 @@ impl Outline {
         if !declarations.is_empty() {
             return Err(Error::Binding);
         }
+        // A reference path passed by name may be reborrowed without
+        // an ampersand. Locate the token here. Only an actual MIR Ref
+        // and its projection can establish the mode and the place.
+        for &e in &syntax.potential {
+            if matches!(e.kind, E::Path(..))
+                && matches!(
+                    types.expr_ty(e).kind(),
+                    rustc_middle::ty::Ref(_, _, hir::Mutability::Mut)
+                )
+                && !types.expr_adjustments(e).is_empty()
+            {
+                syntax.addresses.push(e);
+            }
+        }
+        syntax.addresses.sort_by_key(|e| e.span.lo());
+        syntax.addresses.dedup_by_key(|e| e.hir_id);
         let mut borrows = VecDeque::new();
         for expression in syntax.addresses {
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {

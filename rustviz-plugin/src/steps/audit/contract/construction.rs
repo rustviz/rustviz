@@ -46,8 +46,7 @@ impl Contract {
             };
             ensure!(
                 event.row == site.last
-                    && !result.is_reference()
-                    && result.marked_result()
+                    && matches!(result, Kind::Value(Ground::Whole(_)))
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
                 "wrong completion"

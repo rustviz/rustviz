@@ -16,7 +16,12 @@ fn only_a_checked_pair_can_be_published() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let good = draft();
-        assert_eq!(good.inventory.iter().filter(|v| v.drawn).count(), 3);
+        assert_eq!(good.inventory.iter().filter(|v| v.drawn).count(), 4);
+        assert!(good.inventory.iter().any(|v| v.name == "borrow" && v.drawn));
+        assert!(good
+            .inventory
+            .iter()
+            .any(|v| v.name == "nested" && !v.drawn));
         assert_eq!(good.notes.len(), 1);
         publish(&file, &records, good).unwrap();
 
@@ -852,5 +857,91 @@ fn empty_is_owed_only_for_the_checked_list() {
         *panel = panel.replace("an empty Vec", "a full Vec");
         Document::parse(panel).unwrap();
         assert!(publish(&file, &records, changed).is_err());
+    });
+}
+
+#[test]
+fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
+    with_compiler("16/reservations", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let page = draft();
+        assert_eq!(page.inventory.iter().filter(|b| b.drawn).count(), 6);
+        publish(&file, &records, page).unwrap();
+        for (find, replace) in [
+            (
+                r#"stroke-width="4" stroke-dasharray="5 3""#,
+                r#"stroke-width="2" stroke-dasharray="5 3""#,
+            ),
+            (
+                r#"stroke-width="2" stroke-dasharray="5 3""#,
+                r#"stroke-width="4" stroke-dasharray="5 3""#,
+            ),
+            ("reserves a mutable borrow", "takes an immutable borrow"),
+            (
+                "becomes exclusive for the call",
+                "is exclusive from the beginning",
+            ),
+            (
+                "s was borrowed exclusively on L21",
+                "s was borrowed exclusively on L18",
+            ),
+            ("You can replace r.", "You can move r."),
+            ("read or write through r", "only read through r"),
+            ("so you can’t use s here.", "so you can use s here."),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(find), "{find}");
+            p.timeline_panel = p.timeline_panel.replace(find, replace);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "{replace}");
+        }
+    });
+}
+
+#[test]
+fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
+    use crate::steps::{history::Action, words::Ground};
+    with_compiler("16/change", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        // Model a result rule that admitted a reference-returning
+        // change(&mut s) but forgot its discard on *both* walks.
+        for ty in [Kind::Mutable(Ground::String), Kind::Shared(Ground::String)] {
+            let r = records.iter_mut().find(|r| r.name == "greeting").unwrap();
+            let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let observed = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed;
+            for h in [proposed, observed] {
+                let result = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| match &mut e.action {
+                        Action::Call {
+                            definition, result, ..
+                        } if definition == "change" => Some(result),
+                        _ => None,
+                    })
+                    .expect("change after completing its argument");
+                *result = ty.clone();
+            }
+            let p = page::render(&file, &records);
+            assert!(p.inventory.iter().any(|r| r.name == "greeting" && r.drawn));
+            let error = publish(&file, &records, p).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("result without a consumer"),
+                "{error:#}"
+            );
+        }
     });
 }

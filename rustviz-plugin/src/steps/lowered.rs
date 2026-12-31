@@ -1,6 +1,8 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! normal chain is ordered by successors, never by block number.
 mod aggregate;
+mod borrowing;
+pub(super) use borrowing::access;
 
 use super::formatting::instructions::Program as Formats;
 use super::vectors::instructions::Program as Vectors;
@@ -70,6 +72,8 @@ pub(super) struct Size {
     rows: usize,
     occurrences: usize,
     path_cells: usize,
+    #[serde(skip)]
+    loan_cells: usize,
 }
 
 impl Size {
@@ -87,6 +91,7 @@ impl Size {
             ("grid", grid, 1_200_000),
             ("uses", uses, 1_200_000),
             ("paths", self.path_cells, 400_000_000),
+            ("loans", self.loan_cells, 1_200_000),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -160,6 +165,11 @@ fn size(
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
+            loan_cells: facts
+                .borrow_set
+                .location_map()
+                .len()
+                .saturating_mul(facts.region_inference_context.constraint_sccs().num_sccs()),
         },
         counts,
     ))
@@ -205,13 +215,17 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<
         // post-analysis answers to the source reader's builder answers.
         return super::whole::classify(tcx, ty::TypingEnv::fully_monomorphized(), t, at);
     }
-    if let ty::Ref(_, inner, rustc_hir::Mutability::Not) = *t.kind() {
-        if inner.is_str() {
+    if let ty::Ref(_, inner, mutability) = *t.kind() {
+        if !mutability.is_mut() && inner.is_str() {
             return Ok(Kind::STR);
         }
         if !inner.is_ref() {
             if let Kind::Value(ground) = classify(tcx, inner, at)? {
-                return Ok(Kind::Shared(ground));
+                return Ok(if mutability.is_mut() {
+                    Kind::Mutable(ground)
+                } else {
+                    Kind::Shared(ground)
+                });
             }
         }
     }
@@ -299,14 +313,7 @@ fn statement<'tcx>(
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
                 Rvalue::Use(o) => operand(tcx, o, at),
-                Rvalue::Ref(_, mir::BorrowKind::Shared, p) if !cleanup => {
-                    // The path pass below checks both declared types.
-                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) {
-                        Ok(())
-                    } else {
-                        place(*p, at)
-                    }
-                }
+                Rvalue::Ref(..) if !cleanup => Ok(()), // checked with the installation below
                 Rvalue::Aggregate(k, fields) => {
                     aggregate::check(tcx, b, pair.0.local, k, &fields.raw, at)
                 }
@@ -317,24 +324,42 @@ fn statement<'tcx>(
     }
 }
 
-/// A compiler constant containing the literal is the sole exception
-/// to the plain by-value call signature. Do not accept a scratch
-/// reference, a named constant or a projected place as its input.
-fn construction<'tcx>(
+/// The two String constructors. The nonempty argument list must
+/// contain a literal, without forwarding through a reference local.
+fn string<'tcx>(
     tcx: TyCtxt<'tcx>,
     id: rustc_hir::def_id::DefId,
     generics: ty::GenericArgsRef<'tcx>,
-    input: &Operand<'tcx>,
+    args: &[rustc_span::Spanned<Operand<'tcx>>],
     dest: Ty<'tcx>,
 ) -> bool {
+    if id.is_local()
+        || tcx.def_kind(id) != DefKind::AssocFn
+        || !matches!(dest.kind(),ty::Adt(a,params) if params.is_empty() && Some(a.did())==tcx.lang_items().string())
+    {
+        return false;
+    }
+    if generics.is_empty() && args.is_empty() {
+        if tcx.get_diagnostic_item(rustc_span::Symbol::intern("string_new")) != Some(id) {
+            return false;
+        }
+        let sig = tcx
+            .fn_sig(id)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .skip_binder();
+        return sig.inputs().is_empty() && sig.output() == dest;
+    }
+    let [input] = args else {
+        return false;
+    };
     if generics.len() != 2
         || tcx.get_diagnostic_item(rustc_span::Symbol::intern("from_fn")) != Some(id)
-        || !matches!(dest.kind(),ty::Adt(a,params) if params.is_empty() && Some(a.did())==tcx.lang_items().string())
         || generics[0].as_type() != Some(dest)
     {
         return false;
     }
-    let Operand::Constant(c) = input else {
+    let Operand::Constant(c) = &input.node else {
         return false;
     };
     let mir::Const::Val(mir::ConstValue::Slice { .. }, kind) = c.const_ else {
@@ -390,39 +415,6 @@ pub(super) fn container<'tcx>(
             }
             _ => false,
         }
-}
-
-// The resolved MIR callee and its substitution determine which
-// method this is. The receiver must be a fresh direct shared borrow.
-fn string_method<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    id: DefId,
-    params: ty::GenericArgsRef<'tcx>,
-    dest: Ty<'tcx>,
-    at: Span,
-) -> bool {
-    let owned = |t: Ty<'tcx>| matches!(t.kind(),ty::Adt(a,p) if p.is_empty() && Some(a.did())==tcx.lang_items().string());
-    let recognized = if Some(id) == tcx.lang_items().clone_fn() {
-        params.len() == 1 && params[0].as_type() == Some(dest) && owned(dest)
-    } else {
-        tcx.def_kind(id) == DefKind::AssocFn
-            && params.is_empty()
-            && tcx.item_name(id) == rustc_span::sym::len
-            && dest == tcx.types.usize
-            && tcx
-                .inherent_impl_of_assoc(id)
-                .is_some_and(|imp| owned(tcx.type_of(imp).instantiate_identity().skip_norm_wip()))
-    };
-    if !recognized {
-        return false;
-    }
-    let sig = tcx
-        .fn_sig(id)
-        .instantiate(tcx, params)
-        .skip_norm_wip()
-        .skip_binder();
-    sig.output() == dest
-        && matches!(sig.inputs(),[r] if classify(tcx,*r,at)==Ok(Kind::Shared(Ground::String)))
 }
 
 /// A normal drop, assertion or call can have an unwind edge without introducing
@@ -537,7 +529,7 @@ fn instructions<'tcx>(
     vectors: &Vectors,
 ) -> Check<()> {
     let mut installed: BTreeSet<_> = b.args_iter().collect();
-    let mut string_borrows = BTreeSet::new();
+    let mut receivers = BTreeMap::new();
     for &n in normal.iter().chain(cleanup) {
         let bb = mir::BasicBlock::from_usize(n);
         let block = &b[bb];
@@ -561,24 +553,9 @@ fn instructions<'tcx>(
                 if b.local_decls[dst].ty.is_ref() && !installed.insert(dst) {
                     return Err((SecondReference, s.source_info.span));
                 }
-                if let Rvalue::Ref(_, _, p) = pair.1 {
-                    let decl = &b.local_decls[p.local];
-                    if !p.projection.is_empty() {
-                        let dest = b.local_decls[dst].ty;
-                        if !matches!((decl.ty.kind(),dest.kind()),
-                              (ty::Ref(_,a,mir::Mutability::Not),ty::Ref(_,b,mir::Mutability::Not)) if a==b)
-                        {
-                            return Err((Projection, s.source_info.span));
-                        }
-                    } else if decl.ty.is_ref()
-                        || !(decl.is_user_variable()
-                            || (1..=b.arg_count).contains(&p.local.index()))
-                    {
-                        return Err((UnsupportedValue, s.source_info.span));
-                    } else if classify(tcx, decl.ty, s.source_info.span) == Ok(Kind::STRING)
-                        && !b.local_decls[dst].is_user_variable()
-                    {
-                        string_borrows.insert(dst);
+                if let Rvalue::Ref(_, kind, p) = pair.1 {
+                    if let Some(mode) = borrowing::check(b, dst, kind, p, s.source_info.span)? {
+                        receivers.insert(dst, mode);
                     }
                 }
             }
@@ -608,33 +585,15 @@ fn instructions<'tcx>(
                 return Err((Call, at));
             };
             place(*destination, at)?;
+            let result = b.local_decls[destination.local].ty;
             if (params.is_empty() && signature(tcx, id, at).is_ok())
-                || container(
-                    tcx,
-                    b,
-                    id,
-                    params,
-                    args,
-                    b.local_decls[destination.local].ty,
-                )
+                || container(tcx, b, id, params, args, result)
+                || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
             {
                 for arg in args.iter() {
                     operand(tcx, &arg.node, arg.span)?;
                 }
-            } else if string_method(tcx, id, params, b.local_decls[destination.local].ty, at) {
-                if !matches!(&args[..],[arg] if matches!(arg.node,Operand::Move(p) if p.projection.is_empty() && string_borrows.remove(&p.local)))
-                {
-                    return Err((Call, at));
-                }
-            } else if args.len() != 1
-                || !construction(
-                    tcx,
-                    id,
-                    params,
-                    &args[0].node,
-                    b.local_decls[destination.local].ty,
-                )
-            {
+            } else if !string(tcx, id, params, args, result) {
                 return Err((Call, at));
             }
         }
@@ -762,10 +721,14 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         // use a projection of an overflow pair.
         if named || !d.ty.is_never() {
             let kind = classify(tcx, d.ty, at)?;
-            if kind.marked_result() {
+            if kind.marked_result() || kind.is_reference() {
                 let env = ty::TypingEnv::post_analysis(tcx, id);
-                if d.ty.needs_drop(tcx, env) != kind.needs_drop()
-                    || tcx.type_is_copy_modulo_regions(env, d.ty) == kind.moves()
+                // Borrowck's region variables are local indices. They are
+                // not stable query keys under incremental compilation.
+                // Erase them only for these two region-insensitive queries.
+                let t = tcx.erase_and_anonymize_regions(d.ty);
+                if t.needs_drop(tcx, env) != kind.needs_drop()
+                    || tcx.type_is_copy_modulo_regions(env, t) == kind.moves()
                 {
                     return Err((Type, at));
                 }
@@ -799,6 +762,7 @@ mod tests {
             rows: 800,
             occurrences: 400,
             path_cells: 400_000_000,
+            loan_cells: 1_200_000,
         };
         assert_eq!(exact.excess(), None);
         for (s, excess) in [
@@ -829,6 +793,13 @@ mod tests {
                     ..exact
                 },
                 ("paths", 400_000_001, 400_000_000),
+            ),
+            (
+                Size {
+                    loan_cells: 1_200_001,
+                    ..exact
+                },
+                ("loans", 1_200_001, 1_200_000),
             ),
             (
                 Size {

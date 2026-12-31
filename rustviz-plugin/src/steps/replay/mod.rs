@@ -4,6 +4,7 @@
 mod construction;
 mod loans;
 mod outline;
+mod places;
 mod questions;
 mod runtime;
 
@@ -27,6 +28,10 @@ use std::collections::{BTreeSet, VecDeque};
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
     Source,
+    Initialization {
+        step: usize,
+        slot: usize,
+    },
     Binding,
     Scope,
     Loan {
@@ -341,37 +346,64 @@ impl<'tcx> Machine<'_, 'tcx> {
         )
     }
 
+    fn borrow(
+        &mut self,
+        kind: mir::BorrowKind,
+        place: mir::Place<'tcx>,
+        span: Span,
+    ) -> Check<Value> {
+        let access = lowered::access(kind, place, span).map_err(|_| Error::Operand)?;
+        if access.through {
+            if self.outline.named(place.local).is_none() {
+                // Forward this value's public supplier. The carrier
+                // proof checks the Ref and any private loan separately.
+                return self.scratch[place.local.index()]
+                    .take()
+                    .ok_or(Error::Operand);
+            }
+            if matches!(
+                self.body.local_decls[place.local].ty.kind(),
+                rustc_middle::ty::Ref(_, _, mir::Mutability::Not)
+            ) {
+                if access.kind != BorrowKind::Shared {
+                    return Err(Error::Operand);
+                }
+                return self.operand(&Operand::Copy(place.local.into()), span);
+            }
+        }
+        let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
+        let outer = site(self.file, span)?;
+        if self.outline.named(place.local) != Some(source.slot)
+            || source.token.start < outer.start
+            || source.token.end > outer.end
+        {
+            return Err(Error::Binding);
+        }
+        let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
+        let row = source.token.first;
+        let id = self.record(
+            source.token.end,
+            row,
+            Borrow {
+                source,
+                receipt,
+                access,
+            },
+        );
+        Ok(Value {
+            constant: None,
+            input: Input::From(id),
+            row: Some(row),
+        })
+    }
+
     fn statement(&mut self, s: &mir::Statement<'tcx>) -> Check<()> {
         let span = s.source_info.span;
         match &s.kind {
             S::Assign(a) => {
                 let value = match &a.1 {
                     Rvalue::Use(arg) => self.operand(arg, span)?,
-                    Rvalue::Ref(_, mir::BorrowKind::Shared, p)
-                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
-                    {
-                        // Read this reference once, or forward the exact
-                        // supplier of a scratch. No new public loan.
-                        self.operand(&Operand::Copy(mir::Place::from(p.local)), span)?
-                    }
-                    Rvalue::Ref(_, mir::BorrowKind::Shared, p) => {
-                        let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
-                        let outer = site(self.file, span)?;
-                        if self.outline.named(p.local) != Some(source.slot)
-                            || source.token.start < outer.start
-                            || source.token.end > outer.end
-                        {
-                            return Err(Error::Binding);
-                        }
-                        let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
-                        let row = source.token.first;
-                        let id = self.record(source.token.end, row, Borrow { source, receipt });
-                        Value {
-                            constant: None,
-                            input: Input::From(id),
-                            row: Some(row),
-                        }
-                    }
+                    Rvalue::Ref(_, kind, p) => self.borrow(*kind, *p, span)?,
                     Rvalue::Aggregate(k, args) => self.assemble(a.0.local, k, &args.raw, span)?,
                     _ => return Err(Error::Operand),
                 };
@@ -487,7 +519,15 @@ impl<'tcx> Machine<'_, 'tcx> {
                     token: input.token,
                 };
                 let receipt = self.named[slot].ok_or(Error::Ownership)?;
-                self.record(op.site.end, op.site.last, Borrow { source, receipt });
+                self.record(
+                    op.site.end,
+                    op.site.last,
+                    Borrow {
+                        source,
+                        receipt,
+                        access: Access::SHARED,
+                    },
+                );
             }
             Role::Consume => {
                 let call = self
@@ -886,6 +926,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         {
             return Err(Error::RuntimePath);
         }
+        places::check(&self, &observed)?;
         let loans = loans::check(&self, &mut observed)?;
         Ok(Proof {
             events: observed.events.len(),

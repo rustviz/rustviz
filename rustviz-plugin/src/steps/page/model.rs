@@ -1,7 +1,7 @@
 //! What belongs in a picture, before choosing coordinates. A word
 //! always names its evidence and the exact tokens to underline.
 use super::*;
-use crate::steps::words::Claim;
+use crate::steps::words::{Borrowing, Claim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
@@ -83,6 +83,16 @@ pub(super) struct Arrow {
     // The final input dates these direct returns, even when it is a copy.
     pub returns: Vec<Slot>,
     pub word: Word,
+}
+
+impl Arrow {
+    pub fn loan(&self) -> Option<Borrowing> {
+        match self.word.claim {
+            Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
+            Claim::Borrow { .. } | Claim::Release { .. } => Some(Borrowing::SHARED),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct Sign {

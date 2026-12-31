@@ -47,6 +47,7 @@ struct Frame<'a> {
     active: Vec<Slot>,
     closes: Vec<Close>,
     events: Vec<Event>,
+    forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
 }
 
@@ -281,7 +282,11 @@ impl Frame<'_> {
                 row: None,
             }),
             Form::Read(place) => self.read(*place),
-            Form::Borrow(place) => {
+            Form::Borrow {
+                source: place,
+                access,
+                forward,
+            } => {
                 let State::Full(receipt) = self.slots[place.slot] else {
                     return Err(Error::MissingReceipt(place.slot));
                 };
@@ -291,8 +296,18 @@ impl Frame<'_> {
                     Borrow {
                         source: *place,
                         receipt,
+                        access: *access,
                     },
                 );
+                if let Some(&kind) = forward.as_ref() {
+                    self.forwarded.insert(
+                        id,
+                        vec![Forward {
+                            kind,
+                            cut: self.events.len(),
+                        }],
+                    );
+                }
                 Ok(Pending {
                     input: Input::From(id),
                     row: Some(row),
@@ -320,7 +335,14 @@ impl Frame<'_> {
                     let State::Full(receipt) = self.slots[source.slot] else {
                         return Err(Error::MissingReceipt(source.slot));
                     };
-                    let k = self.emit(finish, Borrow { source, receipt });
+                    let k = self.emit(
+                        finish,
+                        Borrow {
+                            source,
+                            receipt,
+                            access: Access::SHARED,
+                        },
+                    );
                     inputs.push(Input::From(k));
                 }
                 if !args.is_empty() {
@@ -546,6 +568,7 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        forwarded: Default::default(),
         closes: vec![],
     };
     for slot in 0..f.parameters {
@@ -553,7 +576,8 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
         frame.slots[slot] = State::Full(id);
     }
     frame.scope(&f.body, &f.result, Destination::Caller, true)?;
-    let shared = carriers::predict(f, &frame.events, &frame.closes)?;
+    let mut shared = carriers::predict(f, &frame.events, &frame.closes)?;
+    shared.forwarded = frame.forwarded;
     Ok(Paths::straight(History {
         gaps: answer(f, &frame.events, frame.cuts, &shared),
         shared,
@@ -650,13 +674,32 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     _ => None,
                 }
                 .filter(|loss| match *loss {
-                    Loss::Move(k) | Loss::Replace(k) => k < cut.at,
+                    Loss::Move(k) | Loss::Replace(k) | Loss::Borrow(k) | Loss::Activation(k) => {
+                        k < cut.at
+                    }
                     Loss::Close(owner) => f.bindings[owner].scope.last < cut.first,
                 });
                 let demands = waiting.remove(&slot).unwrap_or_default();
                 let free = demands.is_empty();
-                let read = visible && matches!(state, State::Full(_)) && invalid.is_none();
+                let access = |d: &Demand| match events[d.issue].action {
+                    Borrow { access, .. } => access,
+                    _ => unreachable!("a demand requires a loan"),
+                };
+                let read = visible
+                    && matches!(state, State::Full(_))
+                    && invalid.is_none()
+                    && demands
+                        .iter()
+                        .all(|d| access(d).kind != BorrowKind::Mutable);
+                let through = binding.ty.is_mutable_reference().then_some(Through {
+                    read,
+                    write: free && read,
+                });
+                // Replacing a pointer itself is shallow. A borrow of
+                // *r blocks moving r but permits giving r a new value.
+                let slot_free = demands.iter().all(|d| access(d).through);
                 Answer {
+                    through,
                     invalid,
                     demands,
                     state,
@@ -667,7 +710,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                         .ty
                         .moves()
                         .then_some(free && read && next[slot] != Some(Next::Demand)),
-                    assign: free
+                    assign: slot_free
                         && visible
                         && (binding.mutable || (state == State::Empty && next[slot].is_none())),
                 }

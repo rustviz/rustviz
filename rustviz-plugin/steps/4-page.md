@@ -22,6 +22,11 @@ source. The receipt or outgoing diamond names the resolved variant.
 An [empty vector list](15-vectors.md) has no incoming elements.
 With a fresh name, its receipt alone shows the construction.
 
+A [mutable loan](16-exclusive.md) uses thick dashes. An immutable
+one uses thin dashes. A dashed arrow back has the width of its loan.
+A short call can include the end on the outgoing arrow. A reservation
+can leave a double stroke while later arguments still read the value.
+
 ## Which marks are owed?
 
 **Only a member with an agreed history contributes a drawing.** The [schedule](../src/steps/page/mod.rs) visits the entire inventory. An author's omission is silent. Other refusals keep their evidence and contribute one qualified name to a group for their reason. In [neighbors](4/neighbors.rs), two functions share a notice, one gets its own capacity notice, and only the supported neighbor contributes marks. Its dates count visible rows. The comment between its statements has no insertion inside it.
@@ -38,7 +43,7 @@ With its hovers and underlined source, the picture determines the flow of displa
 
 ## Why is there room?
 
-**Every accepted function has a finite placement without retrying any neighbor.** The [layout](../src/steps/page/layout.rs) reserves the two sides of every column, each at least 52 units. A call sign sits 34 units from its dot and extends 10 on either side. A self-transfer turns on the left, with its outgoing and incoming segments on opposite sides of its horizontal axis. In [results](2/results.rs), the result of String::from goes straight into id. When consecutive calls with no intervening scope close have result signs on one row, an argument sign goes beside the result it feeds, 24 units further right. A backward pass finds the final sign even in a chain. Reserve that extra width on the receiving side, using the largest group for each column. A sign without a column takes fresh space at the body's right edge.
+**Every accepted function has a finite placement without retrying any neighbor.** The [layout](../src/steps/page/layout.rs) reserves the two sides of every column, each at least 52 units. A call sign sits 34 units from its dot for a transfer and 50 for a dashed arrow. It extends 10 on either side. Reserve at least another 4 beyond the far edge. The longer arm leaves room for three dashes between the dot, arrowhead and sign. A self-transfer turns on the left, with its outgoing and incoming segments on opposite sides of its horizontal axis. In [results](2/results.rs), the result of String::from goes straight into id. When consecutive calls with no intervening scope close have result signs on one row, an argument sign goes beside the result it feeds, 24 units further right. A backward pass finds the final sign even in a chain. Reserve that extra width on the receiving side, using the largest group for each column. A sign without a column takes fresh space at the body's right edge.
 
 Process each written row in event order. Keep arrow interiors disjoint on the current track and exclude unrelated dots from them. An endpoint may coincide with another endpoint at the same binding. Combine the dot's words in order. A second destruction at that dot needs a fresh track. Whenever a placement conflicts, append one empty track. One transfer always fits it. Each moment therefore needs at most one new track. Heights increase by 36, with a separate band for headings. [Tracks](4/tracks.rs) includes two loops, nine transfers on one row and two bodies sharing a row. The initial preview assumed that bodies could only overlap at a shared boundary. A definition nested in a written type and a module compiled twice both break that premise. PR 5 reserves the whole extent of each earlier body that still covers the new one's first row. A prefix sum then aligns both panels. This argues existence, assuming representable dimensions and space for the output. It makes no claim of minimum width or height.
 

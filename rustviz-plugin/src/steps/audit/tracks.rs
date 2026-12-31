@@ -15,11 +15,11 @@ fn cut(p: Subject) -> Px {
     }
 }
 
-fn arm(port: Subject) -> Px {
-    if matches!(port, Subject::Build(..)) {
-        cut(port) + 26
-    } else {
-        34
+fn arm(port: Subject, word: &Claim) -> Px {
+    match port {
+        Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
+        Subject::Build(..) => cut(port) + 26,
+        _ => 34,
     }
 }
 
@@ -137,10 +137,31 @@ impl Geometry {
         Ok(self.count + end)
     }
 
-    pub fn invalid(&self, loss: history::Loss) -> Result<Px> {
+    pub fn invalid(&self, h: &History, origin: history::Origin, loss: history::Loss) -> Result<Px> {
         use history::Loss::*;
         match loss {
-            Move(k) | Replace(k) => self.order.get(&(k, usize::MAX, 0)),
+            Move(k) | Replace(k) | Borrow(k) => self.order.get(&(k, usize::MAX, 0)),
+            Activation(call) => {
+                let history::Origin::Issue(k) = origin else {
+                    bail!("no local supplier")
+                };
+                let owner = h.shared.loans[&k].owner;
+                // Read either a distinct end dot or the unique direct
+                // arrow on this column. Never use the call result date.
+                let (&id,_)=h.shared.arguments.iter().find(|&(id,w)|w.call==call &&
+                    matches!(h.events[*id].action,history::Action::Borrow {source,access,..}
+                        if source.slot==owner && access.kind==history::BorrowKind::Reserved))
+                    .context("no activating argument")?;
+                let end = h
+                    .shared
+                    .ends
+                    .iter()
+                    .position(|e| e.issue == id)
+                    .context("no return")?;
+                self.events
+                    .get(&(owner, self.release(end)?))
+                    .or_else(|| self.events.get(&(owner, id)))
+            }
             Close(s) => self.closed.get(&s),
         }
         .copied()
@@ -295,10 +316,13 @@ impl Geometry {
         use Subject::*;
         let [hit, shaft, head] = children(el)?;
         let path = shaft.attribute("points").context("no shaft")?;
+        let thick = t.moves
+            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..}
+            if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
             ("points", path),
-            ("stroke-width", if t.moves { "4" } else { "2" }),
+            ("stroke-width", if thick { "4" } else { "2" }),
         ];
         if matches!(
             t.word.claim,
@@ -322,6 +346,15 @@ impl Geometry {
                 Ok((number(x)?, number(y)?))
             })
             .collect::<Result<Vec<Point>>>()?;
+        if matches!(
+            t.word.claim,
+            Claim::CallBorrow { .. } | Claim::Returned { .. }
+        ) {
+            ensure!(
+                matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
+                "three visible dashes"
+            );
+        }
         let ((a, y), b) = match (t.from, t.to) {
             (Slot(s), Slot(d)) => {
                 let from = self.axis(s, id)?;
@@ -331,11 +364,11 @@ impl Geometry {
             }
             (Slot(s), Call(_) | Caller | Build(..)) => {
                 let from = self.axis(s, id)?;
-                (from, from.0 - arm(t.to))
+                (from, from.0 - arm(t.to, &t.word.claim))
             }
             (Call(_) | Caller | Build(..), Slot(d)) => {
                 let (x, y) = self.axis(d, id)?;
-                ((x + arm(t.from), y), x)
+                ((x + arm(t.from, &t.word.claim), y), x)
             }
             (Build(..), Call(_) | Build(..)) | (Call(_), Build(..)) => {
                 let &(x, y) = points.first().context("empty sign transfer")?;
@@ -354,7 +387,7 @@ impl Geometry {
                     Call(_) => 9,
                     _ => cut(t.from),
                 };
-                let b = a - arm(t.from);
+                let b = a - arm(t.from, &t.word.claim);
                 ensure!(
                     self.columns.last().is_none_or(|&c| c + 52 < b),
                     "return among unrelated columns"
