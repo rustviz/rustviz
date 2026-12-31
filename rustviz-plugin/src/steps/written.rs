@@ -253,6 +253,20 @@ struct WrittenTypes;
 impl<'hir> Visitor<'hir> for WrittenTypes {
     type Result = ControlFlow<Span>;
 
+    // A binder such as for<'a> fn(i32) declares a lifetime
+    // without ever using it. Normalization can erase the binder.
+    fn visit_generic_param(&mut self, p: &'hir hir::GenericParam<'hir>) -> Self::Result {
+        if matches!(
+            p.kind,
+            hir::GenericParamKind::Lifetime {
+                kind: hir::LifetimeParamKind::Explicit
+            }
+        ) {
+            return ControlFlow::Break(p.span);
+        }
+        hir::intravisit::walk_generic_param(self, p)
+    }
+
     fn visit_lifetime(&mut self, lt: &'hir hir::Lifetime) -> Self::Result {
         if lt.syntax == hir::LifetimeSyntax::Implicit {
             ControlFlow::Continue(())
