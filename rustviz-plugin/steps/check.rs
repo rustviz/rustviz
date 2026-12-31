@@ -2166,11 +2166,14 @@ fn a_literal_outside_the_function_can_change_a_copy_to_a_move() {
             let copy = fee;
         }
     "#;
-    for (control, picture) in [("\0", "␀"), ("\u{1}", "␁")] {
+    // The character is outside keep. The reason mustn't blame keep.
+    let notice = "Not drawn, because some characters in this file can’t be shown exactly: `keep`.";
+    for (control, picture) in [("\0", "␀"), ("\u{1}", "␁"), ("\u{7}", "␇")] {
         let text = program.replace('␀', picture);
         std::fs::write(&src, text.replace('?', control)).unwrap();
         let page = output("page", "literal", &src);
         assert_eq!(page["inventory"][0]["notice"], "Substitution");
+        assert_eq!(page["notes"], json!([notice]));
         assert_eq!(page["inventory"][0]["drawn"], false);
         assert!(page["code_panel"].as_str().unwrap().contains(picture));
         for (literal, action) in [(picture, "moves"), ("\\0", "is copied")] {

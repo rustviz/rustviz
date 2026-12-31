@@ -825,10 +825,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Match => "each has a `match`",
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Repeated | Notice::DropHint => panic!("single-file 2024 example"),
-            Notice::Substitution if names.len() == 1 => {
-                "some characters in its source can’t be shown exactly"
-            }
-            Notice::Substitution => "some characters in their source can’t be shown exactly",
+            Notice::Substitution => "some characters in this file can’t be shown exactly",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
