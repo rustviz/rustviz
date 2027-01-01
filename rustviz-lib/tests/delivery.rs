@@ -1663,6 +1663,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "variant_list",
+            include_str!("../../rustviz-plugin/steps/54/variant_list.rs"),
+            (1, 0, 4),
+        ),
+        (
             "whole_test",
             include_str!("../../rustviz-plugin/steps/53/whole_test.rs"),
             (2, 0, 5),

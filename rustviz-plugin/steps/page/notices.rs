@@ -14,6 +14,10 @@ fn examples(path: &str, text: &str, cases: &[(&str, &str, &str)]) {
             continue;
         }
         assert_eq!(e["notice"], reason, "{name}");
+        if reason == "Outside" {
+            assert!(snippet.is_empty() && e.get("notice_site").is_none());
+            continue;
+        }
         let at = &e["notice_site"];
         let start = at["start"].as_u64().unwrap() as usize;
         let end = at["end"].as_u64().unwrap() as usize;
@@ -174,4 +178,23 @@ fn a_prefix_of_one_operand_can_stand_first_in_the_test() {
     let records = super::super::checked("53/whole_test");
     assert_eq!(records[5]["written"]["Err"]["reason"], "PatternBinding");
     assert_eq!(records[5]["obstacle"]["kind"], "And");
+}
+
+#[test]
+fn a_wildcard_can_be_required_after_every_named_variant() {
+    examples(
+        "54/variant_list",
+        include_str!("../54/variant_list.rs"),
+        &[
+            ("away", "Outside", ""),
+            ("here", "CoveredArm", "_"),
+            (
+                "twice",
+                "CoveredArm",
+                "std::sync::atomic::Ordering::Relaxed",
+            ),
+            ("closed", "CoveredArm", "_"),
+            ("either", "", ""),
+        ],
+    );
 }

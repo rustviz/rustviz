@@ -90,8 +90,12 @@ magnitude, equating the two signs of zero. Byte, character
 and Boolean literals contribute their numeric values. The
 scrutinee fixes the scalar type. Equality of keys implies
 equality of selectors. The converse is unnecessary. For a
-Boolean or an enum the number of distinct such keys can also
-exhaust the domain. Induct on arm number. Each remembered
+Boolean or an enum whose list of variants is closed **in
+this crate**, the number of distinct such keys can also
+exhaust the domain. The qualification matters here. The
+function may have failed membership even before the first
+arm. See the [correction for an open list](54-domain.md).
+Induct on arm number. Each remembered
 selector is covered by the preceding arms, whether it was
 first added by an already covered arm or by a reachable one.
 After a wildcard or exhaustion all selectors are covered.
