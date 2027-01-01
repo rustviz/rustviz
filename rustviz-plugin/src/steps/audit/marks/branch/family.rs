@@ -409,10 +409,14 @@ impl Arrivals<'_> {
                             },
                         "wrong unusable reference"
                     );
-                    ensure!(
-                        *result.get_or_insert(via) == via,
-                        "different sources for one result"
-                    );
+                    // One way can lose the input of a call and
+                    // another the pointer used for a later reborrow.
+                    if let Some(call) = via {
+                        ensure!(
+                            *result.get_or_insert(call) == call,
+                            "different sources for one result"
+                        );
+                    }
                     let key = (owner.as_str(), *through);
                     let (support, reasons) = conflicts.entry(key).or_insert_with(|| {
                         order.push(key);
@@ -497,7 +501,7 @@ impl Arrivals<'_> {
             }
             let claim = self.joined(Join::InvalidOnWays {
                 name: binding.label.clone(),
-                via: result.cloned().flatten(),
+                via: result.cloned(),
                 obstacles,
                 empty: self.loss.empty != 0,
                 moves: self.loss.dates(),

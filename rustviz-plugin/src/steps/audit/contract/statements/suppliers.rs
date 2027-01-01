@@ -166,14 +166,19 @@ impl Wording<'_> {
     pub(super) fn owners(
         &self,
         receipt: Id,
-        through: bool,
+        issue: Id,
     ) -> Result<Option<crate::steps::words::WouldKeep>> {
-        let Some(call) = Delivery::of(self.h, receipt)?.signature(through) else {
+        let Base::Result(call) = Delivery::of(self.h, receipt)?.source else {
             return Ok(None);
         };
+        let origin = Origin::Result(call);
+        let required = self.h.issues(&origin)?;
+        if !required.contains(&issue) {
+            return Ok(None);
+        }
         let mut seen = BTreeSet::new();
         let mut owners = vec![];
-        for &k in self.h.issues(&Origin::Result(call))? {
+        for &k in required {
             let Action::Borrow { source, .. } = self.h.events[k].action else {
                 bail!("missing result loan")
             };

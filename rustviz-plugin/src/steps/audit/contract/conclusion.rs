@@ -199,6 +199,7 @@ fn joined(
             ensure!(reference(&b.ty), "obstacle on a ground value");
             let mut lost = BTreeSet::new();
             let mut vacant = false;
+            let mut mentions_call = false;
             let mut evidence =
                 BTreeMap::<(&str, bool), (usize, BTreeMap<&Why, BTreeSet<usize>>)>::new();
             for line in arrivals {
@@ -211,12 +212,15 @@ fn joined(
                         cause,
                         line,
                         ..
-                    } if r == name && why == via => {
-                        if let Some(result) = via {
+                    } if r == name => {
+                        // Only a conflict on a required input
+                        // contributes a signature to the conclusion.
+                        if let Some(result) = why {
                             ensure!(
-                                !through && result.owners.contains(owner),
+                                why == via && !through && result.owners.contains(owner),
                                 "unrelated owner of a result"
                             );
+                            mentions_call = true;
                         }
                         let (count, witnesses) = evidence.entry((owner, *through)).or_default();
                         *count += 1;
@@ -267,6 +271,7 @@ fn joined(
                 ensure!(witnesses.is_empty(), "missing obstacle");
             }
             name == label
+                && mentions_call == via.is_some()
                 && !obstacles.is_empty()
                 && evidence.is_empty()
                 && vacant == *empty

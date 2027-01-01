@@ -74,7 +74,7 @@ fn the_two_obstacles_to_using_the_result_have_different_owners() {
     let line = marks(&doc, "line")
         .find(|n| at(*n, "14", "text") && n.attribute("data-rv-ways") == Some("3"))
         .unwrap();
-    assert_eq!(line.attribute("data-tooltip-text"), Some("left may have been borrowed mutably on L11. right may have been reassigned on L13, so you can’t use text. By label’s signature, using text would keep left and right borrowed."));
+    assert_eq!(line.attribute("data-tooltip-text"), Some("left may have been borrowed mutably on L11, or right may have been reassigned on L13, so you can’t use text. By label’s signature, using text would keep left and right borrowed."));
     assert_eq!(
         details(line)["pieces"],
         json!([

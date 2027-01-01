@@ -3375,6 +3375,16 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "print_pointer",
+            include_str!("../../rustviz-plugin/steps/64/print_pointer.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "which_borrow",
+            include_str!("../../rustviz-plugin/steps/64/which_borrow.rs"),
+            (2, 0, 0),
+        ),
+        (
             "two_halves",
             include_str!("../../rustviz-plugin/steps/64/two_halves.rs"),
             (1, 0, 0),

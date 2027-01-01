@@ -216,6 +216,63 @@ fn a_result_can_require_two_loans_or_none() {
 }
 
 #[test]
+fn a_print_can_borrow_the_pointer_that_supplied_a_reborrow() {
+    const CASE: &str = "64/print_pointer";
+    reject(
+        CASE,
+        "change",
+        |h| {
+            let r = h.shared.references.get_mut(&7).unwrap();
+            assert_eq!(r.conflicts, [(6, Loss::SharedBorrow(12))]);
+            // The same date and kind, but blame the original argument.
+            r.conflicts[0].0 = 1;
+            r.ancestor = Some(1);
+        },
+        "wrong reference or first obstacle",
+        Some("a was borrowed immutably on L11, so you can’t use f."),
+    );
+    wrong_words(
+        CASE,
+        "change",
+        |c| {
+            let Line::Invalid { owner, via, .. } =
+                line(c, "f", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            assert_eq!(owner, "e");
+            assert!(via.is_none());
+            *owner = "a".into();
+        },
+        "a was borrowed immutably on L11, so you can’t use f.",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        CASE,
+        "change",
+        |c| {
+            let Line::Invalid { through, .. } = line(c, "f", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            assert!(!*through);
+            *through = true;
+        },
+        "What e points to was borrowed immutably on L11",
+        "sentence contradicts the answer",
+    );
+}
+
+#[test]
+fn reasons_on_different_arms_belong_to_one_conclusion() {
+    reject_word_change(
+        "64/which_borrow",
+        "e may have been borrowed immutably on L12, or a may have been borrowed mutably on L14",
+        "a may have been borrowed immutably on L12, or e may have been borrowed mutably on L14",
+    );
+}
+
+#[test]
 fn the_first_loss_does_not_prove_the_other_one() {
     reject(
         "56/old_label",

@@ -11,6 +11,7 @@ mod grouping;
 mod inside;
 mod key;
 mod notices;
+mod pointer_losses;
 mod results_at_choices;
 mod stops;
 

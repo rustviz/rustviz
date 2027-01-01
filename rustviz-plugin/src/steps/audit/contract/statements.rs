@@ -158,7 +158,7 @@ impl Interval {
                     && *cause == reason
                     && *through == indirect
                     && *line == date
-                    && *via == words.owners(receipt, indirect)?
+                    && *via == words.owners(receipt, issue)?
                     && no_use
                     && a.demands.is_empty()
             }

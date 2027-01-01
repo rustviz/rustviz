@@ -416,43 +416,42 @@ impl Loans<'_> {
                     let State::Full(receipt) = answer.state else {
                         bail!("empty reference")
                     };
-                    let origin = h.shared.references[&receipt].origin;
-                    let origin = if o.through {
-                        origin
-                    } else {
-                        self.supplier(origin)
-                    };
-                    let via = if let Origin::Result(id) = origin {
-                        let call = c
-                            .via(origin, &mut links)?
-                            .context("missing result origin")?;
-                        let Claim::ReferenceResult {
-                            owners, brackets, ..
-                        } = &c.results[&id].claim
-                        else {
-                            bail!("invalid call")
-                        };
-                        ensure!(
-                            owners.contains(&f.bindings[o.owner].label),
-                            "missing invalidated owner"
-                        );
-                        // A conflict on an ancestor of a reborrow
-                        // still has just one path. Only a result
-                        // can need another independent input here.
-                        for &input in h.issues(&origin)? {
-                            if input != o.issue {
-                                let Action::Borrow { source, .. } = h.events[input].action else {
-                                    bail!("not a required loan")
-                                };
-                                links.push(source.token);
+                    // An obstacle to a reborrow can be on the
+                    // pointer itself, below the original call.
+                    let origin = self.supplier(h.shared.references[&receipt].origin);
+                    let via = match origin {
+                        Origin::Result(id) if h.issues(&origin)?.contains(&o.issue) => {
+                            let call = c
+                                .via(origin, &mut links)?
+                                .context("missing result origin")?;
+                            let Claim::ReferenceResult {
+                                owners, brackets, ..
+                            } = &c.results[&id].claim
+                            else {
+                                bail!("invalid call")
+                            };
+                            ensure!(
+                                owners.contains(&f.bindings[o.owner].label),
+                                "missing invalidated owner"
+                            );
+                            // A conflict on an ancestor of a reborrow
+                            // still has just one path. Only a result
+                            // can need another independent input here.
+                            for &input in h.issues(&origin)? {
+                                if input != o.issue {
+                                    let Action::Borrow { source, .. } = h.events[input].action
+                                    else {
+                                        bail!("not a required loan")
+                                    };
+                                    links.push(source.token);
+                                }
                             }
+                            Some(crate::steps::words::WouldKeep {
+                                signature: (!brackets).then_some(call),
+                                owners: owners.clone(),
+                            })
                         }
-                        Some(crate::steps::words::WouldKeep {
-                            signature: (!brackets).then_some(call),
-                            owners: owners.clone(),
-                        })
-                    } else {
-                        None
+                        _ => None,
                     };
                     links.extend(o.links);
                     Line::Invalid {

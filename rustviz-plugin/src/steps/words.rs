@@ -923,16 +923,20 @@ impl Join {
                     text.push_str(&format!("{name} may have moved {}. ", dates(moves)));
                 }
                 for (index, obstruction) in obstacles.iter().enumerate() {
-                    if index > 0 {
-                        text.push_str(". ");
-                    }
                     let Obstruction {
                         owner,
                         through,
                         causes,
                         possible,
                     } = obstruction;
-                    text.push_str(&subject(owner, *through));
+                    if index == 0 {
+                        text.push_str(&subject(owner, *through));
+                    } else if *through {
+                        text.push_str(&format!(", or what {owner} points to"));
+                    } else {
+                        text.push_str(", or ");
+                        text.push_str(owner);
+                    }
                     text.push_str(if *possible { " may have " } else { " " });
                     for (i, (cause, lines)) in causes.iter().enumerate() {
                         if i != 0 {

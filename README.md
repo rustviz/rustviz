@@ -333,6 +333,8 @@ The [combined rules](rustviz-plugin/steps/51-joined.md) explain
 why a reference can become unusable after its borrow ends.
 If only one arm uses the result, [follow the two ends](rustviz-plugin/steps/63-results.md)
 of the borrow of `s` in `optional_print`.
+If an arm uses a slice or blocks a later use of a pointer,
+look at [which operation matters](rustviz-plugin/steps/64-repairs.md).
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with

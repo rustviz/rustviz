@@ -221,26 +221,26 @@ impl Book<'_> {
                 unreachable!()
             };
             let reference = &h.shared.references[&receipt];
-            let origin = if loss.through {
-                reference.origin
-            } else {
-                self.supplier(reference.origin)
-            };
-            let via = if let Origin::Result(id) = origin {
-                let call = self.via(origin, &mut links).expect("result supplier");
-                let k = reference.obstacle().expect("lost public loan");
-                for &other in &h.shared.results[&id] {
-                    if other != k {
-                        links.push(argument(h, other));
+            // The operation that blocks this use can name an
+            // intermediate pointer. Only a conflict on a required
+            // input needs the call's signature to explain the loss.
+            let k = reference.obstacle().expect("lost public loan");
+            let origin = self.supplier(reference.origin);
+            let via = match origin {
+                Origin::Result(id) if h.shared.results[&id].contains(&k) => {
+                    let call = self.via(origin, &mut links).expect("result supplier");
+                    for &other in &h.shared.results[&id] {
+                        if other != k {
+                            links.push(argument(h, other));
+                        }
                     }
+                    Some(crate::steps::words::WouldKeep {
+                        signature: (!self.file.snippet(self.body.calls[&id].1).starts_with('['))
+                            .then_some(call),
+                        owners: self.result_owners(id),
+                    })
                 }
-                Some(crate::steps::words::WouldKeep {
-                    signature: (!self.file.snippet(self.body.calls[&id].1).starts_with('['))
-                        .then_some(call),
-                    owners: self.result_owners(id),
-                })
-            } else {
-                None
+                _ => None,
             };
             links.extend([owner.token, loss.source.token, loss.site]);
             Line::Invalid {

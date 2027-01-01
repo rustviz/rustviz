@@ -800,11 +800,12 @@ impl Reader<'_> {
                 ensure!(!obstacles.is_empty(), "no obstacle");
                 for (i, o) in obstacles.iter().enumerate() {
                     if i != 0 {
-                        self.take(". ")?;
+                        self.take(", or ")?;
                     }
                     ensure!(!o.causes.is_empty(), "missing cause of loss");
                     if o.through {
-                        self.take(format!("What {} points to", o.owner))?;
+                        self.take(if i == 0 { "What " } else { "what " })?;
+                        self.take(format!("{} points to", o.owner))?;
                     } else {
                         self.take(&o.owner)?;
                     }
