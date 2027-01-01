@@ -494,6 +494,7 @@ mod tests {
         });
         let compare = |local, ty, mutable| {
             let chain = lowered::Program {
+                iteration: None,
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),

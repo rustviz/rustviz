@@ -7,7 +7,9 @@ use super::{
 };
 use crate::steps::{
     file::File,
-    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State, Turn},
+    history::{
+        Action, Answer, Boundary, Close, Event, Gap, History, Id, Input, Mode, Piece, State, Turn,
+    },
     words::{Ground, Kind},
 };
 
@@ -149,8 +151,10 @@ pub(super) fn finish(
     events: Vec<Event>,
     parts: &[usize],
     turns: Vec<Turn>,
+    mut piece: Option<Piece>,
 ) -> Check<History> {
-    if parts.len() != events.len() || !parts.is_sorted() {
+    let prefix = piece.as_ref().map_or(0, |p| p.first);
+    if parts.len() != events.len() || prefix > parts.len() || !parts[prefix..].is_sorted() {
         return Err(Error::Order);
     }
     // The revisions in a slot are ordered by instruction, including
@@ -198,8 +202,14 @@ pub(super) fn finish(
     let mut gaps = Vec::new();
     for range in &outline.intervals {
         let point = range.start;
-        for (first, last) in insertions(file, range)? {
-            let cut = parts.partition_point(|&part| part <= point);
+        let physical = insertions(file, range)?
+            .into_iter()
+            .map(|(first, last)| (first, last, false));
+        let structural = piece
+            .as_ref()
+            .map(|_| (range.row + 1, range.next.first, true));
+        for (first, last, structural) in physical.chain(structural) {
+            let cut = prefix + parts[prefix..].partition_point(|&part| part <= point);
             let mut active = Vec::new();
             let mut current = std::collections::HashMap::new();
             for (slot, var) in outline.vars.iter().enumerate() {
@@ -237,13 +247,22 @@ pub(super) fn finish(
                     assign: hidden_by.is_none() && (var.mutable || !installed[slot]),
                 });
             }
-            gaps.push(Gap {
+            let gap = Gap {
                 first,
                 last,
                 cut,
                 active,
                 slots,
-            });
+            };
+            if structural {
+                piece.as_mut().ok_or(Error::Choices)?.cuts.push(Boundary {
+                    before: range.next.start,
+                    gap,
+                    failures: Default::default(),
+                });
+            } else {
+                gaps.push(gap);
+            }
         }
     }
     let mut by_end = std::collections::BTreeMap::new();
@@ -255,7 +274,7 @@ pub(super) fn finish(
             slots: vec![],
             // Closing effects use the byte of '}'. An enclosing
             // calculation such as a + { b } ends one byte later.
-            cut: parts.partition_point(|&point| point < block.end),
+            cut: prefix + parts[prefix..].partition_point(|&point| point < block.end),
             outer: block == outline.block,
         };
         if by_end.insert(block.end, close).is_some() {
@@ -267,6 +286,9 @@ pub(super) fn finish(
             if !revisions[slot].is_empty() || by_end.contains_key(&var.scope.end) {
                 return Err(Error::Scope);
             }
+            continue;
+        }
+        if piece.as_ref().is_some_and(|p| p.to.is_some()) && var.scope == outline.block {
             continue;
         }
         let frame = by_end.get_mut(&var.scope.end).ok_or(Error::Scope)?;
@@ -287,6 +309,7 @@ pub(super) fn finish(
         })
         .collect::<Check<Vec<_>>>()?;
     Ok(History {
+        piece,
         turns,
         shared: Default::default(),
         events,

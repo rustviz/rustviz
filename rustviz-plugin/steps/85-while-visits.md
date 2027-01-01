@@ -72,3 +72,38 @@ Keep all the remaining predictions of 69, including 183 refusals in
 528 insertions, E0382 for the two excluded bodies, and exact
 coverage of detached semicolons and comment boundaries. Old lessons
 without these loops should continue to give the same page bytes.
+
+## D · Recover each payment twice
+
+Source keeps the two written children of the generated test as a
+Boolean choice with a skip. The instruction inventory checks the
+lowering, including the target of the generated break, the false
+unwind and every use of the private unit destinations. Cut incoming
+edges to the header. All remaining edges, even unwind edges, must
+increase in reverse postorder. Count continuations back from each
+cut and Return. Expand only the real edges, starting afresh at the
+header. This gives **three static leaves**. Replaying them on the
+distinct inputs gives the five pieces above.
+
+The compiler walk consumes its own typed operands, scratch, saved
+operands, deliveries and destruction candidates. A private unit
+destination with one syntactic write and no use gets that write on
+each return to the header. It belongs to the checked control
+sequence. Losing an ordinary operand there is still an error.
+The runtime comparison replays the incoming decisions on the
+elaborated copy. Its flags retain their last compiler writes. A
+revisited block or candidate must have consumed another decision.
+Require the earlier retained prefix unchanged before taking the
+new drops. Compare each retained destruction with an actual occupant.
+
+The place census pairs installations and moves with *occurrences* of
+the instruction. Each must be accounted for exactly once. Repeating
+an installation adds the same bit to the compiler's set of earlier
+initializations. Reconstruct the full incoming set from the prefix.
+Contribute only the new occurrences to the masks. At every outgoing
+edge and actual location compare membership with both rustc
+initialization cursors, before projecting each set to a yes or no.
+A missing arm with the same bits would still change its mask.
+The independent insertion graph in 69 supplies the first broken
+inputs through all later tests. Meet the answers at the same
+spelling, including those with a single-line body.

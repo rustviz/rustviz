@@ -7,10 +7,18 @@ use super::*;
 use crate::steps::paths::{Choice, Path, MAX_WAYS};
 use mir::{BasicBlock, SwitchTargets, UnwindAction};
 
-// Successors include the unwind edges. A topological rank for every
-// edge certifies acyclicity even across a join. Check all cleanup
-// assignments against the successful installation of the same value.
+#[cfg(test)]
 pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+    ordered(b, None)
+}
+
+// Ranks increase on every edge except a certified return to the test.
+// Include unwind edges. Check cleanup assignments against the successful
+// installation of the same value.
+pub(super) fn ordered(
+    b: &Body<'_>,
+    cycle: Option<&iteration::Program>,
+) -> Check<(Vec<usize>, BTreeSet<usize>)> {
     let order = b.basic_blocks.reverse_postorder();
     if order.len() != b.basic_blocks.len() {
         return Err((Detached, b.span));
@@ -24,7 +32,12 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
         let term = block.terminator();
         let at = term.source_info.span;
         let cold = block.is_cleanup;
-        if !seen.insert(bb) || term.successors().any(|next| seen.contains(&next)) {
+        if !seen.insert(bb)
+            || term.successors().any(|next| {
+                seen.contains(&next)
+                    && cycle.and_then(|p| p.edge(bb, next)) != Some(crate::steps::loops::Leg::Back)
+            })
+        {
             return Err((Cycle, at));
         }
         if cold {
@@ -68,6 +81,11 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 imaginary_target,
             } if !cold && !b[*imaginary_target].is_cleanup => real_target,
             T::Unreachable if !cold => continue,
+            T::FalseUnwind { real_target, .. }
+                if !cold && cycle.is_some_and(|p| p.header() == bb) =>
+            {
+                real_target
+            }
             T::Goto { target } => target,
             T::Assert {
                 expected: false,
@@ -172,9 +190,11 @@ pub(super) fn walks<'tcx>(
     size: &mut Size,
     counts: &[usize],
     mut prefixes: BTreeMap<rustc_span::BytePos, conditions::Prefix>,
+    cycle: Option<&iteration::Program>,
 ) -> Check<Routes> {
     // Count suffixes per *edge*. In particular, a repeated successor
     // cannot erase the second choice. Do no unfolding above the bound.
+    let header = cycle.map(|p| p.header());
     let mut switches = BTreeMap::new();
     let mut markers = cases::Markers::default();
     let mut suffix = vec![0usize; b.basic_blocks.len()];
@@ -183,6 +203,13 @@ pub(super) fn walks<'tcx>(
         let bb = BasicBlock::from_usize(n);
         let term = b[bb].terminator();
         let at = term.source_info.span;
+        let continuations = |q: BasicBlock| {
+            if Some(q) == header {
+                1
+            } else {
+                suffix[q.index()]
+            }
+        };
         suffix[n] = match &term.kind {
             T::Return => 1,
             T::Unreachable => {
@@ -192,7 +219,7 @@ pub(super) fn walks<'tcx>(
             T::FalseEdge { real_target, .. } => {
                 markers.pending.insert(bb);
                 next[n] = Some(*real_target);
-                suffix[real_target.index()]
+                continuations(*real_target)
             }
             T::SwitchInt { targets, .. } => {
                 let mut switch = markers.switch(tcx, file, b, bb, counts)?;
@@ -202,7 +229,7 @@ pub(super) fn walks<'tcx>(
                 let mut ways = 0usize;
                 for c in switch.edges() {
                     let target = switch.target(targets, c).ok_or((Branch, at))?;
-                    ways = ways.saturating_add(suffix[target.index()]);
+                    ways = ways.saturating_add(continuations(target));
                 }
                 switches.insert(bb, switch);
                 ways
@@ -214,15 +241,31 @@ pub(super) fn walks<'tcx>(
                     return Err((Branch, at));
                 }
                 next[n] = Some(target);
-                suffix[target.index()]
+                continuations(target)
             }
         };
     }
-    let ways = suffix[mir::START_BLOCK.index()];
+    let starts = std::iter::once(mir::START_BLOCK).chain(header);
+    let ways = starts
+        .clone()
+        .fold(0usize, |sum, bb| sum.saturating_add(suffix[bb.index()]));
     if ways == 0 || !markers.pending.is_empty() || !prefixes.is_empty() {
         return Err((Branch, b.span));
     }
-    let controls = markers.statements;
+    let mut controls = markers.statements;
+    if let Some(cycle) = cycle {
+        for (block, row) in b.basic_blocks.iter_enumerated() {
+            for (statement_index, s) in row.statements.iter().enumerate() {
+                let loc = mir::Location {
+                    block,
+                    statement_index,
+                };
+                if cycle.generated(s.source_info.span) || cycle.body_unit(loc) {
+                    controls.insert(loc);
+                }
+            }
+        }
+    }
     size.ways = ways;
     if ways > MAX_WAYS {
         return Err((
@@ -235,7 +278,7 @@ pub(super) fn walks<'tcx>(
             b.span,
         ));
     }
-    if switches.is_empty() {
+    if switches.is_empty() && cycle.is_none() {
         return Ok(Routes {
             controls,
             paths: Paths::straight(normal.to_vec()),
@@ -265,6 +308,13 @@ pub(super) fn walks<'tcx>(
         let Some(switch) = switches.get_mut(&bb) else {
             continue;
         };
+        if let Some(p) = cycle.filter(|p| switch.test == p.syntax.test) {
+            // A loop closes on one of two edges, never at a shared
+            // successor of its arms.
+            switch.join = p.header();
+            post[n] = None;
+            continue;
+        }
         let term = b[bb].terminator();
         let T::SwitchInt { targets, .. } = &term.kind else {
             return Err((Branch, b.span));
@@ -288,37 +338,50 @@ pub(super) fn walks<'tcx>(
     }
 
     let mut paths = Vec::with_capacity(ways);
-    let mut work = vec![(mir::START_BLOCK, vec![], vec![])];
-    while let Some((mut bb, via, mut value)) = work.pop() {
-        loop {
-            value.push(bb.index());
-            if let Some(target) = next[bb.index()] {
-                bb = target;
-                continue;
-            }
-            let term = b[bb].terminator();
-            match &term.kind {
-                T::Return => paths.push(Path { via, value }),
-                T::SwitchInt { targets, .. } => {
-                    let switch = &switches[&bb];
-                    for c in switch.edges().rev() {
-                        let mut key = via.clone();
-                        key.push(c);
-                        let target = switch
-                            .target(targets, c)
-                            .ok_or((Branch, term.source_info.span))?;
-                        work.push((target, key, value.clone()));
-                    }
+    let mut trees = vec![];
+    for root in starts {
+        let mut exits = vec![];
+        let mut work = vec![(root, vec![], vec![])];
+        while let Some((mut bb, via, mut value)) = work.pop() {
+            loop {
+                if !value.is_empty() && Some(bb) == header {
+                    exits.push(Some(1));
+                    paths.push(Path { via, value });
+                    break;
                 }
-                _ => return Err((Branch, term.source_info.span)),
+                value.push(bb.index());
+                if let Some(target) = next[bb.index()] {
+                    bb = target;
+                    continue;
+                }
+                let term = b[bb].terminator();
+                match &term.kind {
+                    T::Return => {
+                        exits.push(None);
+                        paths.push(Path { via, value })
+                    }
+                    T::SwitchInt { targets, .. } => {
+                        let switch = &switches[&bb];
+                        for c in switch.edges().rev() {
+                            let mut key = via.clone();
+                            key.push(c);
+                            let target = switch
+                                .target(targets, c)
+                                .ok_or((Branch, term.source_info.span))?;
+                            work.push((target, key, value.clone()));
+                        }
+                    }
+                    _ => return Err((Branch, term.source_info.span)),
+                }
+                break;
             }
-            break;
         }
+        trees.push(exits);
     }
     if paths.len() != ways {
         return Err((Branch, b.span));
     }
-    let paths = Paths::try_from(paths).map_err(|()| (Branch, b.span))?;
+    let paths = Paths::from_entries(trees, paths).map_err(|()| (Branch, b.span))?;
     Ok(Routes {
         paths,
         switches,

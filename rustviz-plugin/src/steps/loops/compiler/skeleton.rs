@@ -368,6 +368,9 @@ pub(super) fn read<'tcx>(
         r.action(i, s, cold, unit)?;
         r.cut(Point::Body(i + 1))?;
     }
+    // A private () written on each return to the header. Its only
+    // occurrence is this write. It has no operand waiting to consume it.
+    r.schedule.body_unit = Some(r.at);
     let d = r.unit(syn.body, false)?;
     r.private(d, unit, true, function, false)?;
     r.dead(q, end, true)?;

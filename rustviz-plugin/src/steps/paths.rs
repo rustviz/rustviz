@@ -103,6 +103,16 @@ impl<T> Paths<T> {
         true
     }
 
+    /// Leaf ranges and continuations in order of first discovery.
+    pub fn entries(&self) -> impl ExactSizeIterator<Item = (&[Path<T>], &[Option<usize>])> {
+        let mut rest = self.words.as_slice();
+        self.exits.iter().map(move |row| {
+            let (tree, tail) = rest.split_at(row.len());
+            rest = tail;
+            (tree, row.as_slice())
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.words.len()
     }

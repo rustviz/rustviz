@@ -349,6 +349,7 @@ mod tests {
                     &mut Size::default(),
                     &counts(b).1,
                     Default::default(),
+                    None,
                 )?;
                 Ok(routes.paths.len())
             };

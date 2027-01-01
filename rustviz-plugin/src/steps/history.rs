@@ -14,6 +14,8 @@ pub(super) use super::answer::{
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece: Option<Piece>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<Turn>,
     pub events: Vec<Event>,
@@ -25,6 +27,33 @@ pub(super) struct History {
     /// Each departing slot just before destruction in its own frame.
     /// Slots without a close on this path are inactive, padded by Empty.
     pub exit: Vec<State>,
+}
+
+/// An entry is a cut before evaluating a test. The earlier events
+/// witness the inputs, retaining their real IDs. Only the suffix
+/// starting at first is paid by this word. Each structural cut also
+/// exists on a single line, with no place to insert a statement.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Piece {
+    pub from: Option<Site>,
+    pub first: usize,
+    pub back: bool,
+    pub to: Option<Site>,
+    pub cuts: Vec<Boundary>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Boundary {
+    /// First byte of the next statement or its closing brace.
+    pub before: usize,
+    pub gap: Gap,
+    pub failures: std::collections::BTreeMap<Slot, Vec<super::loops::Failure>>,
+}
+
+impl History {
+    pub fn first(&self) -> Id {
+        self.piece.as_ref().map_or(0, |p| p.first)
+    }
 }
 
 /// The subject is the actual tested operand. The extent includes the

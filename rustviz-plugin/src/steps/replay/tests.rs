@@ -12,6 +12,7 @@ fn discarded() -> History {
     };
     let source = Place { slot: 0, token };
     History {
+        piece: None,
         turns: vec![],
         shared: Shared::default(),
         events: vec![

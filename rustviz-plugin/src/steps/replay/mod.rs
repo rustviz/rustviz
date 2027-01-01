@@ -8,6 +8,7 @@ mod outline;
 mod places;
 mod questions;
 mod runtime;
+mod visits;
 
 use super::{
     arithmetic::Step,
@@ -1031,17 +1032,34 @@ impl<'tcx> Machine<'_, 'tcx> {
     }
 
     fn trace(&mut self) -> Check<History> {
+        self.begin();
+        if self.walk(mir::START_BLOCK)?.is_some() {
+            return Err(Error::Choices);
+        }
+        self.finish(None)
+    }
+
+    fn begin(&mut self) {
         for slot in 0..self.body.arg_count {
             let row = self.outline.vars[slot].token.first;
             let receipt = self.record(0, row, Enter { slot });
             self.named[slot] = Some(receipt);
         }
+    }
 
+    /// An ordinary word ends either at Return or just before a test.
+    /// The machine keeps its actual locals and operands across the cut.
+    fn walk(&mut self, mut bb: BasicBlock) -> Check<Option<BasicBlock>> {
         let body = self.body;
-        let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();
+        let header = self.program.iteration.as_ref().map(|p| p.header());
+        let mut to = None;
         loop {
             self.arrive(bb)?;
+            if Some(bb) == header && !seen.is_empty() {
+                to = Some(bb);
+                break;
+            }
             let block = &body[bb];
             if block.is_cleanup || !seen.insert(bb) {
                 return Err(Error::Order);
@@ -1110,6 +1128,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 continue;
             }
             bb = match &t.kind {
+                T::FalseUnwind { real_target, .. } if header == Some(bb) => *real_target,
                 T::Goto { target }
                 | T::FalseEdge {
                     real_target: target,
@@ -1227,7 +1246,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 _ => return Err(Error::Order),
             };
         }
-        if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
+        if self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }
         if !self.outline.tests.is_empty()
@@ -1249,11 +1268,12 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Destination);
         }
-        if self
-            .named
-            .iter()
-            .zip(&self.outline.vars)
-            .any(|(value, var)| value.is_some() && var.kind.needs_drop())
+        if to.is_none()
+            && self
+                .named
+                .iter()
+                .zip(&self.outline.vars)
+                .any(|(value, var)| value.is_some() && var.kind.needs_drop())
             || self
                 .scratch
                 .iter()
@@ -1262,12 +1282,20 @@ impl<'tcx> Machine<'_, 'tcx> {
         {
             return Err(Error::Ownership);
         }
+        Ok(to)
+    }
+
+    fn finish(&mut self, piece: Option<Piece>) -> Check<History> {
+        if !self.retained.is_empty() {
+            return Err(Error::RuntimeDrop);
+        }
         questions::finish(
             self.file,
             &self.outline,
             std::mem::take(&mut self.events),
             &self.parts,
             std::mem::take(&mut self.turns),
+            piece,
         )
     }
 }
@@ -1293,6 +1321,11 @@ fn compare<T: PartialEq + std::fmt::Debug>(
 }
 
 fn agree(proposed: &History, observed: &History) -> Check<()> {
+    compare(
+        "piece",
+        std::slice::from_ref(&proposed.piece),
+        std::slice::from_ref(&observed.piece),
+    )?;
     compare("turns", &proposed.turns, &observed.turns)?;
     compare("events", &proposed.events, &observed.events)?;
     compare("closes", &proposed.closes, &observed.closes)?;
@@ -1313,6 +1346,13 @@ pub(super) fn check(
     proposed: &Paths<History>,
     program: &lowered::Program,
 ) -> Check<Paths<Proof>> {
+    if let Some(cycle) = &program.iteration {
+        let proofs = visits::check(tcx, file, def, f, program, cycle)?;
+        for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {
+            agree(history, &proof.observed)?;
+        }
+        return Ok(proofs);
+    }
     // Neither the source paths nor their contents guide the walk.
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
     let elaboration = runtime::Runtime::new(tcx, &facts.body)?;

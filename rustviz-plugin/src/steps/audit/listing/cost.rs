@@ -4,7 +4,6 @@
 use super::*;
 use crate::steps::{
     history::BorrowKind,
-    loops::Operation,
     lowered,
     written::{Action, Expr, Form, Scope},
     Code,
@@ -118,19 +117,7 @@ impl Rows {
         for b in f.bindings.iter().take(f.parameters) {
             sum.add(b.token.first, 1);
         }
-        if let Some(s) = &f.iteration {
-            sum.add(s.keyword.first, 1);
-            sum.add(s.test.first, 1);
-            sum.add(s.body.last, 1);
-            for action in &s.actions {
-                sum.add(action.helper.first, 1);
-                if action.kind == Operation::Take {
-                    sum.add(action.variable.first, 1);
-                }
-            }
-        } else {
-            sum.block(&f.body, false);
-        }
+        sum.block(&f.body, false);
         let high = *sum.by_row.values().max()?;
         sum.by_row.into_iter().find(|p| p.1 == high)
     }

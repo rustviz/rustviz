@@ -15,7 +15,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         &mut self,
         outer: &'tcx hir::Block<'tcx>,
         result: &Kind,
-    ) -> Check<Option<Syntax>> {
+    ) -> Check<Option<(Syntax, Scope)>> {
         let mut boundaries = self.file.statements(outer.span)?;
         let (expr, semi) = match (outer.stmts, outer.expr) {
             ([], Some(e)) => (e, None),
@@ -81,11 +81,19 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err(bad);
         }
 
-        // Count the test operand, fork and back port once apiece.
-        self.charge(token);
-        self.charge(keyword);
-        self.charge(self.file.range(body.end - 1, body.end).ok_or(bad)?);
-        let parsed = self.block(block, false, Use::Finish)?;
+        // The real condition and body are the two written parts of
+        // an ordinary choice. Only the continuation differs.
+        let form = self.conditional(expr.span, expression, test, yes, None)?;
+        let Form::Choose { arms, .. } = &form else {
+            return Err(bad);
+        };
+        let Some(Expr {
+            form: Form::Block(parsed),
+            ..
+        }) = &arms[0].body
+        else {
+            return Err(bad);
+        };
         let mut actions = vec![];
         for (stmt, hir_stmt) in parsed.statements.iter().zip(block.stmts) {
             let S::Semi(written) = hir_stmt.kind else {
@@ -165,14 +173,40 @@ impl<'tcx> Reader<'_, 'tcx> {
                 statement: stmt.site,
             });
         }
-        Ok(Some(Syntax {
-            outer: outside,
-            statement,
-            expression,
-            keyword,
-            test: token,
-            body,
-            actions,
-        }))
+        let value = Expr {
+            site: expression,
+            ungrouped: expression,
+            ty: Kind::UNIT,
+            form,
+        };
+        let mut scope = Scope {
+            block: outside,
+            statements: vec![],
+            tail: None,
+            outgoing: None,
+            enclosure: None,
+        };
+        if semi.is_some() {
+            scope.statements.push(Statement {
+                site: statement,
+                complete: expression,
+                action: Action::Evaluate(value),
+            });
+        } else {
+            scope.tail = Some(value);
+            scope.enclosure = Some(Enclosure::TailStatement(expression));
+        }
+        Ok(Some((
+            Syntax {
+                outer: outside,
+                statement,
+                expression,
+                keyword,
+                test: token,
+                body,
+                actions,
+            },
+            scope,
+        )))
     }
 }

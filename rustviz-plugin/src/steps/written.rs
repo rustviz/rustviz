@@ -1362,18 +1362,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let iteration = r.iteration(block, &result)?;
-    let scope = if iteration.is_some() {
-        // The sole cyclic expression accounts for the entire body.
-        Scope {
-            block: site,
-            statements: vec![],
-            tail: None,
-            outgoing: None,
-            enclosure: None,
-        }
-    } else {
-        r.block(block, true, Use::Finish)?
+    let (iteration, scope) = match r.iteration(block, &result)? {
+        Some((syntax, scope)) => (Some(syntax), scope),
+        None => (None, r.block(block, true, Use::Finish)?),
     };
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));

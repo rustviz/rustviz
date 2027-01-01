@@ -37,9 +37,58 @@ pub(in crate::steps) struct Program {
     pub newlines: Vec<Newline>,
     #[serde(skip)]
     schedule: Schedule,
+    #[serde(skip)]
+    context: rustc_span::SyntaxContext,
 }
 
 impl Program {
+    pub(in crate::steps) fn body_unit(&self, loc: Location) -> bool {
+        self.schedule.body_unit == Some(loc)
+    }
+
+    pub(in crate::steps) fn generated(&self, at: rustc_span::Span) -> bool {
+        at.ctxt() == self.context && at.from_expansion()
+    }
+
+    pub(in crate::steps) fn header(&self) -> BasicBlock {
+        self.schedule
+            .cuts
+            .iter()
+            .find(|(_, p)| **p == Point::Test)
+            .expect("the checked loop has a header")
+            .0
+            .block
+    }
+
+    pub(in crate::steps) fn edge(&self, from: BasicBlock, to: BasicBlock) -> Option<Leg> {
+        self.schedule.choices.get(&(from, to)).copied()
+    }
+
+    pub(in crate::steps) fn cut(&self, before: usize) -> Option<Location> {
+        let s = &self.syntax;
+        let point = if before == s.expression.start {
+            Point::Before
+        } else if before == s.outer.end - 1 {
+            Point::After
+        } else if before == s.body.end - 1 {
+            Point::Body(s.actions.len())
+        } else {
+            Point::Body(s.actions.iter().position(|a| a.statement.start == before)?)
+        };
+        self.schedule
+            .cuts
+            .iter()
+            .find_map(|(loc, &p)| (p == point).then_some(*loc))
+    }
+
+    pub(in crate::steps) fn failures(
+        &self,
+        body: &Body<'_>,
+        loc: Location,
+    ) -> Result<BTreeSet<Failure>> {
+        edits::failures(body, self, loc)
+    }
+
     pub(in crate::steps) fn agrees(&self, f: &Function, s: &Syntax) -> bool {
         &self.syntax == s
             && s.outer == f.body.block
@@ -69,6 +118,7 @@ impl Program {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Schedule {
     cuts: BTreeMap<Location, Point>,
+    body_unit: Option<Location>,
     choices: BTreeMap<(BasicBlock, BasicBlock), Leg>,
     calls: BTreeMap<BasicBlock, usize>,
     stores: BTreeMap<Location, usize>,
@@ -151,6 +201,7 @@ pub(in crate::steps) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Ch
         empty_loans(facts)?;
         let schedule = skeleton::read(tcx, file, b, &out)?;
         Ok(Program {
+            context: out.context,
             syntax: out.syntax,
             names: out.names,
             newlines: out.newlines,

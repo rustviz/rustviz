@@ -12,10 +12,12 @@ use serde::Serialize;
 
 mod carriers;
 mod choices;
+mod visits;
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
     Choices,
+    Header,
     MissingReceipt(Slot),
     MissingResult,
     Carrier,
@@ -46,6 +48,7 @@ enum Destination {
 // A fresh binding, a temporary or the caller's result slot can
 // be supplied in an arm. Each starts a separate destination,
 // even in an arm supplying some other, outer slot.
+#[derive(Clone, Copy)]
 struct Delivery {
     destination: Destination,
     through_choice: bool,
@@ -93,6 +96,7 @@ struct Frame<'a> {
     events: Vec<Event>,
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
+    visits: Option<visits::Stops>,
 }
 
 impl Frame<'_> {
@@ -106,17 +110,25 @@ impl Frame<'_> {
         id
     }
 
-    fn observe(&mut self, first: usize, last: usize) {
-        self.cuts.push(Cut {
+    fn snapshot(&self, first: usize, last: usize) -> Cut {
+        Cut {
             first,
             last,
             at: self.events.len(),
             active: self.active.clone(),
             states: self.active.iter().map(|&slot| self.slots[slot]).collect(),
-        });
+        }
     }
 
-    fn gap(&mut self, previous: usize, next: usize) {
+    fn observe(&mut self, first: usize, last: usize) {
+        self.cuts.push(self.snapshot(first, last));
+    }
+
+    fn gap(&mut self, previous: usize, next: usize, before: usize) {
+        if self.visits.is_some() {
+            let cut = self.snapshot(previous + 1, next);
+            self.visits.as_mut().unwrap().cuts.push((before, cut));
+        }
         if previous >= next {
             return;
         }
@@ -697,7 +709,16 @@ impl Frame<'_> {
         }
     }
 
-    fn branch(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
+    fn branch(&mut self, e: &Expr, completed: Site, dest: Delivery) -> Check<Option<Pending>> {
+        if let Some(l) = &self.f.iteration {
+            if l.expression == e.site {
+                return self.repeating(l.keyword, e, completed, dest);
+            }
+        }
+        self.choose(e, completed, dest)
+    }
+
+    fn choose(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
         let Form::Choose {
             test,
             negated,
@@ -894,14 +915,14 @@ impl Frame<'_> {
         let base = if outer { 0 } else { self.active.len() };
         let mut last = body.block.first;
         for s in &body.statements {
-            self.gap(last, s.site.first);
+            self.gap(last, s.site.first, s.site.start);
             self.statement(&s.action, s.complete)?;
             last = s.complete.last;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && body.return_end().is_none();
         if let Some(extent) = body.tail_extent() {
-            self.gap(last, extent.first);
+            self.gap(last, extent.first, extent.start);
             last = extent.last;
         }
         // An adjusted block fills a private place. Only the
@@ -916,7 +937,7 @@ impl Frame<'_> {
         {
             let pending = self.arm(e, inner)?;
             if after {
-                self.gap(last, end);
+                self.gap(last, end, body.block.end - 1);
             }
             pending
         } else {
@@ -932,7 +953,7 @@ impl Frame<'_> {
             // For a direct unit tail the edit includes a semicolon. It
             // evaluates the tail but intercepts its outward delivery.
             if after {
-                self.gap(last, end);
+                self.gap(last, end, body.block.end - 1);
             }
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
@@ -977,7 +998,7 @@ impl Frame<'_> {
     }
 }
 
-fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
+fn start<'a>(f: &'a Function, prefix: &'a [usize]) -> Frame<'a> {
     let mut frame = Frame {
         f,
         prefix,
@@ -986,6 +1007,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        visits: None,
         forwarded: Default::default(),
         closes: vec![],
     };
@@ -993,6 +1015,11 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         let id = frame.emit(f.bindings[slot].token.first, Enter { slot });
         frame.slots[slot] = State::Full(id);
     }
+    frame
+}
+
+fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
+    let mut frame = start(f, prefix);
     frame.scope(
         &f.body,
         &f.result,
@@ -1004,6 +1031,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
     carriers::contents(f, &frame.events, &mut shared)?;
     Ok((
         History {
+            piece: None,
             turns: frame.turns,
             gaps: answer(f, &frame.events, frame.cuts, &shared),
             shared,
@@ -1018,6 +1046,9 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
 // Advance the last choice with an unvisited alternative. No effects
 // of the departed sibling become inputs of the new interpretation.
 pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
+    if f.iteration.is_some() {
+        return visits::evaluate(f);
+    }
     let mut prefix = Vec::new();
     let mut paths = Vec::new();
     let mut obstructions = Vec::new();
@@ -1066,15 +1097,22 @@ fn meet(paths: &mut Paths<History>) {
     }
     let mut all = std::collections::BTreeMap::new();
     for path in paths.iter() {
-        for gap in &path.value.gaps {
+        let h = &path.value;
+        let cuts = h
+            .piece
+            .iter()
+            .flat_map(|p| p.cuts.iter().map(|b| (Some(b.before), &b.gap)));
+        for (bound, gap) in h.gaps.iter().map(|g| (None, g)).chain(cuts) {
             for (&s, a) in gap.active.iter().zip(&gap.slots) {
-                let p = all.entry((gap.first, gap.last, s)).or_insert(Permissions {
-                    read: true,
-                    exclusive: true,
-                    take: true,
-                    assign: true,
-                    through: a.through,
-                });
+                let p = all
+                    .entry((bound, gap.first, gap.last, s))
+                    .or_insert(Permissions {
+                        read: true,
+                        exclusive: true,
+                        take: true,
+                        assign: true,
+                        through: a.through,
+                    });
                 p.read &= a.read;
                 p.exclusive &= a.exclusive;
                 p.take &= a.take.unwrap_or(false);
@@ -1088,9 +1126,13 @@ fn meet(paths: &mut Paths<History>) {
         }
     }
     for h in paths.values_mut() {
-        for gap in &mut h.gaps {
+        let cuts = h
+            .piece
+            .iter_mut()
+            .flat_map(|p| p.cuts.iter_mut().map(|b| (Some(b.before), &mut b.gap)));
+        for (bound, gap) in h.gaps.iter_mut().map(|g| (None, g)).chain(cuts) {
             for (&s, a) in gap.active.iter().zip(&mut gap.slots) {
-                let p = &all[&(gap.first, gap.last, s)];
+                let p = &all[&(bound, gap.first, gap.last, s)];
                 a.read = p.read;
                 a.exclusive = p.exclusive;
                 a.take = a.take.map(|_| p.take);

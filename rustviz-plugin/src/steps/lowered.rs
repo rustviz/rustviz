@@ -4,6 +4,8 @@ mod aggregate;
 mod borrowing;
 pub(super) use borrowing::access;
 mod flow;
+use super::loops::compiler as iteration;
+#[cfg(test)]
 use flow::blocks;
 mod transfers;
 pub(super) use transfers::{Definition, Source};
@@ -60,6 +62,8 @@ pub(super) struct Program {
     #[serde(skip)]
     pub vectors: Vectors,
     pub normal: Paths<Vec<usize>>,
+    #[serde(skip)]
+    pub iteration: Option<Box<iteration::Program>>,
     #[serde(skip)]
     pub definitions: Paths<Vec<Definition>>,
     #[serde(skip)]
@@ -721,7 +725,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         return Err((Header, b.span));
     }
 
-    let (normal, cleanup) = blocks(b)?;
+    let iteration = iteration::candidate(tcx, id)
+        .then(|| iteration::read(tcx, file, id).map(Box::new))
+        .transpose()?;
+    let (normal, cleanup) = flow::ordered(b, iteration.as_deref())?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
     let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
@@ -768,7 +775,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             continue;
         }
         let at = d.source_info.span;
-        if at.from_expansion() && !formats.results.contains(&l) && !vectors.scratch.contains(&l) {
+        if at.from_expansion()
+            && !formats.results.contains(&l)
+            && !vectors.scratch.contains(&l)
+            && !iteration.as_ref().is_some_and(|p| p.generated(at))
+        {
             return Err((Expansion, at));
         }
         let named = d.is_user_variable() || (1..=b.arg_count).contains(&l.index());
@@ -811,7 +822,16 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         }
     }
     let (mut size, counts) = size(facts, snippet.lines().count())?;
-    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
+    let routes = flow::walks(
+        tcx,
+        file,
+        b,
+        &normal,
+        &mut size,
+        &counts,
+        prefixes,
+        iteration.as_deref(),
+    )?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     instructions(
         tcx,
@@ -830,6 +850,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         vectors,
         arithmetic,
         normal: routes.paths,
+        iteration,
         definitions,
         switches: routes.switches,
         controls: routes.controls,

@@ -204,6 +204,18 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         }
         match e.kind {
             E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
+            E::Loop(generated, _, hir::LoopSource::While, _) => {
+                self.branches.push(e);
+                if let Some(hir::Expr {
+                    kind: E::If(test, body, _),
+                    ..
+                }) = generated.expr
+                {
+                    self.visit_expr(test);
+                    self.visit_expr(body);
+                }
+                return;
+            }
             E::Unary(hir::UnOp::Deref, _) => {
                 self.stars.push(e);
             }
@@ -341,6 +353,19 @@ impl<'tcx> Route<'tcx> {
                 route.selected.insert(e.hir_id, Some(arm.body));
                 continue;
             }
+            // A tree can end at the header without testing anything.
+            let control = if let E::Loop(generated, _, hir::LoopSource::While, _) = e.kind {
+                let E::If(test, body, Some(_)) = generated.expr.ok_or(Error::Choices)?.kind else {
+                    return Err(Error::Choices);
+                };
+                if choices.len() == 0 {
+                    route.skipped.push(e.span);
+                    continue;
+                }
+                E::If(test, body, None)
+            } else {
+                e.kind
+            };
             let &c = choices.next().ok_or(Error::Choices)?;
             let mut matching = program.switches.values().filter(|s| s.test == c.test);
             let switch = matching.next().ok_or(Error::Choices)?;
@@ -348,7 +373,7 @@ impl<'tcx> Route<'tcx> {
                 return Err(Error::Choices);
             }
             let mut alternatives = vec![];
-            let subject = match (e.kind, &switch.matching) {
+            let subject = match (control, &switch.matching) {
                 (E::If(cond, yes, no), table) => {
                     let (label, input) = match (cond.kind, table) {
                         (E::Let(l), Some(table)) => {
@@ -712,7 +737,10 @@ impl Outline {
                     S::Semi(e)
                         if !e.span.from_expansion()
                             && types.expr_ty(e).is_unit()
-                            && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(..))
+                            && matches!(
+                                e.kind,
+                                E::If(..) | E::Match(..) | E::Block(..) | E::Loop(..)
+                            )
                             && !file
                                 .original_text(next)
                                 .ok_or(Error::Source)?
@@ -779,6 +807,27 @@ impl Outline {
                 if entered {
                     intervals.push(Between { start, row, next });
                 }
+            }
+        }
+        if let Some(p) = &program.iteration {
+            let s = &p.syntax;
+            // The outer close belongs to the leaf reaching Return.
+            // Its leading interval belongs to the incoming tree.
+            match via
+                .iter()
+                .find(|choice| choice.test == s.test)
+                .map(|c| c.arm)
+            {
+                None => {
+                    blocks.retain(|(b, _)| b.end <= s.expression.start);
+                    intervals.retain(|g| g.next.start <= s.expression.start);
+                }
+                Some(0) => {
+                    blocks.retain(|(b, _)| s.body.start <= b.start && b.end <= s.body.end);
+                    intervals.retain(|g| g.start > s.body.start && g.next.start < s.body.end);
+                }
+                Some(1) => intervals.retain(|g| g.start >= s.expression.end),
+                _ => return Err(Error::Choices),
             }
         }
         intervals.sort_by_key(|g| g.start);

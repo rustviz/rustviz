@@ -24,7 +24,7 @@ fn input(p: &Program, here: Cursor) -> Option<Demand> {
         .map(|&i| Demand::Written(p.syntax.actions[i].variable.start))
 }
 
-fn failures(b: &Body<'_>, p: &Program, edit: Location) -> Result<BTreeSet<Failure>> {
+pub(super) fn failures(b: &Body<'_>, p: &Program, edit: Location) -> Result<BTreeSet<Failure>> {
     let start = Cursor {
         loc: Location::START,
         inserted: edit == Location::START,

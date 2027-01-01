@@ -98,7 +98,7 @@ impl<'tcx> Runtime<'tcx> {
         let mut kept = VecDeque::new();
         loop {
             let block = &self.body[bb];
-            if block.is_cleanup || !seen.insert(bb) {
+            if block.is_cleanup || !seen.insert((bb, choices.len())) {
                 return Err(Error::RuntimePath);
             }
             for s in &block.statements {
@@ -126,7 +126,7 @@ impl<'tcx> Runtime<'tcx> {
                 } => *target,
                 T::Drop { place, target, .. } => {
                     let source = label().ok_or(Error::RuntimeDrop)?;
-                    if !spent.insert(source)
+                    if !spent.insert((source, choices.len()))
                         || !matches!(&original[source].terminator().kind, T::Drop { place: expected, .. } if place == expected)
                     {
                         return Err(Error::RuntimeDrop);
@@ -137,6 +137,14 @@ impl<'tcx> Runtime<'tcx> {
                 T::SwitchInt { discr, targets } => {
                     let source = label().ok_or(Error::RuntimePath)?;
                     if let Some(switch) = program.switches.get(&source) {
+                        if choices.len() == 0
+                            && program
+                                .iteration
+                                .as_ref()
+                                .is_some_and(|p| switch.test == p.syntax.test)
+                        {
+                            return Ok(kept);
+                        }
                         let edge = *choices.next().ok_or(Error::RuntimePath)?;
                         switch.target(targets, edge).ok_or(Error::RuntimePath)?
                     } else {

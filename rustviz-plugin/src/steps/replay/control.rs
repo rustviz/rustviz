@@ -70,6 +70,7 @@ impl Cut {
                     T::FalseEdge {
                         real_target: next, ..
                     }
+                    | T::FalseUnwind { real_target: next, .. }
                     | T::Goto { target: next }
                     | T::Drop { target: next, .. }
                     | T::Assert { target: next, .. }
@@ -161,7 +162,17 @@ impl<'tcx> Machine<'_, 'tcx> {
             first: self.path.len(),
             entry: self.path.len() + usize::from(candidate),
             after: 0,
-            join: switch.join,
+            join: if edge.arm == 1
+                && self
+                    .program
+                    .iteration
+                    .as_ref()
+                    .is_some_and(|p| p.syntax.test == edge.test)
+            {
+                next
+            } else {
+                switch.join
+            },
         });
         self.turns.push(Turn {
             fork,
@@ -230,6 +241,17 @@ impl<'tcx> Machine<'_, 'tcx> {
             visit.after = self.path.len();
             let turn = &mut self.turns[i];
             turn.end = self.events.len();
+            if self
+                .program
+                .iteration
+                .as_ref()
+                .is_some_and(|p| p.syntax.test == turn.fork.test)
+            {
+                // The control skeleton already certified the two
+                // edges and their generated unit assignments.
+                self.open.pop();
+                continue;
+            }
             // An empty block still writes unit, inside its own span.
             // The implicit skip writes it at the zero-width right end.
             // A condition can have storage deaths on either edge.
@@ -662,21 +684,33 @@ pub(super) fn join(
         if path.value.cuts.len() != h.gaps.len() {
             return Err(Error::Scope);
         }
-        for (g, &cut) in h.gaps.iter().zip(&path.value.cuts) {
+        let structural = h.piece.iter().flat_map(|p| p.cuts.iter()).map(|b| {
+            let loc = program.iteration.as_ref()?.cut(b.before)?;
+            Some((Some(b.before), &b.gap, Cut::before(loc)))
+        });
+        let physical = h
+            .gaps
+            .iter()
+            .zip(&path.value.cuts)
+            .map(|(g, &cut)| Some((None, g, cut)));
+        for item in physical.chain(structural) {
+            let (before, g, cut) = item.ok_or(Error::Order)?;
             let prefix = h
                 .turns
                 .iter()
                 .take_while(|t| t.fork.test.last < g.first)
                 .map(|t| t.arm)
                 .collect::<Vec<_>>();
-            let frontier = visits.entry((g.first, g.last)).or_insert_with(|| Frontier {
-                points: BTreeMap::new(),
-                slots: g
-                    .active
-                    .iter()
-                    .map(|&s| (s, Witnesses::default()))
-                    .collect(),
-            });
+            let frontier = visits
+                .entry((g.first, g.last, before))
+                .or_insert_with(|| Frontier {
+                    points: BTreeMap::new(),
+                    slots: g
+                        .active
+                        .iter()
+                        .map(|&s| (s, Witnesses::default()))
+                        .collect(),
+                });
             if g.active.len() != g.slots.len() || !g.active.iter().eq(frontier.slots.keys()) {
                 return Err(Error::Scope);
             }
@@ -708,7 +742,7 @@ pub(super) fn join(
     }
     // Every point has passed the instruction-by-instruction check.
     // Match the gap answers there before taking the union for one edit.
-    for (&(first, _), frontier) in &mut visits {
+    for (&(first, _, _), frontier) in &mut visits {
         for (&cut, at) in &frontier.points {
             // Every ordinary word reaching this position must have
             // selected it, even if another word pays for the same bits.
@@ -730,8 +764,14 @@ pub(super) fn join(
         }
     }
     for proof in proofs.values_mut() {
-        for g in &mut proof.observed.gaps {
-            let slots = &visits[&(g.first, g.last)].slots;
+        let h = &mut proof.observed;
+        let structural = h
+            .piece
+            .iter_mut()
+            .flat_map(|p| p.cuts.iter_mut())
+            .map(|b| (Some(b.before), &mut b.gap));
+        for (before, g) in h.gaps.iter_mut().map(|g| (None, g)).chain(structural) {
+            let slots = &visits[&(g.first, g.last, before)].slots;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let w = &slots[&slot];
                 let binding = &program.roots[slot];

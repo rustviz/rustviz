@@ -69,6 +69,7 @@ impl<'a> Facts<'a> {
         let mut walks = Vec::new();
         for path in proof.iter() {
             let history::History {
+                piece,
                 events,
                 turns,
                 shared,
@@ -76,6 +77,7 @@ impl<'a> Facts<'a> {
                 closes,
                 exit,
             } = &path.value.observed;
+            ensure!(piece.is_none(), "truncated ordinary visit");
             claims.push((turns, shared, gaps, closes, exit));
             walks.push(Basis {
                 f,
