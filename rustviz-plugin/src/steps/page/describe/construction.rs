@@ -263,7 +263,7 @@ impl Book<'_> {
                     if m.row == row {
                         let final_input = m.dots.iter_mut().find(|d| d.slot == p.slot).unwrap();
                         final_input.words.append(&mut dot.words);
-                        final_input.installs = true;
+                        final_input.install = dot.install;
                         final_input.after = dot.after;
                         return;
                     }

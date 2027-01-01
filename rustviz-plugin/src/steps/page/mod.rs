@@ -119,6 +119,7 @@ pub(super) fn offer<'a>(
                     bodies.push(drawing::one(r.owner, || {
                         let mut body = describe::body(file, r.owner, r.heading, f, h);
                         project::excerpt(file, f, h, &mut body);
+                        describe::divide(h, &mut body);
                         Ok(body)
                     })?);
                     None

@@ -75,6 +75,7 @@ pub(super) struct Change {
 }
 
 pub(super) struct Interval {
+    pub inline: Option<usize>,
     pub first: usize,
     pub last: usize,
     pub word: Sentence,
@@ -88,9 +89,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Sentence)>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
-    pub shadows: Vec<(usize, Option<usize>)>,
+    pub shadows: Vec<(Site, Option<Site>)>,
     // The row of a change's dot and that of the change, if they
-    // differ. Nothing in between has an answer to show.
+    // differ. The join has a fact but offers no edit.
     pub unsettled: Vec<(usize, usize)>,
     full: Access,
 }
@@ -160,11 +161,14 @@ pub(super) struct Contract {
     // History end index -> position among releases on the page.
     pub release_rank: Vec<usize>,
     pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
+    pub barriers: BTreeSet<Id>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
+    pub loans_inside: BTreeMap<Id, Sentence>,
+    pub conflicts: BTreeMap<Slot, Sentence>,
     pub groups: BTreeMap<Fact, Fact>,
-    fresh: BTreeMap<Id, (Id, written::Place)>,
+    pub(super) fresh: BTreeMap<Id, (Id, written::Place)>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
 }
@@ -599,9 +603,7 @@ impl Contract {
                 Input::From(k)
                     if k + 1 == id
                         && !h.shared.ends.iter().any(|end| end.after == k)
-                        && h.closes
-                            .iter()
-                            .all(|end| end.slots.is_empty() || end.cut != id)
+                        && !self.barriers.contains(&id)
                         && self.column_input(k, id, row).is_some() =>
                 {
                     Some(k)
@@ -718,12 +720,7 @@ impl Contract {
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
                 })
-                .map(|v| {
-                    (
-                        v.declared.last,
-                        (v.scope.end < b.scope.end).then_some(v.scope.last),
-                    )
-                })
+                .map(|v| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.
@@ -914,6 +911,16 @@ impl Contract {
         use Action::*;
         let mut literal = h.literal;
         let mut c = Self::default();
+        // A new statement can fall between two consecutive calls.
+        // A closing name also needs its own place in that order.
+        for g in &h.gaps {
+            c.barriers.insert(g.cut);
+        }
+        for end in &h.closes {
+            if !end.slots.is_empty() {
+                c.barriers.insert(end.cut);
+            }
+        }
         c.declarations(file, f)?;
         c.constructions(file, f, h)?;
         let mut discards = h.discards.iter();

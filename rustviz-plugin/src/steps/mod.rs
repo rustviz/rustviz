@@ -206,7 +206,7 @@ fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> De
             limit: PER_ROW,
         };
     }
-    if let Some((dimension, measured, limit)) = chain.size.excess() {
+    if let Some((dimension, measured, limit)) = chain.size.excess(written.inline) {
         return Decision::TooLarge {
             dimension,
             measured,
@@ -399,6 +399,7 @@ mod tests {
                 mutable: false,
             }],
             busiest: Some((1, 1)),
+            inline: 0,
         });
         let compare = |local, ty, mutable| {
             let chain = lowered::Chain {

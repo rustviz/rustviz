@@ -8,7 +8,7 @@ use rustviz_lib::Rustviz;
 fn gap(r: &Report, name: &str, row: usize) -> bool {
     r.gaps
         .iter()
-        .find(|g| g.name == name && g.row == row)
+        .find(|g| g.inline.is_none() && g.name == name && g.row == row)
         .unwrap_or_else(|| panic!("no state for {name} after L{row}"))
         .full
 }
@@ -30,7 +30,18 @@ fn accounting(
             assert!(gap(r, "price", 6));
             assert!(!gap(r, "total", 29));
             assert!(gap(r, "total", 30));
-            assert!(!r.gaps.iter().any(|g| g.row == 23 || g.row == 36));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| g.inline.is_none() && (g.row == 23 || g.row == 36)));
+            let date = include_str!("../../rustviz-plugin/steps/15/lines.rs")
+                .find("; let label")
+                .unwrap()
+                + 1;
+            assert!(r
+                .gaps
+                .iter()
+                .any(|g| g.name == "title" && g.row == 23 && g.inline == Some(date) && g.full));
         }
         "gaps" => {
             assert!(!gap(r, "fixed", 11));
@@ -46,7 +57,7 @@ fn accounting(
             let exclusive = |name: &str, row| {
                 r.gaps
                     .iter()
-                    .find(|g| g.name == name && g.row == row)
+                    .find(|g| g.inline.is_none() && g.name == name && g.row == row)
                     .unwrap()
                     .exclusive
             };
@@ -75,7 +86,7 @@ fn accounting(
             let writable = |row| {
                 r.gaps
                     .iter()
-                    .find(|g| g.name == "x" && g.row == row)
+                    .find(|g| g.inline.is_none() && g.name == "x" && g.row == row)
                     .unwrap()
                     .exclusive
             };
@@ -340,6 +351,22 @@ fn accounting(
             assert!(rv.code_panel_string().contains("hidden"));
         }
         "order" => {
+            let src = include_str!("../../rustviz-plugin/steps/4/order.rs");
+            let left = src.find("a; a = b").unwrap() + 2;
+            let right = src.find("b; b = t").unwrap() + 2;
+            for (name, expected) in [
+                ("a", [false, true]),
+                ("b", [true, false]),
+                ("t", [true, true]),
+            ] {
+                let edits = r
+                    .gaps
+                    .iter()
+                    .filter(|g| g.name == name && g.row == 4)
+                    .filter_map(|g| Some((g.inline?, g.full)))
+                    .collect::<Vec<_>>();
+                assert_eq!(edits, [(left, expected[0]), (right, expected[1])]);
+            }
             assert!(!gap(r, "t", 4));
             assert!(gap(r, "a", 4) && gap(r, "b", 4));
         }
@@ -789,6 +816,11 @@ fn moves_and_omissions_reach_the_library() {
             "swap",
             include_str!("../../rustviz-plugin/steps/19/swap.rs"),
             (6, 0, 0),
+        ),
+        (
+            "strokes",
+            include_str!("../../rustviz-plugin/steps/19/strokes.rs"),
+            (11, 0, 0),
         ),
         (
             "one_statement",

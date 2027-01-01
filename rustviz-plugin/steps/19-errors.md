@@ -38,7 +38,11 @@ previously refused neighbor can now fit. For a fixed trial:
   abandoned contract. Rebuild occupied widths, row envelopes,
   headings, track heights and both panel dimensions. Rebuild token
   links in body order, including the first colour for a shared token,
-  and the browser ranges. The [key](19-key.md) is fixed.
+  and the browser ranges. Divide the surviving columns at their
+  [inline edits](19-strokes.md) after projection. Their endpoints
+  and explanations belong to this drawing. Recompute the shared
+  tracks and check for an intervening track only on the complete
+  grid. The [key](19-key.md) is fixed.
 * The reader starts again from the compiler records. It counts the
   inventory and notices, derives a contract per survivor, reads all
   source rows and links, consumes exactly the required groups, and

@@ -516,7 +516,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
                             .ends_with(&format!(",{b}"))
                 })
                 .unwrap();
-            let start = &xml[part.range().start..part.first_element_child().unwrap().range().start];
+            let start = &xml[part.range().start..part.first_element_child().unwrap().range().end];
             let replacement =
                 format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#);
             (part.range(), replacement)
@@ -1433,15 +1433,11 @@ fn ink(name: &'static str) {
                 }
             }
         }
-        assert_eq!(
-            kinds,
-            BTreeSet::from([
-                ("connector", false),
-                ("connector", true),
-                ("line", false),
-                ("scope", true)
-            ])
-        );
+        let mut expected = BTreeSet::from([("connector", false), ("line", false), ("scope", true)]);
+        if name != "15/lines" {
+            expected.insert(("connector", true));
+        }
+        assert_eq!(kinds, expected);
         publish(tcx, &file, &records, good).unwrap();
     });
 }
@@ -1928,19 +1924,23 @@ fn the_star_belongs_to_the_write_below_the_return() {
         .unwrap();
 
         // Read through b, give back the borrow, write through a.
-        // The same target boxes fit in either order. Move just
-        // the star requirement and test both errors independently.
+        // The first step owes its space to the two dots on b.
+        // The second pays for both the star and the two dots on a.
+        // Remove each obligation in turn and test minimality.
         let (read, write) = (grid.first(29), grid.last(29));
-        let end = read + 22;
+        let end = read + 28;
         assert_eq!(write, end + 28);
         assert!(grid.stars.contains(&read));
-        assert!(grid.stars.insert(end));
+        assert!(!grid.stars.contains(&end));
+        assert!(grid.pairs.remove(&(read, end)));
         assert!(grid
             .complete()
             .unwrap_err()
             .to_string()
             .ends_with("line 29"));
-        grid.stars.remove(&end);
+        grid.pairs.insert((read, end));
+        assert!(grid.pairs.remove(&(end, write)));
+        grid.complete().unwrap();
         assert!(grid.stars.remove(&write));
         assert!(grid
             .complete()

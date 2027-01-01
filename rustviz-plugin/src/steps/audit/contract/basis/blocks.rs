@@ -2,6 +2,8 @@
 //! bytes. The lexer supplies starts of lines outside tokens. The
 //! typed syntax supplies the margins of complete items. Neither set
 //! alone suffices, even in a block which emits no instructions.
+//! For adjacent items on a row their shared margin supplies
+//! exactly one byte, just past the first item's final token.
 use super::*;
 use written::{Enclosure, Expr, Form, Forwarding, Scope};
 
@@ -9,6 +11,7 @@ pub(super) struct Break {
     pub first: usize,
     pub last: usize,
     pub cut: Id,
+    pub inline: Option<usize>,
 }
 
 #[derive(Default)]
@@ -46,6 +49,22 @@ impl Basis<'_> {
         };
         scan.scope(&self.f.body, true)?;
         scan.lines(file)?;
+        for block in &scan.result.closes {
+            for pair in block.statements.windows(2) {
+                let row = pair[0].last;
+                if row == pair[1].first {
+                    let p = pair[0].end;
+                    ensure!(p <= pair[1].start, "overlapping item extents");
+                    scan.result.breaks.push(Break {
+                        first: row,
+                        last: row,
+                        inline: Some(p),
+                        cut: self.positions.partition_point(|&at| at <= p),
+                    });
+                }
+            }
+        }
+        scan.result.breaks.sort_by_key(|g| (g.first, g.inline));
         Ok(scan.result)
     }
 }
@@ -85,6 +104,7 @@ impl Scan<'_> {
                 self.result.breaks.push(Break {
                     first: row,
                     last: row,
+                    inline: None,
                     cut,
                 });
             }

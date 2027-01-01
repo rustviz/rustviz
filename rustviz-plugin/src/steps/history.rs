@@ -293,6 +293,10 @@ pub(super) enum Cause {
 pub(super) struct Gap {
     pub first: usize,
     pub last: usize,
+    /// Inline edits are at this byte after a complete item on row
+    /// `first == last`. Otherwise insert at the start of any listed row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline: Option<usize>,
     /// Number of events already performed at this insertion point.
     pub cut: usize,
     /// Parallel to slots. Omit the identity map in the trace.

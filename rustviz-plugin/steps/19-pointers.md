@@ -577,7 +577,7 @@ local mutable reference bindings. Add one for each immediate
 mutable reborrow from a private pointer into another private
 pointer. Multiply this sum by the number of reference locals
 in MIR, including parameters and temporaries, then by the
-larger of the source height and instruction count. The limit
+larger of the source height (including the extra [same-row positions](19-strokes.md)) and instruction count. The limit
 is 1,200,000. Saturate on overflow. Check this using only the
 declarations and loan table, before reconstructing any chains.
 

@@ -715,6 +715,9 @@
     function elementKind(el) {
         // the plugin's data-rv-kind (element-ids.md), else guessed from the tag
         var k = el.getAttribute('data-rv-kind');
+        // These column strokes have separate kinds in the picture.
+        // Guessing from their polyline children would report arrows.
+        if (k === 'connector' || k === 'scope') return 'line';
         if (k && /^(header|dot|call|fn|arrow|line|branch_line|stop_bar|bracket|code_line|other)$/.test(k)) return k;
         var tag = (el.tagName || '').toLowerCase();
         var cls = el.classList || { contains: function () { return false; } };
