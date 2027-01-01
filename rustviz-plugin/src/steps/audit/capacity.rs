@@ -20,7 +20,7 @@ type Limits = BTreeMap<u32, Decision>;
 // This is a separate resource from both MIR size and wire length.
 // Reserve the page for the lighter drawings first, independent of
 // the order in which the functions were discovered.
-fn reserve(file: &File, records: &[Record], limit: usize) -> Limits {
+fn reserve(file: &Listing, records: &[Record], limit: usize) -> Limits {
     let mut work = Vec::new();
     for r in records {
         if file.author.owners.contains_key(&r.owner) {
@@ -68,7 +68,7 @@ fn reserve(file: &File, records: &[Record], limit: usize) -> Limits {
 // looking at the demands. All kept prices must precede all refused
 // prices, the kept total must fit, and *each* refusal must exceed the
 // budget when added to that total.
-fn verify_work(file: &File, records: &[Record], limits: &Limits, budget: usize) -> Result<()> {
+fn verify_work(file: &Listing, records: &[Record], limits: &Limits, budget: usize) -> Result<()> {
     let mut spent = 0usize;
     let mut last = None;
     let mut outside = Vec::new();
@@ -172,15 +172,22 @@ impl Checked {
 pub(in crate::steps) fn deliver(
     tcx: TyCtxt<'_>,
     file: &File,
-    records: &[Record],
+    records: &mut [Record],
     byte_limit: Option<usize>,
+    diagnostics: &mut String,
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
+    drawing::recover(file, records, diagnostics, |records| {
+        fit(file, records, byte_limit)
+    })
+}
+
+fn fit(file: &Listing, records: &[Record], byte_limit: Option<usize>) -> Result<String> {
     let budget = if byte_limit.is_some() { 16_384 } else { 65_536 };
     let limits = reserve(file, records, budget);
     verify_work(file, records, &limits, budget)?;
     let attempt = |limits: &Limits| {
-        let page = page::offer(file, records, limits);
+        let page = page::offer(file, records, limits)?;
         inspect(file, records, page, limits)
     };
     let full = attempt(&limits)?;
@@ -286,7 +293,7 @@ fn one_byte_over_keeps_the_smaller_of_two_near_ties() {
     with_compiler("15/page_order", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        let full = deliver(tcx, &file, &records, None).unwrap();
+        let full = fit(&file, &records, None).unwrap();
         let reply: serde_json::Value = serde_json::from_str(&full).unwrap();
         let timeline = reply["timeline_panel"].as_str().unwrap();
         let doc = Document::parse(timeline).unwrap();
@@ -306,8 +313,8 @@ fn one_byte_over_keeps_the_smaller_of_two_near_ties() {
         );
         assert!(records[0].owner < records[1].owner);
         let fits = full.len() + 1;
-        assert_eq!(deliver(tcx, &file, &records, Some(fits)).unwrap(), full);
-        let reduced = deliver(tcx, &file, &records, Some(fits - 1)).unwrap();
+        assert_eq!(fit(&file, &records, Some(fits)).unwrap(), full);
+        let reduced = fit(&file, &records, Some(fits - 1)).unwrap();
         assert!(reduced.len() + 1 < fits);
         let result: serde_json::Value = serde_json::from_str(&reduced).unwrap();
         let list = &result["inventory"];
@@ -322,5 +329,56 @@ fn one_byte_over_keeps_the_smaller_of_two_near_ties() {
         altered.group_bytes[0].0 += 1;
         let err = publish(tcx, &file, &records, altered).unwrap_err();
         assert!(err.to_string().contains("group sizes"), "{err:#}");
+    });
+}
+
+#[test]
+fn a_failed_drawing_gives_back_its_tracks_columns_and_page_budget() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("4/tracks", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let full = fit(&file, &records, None).unwrap();
+        let limit = Some(full.len()); // one byte too small with the LF
+        let mut expected = read(tcx, &mut file);
+        evidence(tcx, &file, &mut expected, Trace::Page);
+        for r in &mut expected {
+            if matches!(r.name.as_str(), "loops" | "left") {
+                r.decision = Decision::InternalError;
+            }
+        }
+        let wanted = fit(&file, &expected, limit).unwrap();
+
+        // 'left' shares its row with 'right'. The builder has already
+        // changed the row table when it runs off the end of the file.
+        let left = records.iter_mut().find(|r| r.name == "left").unwrap();
+        let h = left.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+        h.events[0].row = file.lines.len() + 3;
+        // A separate error in the reader of the first body, found
+        // only after the second attempt has drawn both panels.
+        let loops = records.iter_mut().find(|r| r.name == "loops").unwrap();
+        let proof = loops.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
+        proof.observed.exit.clear();
+        let mut log = String::new();
+        let got = deliver(tcx, &file, &mut records, limit, &mut log).unwrap();
+        assert!(
+            got == wanted,
+            "the failed attempts changed the delivered bytes"
+        );
+        assert!(
+            log.contains("panic at") && log.contains("wrong exit state"),
+            "{log}"
+        );
+        assert_eq!(log.lines().count(), 2, "{log}");
+        let page: serde_json::Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(
+            page["notes"][0],
+            "Not drawn because of an error in RustViz: `loops`, `left`."
+        );
+        assert_eq!(page["inventory"][3]["name"], "right");
+        assert_eq!(page["inventory"][3]["drawn"], true);
+        assert_eq!(page["inventory"][1]["drawn"], true);
+        // The same disposition supplied as an input has no witness.
+        assert!(deliver(tcx, &file, &mut expected, limit, &mut log).is_err());
     });
 }

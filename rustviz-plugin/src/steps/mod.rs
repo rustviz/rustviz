@@ -13,6 +13,7 @@ mod audit;
 mod author;
 #[cfg(test)]
 mod compiler_test;
+mod drawing;
 mod expansion;
 pub(crate) mod facts;
 mod file;
@@ -103,6 +104,7 @@ enum Decision {
     },
     Outside,
     Unchecked,
+    InternalError,
     Crowded {
         line: usize,
         transfers: usize,
@@ -238,7 +240,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
     // A literal elsewhere in the file can select the type of a
     // local through a macro. Check the entire input once.
     let substituted = file.text.chars().any(|c| file::xml_char(c) != c);
-    file.author = author::plan(tcx, file, &owners);
+    file.listing.author = author::plan(tcx, file, &owners);
     file.names = whole::names(tcx, file);
     let explain = |(reason, span): (Reason, Span)| Exclusion {
         reason,
@@ -323,12 +325,22 @@ pub(super) fn emit(
     };
     let mut records = read(tcx, &mut file);
     evidence(tcx, &file, &mut records, trace);
+    let mut diagnostics = String::new();
     let json = match trace {
-        Trace::Page => audit::deliver(tcx, &file, &records, args.page_bytes),
+        Trace::Page => audit::deliver(tcx, &file, &mut records, args.page_bytes, &mut diagnostics),
         // A trace reports membership and evidence for the original
         // file. Only the page has an author projection.
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
+    if !diagnostics.is_empty() {
+        if json.is_err() {
+            eprint!("{diagnostics}");
+        } else if std::env::var_os("RUSTVIZ_STRICT").is_some_and(|v| v == "1") {
+            tcx.dcx()
+                .err(format!("{} (RUSTVIZ_STRICT=1)", diagnostics.trim_end()));
+            return;
+        }
+    }
     match json {
         Ok(text) => {
             if tcx.dcx().has_errors().is_some() {
@@ -339,7 +351,7 @@ pub(super) fn emit(
                     .err(format!("rustviz: cannot verify the source inputs: {e}"));
                 return;
             }
-            if let Err(e) = selection::write(tcx, args, &file, text) {
+            if let Err(e) = selection::write(tcx, args, &file, text, diagnostics) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
         }

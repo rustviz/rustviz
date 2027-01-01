@@ -88,6 +88,7 @@ fn driver(
         ])
         .args(flags)
         .arg(source)
+        .env("RUSTVIZ_STRICT", "1")
         .env("CARGO_PRIMARY_PACKAGE", "1")
         .env("CARGO_CRATE_NAME", &name)
         .env("CARGO_PKG_NAME", &name)
@@ -274,6 +275,7 @@ fn cargo_answers_once_for_the_selected_file_even_on_a_repeat() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"));
         cmd.current_dir(root)
             .env("CARGO_TARGET_DIR", root.join("target"))
+            .env("RUSTVIZ_STRICT", "1")
             .env("CARGO_NET_OFFLINE", "true")
             .args(["rv-plugin", "--lesson", "membership"]);
         if !file.is_empty() {

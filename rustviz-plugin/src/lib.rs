@@ -206,6 +206,29 @@ fn friendly_reason(msg: &str) -> String {
     msg.to_string()
 }
 
+// The hook supplies locations for both local and fatal panics.
+// Take each report on the unwinding thread. A second panic must
+// never be attributed to the first.
+thread_local! {
+    static LAST_PANIC: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
+    let detail = LAST_PANIC.take().unwrap_or_else(|| {
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "unknown panic".to_string())
+    });
+    // Keep it on one line: rustviz-lib looks for the prefix line-wise.
+    let detail: String = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+    match detail.char_indices().nth(300) {
+        Some((i, _)) => format!("{}...", &detail[..i]),
+        None => detail,
+    }
+}
+
 /// Run `f`, turning a panic into the one-line `rustviz: unsupported: ...`
 /// message. The panic hook is swapped only for the duration of `f`, so
 /// rustc's own handling of panics elsewhere is unchanged.
@@ -213,8 +236,6 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
     use std::{panic, sync::Arc};
 
     let verbose = want_full_panic_output();
-    let last_panic = Arc::new(std::sync::Mutex::new(None));
-    let recorded = Arc::clone(&last_panic);
     let prev: Arc<dyn Fn(&panic::PanicHookInfo<'_>) + Send + Sync> = Arc::from(panic::take_hook());
     let prev_in_hook = Arc::clone(&prev);
     panic::set_hook(Box::new(move |info| {
@@ -225,23 +246,15 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "unknown panic".to_string());
         let loc = info.location().map(|l| {
-            let file = std::path::Path::new(l.file()).file_name().map_or_else(
-                || l.file().to_string(),
-                |f| f.to_string_lossy().into_owned(),
-            );
+            let path = l.file().replace('\\', "/");
+            let file = path.rsplit_once("/src/").map_or(path.as_str(), |(_, s)| s);
             format!("{}:{}", file, l.line())
         });
         let msg = friendly_reason(&msg);
-        let mut slot = recorded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if slot.is_none() {
-            *slot = Some(match loc {
-                Some(loc) => format!("{}: {}", loc, msg),
-                None => msg,
-            });
-        }
-        drop(slot);
+        LAST_PANIC.set(Some(match loc {
+            Some(loc) => format!("{}: {}", loc, msg),
+            None => msg,
+        }));
         if verbose {
             prev_in_hook(info);
         }
@@ -250,18 +263,8 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
     let result = panic::catch_unwind(panic::AssertUnwindSafe(f));
     panic::set_hook(Box::new(move |info| prev(info)));
 
-    result.map_err(|_| {
-        let detail = last_panic
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .unwrap_or_else(|| "unknown panic".to_string());
-        // Keep it on one line: rustviz-lib looks for the prefix line-wise.
-        let detail: String = detail.split_whitespace().collect::<Vec<_>>().join(" ");
-        let detail = match detail.char_indices().nth(300) {
-            Some((i, _)) => format!("{}...", &detail[..i]),
-            None => detail,
-        };
+    result.map_err(|payload| {
+        let detail = panic_detail(&*payload);
         format!(
             "{}RustViz can't visualize this program yet (internal error at {}). \
        Please report it at {} with your snippet.",

@@ -639,9 +639,6 @@ fn signs(
 fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> Result<Bounds> {
     let owner = member.owner;
     let contract = &member.contract;
-    let mut tag = Tag::open(group, "g")?;
-    tag.expect("data-rv-owner", owner.to_string())?;
-    tag.finish()?;
     let mut contents = group.children();
     let mut geo = Geometry::new(width, &member.h, contract)?;
     let mut serial = 0;
@@ -739,7 +736,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
         .with_context(|| format!("lines of column {slot}"))?;
     }
     signs(grid, &mut geo, owner, contract, glyphs)?;
-    geo.finish(width)
+    geo.finish()
 }
 
 pub(super) fn inspect(
@@ -757,10 +754,22 @@ pub(super) fn inspect(
     let mut extents = std::collections::BinaryHeap::<(Px, usize)>::new();
     for m in members {
         let group = groups.next().context("missing body")?;
+        let mut tag = Tag::open(group, "g")?;
+        tag.expect("data-rv-owner", m.owner.to_string())?;
+        tag.finish()?;
         if group.has_children() {
             sizes.push((group.range().len(), m.owner));
         }
-        let area = body(grid, m, group, width).with_context(|| format!("body {}", m.owner))?;
+        let mut current = std::mem::take(grid);
+        let (area, checked) = drawing::one(m.owner, move || {
+            let area = body(&mut current, m, group, width)?;
+            Ok((area, current))
+        })?;
+        *grid = checked;
+        ensure!(
+            area.left >= 12 && area.right <= width - 12,
+            "clipped diagram"
+        );
         while extents.peek().is_some_and(|&(_, end)| end < m.top) {
             extents.pop();
         }

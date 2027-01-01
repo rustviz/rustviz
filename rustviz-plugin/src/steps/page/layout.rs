@@ -644,7 +644,7 @@ impl Figure {
     }
 }
 
-pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
+pub(super) fn place(file: &File, bodies: Vec<Body>) -> anyhow::Result<Scene> {
     let mut width = 128;
     let mut rows: Vec<_> = (0..=file.lines.len()).map(|_| Row::default()).collect();
     let mut plans = Vec::new();
@@ -660,7 +660,11 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
         }
         let left = occupied.last().map_or(MARGIN, |&(_, right)| right);
         let last = body.bottom;
-        let (plan, right) = Plan::build(body, &mut rows, left);
+        let (plan, right, placed) = drawing::one(body.owner, move || {
+            let (plan, right) = Plan::build(body, &mut rows, left);
+            Ok((plan, right, rows))
+        })?;
+        rows = placed;
         occupied.push((last, right));
         width = width.max(right + MARGIN);
         plans.push(plan);
@@ -680,11 +684,14 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
         row.last = row.first + 2 * half;
         previous = Some((row.last, half));
     }
-    let figures = plans.into_iter().map(|p| p.finish(&rows)).collect();
-    Scene {
+    let figures = plans
+        .into_iter()
+        .map(|p| drawing::one(p.body.owner, || Ok(p.finish(&rows))))
+        .collect::<anyhow::Result<_>>()?;
+    Ok(Scene {
         rows,
         figures,
         width,
         height: previous.map_or(50, |(last, _)| last + 30),
-    }
+    })
 }

@@ -496,6 +496,8 @@ pub enum Decision {
     Author { line: usize, hidden: bool },
     Outside,
     Unchecked,
+    /// RustViz failed while drawing or checking this function.
+    InternalError,
     Crowded { line: usize, transfers: usize, limit: usize },
     TooLarge { dimension: String, measured: usize, limit: usize },
 }
@@ -521,6 +523,7 @@ pub enum Notice {
     TooLong,
     PageLimit,
     Unchecked,
+    InternalError,
 }
 
 /// A rendered RustViz visualization: the code panel, the timeline
@@ -872,6 +875,13 @@ fn run_local_in(
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(Box::new(classify_failure(&stderr)));
+        }
+        // A verified page may omit a failed drawing. Preserve its
+        // location for the author even when the host embeds the page.
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if line.starts_with("rustviz: internal error in ") {
+                eprintln!("{line}");
+            }
         }
         Ok(output.stdout)
     })();

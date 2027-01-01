@@ -21,6 +21,7 @@ use super::super::{
 };
 use super::captions::{Fact, Sentence};
 use super::*;
+use crate::steps::file::Listing as File;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

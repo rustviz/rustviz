@@ -3,7 +3,8 @@
 //! SVGs. No layout object, renderer proof flag or list of marks can
 //! tell this reader what to require.
 use super::{
-    file::{File, Site},
+    drawing,
+    file::{File, Listing, Site},
     history::{self, Id},
     page::{Entry, Page},
     words::{Claim, Kind, Notice},
@@ -37,12 +38,12 @@ type Px = i64;
 
 // Always read from the exact normalized bytes that must appear
 // on the page, independently of either producer's token helper.
-fn fragment(file: &File, site: Site) -> Option<&str> {
+fn fragment(file: &Listing, site: Site) -> Option<&str> {
     file.text.get(site.start..site.end)
 }
 
 // Find a leading operator or keyword inside any written grouping.
-fn leading(file: &File, site: Site) -> Result<(usize, &str)> {
+fn leading(file: &Listing, site: Site) -> Result<(usize, &str)> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = fragment(file, site).context("missing expression")?;
     let mut at = 0;
@@ -63,7 +64,7 @@ fn leading(file: &File, site: Site) -> Result<(usize, &str)> {
 // a corresponding open can only close grouping that started before
 // this head. Keep every matched ')' including the tuple's own close.
 // The last remaining token determines the completion row.
-fn end_row(file: &File, site: Site, head: usize) -> Result<usize> {
+fn end_row(file: &Listing, site: Site, head: usize) -> Result<usize> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = fragment(file, site).context("missing expression")?;
     let mut at = head.checked_sub(site.start).context("early head")?;
@@ -107,7 +108,7 @@ struct Member<'a> {
 }
 
 fn members<'a>(
-    file: &File,
+    file: &Listing,
     records: &'a [Record],
     page: &Page<'_>,
     limits: &BTreeMap<u32, Decision>,
@@ -158,10 +159,13 @@ fn members<'a>(
                     .and_then(|v| v.as_ref().ok())
                     .and_then(|proofs| proofs.single())
                     .context("expected single replay")?;
-                let h =
-                    Facts::check(file, f, proof).with_context(|| format!("answers {}", r.owner))?;
-                let contract = Contract::derive(file, f, &h)
-                    .with_context(|| format!("history {}", r.owner))?;
+                let (h, contract) = drawing::one(r.owner, || {
+                    let h = Facts::check(file, f, proof)
+                        .with_context(|| format!("answers {}", r.owner))?;
+                    let contract = Contract::derive(file, f, &h)
+                        .with_context(|| format!("history {}", r.owner))?;
+                    Ok((h, contract))
+                })?;
                 bodies.push(Member {
                     owner: r.owner,
                     top: r.heading.first,
@@ -172,6 +176,7 @@ fn members<'a>(
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
+            Decision::InternalError => (false, Some(Notice::InternalError)),
             Decision::Outside => (false, Some(listing::notice(r)?)),
             Decision::TooLarge {
                 dimension: "marks" | "page",
@@ -220,7 +225,7 @@ struct Checked {
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
 fn inspect(
-    file: &File,
+    file: &Listing,
     records: &[Record],
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,

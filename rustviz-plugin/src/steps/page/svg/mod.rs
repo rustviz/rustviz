@@ -5,7 +5,9 @@ use std::fmt::Write;
 
 mod code;
 
-pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
+type Panels = (String, String, Vec<(usize, u32)>);
+
+pub(super) fn draw(file: &File, scene: &Scene) -> anyhow::Result<Panels> {
     let css = crate::steps::style::stylesheet();
     // A shared token has one colour in the source. Keep every
     // occurrence's identity, including distinct event numbers when
@@ -27,14 +29,19 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
         let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
         let content = panel.len();
-        let mut a = Artist {
-            links: &links,
-            out: &mut panel,
-            index: &index,
-            fig,
-            serial: 0,
-        };
-        a.paint();
+        let links = &links;
+        let index = &index;
+        panel = drawing::one(fig.body.owner, move || {
+            let mut a = Artist {
+                links,
+                out: &mut panel,
+                index,
+                fig,
+                serial: 0,
+            };
+            a.paint();
+            Ok(panel)
+        })?;
         let nonempty = panel.len() > content;
         panel.push_str("</g>");
         if nonempty {
@@ -42,7 +49,7 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
         }
     }
     panel.push_str("</svg>");
-    (source, panel, bytes)
+    Ok((source, panel, bytes))
 }
 
 fn open(kind: &str, width: usize, height: usize, css: &str) -> String {

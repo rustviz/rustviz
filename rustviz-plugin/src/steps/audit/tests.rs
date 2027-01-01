@@ -1165,7 +1165,7 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
         shortened.code_panel.replace_range(row, "");
         assert!(publish(tcx, &file, &records, shortened).is_err());
         let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
-        file.author.owners.insert(
+        file.listing.author.owners.insert(
             item,
             Decision::Author {
                 line: 35,
@@ -1176,8 +1176,8 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
             .unwrap_err()
             .to_string()
             .contains("author inventory"));
-        file.author.owners.remove(&item);
-        file.author.ends.remove(&46);
+        file.listing.author.owners.remove(&item);
+        file.listing.author.ends.remove(&46);
         assert!(verify(&file).unwrap_err().to_string().contains("directive"));
     });
 }
@@ -1210,14 +1210,14 @@ fn a_projection_must_be_exact_even_with_complete_consistent_panels() {
         publish(tcx, &file, &records, exact).unwrap();
         // Change only the artist's instructions. The links, headers
         // and geometry of each new pair agree with each other.
-        assert!(file.author.skip.remove(&8));
+        assert!(file.listing.author.skip.remove(&8));
         let extra = page::render(&file, &records);
-        file.author.skip.insert(8);
+        file.listing.author.skip.insert(8);
         assert!(extra.timeline_panel.contains("old: String,"));
         assert!(publish(tcx, &file, &records, extra).is_err());
-        file.author.skip.insert(34);
+        file.listing.author.skip.insert(34);
         let missing = page::render(&file, &records);
-        file.author.skip.remove(&34);
+        file.listing.author.skip.remove(&34);
         assert!(!missing.timeline_panel.contains("x₁: i32,"));
         assert!(publish(tcx, &file, &records, missing).is_err());
     });
@@ -2013,5 +2013,61 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
             Document::parse(svg).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "{before}");
         }
+    });
+}
+
+#[test]
+fn only_an_identified_drawing_can_be_omitted() {
+    with_compiler("5/receipts", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let mut log = String::new();
+        let change = |records: &mut [Record], log: &mut String, old: &str, new: &str| {
+            drawing::recover(&file, records, log, |records| {
+                let mut page = page::render(&file, records);
+                page.timeline_panel = page.timeline_panel.replace(old, new);
+                Ok(inspect(&file, records, page, &BTreeMap::new())?.text)
+            })
+        };
+        for (old, new) in [
+            ("data-rv-owner", "wrong-owner"),
+            ("timeline", "wrong-panel"),
+        ] {
+            assert!(change(&mut records, &mut log, old, new).is_err());
+            assert!(log.is_empty());
+        }
+
+        // The page says the String is copied, in both versions of
+        // the caption. Rust moves it. Keep the callee and all other
+        // drawings, including the empty group.
+        let good = page::render(&file, &records);
+        assert!(good.timeline_panel.contains("old moves into keep."));
+        let got = change(
+            &mut records,
+            &mut log,
+            "old moves into keep.",
+            "old is copied into keep.",
+        )
+        .unwrap();
+        assert!(
+            log.contains("receipts") && log.contains("marks.rs:"),
+            "{log}"
+        );
+        let result: serde_json::Value = serde_json::from_str(&got).unwrap();
+        let entries = result["inventory"].as_array().unwrap();
+        let drawn: Vec<_> = entries
+            .iter()
+            .filter(|f| f["drawn"] == true)
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(drawn, ["keep", "borrow", "empty"]);
+        assert_eq!(entries[1]["notice"], "InternalError");
+        assert!(!got.contains("old is copied"));
+        assert!(!got.contains("marks.rs:"));
+
+        let mut bad = page::render(&file, &records);
+        bad.notes.pop();
+        assert!(inspect(&file, &records, bad, &BTreeMap::new()).is_err());
     });
 }

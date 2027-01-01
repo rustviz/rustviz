@@ -517,12 +517,8 @@ impl Geometry {
         Ok(y)
     }
 
-    pub fn finish(mut self, width: Px) -> Result<Bounds> {
+    pub fn finish(mut self) -> Result<Bounds> {
         use std::ops::Bound::Excluded;
-        ensure!(
-            self.bounds.left >= 12 && self.bounds.right <= width - 12,
-            "clipped diagram"
-        );
         ensure!(self.pending.is_empty(), "missing sign");
         // Only the final input of a direct construction may share a
         // receipt. A split receipt shares only its own installation

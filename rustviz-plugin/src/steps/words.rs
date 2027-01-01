@@ -1045,10 +1045,16 @@ pub enum Notice {
     TooLong,
     PageLimit,
     Unchecked,
+    InternalError,
 }
 
 impl Notice {
     pub fn say(self, names: &[String]) -> String {
+        let list = names
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let one = names.len() == 1;
         let reason = match self {
             Self::Outside => "RustViz doesn't cover everything used here yet",
@@ -1075,12 +1081,10 @@ impl Notice {
             Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",
+            Self::InternalError => {
+                return format!("Not drawn because of an error in RustViz: {list}.")
+            }
         };
-        let list = names
-            .iter()
-            .map(|n| format!("`{n}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
         format!("Not drawn, because {reason}: {list}.")
     }
 }
@@ -1675,6 +1679,11 @@ mod tests {
                 Notice::TooLong,
                 "Not drawn, because it’s too long: `a`.",
                 "Not drawn, because they’re too long: `a`, `m::b`.",
+            ),
+            (
+                Notice::InternalError,
+                "Not drawn because of an error in RustViz: `a`.",
+                "Not drawn because of an error in RustViz: `a`, `m::b`.",
             ),
             (
                 Notice::Unchecked,

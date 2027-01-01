@@ -933,7 +933,11 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
     let mut input = Reader(text);
     let several = names.len() > 1;
     ensure!(!names.is_empty(), "empty reason");
-    input.take("Not drawn, because ")?;
+    input.take(if reason == Notice::InternalError {
+        "Not drawn because "
+    } else {
+        "Not drawn, because "
+    })?;
     input.take(match reason {
         Notice::Outside => "RustViz doesn't cover everything used here yet",
         Notice::Impl if several => "each is inside an `impl`",
@@ -959,6 +963,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::PageLimit => "the page would be too large",
         Notice::Unchecked if several => "RustViz couldn’t check them",
         Notice::Unchecked => "RustViz couldn’t check it",
+        Notice::InternalError => "of an error in RustViz",
     })?;
     for (i, name) in names.iter().enumerate() {
         input.take(if i == 0 { ": `" } else { ", `" })?;

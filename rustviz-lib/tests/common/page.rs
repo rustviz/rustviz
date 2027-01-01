@@ -1051,6 +1051,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 _ => Some(Notice::Outside),
             },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
+            Decision::InternalError => panic!("failed drawing: {f:?}"),
         };
         assert_eq!(f.drawn, matches!(f.decision, Decision::Inside), "{f:?}");
         assert_eq!(f.notice, expected, "{f:?}");
@@ -1085,7 +1086,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
             Notice::PageLimit => "the page would be too large",
-            Notice::Unchecked => unreachable!(),
+            Notice::Unchecked | Notice::InternalError => unreachable!(),
         };
         assert_eq!(
             note,
