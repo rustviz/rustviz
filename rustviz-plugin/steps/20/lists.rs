@@ -229,3 +229,12 @@ fn lend_titles(a: String, b: String) {
 fn add_books(mut books: Vec<String>, a: String, b: String) {
     books.append(&mut vec![a, b]);
 }
+
+fn page_number() {
+    println!("{}", 7);
+}
+
+fn show_titles(a: String, b: String) {
+    println!("{} {:?} {}", "Titles", vec![&a, &b], 2);
+    let books = vec![a, b];
+}

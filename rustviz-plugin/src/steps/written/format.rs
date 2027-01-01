@@ -98,6 +98,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut form = Format {
             template: tokens.template,
             records: vec![],
+            inlined: vec![],
             bytes: 0,
         };
         if let E::Call(..) = pack.kind {
@@ -112,7 +113,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             let rustc_ast::LitKind::Str(text, _) = l.node else {
                 return Err((Type, l.span));
             };
-            if formatting::constructor(self.cx, d, false) != Some(rustc_span::sym::from_str) {
+            if formatting::constructor(self.cx, d, false) != Some(tokens.plain()) {
                 return Err((Call, f.span));
             }
             form.bytes = text.as_str().len();
@@ -266,13 +267,16 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, e.span));
         }
         let pack = self.sink(e, inv)?;
-        let (args, format) = self.package(pack, inv, &tokens)?;
-        if !tokens.accepts(args.iter().map(|arg| match arg {
-            FormatInput::Variable(p) => (p.token, false),
-            FormatInput::Produced(e) => (e.site, true),
-        })) {
-            return Err((Expansion, inv.span));
-        }
+        let (args, mut format) = self.package(pack, inv, &tokens)?;
+        format.inlined = tokens
+            .partition(
+                self.file,
+                args.iter().map(|arg| match arg {
+                    FormatInput::Variable(p) => (p.token, false),
+                    FormatInput::Produced(e) => (e.site, true),
+                }),
+            )
+            .ok_or((Expansion, inv.span))?;
         self.charge(tokens.path);
         for (_, row) in FormatInput::scheduled(&args, site.last) {
             *self.transfers.entry(row).or_default() += 1;

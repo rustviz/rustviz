@@ -213,7 +213,7 @@ pub(in crate::steps) fn constructor(tcx: TyCtxt<'_>, d: DefId, record: bool) -> 
         }
         rustc_hir::LangItem::FormatArgument
     } else {
-        if !matches!(name.as_str(), "from_str" | "new") {
+        if !matches!(name.as_str(), "from_str" | "from_str_nonconst" | "new") {
             return None;
         }
         rustc_hir::LangItem::FormatArguments
@@ -309,40 +309,56 @@ impl Tokens {
         Ok(answer)
     }
 
-    pub fn accepts(&self, sites: impl DoubleEndedIterator<Item = (Site, bool)>) -> bool {
+    // The operand list here has already lost its trailing comma.
+    // Peel off captures first, then the addresses in reverse order.
+    // A gap before an actual operand must be fully accounted for.
+    pub fn inlined(
+        &self,
+        file: &File,
+        sites: impl DoubleEndedIterator<Item = (Site, bool)>,
+    ) -> Option<Vec<Site>> {
         let mut written = self.operands.as_slice();
-        let mut explicit = false;
-        // Captures in the literal follow the explicit arguments.
-        // Recover the latter backwards by the byte ranges of the
-        // actual Ref instructions in the original token stream.
-        for (site, temporary) in sites.rev() {
-            if self.template.is_some_and(|lit| {
-                site == lit
-                    || (lit.start < site.start && site.start < site.end && site.end < lit.end)
-            }) {
-                if explicit || temporary {
-                    return false;
-                }
-                continue;
-            }
-            explicit = true;
-            let cut = written.partition_point(|(_, token)| token.start < site.start);
-            let (before, arg) = written.split_at(cut);
-            if !temporary && !matches!(arg, [(K::Ident | K::RawIdent, _)]) {
-                return false;
-            }
-            if arg.first().map(|t| t.1.start) != Some(site.start)
-                || arg.last().map(|t| t.1.end) != Some(site.end)
+        let mut refs = sites.rev().peekable();
+        while let Some(&(site, temporary)) = refs.peek() {
+            if !self
+                .template
+                .is_some_and(|lit| lit.start <= site.start && site.end <= lit.end)
             {
-                return false;
+                break;
             }
-            written = match before {
-                [prev @ .., (K::Comma, _)]
-                | [prev @ .., (K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _)] => prev,
-                _ => return false,
-            };
+            if temporary {
+                return None;
+            }
+            refs.next();
         }
-        written.is_empty()
+        let mut missing = vec![];
+        while let Some(&(_, last)) = written.last() {
+            if refs.peek().is_some_and(|(s, _)| s.end == last.end) {
+                let (site, temporary) = refs.next()?;
+                let cut = written.partition_point(|(_, s)| s.start < site.start);
+                let (before, arg) = written.split_at(cut);
+                if arg.first()?.1.start != site.start
+                    || (!temporary && !matches!(arg, [(K::Ident | K::RawIdent, _)]))
+                {
+                    return None;
+                }
+                written = match before {
+                    [prev @ .., (K::Comma, _)]
+                    | [prev @ .., (K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _)] => prev,
+                    _ => return None,
+                }
+            } else {
+                let comma = written.iter().rposition(|(k, _)| *k == K::Comma)?;
+                let field = match &written[comma + 1..] {
+                    [(K::Ident | K::RawIdent, _), (K::Eq, _), arg @ ..] => arg,
+                    arg => arg,
+                };
+                missing.push(crate::steps::formatting::literal(file, field)?);
+                written = &written[..comma];
+            }
+        }
+        missing.reverse();
+        refs.next().is_none().then_some(missing)
     }
 
     pub fn record(&self, file: &File, index: usize, op: Symbol, span: Span) -> Check<Record> {

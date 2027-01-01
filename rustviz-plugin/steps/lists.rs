@@ -1019,3 +1019,30 @@ fn a_list_lent_to_a_call_survives_until_the_call_returns() {
         ("reverse borrows the temporary Vec<String> mutably until it returns.","4",Some("5 3"),1),
     ]);
 }
+
+#[test]
+fn a_printed_literal_can_leave_no_runtime_argument() {
+    let rows = inside("20/printing_titles");
+    let calls = history(&rows, "page")["events"].as_array().unwrap();
+    assert_eq!(calls.len(), 1);
+    let page = &calls[0];
+    assert_eq!(page["op"], "Call");
+    assert_eq!(page["args"], json!([]));
+    assert_eq!(page["format"]["records"], json!([]));
+    assert_eq!(page["format"]["inlined"].as_array().unwrap().len(), 1);
+    let weight = &history(&rows, "weight")["events"];
+    assert_eq!(weight[4]["args"], json!([{"Computed":2}]));
+    assert_eq!(weight[7]["args"], json!([{"From":5}]));
+    assert_eq!(weight[10]["args"], json!([{"From":8}]));
+    for (id, n) in [(4, 2), (7, 1), (10, 2)] {
+        assert_eq!(weight[id]["format"]["inlined"].as_array().unwrap().len(), n);
+        assert_eq!(weight[id]["format"]["records"][0]["argument"], 0);
+    }
+    let notes = &history(&rows, "notes")["events"];
+    assert_eq!(notes[4]["op"], "Build");
+    assert_eq!(notes[5]["op"], "Lend");
+    assert_eq!(notes[7]["op"], "EndTemporary");
+    assert_eq!(notes[8]["args"], json!([{"From":5}]));
+    assert_eq!(notes[8]["format"]["inlined"].as_array().unwrap().len(), 2);
+    panel("20/printing_titles");
+}

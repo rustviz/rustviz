@@ -505,3 +505,54 @@ fn a_private_reborrow_is_still_required_for_a_temporary() {
         );
     });
 }
+
+#[test]
+fn a_folded_argument_still_needs_a_source_interval() {
+    use crate::steps::written;
+    with_compiler("20/printing_titles", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        assert!(good.inventory.iter().all(|r| r.drawn));
+        let drawn = good.timeline_panel.clone();
+        publish(tcx, &file, &records, good).unwrap();
+        // Forget the final number next to a surviving argument.
+        // No mark or formatter was required for that number.
+        let r = records.iter_mut().find(|r| r.name == "weight").unwrap();
+        let written::Action::Evaluate(expr) =
+            &mut r.written.as_mut().ok().unwrap().body.statements[0].action
+        else {
+            panic!()
+        };
+        let written::Form::Format { format, .. } = &mut expr.form else {
+            panic!()
+        };
+        let lost = format.inlined.pop().unwrap();
+        for h in [
+            r.values.as_mut().unwrap().as_mut().unwrap().single_mut(),
+            &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed,
+        ] {
+            let Action::Call {
+                format: Some(form), ..
+            } = &mut h.events[4].action
+            else {
+                panic!()
+            };
+            assert_eq!(form.inlined.pop(), Some(lost));
+        }
+        let changed = page::render(&file, &records);
+        assert_eq!(drawn, changed.timeline_panel);
+        let err = publish(tcx, &file, &records, changed).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("unaccounted printed argument"),
+            "{err:#}"
+        );
+    });
+}

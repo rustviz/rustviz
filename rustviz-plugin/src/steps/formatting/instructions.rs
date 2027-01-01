@@ -489,11 +489,16 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let mut shape = Format {
             template: self.tokens.template,
             records: vec![],
+            inlined: vec![],
             bytes: 0,
         };
         let c = self.body.source_info(loc).span.ctxt();
         match constructor(self.tcx, f.def, false)? {
-            sym::from_str if c == pack && f.params.len() == 1 => {
+            name @ (sym::from_str | sym::from_str_nonconst)
+                if c == pack
+                    && f.params.len() == 1
+                    && (name == sym::from_str) == self.tokens.empty() =>
+            {
                 let [O::Constant(lit)] = *f.args else {
                     return None;
                 };
@@ -569,15 +574,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         {
             return None;
         }
-        let (inputs, pack, format) = self.package(moved(packed)?)?;
+        let (inputs, pack, mut format) = self.package(moved(packed)?)?;
         let (to, result) = self.delivery(output.dest, deliver)?;
-        if !self.tokens.accepts(
+        format.inlined = self.tokens.inlined(
+            self.file,
             inputs
                 .iter()
                 .map(|(_, a)| (a.token, self.temporaries.contains_key(&a.source))),
-        ) {
-            return None;
-        }
+        )?;
         let (issues, addresses) = inputs.into_iter().unzip();
         let site = self.file.written(self.inv.span).ok()?;
         let expansion = Expansion {

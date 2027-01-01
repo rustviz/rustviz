@@ -1,7 +1,9 @@
 //! Common vocabulary and trusted identities for standard formatting.
 //! The two readers recover the addresses and records separately.
+mod folded;
 pub(super) mod instructions;
 use super::{Check, File, Reason::*, Site};
+pub(super) use folded::literal;
 use rustc_hir::{def::DefKind, def_id::DefId};
 use rustc_lexer::{LiteralKind, TokenKind as K};
 use rustc_middle::ty::{self, TyCtxt};
@@ -13,6 +15,9 @@ pub(super) struct Format {
     pub template: Option<Site>,
     /// One record per (argument, formatter), in the compiler's order.
     pub records: Vec<Record>,
+    /// A whole written argument absent from the compiler's tuple.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inlined: Vec<Site>,
     pub bytes: usize,
 }
 
@@ -181,7 +186,7 @@ pub(super) fn constructor(tcx: TyCtxt<'_>, d: DefId, record: bool) -> Option<Sym
                 | "from_usize"
         )
     } else {
-        matches!(name.as_str(), "new" | "from_str")
+        matches!(name.as_str(), "new" | "from_str" | "from_str_nonconst")
     };
     allowed.then_some(name)
 }
@@ -228,44 +233,68 @@ impl Tokens {
         Ok(parsed)
     }
 
-    // Consume the exact HIR expression, including any commas
-    // inside the call. Only a comma and an optional named prefix
-    // can intervene between successive explicit arguments.
-    pub fn accepts(&self, args: impl Iterator<Item = (Site, bool)>) -> bool {
+    pub fn plain(&self) -> Symbol {
+        match self.rest.as_slice() {
+            [] | [(K::Comma, _)] => rustc_span::sym::from_str,
+            _ => rustc_span::sym::from_str_nonconst,
+        }
+    }
+
+    // Consume written arguments forwards. A surviving expression
+    // can contain commas. A folded one is just a literal, possibly
+    // inside references and parentheses. Captures come last.
+    pub fn partition(
+        &self,
+        file: &File,
+        args: impl Iterator<Item = (Site, bool)>,
+    ) -> Option<Vec<Site>> {
         let mut rest = self.rest.as_slice();
-        for (site, call) in args {
-            if matches!(rest, [] | [(K::Comma, _)]) {
-                if call
-                    || !self
+        let mut surviving = args.peekable();
+        let mut folded = vec![];
+        while !matches!(rest, [] | [(K::Comma, _)]) {
+            let [(K::Comma, _), tail @ ..] = rest else {
+                return None;
+            };
+            rest = tail;
+            // A written comparison such as x == y also starts with
+            // an identifier and an equals token.
+            if let [(K::Ident | K::RawIdent, name), (K::Eq, _), more @ ..] = rest {
+                if !surviving
+                    .peek()
+                    .is_some_and(|(site, _)| site.start == name.start)
+                {
+                    rest = more;
+                }
+            }
+            let start = rest.first()?.1.start;
+            if surviving
+                .peek()
+                .is_some_and(|(site, _)| site.start == start)
+            {
+                let (site, expression) = surviving.next()?;
+                let len = rest.partition_point(|(_, s)| s.end <= site.end);
+                let (inside, tail) = rest.split_at(len);
+                if inside.last()?.1.end != site.end
+                    || (!expression && !matches!(inside, [(K::Ident | K::RawIdent, _)]))
+                {
+                    return None;
+                }
+                rest = tail;
+            } else {
+                let len = rest.iter().take_while(|(k, _)| *k != K::Comma).count();
+                let (constant, tail) = rest.split_at(len);
+                folded.push(literal(file, constant)?);
+                rest = tail;
+            }
+        }
+        surviving
+            .all(|(site, expression)| {
+                !expression
+                    && self
                         .template
                         .is_some_and(|s| s.start <= site.start && site.end <= s.end)
-                {
-                    return false;
-                }
-                continue;
-            }
-            rest = match rest {
-                [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, eq), more @ ..]
-                    if eq.end <= site.start =>
-                {
-                    more
-                }
-                [(K::Comma, _), more @ ..] => more,
-                _ => return false,
-            };
-            let len = rest.partition_point(|(_, s)| s.end <= site.end);
-            let (inside, tail) = rest.split_at(len);
-            if !call && !matches!(inside, [(K::Ident | K::RawIdent, _)]) {
-                return false;
-            }
-            if inside.first().map(|x| x.1.start) != Some(site.start)
-                || inside.last().map(|x| x.1.end) != Some(site.end)
-            {
-                return false;
-            }
-            rest = tail;
-        }
-        matches!(rest, [] | [(K::Comma, _)])
+            })
+            .then_some(folded)
     }
 
     pub fn record(&self, file: &File, argument: usize, name: Symbol, at: Span) -> Check<Record> {

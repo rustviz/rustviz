@@ -6,6 +6,7 @@ mod cost;
 mod fields;
 mod lists;
 mod names;
+mod printed;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
 use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
@@ -150,6 +151,8 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
         expression(tcx, file, r, &locate)?;
         lists::inspect(tcx, file, r, locate).with_context(|| format!("lists for {}", r.name))?;
+        printed::inspect(tcx, file, r, locate)
+            .with_context(|| format!("printed arguments for {}", r.name))?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
             for b in &f.bindings {
