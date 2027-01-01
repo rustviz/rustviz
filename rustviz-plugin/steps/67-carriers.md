@@ -583,3 +583,22 @@ same way, changing the visit of a correct denial, and turning
 a lifetime into a value use. These checks exercise the
 premises and the implementation. They do not establish the
 general result by enumeration.
+
+### When one edit finds two reasons
+
+An [additional public test](../../rustviz-lib/tests/rv3_issues.rs)
+recovers the missing installation of `r` after each of the two
+joins of [issue 1801](../tests/rv3_issues/1801_else_if_no_final_else_join_b.rs).
+It checks the actual arrivals, incoming arrows and returns.
+At each join an attempted read must get E0381.
+
+There is a complication when one arrival has a move and
+another lacks an installation, as in
+[missing](67/alternative_loss.rs). The compiler gives priority
+to a reaching move. Check E0382 against the marked moves.
+Then [supply a fresh value](../../rustviz-lib/tests/common/page/loans/edits.rs)
+of the same type in place of each of those moves, retaining
+a read of the name there. Require this control to compile
+and the same insertion in the control to give E0381 at the
+inserted name. This checks both reasons. A single diagnostic
+from the original edit could only confirm one.

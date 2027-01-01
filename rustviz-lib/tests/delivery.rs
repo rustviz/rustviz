@@ -821,6 +821,11 @@ fn accounting(
         }
         "alternative_loss" => {
             assert!(gap(r, "old", 6) && !gap(r, "old", 12));
+            assert!(gap(r, "p", 18) && !gap(r, "p", 20));
+            assert!(r
+                .gaps
+                .iter()
+                .any(|g| g.name == "p" && g.row == 20 && g.may_be_empty));
         }
         "another_choice" => {
             assert!(!gap(r, "p", 12) && gap(r, "p", 13) && !gap(r, "p", 14));
@@ -1725,7 +1730,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "alternative_loss",
             include_str!("../../rustviz-plugin/steps/67/alternative_loss.rs"),
-            (2, 0, 0),
+            (3, 0, 0),
         ),
         (
             "another_choice",

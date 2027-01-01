@@ -147,8 +147,8 @@ pub(super) struct Question<'a> {
     pub active: Vec<Bytes>,
     pub active_mut: bool,
     pub active_shared: bool,
-    // The same owner can be moved on another leg. Reading
-    // must meet the move, writing must meet both obstacles.
+    // A move on another leg can accompany either a loan or
+    // a missing installation. Check both causes separately.
     spent: Vec<Bytes>,
     invalid: Vec<Conflict>,
     moved_pointer: bool,
@@ -409,7 +409,7 @@ impl<'a> Loans<'a> {
                 for site in claims.into_iter().rev() {
                     assert!(site[0] >= latest && site[0] <= number(mark, "data-rv-line"));
                     latest = site[0];
-                    if !reference && !active.is_empty() {
+                    if may_be_empty || (!reference && !active.is_empty()) {
                         spent.push(source.bytes(site));
                     }
                 }
