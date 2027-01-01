@@ -256,3 +256,21 @@ state changes of that slot. It can thus reject a false refusal
 even when a later value of the same name is itself unusable.
 The same argument covers an Option, a tuple, and a second result
 of pop. It does not depend on the shape of the initializer.
+
+A second `Some(&mut b)` can coerce its argument. On this
+compiler the public mutable loan of b starts immediately.
+Rustc then reserves a loan through the private address and
+activates it on the instruction that consumes it. For Some
+that is an aggregate assignment. For a call it is a terminator.
+First prove the one local, operand and consuming instruction
+of each saved position. Then require every private reservation
+to activate on exactly that use of that local. In a list this
+can mean array assembly even though completion comes later.
+The check still ranges over the complete set of activations.
+An older loan of the same place cannot reach the activation.
+
+This does not defer the loan of b or alter a single word
+about it. The compiler reading and the record of forwarded
+addresses compare the intervening private step. The page
+check recovers that step from the typed input, checks the
+address of b and the complete duration of its restrictions.
