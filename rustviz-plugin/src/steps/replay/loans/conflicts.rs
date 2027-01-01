@@ -5,6 +5,7 @@ use super::*;
 impl Walk<'_, '_> {
     pub(super) fn losses(&self, h: &mut History, input: &PoloniusInput) -> Check<()> {
         let first = self.first_conflicts(h, input)?;
+        self.barriers(h, &first)?;
         let vars = &self.outline.vars;
         let mut closed = vec![h.events.len(); vars.len()];
         for close in &h.closes {

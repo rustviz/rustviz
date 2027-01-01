@@ -206,20 +206,28 @@ impl Reader<'_> {
                 vector,
                 element,
                 length,
+                source,
             } => {
                 self.length(vector, *length)?;
+                if !matches!(length, Some(0 | 1))
+                    && !string(element)
+                    && (length.is_some() || !drops(element))
+                {
+                    return Ok(());
+                }
                 self.take(". ")?;
                 match length {
                     Some(0) if drops(element) => self.take("vec! drops the supplied value"),
                     Some(0) => self.take("vec! still evaluates the value once"),
                     Some(1) => self.take("vec! keeps the supplied value"),
                     Some(n) if string(element) => {
-                        self.take("vec! makes ")?;
-                        match n - 1 {
-                            1 => self.take("one clone")?,
-                            k => self.take(format!("{k} clones"))?,
+                        match *n {
+                            2 => self.take("One of them is a clone")?,
+                            3 => self.take("Two of them are clones")?,
+                            _ => self.take(format!("{} of them are clones", n - 1))?,
                         }
-                        self.take(" and puts the original String last")
+                        self.take(" of ")?;
+                        self.take(source.as_deref().unwrap_or("the supplied String"))
                     }
                     None if string(element) => {
                         self.take("At length zero, vec! drops the String. ")?;
@@ -230,7 +238,7 @@ impl Reader<'_> {
                     None if drops(element) => {
                         self.take("At length zero, vec! drops the supplied value")
                     }
-                    _ => self.take("vec! evaluates the value to repeat once"),
+                    _ => bail!("extra repetition explanation"),
                 }
             }
             Product::Plain(t) => self.noun(t, false, false),
@@ -303,6 +311,17 @@ impl Reader<'_> {
         }
     }
 
+    fn kept(&mut self, names: &[String], target: &str, through: bool) -> Result<()> {
+        self.list(names)?;
+        self.take(if names.len() == 1 {
+            " keeps "
+        } else {
+            " keep "
+        })?;
+        self.target(target, through)?;
+        self.take(" borrowed")
+    }
+
     fn demands(
         &mut self,
         x: &str,
@@ -311,9 +330,14 @@ impl Reader<'_> {
         hidden: bool,
     ) -> Result<()> {
         if !readers.is_empty() {
-            self.subject(x, limit.through)?;
-            self.take(" is borrowed immutably by ")?;
-            self.list(readers)?;
+            if limit.carried {
+                self.kept(readers, x, limit.through)?;
+                self.take(" immutably")?;
+            } else {
+                self.subject(x, limit.through)?;
+                self.take(" is borrowed immutably by ")?;
+                self.list(readers)?;
+            }
         }
         if let Some((y, mode)) = &limit.mutable {
             if !readers.is_empty() {
@@ -332,13 +356,18 @@ impl Reader<'_> {
                     self.target(x, limit.through)?;
                 }
                 BorrowKind::Mutable => {
-                    self.subject(x, limit.through)?;
-                    self.take(if y.len() == 1 && !limit.indirect {
-                        " is borrowed mutably by "
+                    if limit.carried {
+                        self.kept(y, x, limit.through)?;
+                        self.take(" mutably")?;
                     } else {
-                        " is still borrowed mutably through "
-                    })?;
-                    self.list(y)?;
+                        self.subject(x, limit.through)?;
+                        self.take(if y.len() == 1 && !limit.indirect {
+                            " is borrowed mutably by "
+                        } else {
+                            " is still borrowed mutably through "
+                        })?;
+                        self.list(y)?;
+                    }
                     if !limit.through && !hidden {
                         self.take(format!(", so you can’t use {x} here"))?;
                     }
@@ -465,6 +494,28 @@ impl Reader<'_> {
         assembly: &Assembly,
     ) -> Result<()> {
         match from {
+            Supply::Address {
+                owner,
+                access,
+                weakened,
+            } => {
+                if *weakened {
+                    ensure!(
+                        access.kind == BorrowKind::Mutable,
+                        "weakening a shared borrow"
+                    );
+                    self.subject(owner, access.through)?;
+                    self.take(" is borrowed mutably. An immutable reference goes")?;
+                } else {
+                    self.take(match access.kind {
+                        BorrowKind::Shared => "An immutable reference to ",
+                        BorrowKind::Mutable => "A mutable reference to ",
+                        BorrowKind::Reserved => bail!("reservation in a position"),
+                    })?;
+                    self.target(owner, access.through)?;
+                    self.take(" goes")?;
+                }
+            }
             Supply::Through(p) => self.copied(p, None)?,
             Supply::Move(x) => self.take(format!("{x} moves"))?,
             Supply::Copy(x) => self.take(format!("{x} is copied"))?,
@@ -630,6 +681,39 @@ impl Reader<'_> {
                 }
             }
             Invalid {
+                carried: true,
+                name,
+                owner,
+                through,
+                cause,
+                line,
+                hidden,
+            } => {
+                self.take(format!("Using {name} here would keep "))?;
+                self.target(owner, *through)?;
+                self.take(" borrowed across the ")?;
+                self.take(match cause {
+                    Change::Move => "move",
+                    Change::End => "end of its scope",
+                    Change::Assignment => "assignment",
+                    Change::Update => "update",
+                    Change::Borrow => "mutable borrow",
+                    Change::Reservation => "reservation of a mutable borrow",
+                    Change::Activation(_) => "start of the mutable borrow",
+                    Change::SharedBorrow => "immutable borrow",
+                    Change::Read => "read",
+                })?;
+                self.take(format!(" on L{line}"))?;
+                if self.offer(". You can assign ", allowed)? {
+                    self.take(name)?;
+                    self.take(" a new value")?;
+                }
+                if let Some((x, by)) = hidden {
+                    self.take(format!(". Here {x} means {by}"))?;
+                }
+            }
+            Invalid {
+                carried: false,
                 name,
                 owner,
                 through,
@@ -838,7 +922,7 @@ impl Reader<'_> {
             }
             CallBorrow {
                 readers,
-                closes,
+                separate_end,
                 call,
                 owner,
                 access,
@@ -849,7 +933,7 @@ impl Reader<'_> {
                 if readers.is_some() {
                     ensure!(
                         access.kind == BorrowKind::Reserved
-                            && !*closes
+                            && !*separate_end
                             && !*weakened
                             && !*joined
                             && still.is_none(),
@@ -861,10 +945,10 @@ impl Reader<'_> {
                     self.take(" receives an immutable reference. ")?;
                     self.subject(owner, access.through)?;
                     self.take(" is borrowed mutably")?;
-                    if !closes {
+                    if !separate_end {
                         self.take(format!(" until {call} returns"))?;
                     }
-                } else if *closes {
+                } else if *separate_end {
                     self.take(" ")?;
                     self.borrowing(owner, *access)?;
                 } else if matches!(access.kind, BorrowKind::Reserved) && !joined {
@@ -872,16 +956,21 @@ impl Reader<'_> {
                     self.target(owner, access.through)?;
                     if let Some(group) = readers {
                         self.take(". That’s allowed while ")?;
-                        self.list(&group.holders)?;
-                        self.take(if group.holders.len() == 1 {
-                            " borrows "
+                        if group.carried {
+                            self.kept(&group.holders, owner, access.through)?;
                         } else {
-                            " borrow "
-                        })?;
-                        self.target(owner, access.through)?;
+                            self.list(&group.holders)?;
+                            self.take(if group.holders.len() == 1 {
+                                " borrows "
+                            } else {
+                                " borrow "
+                            })?;
+                            self.target(owner, access.through)?;
+                        }
                         self.take(", because ")?;
                         ensure!(
-                            (1..=group.holders.len()).contains(&group.loans),
+                            group.loans > 0
+                                && (group.carried || group.loans <= group.holders.len()),
                             "loan count"
                         );
                         match group.loans {
@@ -945,6 +1034,15 @@ impl Reader<'_> {
                 }
             }
             Read(x) => self.take(format!("{x} is read here"))?,
+            AssemblyEnd {
+                number,
+                owner,
+                access,
+                still,
+            } => {
+                self.take(format!("◇{number} is complete, so "))?;
+                self.end(owner, *access, *still)?;
+            }
             Release {
                 last,
                 line,
@@ -1040,6 +1138,7 @@ mod tests {
             transfer: Behaviour::MoveWithDrop,
             name: "Vec<i32>".into(),
             definitions: vec![],
+            invariant: vec![],
         })));
         let unit = Kind::Value(Ground::Unit);
         for (claim, before, after) in [
@@ -1081,6 +1180,7 @@ mod tests {
             (Claim::Return(unit), "is returned", "is dropped"),
             (
                 replaceable(Line::Invalid {
+                    carried: false,
                     through: false,
                     name: "r".into(),
                     owner: "x".into(),
@@ -1115,6 +1215,7 @@ mod tests {
                         through: true,
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
                         indirect: false,
+                        carried: false,
                     },
                     owner: "pen".into(),
                     holders: vec![],

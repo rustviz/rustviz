@@ -52,3 +52,50 @@ fn copies(points: i32, count: usize) {
     let scores = vec![points; count];
     println!("{points}");
 }
+
+fn add_a_book(a: String, b: String) {
+    let mut v = vec![&a];
+    v.push(&b);
+    let n = v.len();
+    let first = a;
+    let second = b;
+}
+
+fn two_books(a: String, b: String) {
+    let books = vec![&a, &b];
+    let shelf = books;
+    let size = shelf.len();
+    let first = a;
+    let second = b;
+}
+
+fn later_element(a: String, b: String) {
+    let books = vec![
+        &a,
+        {
+            let size = b.len();
+            &b
+        },
+    ];
+}
+
+fn mutable_books(mut a: String, mut b: String) {
+    let mut books = vec![&mut a, &mut b];
+    books.clear();
+    let first = a;
+    let second = b;
+}
+
+fn take_one(a: String, b: String) {
+    let mut books = vec![&a];
+    let last = books.pop();
+    books.push(&b);
+    println!("{last:?}");
+    let first = a;
+    let second = b;
+}
+
+fn names(name: &str) {
+    let titles = vec!["The Sea", name, "By the Fire"];
+    println!("{titles:?}");
+}

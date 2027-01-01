@@ -136,6 +136,7 @@ impl Interval {
                 name == label && free && occupied && hidden == Some((spelling, by)) && no_use
             }
             Line::Invalid {
+                carried,
                 name,
                 hidden,
                 cause,
@@ -161,12 +162,21 @@ impl Interval {
                 let State::Full(receipt) = a.state else {
                     bail!("missing pointer")
                 };
-                let reference = h
-                    .shared
-                    .references
-                    .get(&receipt)
-                    .context("missing invalid reference")?;
-                let issue = reference.obstacle().context("missing cause of loss")?;
+                let issue = if *carried {
+                    let stop = h
+                        .shared
+                        .blocked
+                        .get(&receipt)
+                        .context("missing lifetime conflict")?;
+                    ensure!(Some(stop.cause) == a.invalid, "wrong lifetime conflict");
+                    stop.issue
+                } else {
+                    h.shared
+                        .references
+                        .get(&receipt)
+                        .and_then(history::Reference::obstacle)
+                        .context("missing cause of loss")?
+                };
                 let subject = &f.bindings[h.shared.loans[&issue].owner];
                 name == label
                     && owner == &subject.label
@@ -188,7 +198,9 @@ impl Interval {
                 let last = a
                     .demands
                     .iter()
-                    .map(|d| h.through_use[&d.by])
+                    .map(|d| h.date(d).context("missing keeper date"))
+                    .collect::<Result<Vec<_>>>()?
+                    .into_iter()
                     .max()
                     .context("no holder for borrow date")?;
                 let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);
@@ -205,7 +217,8 @@ impl Interval {
                         "wrong borrowed place"
                     );
                     count += match d.by {
-                        Holder::Named { .. } => 1,
+                        Holder::Named { receipt, .. } => usize::from(waiting.insert(receipt)),
+                        Holder::Element { build, .. } => usize::from(waiting.insert(build)),
                         Holder::Argument { call, .. } => usize::from(waiting.insert(call)),
                         Holder::Storage { .. } => bail!("storage as holder"),
                     };

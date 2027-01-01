@@ -124,6 +124,7 @@ pub(super) struct Constant {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Literal {
+    Text(String),
     Scalar { ty: Kind, bits: String },
     Unit,
     ImplicitUnit,
@@ -154,7 +155,7 @@ impl Contribution {
     // producing () or a block ending in a literal is a delivery.
     pub fn written_constant(&self) -> bool {
         matches!(&self.element, Element::Constant {
-            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } },
+            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } | Literal::Text(_) },
             ..
         } if *site == self.field.expression)
     }
@@ -236,6 +237,11 @@ pub(super) enum Action {
     Call {
         path: Site,
         definition: String,
+        /// One row per input then result, one cell per lifetime.
+        /// Equal positive cells name the same instantiated parameter.
+        /// Zero means an independent formal. Omit when no positions tie.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<Vec<usize>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<super::formatting::Format>,
         args: Vec<Input>,
@@ -334,6 +340,13 @@ pub(super) struct Shared {
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
+    /// A lifetime requirement distinct from a pointer's own origin.
+    /// The key is the first event, a receipt or a saved operand.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub enclosed: std::collections::BTreeMap<Id, Held>,
+    /// First obstruction to extending each occupied whole.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub blocked: std::collections::BTreeMap<Id, Barrier>,
     /// At a public reservation, earlier shared references still
     /// needed on that place. List their receipts in binding order.
     /// Two receipts can have the same origin.
@@ -348,6 +361,24 @@ pub(super) struct Shared {
     /// permission to change an object, with unknown outcome.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Held {
+    pub by: Holder,
+    pub last: Id,
+    /// Reachable issues in issuance order, before clipping to time.
+    pub issues: Vec<Id>,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Barrier {
+    pub issue: Id,
+    pub cause: Loss,
+    /// Extending to this earlier event already connects the current
+    /// lifetime to a stretch which crosses the conflicting operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge: Option<Id>,
 }
 
 /// A local object or the referent of an incoming pointer. Its
@@ -389,6 +420,8 @@ impl Shared {
             && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.arguments.is_empty()
+            && self.enclosed.is_empty()
+            && self.blocked.is_empty()
             && self.at_reservation.is_empty()
             && self.contents.is_empty()
             && self.writable.is_empty()

@@ -4,6 +4,7 @@
 mod construction;
 mod loans;
 mod outline;
+mod parameters;
 mod places;
 mod questions;
 mod runtime;
@@ -622,7 +623,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             S::FakeRead(pair) => {
                 if let Some(slot) = self.outline.named(pair.1.local) {
                     let v = &self.outline.vars[slot];
-                    if v.kind.is_reference() {
+                    if v.kind.has_lifetimes() {
                         let receipt = self.named[slot].ok_or(Error::Ownership)?;
                         let row = v.initializer_close.unwrap_or(self.events[receipt].row);
                         self.record(v.declared.end, row, Inspect { slot, receipt });
@@ -780,6 +781,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     Call {
                         path: op.path,
                         definition: op.definition.clone(),
+                        parameters: vec![],
                         format: Some(op.format.clone()),
                         args,
                         result: op.result.clone(),
@@ -948,7 +950,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let Operand::Constant(c) = func else {
                         return Err(Error::Operand);
                     };
-                    let rustc_middle::ty::FnDef(id, _) = *c.const_.ty().kind() else {
+                    let rustc_middle::ty::FnDef(id, params) = *c.const_.ty().kind() else {
                         return Err(Error::Operand);
                     };
                     let definition = self.tcx.def_path_str(id);
@@ -956,9 +958,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .tcx
                         .get_diagnostic_item(rustc_span::Symbol::intern("from_fn"))
                         != Some(id)
-                        && args
-                            .iter()
-                            .any(|arg| arg.node.ty(&self.body.local_decls, self.tcx).is_ref());
+                        && args.iter().any(|arg| {
+                            arg.node
+                                .ty(&self.body.local_decls, self.tcx)
+                                .walk()
+                                .any(|p| p.as_region().is_some())
+                        });
                     // fn_span can cover the arguments too. The function
                     // operand carries the path itself, possibly grouped.
                     let path = token(self.file, c.span, true)?;
@@ -987,6 +992,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                         Call {
                             path,
                             definition,
+                            parameters: if reference_call || result.has_lifetimes() {
+                                parameters::positions(self.tcx, id, params)?
+                            } else {
+                                vec![]
+                            },
                             format: None,
                             args: inputs,
                             result,

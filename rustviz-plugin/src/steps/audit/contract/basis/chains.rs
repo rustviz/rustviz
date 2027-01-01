@@ -26,6 +26,7 @@ pub(super) struct Coverage {
     pub held: Held,
     pub ends: Vec<LoanEnd>,
     pub keepers: Vec<Need>,
+    pub products: intervals::Products,
 }
 
 impl Basis<'_> {
@@ -126,8 +127,8 @@ impl Basis<'_> {
                 }
                 Inspect { slot, receipt } => {
                     ensure!(
-                        references.contains_key(&receipt),
-                        "inspection of non-reference"
+                        f.bindings[slot].ty.has_lifetimes(),
+                        "inspection without lifetimes"
                     );
                     require(slot, receipt)?;
                     continue;
@@ -167,6 +168,7 @@ impl Basis<'_> {
                 | Call {
                     path: _,
                     definition: _,
+                    parameters: _,
                     format: _,
                     args: _,
                     result: _,
@@ -283,7 +285,13 @@ impl Basis<'_> {
         Ok(dates)
     }
 
-    pub(super) fn coverage(&self, s: &Sources) -> Result<Coverage> {
+    pub(super) fn coverage(
+        &self,
+        s: &Sources,
+        positions: BTreeMap<Id, history::Held>,
+        hits: &conflicts::Hits,
+        closes: &[Close],
+    ) -> Result<Coverage> {
         let mut held = Held::new();
         let mut arguments = BTreeMap::new();
         let mut keepers = Vec::new();
@@ -374,6 +382,15 @@ impl Basis<'_> {
                 }
             }
         }
+        let products = self.intervals(
+            s,
+            positions,
+            hits,
+            &mut final_use,
+            &mut keepers,
+            &mut held,
+            closes,
+        )?;
         ensure!(final_use.keys().eq(s.loans.keys()), "missing final demand");
         // A retirement cuts just the restriction on that pointer.
         // Earlier links can still be needed after it leaves scope.
@@ -387,12 +404,18 @@ impl Basis<'_> {
             ends.push(LoanEnd { issue, after, by });
         }
         ends.sort_by_key(|e| (e.after, e.issue));
-        keepers.sort_by_key(|n| n.demand.by);
+        if products.enclosed.is_empty() {
+            keepers.sort_by_key(|n| n.demand.by);
+        } else {
+            keepers.sort_by_key(|n| (n.demand.by, n.demand.issue));
+            keepers.dedup_by_key(|n| n.demand);
+        }
         Ok(Coverage {
             arguments,
             held,
             ends,
             keepers,
+            products,
         })
     }
 }

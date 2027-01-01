@@ -10,6 +10,7 @@ use history::Action::*;
 // the operation at that cut.
 type When = (Id, usize);
 type Hit = (When, Loss);
+pub(super) type Hits = BTreeMap<Id, Hit>;
 
 #[derive(Clone, Copy, Default)]
 struct Next {
@@ -28,7 +29,7 @@ impl Next {
 }
 
 impl Basis<'_> {
-    pub(super) fn conflicts(&self, s: &mut Sources, closes: &[Close]) -> Result<()> {
+    pub(super) fn conflicts(&self, s: &mut Sources, closes: &[Close]) -> Result<Hits> {
         let mut end = vec![None; self.f.bindings.len()];
         for c in closes {
             for &slot in &c.slots {
@@ -132,6 +133,10 @@ impl Basis<'_> {
             }
         }
 
+        let individual = first
+            .iter()
+            .map(|(&k, &(when, _, cause))| (k, (when, cause)))
+            .collect();
         // All parents are earlier. The minimum on a path is the
         // earlier of its last link and the entire path to its parent.
         for (&i, loan) in &s.loans {
@@ -155,6 +160,6 @@ impl Basis<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(individual)
     }
 }

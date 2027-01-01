@@ -32,6 +32,7 @@ pub(super) struct Receiver {
 // A receiver needs a fresh Ref of a named place or of a temporary
 // holding just such a Ref. A reservation must go straight to a call.
 pub(super) fn check<'tcx>(
+    tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     dst: mir::Local,
     kind: mir::BorrowKind,
@@ -52,10 +53,10 @@ pub(super) fn check<'tcx>(
         let ty::Ref(_, inner, pointer) = *decl.ty.kind() else {
             return Err((Projection, at));
         };
-        if inner != target || (mutable.is_mut() && !pointer.is_mut()) {
+        if !same(tcx, inner, target) || (mutable.is_mut() && !pointer.is_mut()) {
             return Err((Projection, at));
         }
-    } else if !named || decl.ty.is_ref() || target != decl.ty {
+    } else if !named || decl.ty.is_ref() || !same(tcx, target, decl.ty) {
         return Err((UnsupportedValue, at));
     }
     let address = receivers
@@ -103,23 +104,25 @@ pub(super) fn method<'tcx>(
     match tcx.def_kind(parent) {
         DefKind::Impl { of_trait: false }
             if params.iter().all(|a| a.as_type().is_some())
-                && tcx.type_of(parent).instantiate(tcx, params).skip_norm_wip() == base => {}
-        DefKind::Trait if params.len() == 1 && params[0].as_type() == Some(base) => {}
+                && same(
+                    tcx,
+                    tcx.type_of(parent).instantiate(tcx, params).skip_norm_wip(),
+                    base,
+                ) => {}
+        DefKind::Trait
+            if params.len() == 1 && params[0].as_type().is_some_and(|t| same(tcx, t, base)) => {}
         _ => return false,
     }
     let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
-    if interface(tcx, file, bound, first.span).is_err() {
+    if interface(tcx, file, bound, first.span, true).is_err() {
         return false;
     }
-    let sig = bound.skip_binder();
-    if sig.output() != dest
+    let sig = tcx.instantiate_bound_regions_with_erased(bound);
+    if !same(tcx, sig.output(), dest)
         || sig.inputs().len() != args.len()
         || !sig.inputs().iter().zip(args).all(|(&formal, arg)| {
             let given = arg.node.ty(&b.local_decls, tcx);
-            match (formal.kind(), given.kind()) {
-                (ty::Ref(_, a, m), ty::Ref(_, t, n)) => a == t && m == n,
-                _ => formal == given,
-            }
+            same(tcx, formal, given)
         })
     {
         return false;

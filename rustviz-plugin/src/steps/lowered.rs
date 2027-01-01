@@ -289,49 +289,62 @@ fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
         file,
         tcx.fn_sig(id).instantiate_identity().skip_norm_wip(),
         at,
+        false,
     )
 }
 
-// Free functions and methods have the same restriction on what the
-// caller must keep alive. A reference can occur only at an input's
-// root, bound independently of every other position.
+// Every late-bound input occurs once, including positions in
+// products. A method can also have a previously instantiated element
+// parameter. Its lifetime must not stand for one of these binders.
 fn interface<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
     bound: ty::PolyFnSig<'tcx>,
     at: Span,
+    method: bool,
 ) -> Check<()> {
     let sig = bound.skip_binder();
     if !sig.is_fn_trait_compatible() {
         return Err((Header, at));
     }
+    let erased = tcx.instantiate_bound_regions_with_erased(bound);
     let mut lifetimes = BTreeSet::new();
-    for &t in sig.inputs() {
-        if matches!(
-            classify(tcx, file, t, at)?,
-            Kind::Shared(_) | Kind::Mutable(_)
-        ) {
-            let ty::Ref(r, _, _) = *t.kind() else {
-                return Err((Type, at));
-            };
-            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
-                return Err((Generic, at));
-            };
-            if !lifetimes.insert(arg.var) {
-                return Err((Call, at));
+    for (&t, &input) in sig.inputs().iter().zip(erased.inputs()) {
+        classify(tcx, file, input, at)?;
+        for p in t.walk() {
+            if let Some(r) = p.as_region() {
+                if method && matches!(r.kind(), ty::ReErased | ty::ReVar(_)) {
+                    continue;
+                }
+                let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
+                    return Err((Generic, at));
+                };
+                if !lifetimes.insert(arg.var) {
+                    return Err((Call, at));
+                }
             }
         }
     }
     if lifetimes.len() != bound.bound_vars().len() {
         return Err((Generic, at));
     }
-    if matches!(
-        classify(tcx, file, sig.output(), at)?,
-        Kind::Shared(_) | Kind::Mutable(_)
-    ) {
+    let result = classify(tcx, file, erased.output(), at)?;
+    if result.is_reference()
+        || sig.output().walk().any(|p| {
+            p.as_region()
+                .is_some_and(|r| !method || !matches!(r.kind(), ty::ReErased | ty::ReVar(_)))
+        })
+    {
         return Err((Type, at));
     }
     Ok(())
+}
+
+// The borrowed MIR renumbers even the inner lifetime positions
+// of otherwise identical operands. This comparison is only about
+// type structure. Check the lifetime relations in replay::loans.
+fn same<'tcx>(tcx: TyCtxt<'tcx>, a: Ty<'tcx>, b: Ty<'tcx>) -> bool {
+    tcx.erase_and_anonymize_regions(a) == tcx.erase_and_anonymize_regions(b)
 }
 
 fn place(p: Place<'_>, at: Span) -> Check<()> {
@@ -413,7 +426,7 @@ fn statement<'tcx>(
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
                 Rvalue::Use(o) => {
                     operand(tcx, file, b, o, at)?;
-                    if o.ty(&b.local_decls, tcx) != result && !result.is_ref() {
+                    if !same(tcx, o.ty(&b.local_decls, tcx), result) {
                         return Err((Type, at));
                     }
                     Ok(())
@@ -494,7 +507,7 @@ pub(super) fn container<'tcx>(
         return false;
     };
     if actual.len() != 2
-        || actual[0].as_type() != Some(element)
+        || !actual[0].as_type().is_some_and(|t| same(tcx, t, element))
         || !matches!(actual[1].as_type().map(|a| a.kind()),
             Some(ty::Adt(a,p)) if Some(a.did()) == tcx.lang_items().global_alloc_ty() && p.is_empty())
     {
@@ -505,13 +518,13 @@ pub(super) fn container<'tcx>(
         .instantiate(tcx, params)
         .skip_norm_wip()
         .skip_binder();
-    sig.output() == dest
+    same(tcx, sig.output(), dest)
         && match args {
             [arg] => {
                 Some(id) == tcx.get_diagnostic_item(rustc_span::sym::box_new)
                     && Some(adt.did()) == tcx.lang_items().owned_box()
                     && sig.inputs() == [element]
-                    && arg.node.ty(&b.local_decls, tcx) == element
+                    && same(tcx, arg.node.ty(&b.local_decls, tcx), element)
             }
             [] => {
                 Some(id) == tcx.get_diagnostic_item(rustc_span::Symbol::intern("vec_new"))
@@ -668,7 +681,7 @@ fn instructions<'tcx>(
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(b, dst, kind, p, s.source_info.span, &mut receivers)?;
+                    borrowing::check(tcx, b, dst, kind, p, s.source_info.span, &mut receivers)?;
                 }
             }
         }

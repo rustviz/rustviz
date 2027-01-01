@@ -66,7 +66,7 @@ fn every_reachable_type_must_belong_even_behind_an_empty_variant() {
     for r in rows {
         let expected = if matches!(
             r["name"].as_str(),
-            Some("valid" | "after" | "without_names")
+            Some("valid" | "nested" | "after" | "without_names")
         ) {
             "Inside"
         } else {

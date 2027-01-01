@@ -85,7 +85,7 @@ pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
     out
 }
 
-fn product(shape: &Shape, ty: &Kind, fields: &[Contribution]) -> Product {
+fn product(book: &Book<'_>, id: Id, shape: &Shape, ty: &Kind, fields: &[Contribution]) -> Product {
     match &shape.constructor {
         Constructor::Variant { name, .. } => Product::Variant(ty.clone(), name.clone()),
         Constructor::EmptyVector => Product::EmptyVector(ty.clone()),
@@ -100,7 +100,23 @@ fn product(shape: &Shape, ty: &Kind, fields: &[Contribution]) -> Product {
                 },
                 Element::Produced(_) => None,
             };
+            // With no intervening evaluation the old name unambiguously
+            // identifies the moved seed. Otherwise refer to the input.
+            let source = match fields[0].element {
+                Element::Produced(k) if k + 1 == id && element == &Kind::STRING => {
+                    match book.h.events[k].action {
+                        Read {
+                            source,
+                            mode: Mode::Move,
+                            ..
+                        } => Some(book.f.bindings[source.slot].label.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
             Product::Repeat {
+                source,
                 vector: ty.clone(),
                 element: element.clone(),
                 length,
@@ -130,7 +146,7 @@ impl Book<'_> {
             };
             words.push(Word::new(
                 Fact::ResultType(id),
-                Claim::ResultType(n, product(shape, result, fields)),
+                Claim::ResultType(n, product(self, id, shape, result, fields)),
                 shape.head,
             ));
         }
@@ -179,7 +195,7 @@ impl Book<'_> {
         let (row, fact, origin, from, source, moved) = match &part.element {
             Element::Constant { value, row, .. } => {
                 let supply = match value.value {
-                    Literal::Scalar { .. } => Supply::Block,
+                    Literal::Scalar { .. } | Literal::Text(_) => Supply::Block,
                     _ => Supply::Unit,
                 };
                 (*row, Fact::Element(id, n), value.site, supply, None, false)
@@ -187,6 +203,16 @@ impl Book<'_> {
             Element::Produced(k) => {
                 let e = &self.h.events[*k];
                 let (origin, from, source, moved) = match &e.action {
+                    Borrow { source, access, .. } => (
+                        source.token,
+                        Supply::Address {
+                            owner: self.f.bindings[source.slot].label.clone(),
+                            access: *access,
+                            weakened: self.h.shared.weakens(*k),
+                        },
+                        Some(Port::Column(source.slot)),
+                        false,
+                    ),
                     Load { source, .. } => (
                         source.token,
                         Supply::Through(self.pointed(*k, source.slot)),
@@ -229,7 +255,7 @@ impl Book<'_> {
         let claim = Claim::Contribute {
             from,
             position,
-            product: product(shape, result, fields),
+            product: product(self, id, shape, result, fields),
             assembly,
         };
         let mut word = Word::new(fact, claim, origin);
@@ -283,7 +309,7 @@ impl Book<'_> {
             Mount::Fresh(write, p) => {
                 let claim = Claim::Fresh(
                     self.f.bindings[p.slot].label.clone(),
-                    product(shape, result, fields),
+                    product(self, id, shape, result, fields),
                 );
                 let word = Word::new(Fact::Event(id), claim, shape.head).also(p.token);
                 let mut dot = self.receipt(write, p, word);

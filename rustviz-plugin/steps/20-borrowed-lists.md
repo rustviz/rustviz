@@ -186,3 +186,42 @@ roles, destinations, dates and closing marks against those answers.
 The library meaning, English and the key still need human reading.
 Actual edits test the argument about an added statement. They do
 not supply the answer used to draw a particular function.
+
+## What to read back
+
+Use [add_a_book](20/lists.rs). On the line above `v.len()`, a and
+b both name v as a keeper and give the date of that call. Neither
+arrow into a call is a promise about what the vector contains.
+There is a separate end for each loan. The v column can still have
+a drop after a and b have both moved.
+
+| Words or mark | Comparison made for this drawing |
+|---|---|
+| “An immutable reference to … goes into …”, “A mutable reference …”, copy or move | Written position, supplier, receiver, access kind and any weakening. Check a dashed shaft for an issue and solid for a transfer of an existing pointer. |
+| “keeps … borrowed”, “keep … borrowed” | Distinct holders with at least one current lifetime requirement, including the appropriate number for a saved position. The line names the borrowed place and gives the kind. |
+| “This borrow ends”, “The last of these borrows ends” | Number of distinct issues on this place and maximum date of the connected uses, including a later use beyond a pointer's storage. Links identify the last use. |
+| “until it returns” | Completion of this particular call is the end. Omit those words if an address is kept, as it can be by push or Box::new. Check the actual end separately. |
+| “is complete, so this … borrow … ends here”, “has returned, so …”, “still needs the reference” | Identity, endpoints, borrower and date of each restriction end. A storage end must also account for the remaining demands. |
+| “Using … here would keep … borrowed across …” | This receipt requires the issue in question. Its use here would cross the indicated incompatible operation, possibly by connecting to later uses. The stroke is dashed until a new installation or the end of the binding. |
+| “You can assign … a new value” | Permission for a fresh assignment at this exact cut. It says nothing about moving or reading the previous value. |
+
+The page reader derives [prerequisites](../src/steps/audit/contract/basis/positions.rs)
+backwards and [time components](../src/steps/audit/contract/basis/intervals.rs)
+from the right. These comparisons take the typed program and
+agreed operations of [19](19-answers.md) as premises. The program
+and operation record must agree on the formal positions of a call.
+The [source](../src/steps/written/parameters.rs) obtains them from
+occurrences of type parameters. The [instruction reader](../src/steps/replay/parameters.rs)
+uses the instantiated region identities. Each occurrence and every
+date and offer in the words is checked against an answer. The
+interpretation of the English and of the signs is the one reading
+with the student's key. No parser can establish that the student
+will understand “keeps … borrowed” as a lifetime requirement.
+
+[Keeping books](20/keeping_books.rs) and [borrowed books](20/borrowed_books.rs)
+give the [tests](lists.rs) real insertion points. In particular
+compare the two positions of `&old;` in another_list. Try to move
+b above the use of last in take_one. In mutable_pointers rustc moves
+the first mutable reference and reborrows the second. The old pointer
+is used at that very reborrow, even when its new address goes straight
+into a list and has no variable of its own.

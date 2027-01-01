@@ -120,10 +120,34 @@ impl Program {
         &mut self,
         b: &Body<'_>,
         path: &[Location],
-        inputs: BTreeMap<Local, rustc_span::ExpnId>,
+        mut inputs: BTreeMap<Local, rustc_span::ExpnId>,
     ) -> Check<()> {
         if self.calls.is_empty() {
             return Ok(());
+        }
+        // A coerced argument can be the final reborrow of a private
+        // pointer. When the list is discarded its base can die at
+        // the macro's delimiter as well. Follow only the actual
+        // chain backing an input. Each Ref is still a public check.
+        for &loc in path.iter().rev() {
+            let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
+                continue;
+            };
+            let S::Assign(pair) = &s.kind else { continue };
+            let Some(&id) = pair.0.as_local().and_then(|l| inputs.get(&l)) else {
+                continue;
+            };
+            let R::Ref(_, _, source) = pair.1 else {
+                continue;
+            };
+            let l = source.local;
+            if matches!(source.projection.as_ref(), [P::Deref])
+                && l.index() > b.arg_count
+                && !b.local_decls[l].is_user_variable()
+                && inputs.insert(l, id).is_some()
+            {
+                return Err((UnsupportedOperand, s.source_info.span));
+            }
         }
         let mut live = BTreeSet::new();
         let mut seen = BTreeSet::new();

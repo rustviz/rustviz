@@ -212,9 +212,24 @@ pub(super) fn locate(
 
 impl<'tcx> Machine<'_, 'tcx> {
     pub(super) fn constant(&self, c: &mir::ConstOperand<'tcx>) -> Check<Option<Constant>> {
-        // Only ground scalars and unit can supply an aggregate. In
-        // particular, a &'static str constant has no such witness.
         let ty = c.const_.ty();
+        // A string literal can pass through a temporary and a shared
+        // reborrow, even in the same list as a direct slice constant.
+        if let mir::Const::Val(value @ mir::ConstValue::Slice { .. }, _) = c.const_ {
+            if !matches!(ty.kind(), ty::Ref(_, text, m) if text.is_str() && !m.is_mut())
+                || c.user_ty.is_some()
+            {
+                return Err(Error::Operand);
+            }
+            let bytes = value
+                .try_get_slice_bytes_for_diagnostics(self.tcx)
+                .ok_or(Error::Operand)?;
+            let text = std::str::from_utf8(bytes).map_err(|_| Error::Operand)?;
+            return Ok(Some(Constant {
+                site: site(self.file, c.span)?,
+                value: Literal::Text(text.to_owned()),
+            }));
+        }
         if ty.is_ref() {
             return Ok(None);
         }
@@ -253,7 +268,10 @@ impl<'tcx> Machine<'_, 'tcx> {
                 &mir::AggregateKind::Adt(id, index, args, annotation, None),
                 ty::Adt(d, params),
                 Some((node, call)),
-            ) if d.did() == id && params == args => {
+            ) if d.did() == id
+                && self.tcx.erase_and_anonymize_regions(params)
+                    == self.tcx.erase_and_anonymize_regions(args) =>
+            {
                 let variant = d.variants().get(index).ok_or(Error::Operand)?;
                 // For a tuple constructor rustc changes TypeOf to the
                 // enclosing ADT when replacing the HIR call by an ADT.

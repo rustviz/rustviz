@@ -8,7 +8,7 @@ use crate::steps::{
     words::{Assembly, Delivery, Product, Supply},
 };
 
-fn product(h: &Facts<'_>, id: Id) -> Result<Product> {
+fn product(columns: &[Column], h: &Facts<'_>, id: Id) -> Result<Product> {
     let Action::Build {
         shape,
         fields,
@@ -48,7 +48,25 @@ fn product(h: &Facts<'_>, id: Id) -> Result<Product> {
                 } => Some(u128::from_str_radix(bits, 16).context("invalid length")?),
                 _ => bail!("length must be a usize"),
             };
+            let source = match (&fields[0].element, element) {
+                (Element::Produced(k), Kind::Value(Ground::String))
+                    if Some(*k) == id.checked_sub(1) =>
+                {
+                    if let Action::Read {
+                        source,
+                        mode: Mode::Move,
+                        ..
+                    } = h.events[*k].action
+                    {
+                        Some(columns[source.slot].label.clone())
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
             Product::Repeat {
+                source,
                 vector: result.clone(),
                 element: element.clone(),
                 length,
@@ -154,7 +172,7 @@ impl Contract {
             let number = i + 1;
             let identity = Sentence::at(
                 Fact::ResultType(id),
-                Claim::ResultType(number, product(h, id)?),
+                Claim::ResultType(number, product(&self.columns, h, id)?),
                 shape.head,
             );
             self.builds.insert(
@@ -219,7 +237,8 @@ impl Contract {
                     if self.direct_literals.contains(&(id, n)) {
                         continue;
                     }
-                    let supply = if matches!(value.value, Literal::Scalar { .. }) {
+                    let supply = if matches!(value.value, Literal::Scalar { .. } | Literal::Text(_))
+                    {
                         Supply::Block
                     } else {
                         Supply::Unit
@@ -238,6 +257,28 @@ impl Contract {
                     ensure!(*k < id && seen.insert(*k), "reused field input");
                     let e = &h.events[*k];
                     let (origin, supply, port, moves) = match &e.action {
+                        Action::Borrow { source, access, .. } => {
+                            ensure!(
+                                access.kind != BorrowKind::Reserved,
+                                "reserved construction input"
+                            );
+                            let weakened = h
+                                .shared
+                                .forwarded
+                                .get(k)
+                                .and_then(|s| s.last())
+                                .is_some_and(|step| step.kind == BorrowKind::Shared);
+                            (
+                                source.token,
+                                Supply::Address {
+                                    owner: self.columns[source.slot].label.clone(),
+                                    access: *access,
+                                    weakened,
+                                },
+                                Some(Subject::Slot(source.slot)),
+                                false,
+                            )
+                        }
                         Action::Load {
                             source,
                             implicit: false,
@@ -255,8 +296,8 @@ impl Contract {
                             let b = &self.columns[source.slot];
                             let by_move = takes(&b.kind);
                             ensure!(
-                                !reference(&b.kind)
-                                    && matches!(mode, Mode::Copy | Mode::Move)
+                                (matches!(mode, Mode::Copy | Mode::Move)
+                                    || *mode == Mode::Share && matches!(b.kind, Kind::Shared(_)))
                                     && (*mode == Mode::Move) == by_move,
                                 "wrong field access"
                             );
@@ -306,7 +347,7 @@ impl Contract {
             let claim = Claim::Contribute {
                 from: supply,
                 position,
-                product: product(h, id)?,
+                product: product(&self.columns, h, id)?,
                 assembly: if let Subject::Build(_, number) = to {
                     Assembly::Number(number)
                 } else {
@@ -397,7 +438,7 @@ impl Contract {
         else {
             bail!("missing build")
         };
-        let product = product(h, id)?;
+        let product = product(&self.columns, h, id)?;
         if let Destination::Binding(write, p, drop) = dest {
             ensure!(
                 write > id

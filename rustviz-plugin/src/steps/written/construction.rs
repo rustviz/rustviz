@@ -40,6 +40,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 _ => return Ok(None),
             };
             let ty = self.types.expr_ty(e);
+            if let rustc_ast::LitKind::Str(text, _) = lit {
+                if neg || !matches!(ty.kind(), ty::Ref(_, text, m) if text.is_str() && !m.is_mut())
+                {
+                    return Err((Type, e.span));
+                }
+                break (site, Literal::Text(text.as_str().to_owned()));
+            }
             let owner = self.types.hir_owner.def_id;
             let env = ty::TypingEnv::non_body_analysis(self.cx, owner);
             let bits = self

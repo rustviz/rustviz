@@ -528,32 +528,31 @@ impl Contract {
                         let Action::Borrow { access, .. } = e.action else {
                             bail!("missing loan")
                         };
-                        // A dashed arrow to a call makes a promise
-                        // even if no arrow returns. Its own restriction
-                        // ends by completion. A parent loan is separate.
+                        // Only promise a duration when this call really
+                        // has the last demand. push can save an address.
                         let end = h
                             .shared
                             .ends
                             .iter()
                             .find(|e| e.issue == id)
                             .context("missing argument end")?;
-                        let closes = matches!(end.by, Holder::Storage { .. });
-                        ensure!(
-                            if closes {
-                                end.after + 1 < i
-                            } else {
-                                end.after + 1 == i
-                                    && end.by
-                                        == Holder::Argument {
-                                            operand: id,
-                                            call: i,
-                                        }
-                            },
-                            "argument loan outlives or misses its call"
-                        );
+                        let separate_end = match end.by {
+                            Holder::Storage { .. } => true,
+                            Holder::Argument { operand, call } if call == i => {
+                                ensure!(
+                                    operand == id && end.after + 1 == i,
+                                    "wrong direct call end"
+                                );
+                                false
+                            }
+                            _ => {
+                                ensure!(end.after >= i, "missing call use");
+                                true
+                            }
+                        };
                         Claim::CallBorrow {
                             readers: None,
-                            closes,
+                            separate_end,
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
                                 steps.iter().any(|s| s.kind == BorrowKind::Shared)
                             }),
@@ -892,9 +891,9 @@ impl Contract {
                     }
                 }
             }
-            for r in h.shared.references.values().filter(|r| r.slot == slot) {
-                match r.lost {
-                    Some(Loss::SharedBorrow(k)) => {
+            for (_, loss) in h.obstacles(slot) {
+                match loss {
+                    Loss::SharedBorrow(k) => {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             bail!("missing shared address")
                         };
@@ -905,7 +904,7 @@ impl Contract {
                             .context("missing shared borrow dot")?;
                         rows.push((source.token.first, dot.row));
                     }
-                    Some(Loss::Replace(k) | Loss::Update(k)) => {
+                    Loss::Replace(k) | Loss::Update(k) => {
                         let (row, target) = self.assignment(h, k)?;
                         rows.push((row, finish(target.token)?));
                     }
@@ -991,6 +990,9 @@ impl Contract {
                                             .references
                                             .values()
                                             .any(|r| r.lost == Some(Loss::Read(k)))
+                                            || h.shared.blocked.values().any(|b| {
+                                                b.bridge.is_none() && b.cause == Loss::Read(k)
+                                            })
                                         {
                                             let col = &mut c.columns[source.slot];
                                             let word = Sentence::event(

@@ -22,6 +22,7 @@ pub(super) fn radius(port: Port) -> usize {
 
 fn arm(port: Port, arrow: &Arrow) -> usize {
     match port {
+        Port::Build(..) if arrow.loan().is_some() => 40 + radius(port),
         Port::Build(..) => 26 + radius(port),
         // After the dot (6), sign (10) and arrowhead (9), leave
         // at least three complete dashes on a call borrow.
@@ -472,6 +473,17 @@ impl Figure {
                 returns[s].insert(route.y);
             }
         }
+        let losses: Vec<Vec<_>> = self
+            .body
+            .columns
+            .iter()
+            .map(|c| {
+                let mut dates: Vec<_> = c.invalid.iter().map(|f| dates[f]).collect();
+                dates.sort_unstable();
+                dates
+            })
+            .collect();
+        let mut installed = vec![0; self.x.len()];
         let mut hidden = vec![false; self.x.len()];
         let mut cursor: Vec<Option<(usize, Brush)>> = vec![None; self.x.len()];
         for dot in &self.dots {
@@ -482,9 +494,10 @@ impl Figure {
                     .range((Excluded(start), Excluded(dot.y)))
                     .next()
                     .copied();
-                let invalid = self.body.columns[slot]
-                    .invalid
-                    .map(|fact| dates[&fact])
+                let at = &losses[slot];
+                let invalid = at
+                    .get(at.partition_point(|&y| y < installed[slot]))
+                    .copied()
                     .unwrap_or(usize::MAX);
                 let scope_end = self.body.columns[slot]
                     .scope
@@ -562,6 +575,9 @@ impl Figure {
                     stroke(end, Some(gap));
                 }
                 stroke(dot.y, None);
+            }
+            if dot.item.installs {
+                installed[slot] = dot.y;
             }
             cursor[slot] = dot.item.after.map(|b| (dot.y, b));
         }

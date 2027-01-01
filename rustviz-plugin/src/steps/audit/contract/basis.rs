@@ -15,7 +15,9 @@ mod blocks;
 mod chains;
 mod conflicts;
 mod contents;
+mod intervals;
 mod permissions;
+mod positions;
 
 struct Basis<'a> {
     f: &'a Function,
@@ -42,7 +44,10 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub held: Held,
     /// Last use through each keeper, including what it passes on.
     /// A keeper gets one date across *all* its columns.
-    pub through_use: BTreeMap<Holder, Id>,
+    through_use: BTreeMap<Holder, Id>,
+    /// When products occur, one and the same holder can contribute
+    /// to several distinct connected components.
+    component: BTreeMap<Id, Id>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     pub targets: BTreeMap<Id, Slot>,
     last: BTreeMap<Id, Id>,
@@ -79,6 +84,10 @@ impl<'a> Facts<'a> {
                 "wrong or missing final reborrow"
             } else if got.arguments != shared.arguments {
                 "wrong held operands"
+            } else if got.enclosed != shared.enclosed {
+                "wrong lifetime requirements"
+            } else if got.blocked != shared.blocked {
+                "wrong lifetime obstruction"
             } else if got.ends != shared.ends {
                 "wrong last demand"
             } else if got.at_reservation != shared.at_reservation {
@@ -98,6 +107,29 @@ impl<'a> Facts<'a> {
             ensure!(g == alleged, "wrong permissions at break on L{}", g.first);
         }
         Ok(facts)
+    }
+
+    pub fn obstacles(&self, slot: Slot) -> impl Iterator<Item = (Id, Loss)> + '_ {
+        let lost = self
+            .shared
+            .references
+            .values()
+            .filter(move |r| r.slot == slot)
+            .filter_map(|r| Some((r.obstacle()?, r.lost?)));
+        let barriers=self.shared.blocked.iter().filter_map(move |(&receipt,b)| {
+            if !matches!(self.events[receipt].action,Action::Enter{slot:s} if s==slot)
+                && !matches!(self.events[receipt].action,Action::Write{target,..} if target.slot==slot) {
+                return None;
+            }
+            Some((b.issue,match b.bridge { Some(k)=>Loss::Replace(k), None=>b.cause }))
+        });
+        lost.chain(barriers)
+    }
+    pub fn date(&self, d: &Demand) -> Option<Id> {
+        self.component
+            .get(&d.issue)
+            .or_else(|| self.through_use.get(&d.by))
+            .copied()
     }
 
     // The initializer inspection precedes every use by name. If it
@@ -124,16 +156,23 @@ impl<'a> Basis<'a> {
             indirect,
             targets,
         } = self.objects(&sources, &forwarded)?;
-        self.conflicts(&mut sources, &closes)?;
+        let hits = self.conflicts(&mut sources, &closes)?;
+        let positions = self.positions(&sources, &forwarded)?;
         let chains::Coverage {
             arguments,
             held,
             ends,
             keepers,
-        } = self.coverage(&sources)?;
+            products:
+                intervals::Products {
+                    enclosed,
+                    blocked,
+                    dates: component,
+                },
+        } = self.coverage(&sources, positions, &hits, &closes)?;
         let through_use = self.through_use(&sources, &arguments)?;
-        let gaps = self.gaps(&breaks, &sources, &keepers)?;
-        let at_reservation = self.reservations(&sources, &ends, &arguments)?;
+        let gaps = self.gaps(&breaks, &sources, &keepers, &blocked)?;
+        let at_reservation = self.reservations(&sources, &ends, &arguments, &enclosed)?;
         let chains::Sources {
             references,
             loans,
@@ -152,12 +191,15 @@ impl<'a> Basis<'a> {
             paths,
             held,
             through_use,
+            component,
             last,
             indirect,
             targets,
             shared: Shared {
                 references,
                 loans,
+                enclosed,
+                blocked,
                 forwarded,
                 ends,
                 arguments,

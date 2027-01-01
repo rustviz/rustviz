@@ -68,6 +68,11 @@ pub enum Holder {
         operand: Id,
         call: Id,
     },
+    /// A previously evaluated position, waiting for its product.
+    Element {
+        operand: Id,
+        build: Id,
+    },
     /// Death of the base can end the *restriction* on it before
     /// a derived reference's last use. No receipt is read here.
     Storage {

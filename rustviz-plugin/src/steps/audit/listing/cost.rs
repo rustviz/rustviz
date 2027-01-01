@@ -277,12 +277,8 @@ impl<'tcx> Witness<'_, 'tcx> {
         let ItemKind::Fn { sig, .. } = item.kind else {
             return;
         };
-        let bound = self
-            .tcx
-            .fn_sig(id)
-            .instantiate_identity()
-            .skip_norm_wip()
-            .skip_binder();
+        let bound = self.tcx.fn_sig(id).instantiate_identity().skip_norm_wip();
+        let bound = self.tcx.instantiate_bound_regions_with_erased(bound);
         for &t in bound.inputs() {
             self.examine(t, call.unwrap_or(sig.span));
         }

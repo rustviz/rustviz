@@ -15,9 +15,26 @@ fn cut(p: Subject) -> Px {
     }
 }
 
+pub(super) fn borrow(word: &Claim) -> Option<history::BorrowKind> {
+    use crate::steps::words::Supply;
+    match word {
+        Claim::Contribute {
+            from: Supply::Address { access, .. },
+            ..
+        }
+        | Claim::AssemblyEnd { access, .. }
+        | Claim::CallBorrow { access, .. }
+        | Claim::Returned { access, .. }
+        | Claim::Borrow { access, .. }
+        | Claim::Release { access, .. } => Some(access.kind),
+        _ => None,
+    }
+}
+
 fn arm(port: Subject, word: &Claim) -> Px {
     match port {
         Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
+        Subject::Build(..) if borrow(word).is_some() => cut(port) + 40,
         Subject::Build(..) => cut(port) + 26,
         _ => 34,
     }
@@ -163,22 +180,13 @@ impl Geometry {
         Ok(self.count + end)
     }
 
-    pub fn invalid(
-        &self,
-        h: &Facts<'_>,
-        reference: &history::Reference,
-        loss: history::Loss,
-    ) -> Result<Px> {
+    pub fn invalid(&self, h: &Facts<'_>, issue: Id, loss: history::Loss) -> Result<Px> {
         use history::Loss::*;
         match loss {
             Move(k) | Replace(k) | Borrow(k) | Read(k) | SharedBorrow(k) | Reservation(k)
             | Update(k) => self.order.get(&(k, usize::MAX, 0)),
             Activation(call) => {
-                let history::Origin::Issue(head) = reference.origin else {
-                    bail!("no local supplier")
-                };
-                let k = reference.ancestor.unwrap_or(head);
-                let owner = h.shared.loans[&k].owner;
+                let owner = h.shared.loans[&issue].owner;
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.
                 let (&id,_)=h.shared.arguments.iter().find(|&(id,w)|w.call==call &&
@@ -363,21 +371,18 @@ impl Geometry {
         use Subject::*;
         let [hit, shaft, head] = children(el)?;
         let path = shaft.attribute("points").context("no shaft")?;
+        let loan = borrow(&t.word.claim);
         let thick = t.moves
-            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
-            if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
+            || matches!(
+                loan,
+                Some(history::BorrowKind::Mutable | history::BorrowKind::Reserved)
+            );
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
             ("points", path),
             ("stroke-width", if thick { "4" } else { "2" }),
         ];
-        if matches!(
-            t.word.claim,
-            Claim::Borrow { .. }
-                | Claim::CallBorrow { .. }
-                | Claim::Release { .. }
-                | Claim::Returned { .. }
-        ) {
+        if loan.is_some() {
             attrs.push(("stroke-dasharray", "5 3"));
         }
         leaf(shaft, "polyline", &attrs)?;
@@ -393,10 +398,9 @@ impl Geometry {
                 Ok((number(x)?, number(y)?))
             })
             .collect::<Result<Vec<Point>>>()?;
-        if matches!(
-            t.word.claim,
-            Claim::CallBorrow { .. } | Claim::Returned { .. }
-        ) {
+        if loan.is_some()
+            && (matches!(t.from, Call(_) | Build(..)) || matches!(t.to, Call(_) | Build(..)))
+        {
             ensure!(
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
                 "three visible dashes"

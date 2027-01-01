@@ -10,7 +10,7 @@ use rustc_middle::{
     },
     ty,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Accesses = BTreeSet<(Local, Location)>;
 
@@ -85,7 +85,12 @@ pub(super) fn locations(
     Ok(())
 }
 
-pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) -> Check<()> {
+pub(super) fn origins<'tcx>(
+    w: &Walk<'_, 'tcx>,
+    tcx: ty::TyCtxt<'tcx>,
+    raw: &PoloniusInput,
+    regions: &Regions,
+) -> Check<BTreeMap<Local, BTreeSet<usize>>> {
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
         graph
@@ -140,7 +145,36 @@ pub(super) fn origins(w: &Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) 
             return Err(bad(0, "loan reaches a universal region"));
         }
     }
-    Ok(())
+    // Account for every use position, including the lifetimes of
+    // containers and the private boxes in the expansion. A direct
+    // pointer has already proved its outer region and supplier.
+    let mut actual = BTreeSet::new();
+    for (l, d) in w.facts.body.local_decls.iter_enumerated() {
+        tcx.for_each_free_region(&d.ty, |r| {
+            if let ty::ReVar(v) = r.kind() {
+                actual.insert((l, v.as_usize()));
+            }
+        });
+    }
+    if actual != regions.locals {
+        return Err(bad(0, "use lifetime inventory"));
+    }
+    let mut result = BTreeMap::<Local, BTreeSet<usize>>::new();
+    for (l, r) in actual {
+        if w.formats.private.contains_key(&l) || w.carriers.get(&l).is_some_and(|c| c.region == r) {
+            continue;
+        }
+        let issues = &reach[component(r)?.as_usize()];
+        if !issues.is_empty() {
+            result.entry(l).or_default().extend(issues);
+        }
+    }
+    for &(_, r) in &raw.drop_of_var_derefs_origin {
+        if !reach[component(r.as_usize())?.as_usize()].is_empty() {
+            return Err(bad(0, "destruction requires a loan"));
+        }
+    }
+    Ok(result)
 }
 
 #[test]

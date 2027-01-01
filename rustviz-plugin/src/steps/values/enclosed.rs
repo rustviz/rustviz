@@ -1,0 +1,441 @@
+//! Extra lifetime requirements of whole values. The flow of issues
+//! through type positions is independent of the flow of receipts.
+//! In particular an earlier pop can depend on a later push.
+use super::{Check, Error, Function, Kind};
+use crate::steps::history::{Action::*, *};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy)]
+struct Position {
+    node: usize,
+    invariant: bool,
+}
+
+#[derive(Default)]
+struct Value {
+    cells: Vec<Position>,
+    // The pointer's own path is already accounted for by carriers.
+    skip: usize,
+}
+
+#[derive(Default)]
+struct Flow {
+    edges: Vec<Vec<usize>>,
+    seeds: Vec<(usize, Id)>,
+}
+
+impl Flow {
+    fn fresh(&mut self, invariant: bool) -> Position {
+        let node = self.edges.len();
+        self.edges.push(vec![]);
+        Position { node, invariant }
+    }
+
+    fn value(&mut self, t: &Kind) -> Value {
+        let mut cells = vec![];
+        if t.is_reference() {
+            cells.push(self.fresh(false));
+        }
+        let skip = cells.len();
+        for &invariant in t.inner_lifetimes() {
+            cells.push(self.fresh(t.is_mutable_reference() || invariant));
+        }
+        Value { cells, skip }
+    }
+
+    fn edge(&mut self, from: Position, to: Position, both: bool) {
+        self.edges[from.node].push(to.node);
+        if both {
+            self.edges[to.node].push(from.node);
+        }
+    }
+
+    fn transfer(&mut self, from: &[Position], to: &[Position]) -> Check<()> {
+        if from.len() != to.len() {
+            return Err(Error::Carrier);
+        }
+        for (&a, &b) in from.iter().zip(to) {
+            self.edge(a, b, a.invariant);
+        }
+        Ok(())
+    }
+
+    // The actual lifetime is required to outlive the corresponding
+    // formal. The result supplies the return destination conversely.
+    fn connect(
+        &mut self,
+        values: &[Value],
+        inputs: &[Input],
+        rows: &[Vec<usize>],
+        result: &Value,
+    ) -> Check<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        if rows.len() != inputs.len() + 1 {
+            return Err(Error::Carrier);
+        }
+        let mut parameters = BTreeMap::new();
+        for (n, row) in rows.iter().enumerate() {
+            let value = match inputs.get(n) {
+                None => result,
+                Some(Input::From(k)) => &values[*k],
+                _ => continue,
+            };
+            if value.cells.len() != row.len() {
+                return Err(Error::Carrier);
+            }
+            for (&p, &cell) in row.iter().zip(&value.cells) {
+                if p == 0 {
+                    continue;
+                }
+                let parameter = *parameters.entry(p).or_insert_with(|| self.fresh(false));
+                if n == inputs.len() {
+                    self.edge(parameter, cell, cell.invariant)
+                } else {
+                    self.edge(cell, parameter, cell.invariant)
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Vec<BTreeSet<Id>> {
+        let mut reached = vec![BTreeSet::new(); self.edges.len()];
+        let mut queue = self.seeds;
+        while let Some((p, issue)) = queue.pop() {
+            if reached[p].insert(issue) {
+                queue.extend(self.edges[p].iter().map(|&q| (q, issue)));
+            }
+        }
+        reached
+    }
+}
+
+pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) -> Check<()> {
+    if !events.iter().any(|e| match &e.action {
+        Build { result, .. } | Call { result, .. } => !result.inner_lifetimes().is_empty(),
+        _ => false,
+    }) && f.bindings.iter().all(|b| b.ty.inner_lifetimes().is_empty())
+    {
+        return Ok(());
+    }
+    let mut flow = Flow::default();
+    let names: Vec<_> = f.bindings.iter().map(|b| flow.value(&b.ty)).collect();
+    let mut values: Vec<Value> = Vec::with_capacity(events.len());
+    let mut consumers = BTreeMap::new();
+    let mut receipts = BTreeMap::new();
+    let mut last = BTreeMap::new();
+    for (id, e) in events.iter().enumerate() {
+        let mut value = Value::default();
+        match &e.action {
+            Enter { slot } => {
+                receipts.insert(id, *slot);
+            }
+            Write { target, input } => {
+                let slot = target.slot;
+                receipts.insert(id, slot);
+                if let Input::From(k) = *input {
+                    flow.transfer(&values[k].cells, &names[slot].cells)?;
+                    consumers.insert(k, (Holder::Named { slot, receipt: id }, id));
+                }
+            }
+            Borrow {
+                source,
+                receipt,
+                access,
+            } => {
+                last.insert(*receipt, id);
+                let head = flow.fresh(false);
+                value.cells.push(head);
+                flow.seeds
+                    .extend(shared.lineage(id).map(|issue| (head.node, issue)));
+                let name = &names[source.slot];
+                let ty = &f.bindings[source.slot].ty;
+                // The formatter can also borrow a reference itself.
+                // Its outer two paths are handled by Waiting.
+                if ty.is_reference() && !access.through {
+                    value.cells.push(flow.fresh(false));
+                }
+                value.skip = value.cells.len();
+                for (&invariant, &source) in
+                    ty.inner_lifetimes().iter().zip(&name.cells[name.skip..])
+                {
+                    let both =
+                        invariant || access.kind != BorrowKind::Shared && !shared.weakens(id);
+                    let to = flow.fresh(both);
+                    flow.edge(source, to, both);
+                    value.cells.push(to);
+                }
+            }
+            Read {
+                source, receipt, ..
+            } => {
+                last.insert(*receipt, id);
+                value = flow.value(&f.bindings[source.slot].ty);
+                flow.transfer(&names[source.slot].cells, &value.cells)?;
+            }
+            Inspect { receipt, .. } | DropThrough { receipt, .. } => {
+                last.insert(*receipt, id);
+            }
+            Load {
+                source,
+                receipt,
+                result,
+                ..
+            } => {
+                last.insert(*receipt, id);
+                value = flow.value(result);
+                for (&from, &to) in names[source.slot].cells[1..].iter().zip(&value.cells) {
+                    flow.edge(from, to, to.invariant);
+                }
+            }
+            Store {
+                target,
+                receipt,
+                input,
+            } => {
+                last.insert(*receipt, id);
+                if let Input::From(k) = *input {
+                    flow.transfer(&values[k].cells, &names[target.slot].cells[1..])?;
+                }
+            }
+            Build {
+                fields,
+                shape,
+                result,
+                ..
+            } => {
+                value = flow.value(result);
+                let mut offset = 0;
+                for item in fields {
+                    // Positions of a tuple concatenate. Every list
+                    // position, by contrast, supplies the same cells.
+                    let start = if matches!(shape.constructor, Constructor::Tuple) {
+                        offset
+                    } else {
+                        0
+                    };
+                    let k = match &item.element {
+                        Element::Constant {
+                            value:
+                                Constant {
+                                    value: Literal::Text(_),
+                                    ..
+                                },
+                            ..
+                        } => {
+                            offset += 1;
+                            continue;
+                        }
+                        Element::Constant { .. } => continue,
+                        Element::Produced(k) => *k,
+                    };
+                    let input = &values[k].cells;
+                    offset = start + input.len();
+                    if !input.is_empty() {
+                        flow.transfer(
+                            input,
+                            value.cells.get(start..offset).ok_or(Error::Carrier)?,
+                        )?;
+                        consumers.insert(
+                            k,
+                            (
+                                Holder::Element {
+                                    operand: k,
+                                    build: id,
+                                },
+                                id,
+                            ),
+                        );
+                    }
+                }
+            }
+            Call {
+                parameters,
+                args,
+                result,
+                ..
+            } => {
+                value = flow.value(result);
+                flow.connect(&values, args, parameters, &value)?;
+                for arg in args {
+                    if let Input::From(k) = *arg {
+                        consumers.insert(
+                            k,
+                            (
+                                Holder::Argument {
+                                    operand: k,
+                                    call: id,
+                                },
+                                id - 1,
+                            ),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        values.push(value);
+    }
+    let reached = flow.finish();
+    let mut save = |id, by, last, cells: &[Position]| {
+        let mut issues = BTreeSet::new();
+        for p in cells {
+            issues.extend(reached[p.node].iter().copied());
+        }
+        if !issues.is_empty() {
+            shared.enclosed.insert(
+                id,
+                Held {
+                    by,
+                    last,
+                    issues: issues.into_iter().collect(),
+                },
+            );
+        }
+    };
+    for (receipt, slot) in receipts {
+        let name = &names[slot];
+        save(
+            receipt,
+            Holder::Named { slot, receipt },
+            last.get(&receipt).copied().unwrap_or(receipt),
+            &name.cells[name.skip..],
+        );
+    }
+    for (producer, (by, last)) in consumers {
+        let value = &values[producer];
+        let skip = if matches!(by, Holder::Element { .. }) {
+            0
+        } else {
+            value.skip
+        };
+        save(producer, by, last, &value.cells[skip..]);
+    }
+    Ok(())
+}
+
+// An output of a call is delivered on the very edge where the
+// inputs are consumed. Complete and Call share that boundary.
+fn start(events: &[Event], id: Id) -> Id {
+    if id > 0 && matches!(events[id-1].action,Complete{call} if call==id) {
+        id - 1
+    } else {
+        id
+    }
+}
+
+pub(super) fn extend(events: &[Event], shared: &Shared, uses: &mut BTreeMap<Id, (Id, Holder)>) {
+    for (&first, held) in &shared.enclosed {
+        for &issue in &held.issues {
+            if issue > held.last {
+                continue;
+            }
+            let previous = uses.get(&issue).copied();
+            let through = previous.map_or(issue, |x| x.0);
+            if start(events, first) > through || held.last < through {
+                continue;
+            }
+            if let Some((last, Holder::Argument { operand, .. })) = previous {
+                if last == held.last
+                    && matches!(held.by,Holder::Argument{operand:k,..} if k < operand)
+                {
+                    continue;
+                }
+            }
+            uses.insert(issue, (held.last, held.by));
+        }
+    }
+}
+
+// Extend a dormant receipt up to a proposed use. This can bridge
+// one or more holes, but never a hole before this receipt. A later
+// incompatible operation already matters at the first point which
+// would connect the receipt to that operation.
+pub(super) fn obstructions(
+    f: &Function,
+    events: &[Event],
+    shared: &mut Shared,
+    closes: &[Close],
+    losses: &BTreeMap<Id, (Id, Loss)>,
+) {
+    if shared.enclosed.is_empty() {
+        return;
+    }
+    let mut left = vec![(events.len(), usize::MAX); f.bindings.len()];
+    for c in closes {
+        for &slot in &c.slots {
+            left[slot] = (c.cut, c.block.end);
+        }
+    }
+    let mut until = BTreeMap::new();
+    for (id, e) in events.iter().enumerate() {
+        match e.action {
+            Read {
+                receipt,
+                mode: Mode::Move,
+                ..
+            }
+            | Drop {
+                value: receipt,
+                cause: Cause::Replace(_),
+            } => {
+                until.insert(receipt, (id, usize::MAX));
+            }
+            _ => {}
+        }
+    }
+    // For each issue walk the component containing its first
+    // conflict backwards. A disconnected receipt may be usable
+    // even though it has exactly the same type as an old one.
+    let mut barriers = BTreeMap::new();
+    for end in &shared.ends {
+        let issue = end.issue;
+        let owner = shared.loans[&issue].owner;
+        let (mut time, cause) = if let Some(&(at, why)) = losses.get(&issue) {
+            ((start(events, at), usize::MAX), why)
+        } else if !f.bindings[owner].ty.is_reference() {
+            (left[owner], Loss::Close(owner))
+        } else {
+            continue;
+        };
+        let mut bridge = None;
+        for (&key, required) in shared.enclosed.range(..time.0).rev() {
+            if required.last >= time.0 && required.issues.binary_search(&issue).is_ok() {
+                time = (start(events, key), usize::MAX);
+                bridge = Some(key);
+            }
+        }
+        barriers.insert(
+            issue,
+            (
+                time,
+                end.after,
+                Barrier {
+                    issue,
+                    cause,
+                    bridge,
+                },
+            ),
+        );
+    }
+    for (&key, held) in &shared.enclosed {
+        let Holder::Named { slot, receipt } = held.by else {
+            continue;
+        };
+        if key != receipt {
+            continue;
+        }
+        let stop = until.get(&receipt).copied().unwrap_or(left[slot]);
+        let first = held
+            .issues
+            .iter()
+            .filter_map(|issue| barriers.get(issue))
+            .filter(|&&(time, after, _)| receipt <= after && time < stop)
+            .min_by_key(|&&(time, _, b)| (time, b.issue));
+        if let Some(&(_, _, barrier)) = first {
+            shared.blocked.insert(receipt, barrier);
+        }
+    }
+}

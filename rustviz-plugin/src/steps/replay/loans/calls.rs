@@ -55,6 +55,62 @@ pub(super) fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usi
         .collect()
 }
 
+// A reference inside the receiver such as &Vec<&Book> has to
+// outlive the borrow of the receiver itself. Thus even a fresh,
+// independent outer formal can have several incoming edges. An
+// instantiated element parameter, as in push(&a), can go on to
+// supply other places. Check that exact instance at this call.
+fn nested_formal<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    func: &Operand<'tcx>,
+    arg: usize,
+    source: usize,
+    point: usize,
+    raw: &PoloniusInput,
+) -> Option<usize> {
+    let Operand::Constant(f) = func else {
+        return None;
+    };
+    let ty::FnDef(def, params) = *f.const_.ty().kind() else {
+        return None;
+    };
+    let sig = tcx
+        .fn_sig(def)
+        .instantiate(tcx, params)
+        .skip_norm_wip()
+        .skip_binder();
+    let ty::Ref(r, inner, _) = *sig.inputs().get(arg)?.kind() else {
+        return None;
+    };
+    let mut edges = raw
+        .subset_base
+        .iter()
+        .filter_map(|&(a, b, at)| (a.as_usize() == source && at.as_usize() == point).then_some(b));
+    let target = edges.next()?;
+    if edges.next().is_some() {
+        return None;
+    }
+    match r.kind() {
+        ty::ReVar(expected) if expected.as_usize() == target.as_usize() => {}
+        ty::ReBound(..) if inner.walk().any(|a| a.as_region().is_some()) => {
+            if raw.universal_region.contains(&target)
+                || raw
+                    .use_of_var_derefs_origin
+                    .iter()
+                    .any(|&(_, v)| v == target)
+                || raw
+                    .subset_base
+                    .iter()
+                    .any(|&(a, b, p)| a == target || b == target && p.as_usize() != point)
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    Some(target.as_usize())
+}
+
 impl<'tcx> Walk<'_, 'tcx> {
     // The compiler can save a copy (or a reborrow) of r, then
     // destroy r's storage while preparing a later argument. Identify
@@ -78,7 +134,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if loc.statement_index != block.statements.len() {
                 continue;
             }
-            let mir::TerminatorKind::Call { args, .. } = &block.terminator().kind else {
+            let mir::TerminatorKind::Call { func, args, .. } = &block.terminator().kind else {
                 continue;
             };
             let Some(end) = self
@@ -125,7 +181,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                 {
                     return Err(bad(i, "argument lifetime"));
                 }
-                let &(point, region) = edges.get(&c.region).ok_or(bad(i, "formal region"))?;
+                let call_point = table.mid_index(loc).as_usize();
+                let (point, region) = edges
+                    .get(&c.region)
+                    .copied()
+                    .or_else(|| {
+                        nested_formal(tcx, func, argument, c.region, call_point, raw)
+                            .map(|r| (call_point, r))
+                    })
+                    .ok_or(bad(i, "formal region"))?;
                 if point != table.mid_index(loc).as_usize() || !taken.insert(region) {
                     return Err(bad(i, "call constraint"));
                 }

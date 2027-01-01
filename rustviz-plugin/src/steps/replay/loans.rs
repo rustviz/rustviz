@@ -5,6 +5,7 @@ mod activation;
 mod calls;
 mod conflicts;
 mod contents;
+mod enclosed;
 mod format;
 mod invalidations;
 mod relations;
@@ -204,6 +205,8 @@ struct Walk<'a, 'tcx> {
     points: &'a [usize],
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
+    interior: BTreeMap<Local, BTreeSet<usize>>,
+    lifetimes: Vec<enclosed::Period>,
     writes: BTreeMap<Id, Vec<Slot>>,
     last_operand: LastOperand,
     file: &'a super::File,
@@ -249,6 +252,8 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         points: &m.points,
         carriers: BTreeMap::new(),
         saved: BTreeMap::new(),
+        interior: BTreeMap::new(),
+        lifetimes: Vec::new(),
         writes: BTreeMap::new(),
         last_operand: LastOperand::default(),
         dead: BTreeMap::new(),
@@ -259,6 +264,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.arguments(m.tcx, h, input)?;
     walk.contents(h)?;
     walk.activations(h)?;
+    walk.enclosures(h, input, &m.program.vectors)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h, input)?;
     walk.questions(h)?;
@@ -303,12 +309,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(0, "unrenumbered reference"));
         };
         let index = v.as_usize();
-        if !regions
-            .locals
-            .range((l, 0)..=(l, usize::MAX))
-            .copied()
-            .eq([(l, index)])
-        {
+        if !regions.locals.contains(&(l, index)) {
             return Err(bad(0, "missing use region"));
         }
         Ok(index)
@@ -787,7 +788,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "issue inventory"));
         }
-        relations::origins(self, input, &regions)?;
+        self.interior = relations::origins(self, tcx, input, &regions)?;
         for c in self.carriers.values() {
             if let Origin::Issue(k) = c.origin {
                 let public = c
@@ -858,6 +859,15 @@ impl<'tcx> Walk<'_, 'tcx> {
         for p in &self.packed {
             note(p.index, p.until);
         }
+        for period in &self.lifetimes {
+            for &index in &self.interior[&period.local] {
+                note(index, period.last);
+            }
+        }
+        // Region liveness can have holes. Only generation can add a
+        // loan. A later use of another value of the same type cannot
+        // bring a previously ended restriction back.
+        let mut continuing = BTreeSet::new();
         for (i, &loc) in self.path.iter().enumerate() {
             // Liveness comes from actual uses, including inspections
             // and saved operands. Compare it to the COMPLETE loan set
@@ -877,6 +887,21 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .filter(|p| p.live(i) && self.alive(p.index, i))
                     .map(|p| p.index),
             );
+            for period in self.lifetimes.iter().filter(|p| p.live(i)) {
+                demand.extend(
+                    self.interior[&period.local]
+                        .iter()
+                        .copied()
+                        .filter(|index| self.alive(*index, i) && continuing.contains(index)),
+                );
+            }
+            for p in self
+                .packed
+                .iter()
+                .filter(|p| p.live(i) && !continuing.contains(&p.index))
+            {
+                demand.remove(&p.index);
+            }
             cursor.seek_before_primary_effect(loc);
             let read = |loan: rustc_borrowck::consumers::BorrowIndex| loan.as_usize();
             let before: BTreeSet<_> = cursor.get().iter().map(read).collect();
@@ -893,6 +918,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if after != demand {
                 return Err(bad(i, "generation or write"));
             }
+            continuing.clone_from(&after);
             // Both comparisons include private format loans. Only now can
             // we restrict the transitions to student-visible issues.
             let visible = |set: BTreeSet<usize>| {
@@ -993,8 +1019,30 @@ impl<'tcx> Walk<'_, 'tcx> {
                         receipt,
                     } => (source.slot, receipt),
                     Inspect { slot, receipt } => (slot, receipt),
+                    Borrow {
+                        source, receipt, ..
+                    } => (source.slot, receipt),
+                    Build { ref fields, .. } => {
+                        let by = fields.iter().rev().find_map(|field| {
+                            let Element::Produced(k) = field.element else {
+                                return None;
+                            };
+                            let held = h.shared.enclosed.get(&k)?;
+                            held.issues.contains(&issue).then_some(held.by)
+                        })?;
+                        return Some(LoanEnd { issue, after, by });
+                    }
                     _ => return None,
                 };
+                if let Some(held) = h.shared.enclosed.get(&receipt) {
+                    if held.issues.contains(&issue) && held.last == after {
+                        return Some(LoanEnd {
+                            issue,
+                            after,
+                            by: held.by,
+                        });
+                    }
+                }
                 let r = h.shared.references.get(&receipt)?;
                 let local = self.outline.vars[slot].local;
                 let chain = &self.carriers.get(&local)?.trail;
@@ -1080,11 +1128,18 @@ impl<'tcx> Walk<'_, 'tcx> {
             // reborrow before the next argument starts. Its final
             // operand has already been saved at the insertion.
             for (&local, &by) in &self.saved {
-                let Holder::Argument { operand, call } = by else {
-                    unreachable!()
+                let (operand, last) = match by {
+                    Holder::Argument { operand, call } => (operand, call - 1),
+                    Holder::Element { operand, build } => (operand, build),
+                    _ => unreachable!(),
                 };
-                if operand < g.cut && g.cut < call {
-                    lo = lo.max(self.carriers[&local].first);
+                if operand < g.cut && g.cut <= last {
+                    if let Some(c) = self.carriers.get(&local) {
+                        lo = lo.max(c.first);
+                    }
+                    if let Some(p) = self.lifetimes.iter().find(|p| p.local == local) {
+                        lo = lo.max(p.first);
+                    }
                 }
             }
             if lo > hi {
@@ -1096,7 +1151,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                     return Err(bad(lo, "base dies inside gap"));
                 }
                 if let Some(&issue) = self.issued.get(&index) {
-                    if self.alive(index, lo) {
+                    if self.alive(index, lo)
+                        && issue < g.cut
+                        && h.shared
+                            .ends
+                            .iter()
+                            .any(|end| end.issue == issue && end.after >= g.cut)
+                    {
                         let owner = h.shared.loans[&issue].owner;
                         holders.entry(owner).or_default().push(Demand { issue, by });
                     }
@@ -1133,6 +1194,33 @@ impl<'tcx> Walk<'_, 'tcx> {
                     need(index, by)?;
                 }
             }
+            for p in &self.lifetimes {
+                if p.first > hi || p.last < lo {
+                    continue;
+                }
+                let by = if let Some(slot) = self.outline.named(p.local) {
+                    let receipt = p.receipt.ok_or(bad(lo, "loan without receipt"))?;
+                    let pos = g
+                        .active
+                        .binary_search(&slot)
+                        .map_err(|_| bad(lo, "lifetime out of scope"))?;
+                    if g.slots[pos].state != State::Full(receipt) {
+                        return Err(bad(lo, "wrong whole value at gap"));
+                    }
+                    Holder::Named { slot, receipt }
+                } else if let Some(&by) = self.saved.get(&p.local) {
+                    by
+                } else {
+                    // A private box cannot be a second public holder.
+                    continue;
+                };
+                if !p.live(lo) || !p.live(hi) {
+                    return Err(bad(lo, "product changes within gap"));
+                }
+                for &index in &self.interior[&p.local] {
+                    need(index, by)?;
+                }
+            }
             // An earlier format argument may already be waiting
             // even while ordinary calls evaluate later arguments.
             // Use the same proven transfers as the loan inventory.
@@ -1148,7 +1236,12 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(mut list) = holders.remove(&slot) {
-                    list.sort_by_key(|item| item.by);
+                    if h.shared.enclosed.is_empty() {
+                        list.sort_by_key(|item| item.by);
+                    } else {
+                        list.sort_by_key(|item| (item.by, item.issue));
+                        list.dedup();
+                    }
                     for demand in &list {
                         let index = self.evidence.issues[&demand.issue].index;
                         let (_, loan) = self
@@ -1196,25 +1289,39 @@ impl<'tcx> Walk<'_, 'tcx> {
                             *t = false;
                         }
                     }
-                    if let Some(lost) = h.shared.references.get(&id).and_then(|r| r.lost) {
-                        let past = match lost {
-                            Loss::Move(k)
-                            | Loss::Replace(k)
-                            | Loss::Borrow(k)
-                            | Loss::Activation(k)
-                            | Loss::Read(k)
-                            | Loss::Reservation(k)
-                            | Loss::SharedBorrow(k)
-                            | Loss::Update(k) => self.points[k] <= lo,
-                            Loss::Close(s) => self.dead[&self.outline.vars[s].local] <= lo,
-                        };
-                        if past {
-                            a.invalid = Some(lost);
-                            a.read = false;
-                            a.exclusive = false;
-                            if let Some(t) = &mut a.take {
-                                *t = false;
-                            }
+                    let past = |lost| match lost {
+                        Loss::Move(k)
+                        | Loss::Replace(k)
+                        | Loss::Borrow(k)
+                        | Loss::Activation(k)
+                        | Loss::Read(k)
+                        | Loss::Reservation(k)
+                        | Loss::SharedBorrow(k)
+                        | Loss::Update(k) => self.points[k] <= lo,
+                        Loss::Close(s) => self.dead[&self.outline.vars[s].local] <= lo,
+                    };
+                    let lost = h
+                        .shared
+                        .blocked
+                        .get(&id)
+                        .filter(|b| {
+                            b.bridge
+                                .map_or_else(|| past(b.cause), |k| self.points[k] <= lo)
+                        })
+                        .map(|b| b.cause)
+                        .or_else(|| {
+                            h.shared
+                                .references
+                                .get(&id)
+                                .and_then(|r| r.lost)
+                                .filter(|&v| past(v))
+                        });
+                    if let Some(lost) = lost {
+                        a.invalid = Some(lost);
+                        a.read = false;
+                        a.exclusive = false;
+                        if let Some(t) = &mut a.take {
+                            *t = false;
                         }
                     }
                 }

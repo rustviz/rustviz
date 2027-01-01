@@ -408,7 +408,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         if c.receipt != Some(h.shared.loans[&k].receipt) || c.first > start {
                             return Err(bad(start, "format receipt"));
                         }
-                        from.push(c.region);
+
                         if let Origin::Issue(inner) = c.origin {
                             self.packed.extend(c.trail.iter().map(|&index| Held {
                                 start,
@@ -420,6 +420,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                             through = Some(inner);
                         }
                     }
+                    let mut regions = vec![];
+                    tcx.for_each_free_region(&b.local_decls[input.source].ty, |r| {
+                        regions.push(vid(r))
+                    });
+                    from.extend(regions.into_iter().collect::<Check<Vec<_>>>()?);
                     slots.copy(&mut proof, input.local, &from)?;
                     if h.shared
                         .arguments

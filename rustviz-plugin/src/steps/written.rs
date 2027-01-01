@@ -3,6 +3,7 @@
 mod borrowing;
 mod construction;
 mod format;
+mod parameters;
 mod vector;
 
 use super::expansion::Invocation;
@@ -218,6 +219,8 @@ pub(super) enum Form {
     Call {
         path: Site,
         definition: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<Vec<usize>>,
         args: Vec<Expr>,
         // Only the standard String constructor receives an immediate
         // literal directly here. Other references are ordinary args.
@@ -449,22 +452,28 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     }
 }
 
-// Each reference input consumes a different lifetime of this
-// binder. Check before comparing adjusted types with regions erased.
-// The value rules separately exclude references inside the inputs.
+// Count all elided positions, including those under a container.
+// Method parameters already supplied by Self have erased lifetimes.
+// An output tied to an input by the binder belongs to returned borrows.
 fn independent_inputs(sig: ty::PolyFnSig<'_>) -> bool {
     let mut seen = BTreeSet::new();
     for &t in sig.skip_binder().inputs() {
-        if let ty::Ref(r, _, _) = *t.kind() {
-            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound) = r.kind() else {
-                return false;
-            };
-            if !seen.insert(bound.var) {
-                return false;
+        for r in t.walk().filter_map(|arg| arg.as_region()) {
+            match r.kind() {
+                ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound)
+                    if seen.insert(bound.var) => {}
+                ty::ReErased => {}
+                _ => return false,
             }
         }
     }
     seen.len() == sig.bound_vars().len()
+        && !sig
+            .skip_binder()
+            .output()
+            .walk()
+            .filter_map(|a| a.as_region())
+            .any(|r| !r.is_erased())
 }
 
 // A caller needs the callee's interface, even when its body uses
@@ -522,7 +531,7 @@ fn signature(
         return Err((Type, at));
     }
     let bound = tcx.fn_sig(d).instantiate_identity().skip_norm_wip();
-    let signature = bound.skip_binder();
+    let signature = tcx.instantiate_bound_regions_with_erased(bound);
     if signature.inputs().len() != sig.decl.inputs.len() {
         return Err((Header, sig.span));
     }
@@ -535,7 +544,7 @@ fn signature(
         return Err((Generic, sig.span));
     }
     let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
-    if result.is_reference() {
+    if result.has_lifetimes() {
         return Err((Type, sig.decl.output.span()));
     }
     Ok(result)
@@ -867,9 +876,17 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             _ => return Err((Call, f.span)),
         };
+        let ty::FnDef(_, params) = *self.types.expr_ty(f).kind() else {
+            return Err((Call, f.span));
+        };
         Ok(Form::Call {
             path,
             definition,
+            parameters: if text.is_some() {
+                vec![]
+            } else {
+                self.parameters(id, params, f.span)?
+            },
             args,
             text,
         })

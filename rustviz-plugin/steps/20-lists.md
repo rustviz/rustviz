@@ -11,8 +11,8 @@ Use the successful compilation, ordinary successor, edit cuts,
 capacity and type rules of [whole values](13-wholes.md) and the
 [construction rule](14-construction.md). Use the pinned library of
 nightly-2026-05-01. Here first consider elements of the closed types
-of 13. The second argument below about loans will be needed for
-elements which contain references.
+of 13. The [argument about loans](20-borrowed-lists.md) extends these
+records to elements which contain references.
 
 Recognize the resolved standard macro with any written path and
 delimiter pair. Each invocation owns one bang. A written macro
@@ -133,7 +133,11 @@ a checked constant usize licenses a numerical length. On the
 ordinary path for String, `alloc/src/vec/spec_from_elem.rs` selects
 the general implementation. In `Vec::extend_with` the loop clones
 for positions before the last and the last takes the supplied
-String. At zero the supplied String drops there. At one there is
+String. The page says how many are clones and leaves their
+positions private. With no intervening event it can name the
+variable that supplied the String. With an intervening event the
+variable could have received another value, so use the input as
+the description. At zero the supplied String drops there. At one there is
 no clone. At a variable length explain the rule without predicting
 a count. Keep the caller move or copy even at zero. The drop inside
 the library has no triangle on the former owner's column. Its
@@ -155,7 +159,7 @@ callee internals and silent calculations still apply.
 In [lists](20/lists.rs) compare the two moves on line 8 with the
 two copies on line 14. The constants take positions zero and three
 on the second list. Both references to points leave its receipt
-alone. The only inputs to the last three constructions are one
+alone. The only inputs to repeat, zero and copies are one
 value and one length, even where the resulting length is zero.
 
 [Waiting for a list](20/waiting_for_list.rs) gives editable cuts.

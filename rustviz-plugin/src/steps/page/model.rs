@@ -1,7 +1,7 @@
 //! What belongs in a picture, before choosing coordinates. A word
 //! always names its evidence and the exact tokens to underline.
 use super::*;
-use crate::steps::words::{Borrowing, Claim};
+use crate::steps::words::{Borrowing, Claim, Supply};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
@@ -50,7 +50,7 @@ pub(super) struct Column {
     pub label: String,
     pub heading: Vec<Word>,
     pub scope: Option<(Site, Word)>,
-    pub invalid: Option<Fact>,
+    pub invalid: Vec<Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
     // Rows after the first and up to the last of each pair lie
     // between a change's mark and the change itself.
@@ -101,7 +101,12 @@ impl Arrow {
             Claim::CallBorrow { access, .. }
             | Claim::Returned { access, .. }
             | Claim::Borrow { access, .. }
-            | Claim::Release { access, .. } => Some(access),
+            | Claim::Release { access, .. }
+            | Claim::AssemblyEnd { access, .. }
+            | Claim::Contribute {
+                from: Supply::Address { access, .. },
+                ..
+            } => Some(access),
             _ => None,
         }
     }

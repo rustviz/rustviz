@@ -26,7 +26,11 @@ This lesson shows calls, moves, copies, reassignments and drops for
 and `()`. It tracks [whole values](steps/13-wholes.md) including tuples,
 local structs and enums, `Option`, `Box` and `Vec`. Follow the inputs of
 [a constructor](steps/14-construction.md) or start with an
-[empty vector](steps/15-vectors.md).
+[empty vector](steps/15-vectors.md). In [a list](steps/20-lists.md)
+such as `vec![a, b]` each name supplies a separate position.
+[References in a list](steps/20-borrowed-lists.md) can keep several
+owners borrowed. Compare the lines of a and b in
+[add_a_book](steps/20/lists.rs) before and after `v.len()`.
 
 The lesson also covers [immutable references and their copies](steps/10-shared.md),
 [borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),

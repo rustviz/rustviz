@@ -206,18 +206,19 @@ impl Scan<'_> {
             Form::Call {
                 path,
                 definition,
+                parameters,
                 args,
                 text,
             } => {
                 for arg in args {
                     self.expression(arg)?;
                 }
-                let borrowed = args.iter().any(|x| x.ty.is_reference());
+                let borrowed = args.iter().any(|x| x.ty.has_lifetimes());
                 let id = self.call(e, *path, definition, borrowed)?;
                 let arity = args.len() + usize::from(text.is_some());
                 ensure!(
                     matches!(&self.basis.events[id].action,
-                    Action::Call { format: None, args, .. } if args.len() == arity),
+                    Action::Call { format: None, args, parameters: groups, .. } if args.len() == arity && groups == parameters),
                     "wrong ordinary call"
                 );
                 return Ok(Some(id));

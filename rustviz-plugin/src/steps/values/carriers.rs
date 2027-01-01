@@ -31,8 +31,16 @@ impl Conflicts {
     }
 }
 
-pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<Shared> {
-    let mut shared = Shared::default();
+pub(super) fn predict(
+    f: &Function,
+    events: &[Event],
+    closes: &[Close],
+    forwarded: BTreeMap<Id, Vec<Forward>>,
+) -> Check<Shared> {
+    let mut shared = Shared {
+        forwarded,
+        ..Shared::default()
+    };
     if !f.bindings.iter().any(|b| b.ty.is_reference())
         && !events.iter().any(|e| matches!(e.action, Borrow { .. }))
     {
@@ -85,7 +93,12 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     },
                 );
                 operands.insert(id, Origin::Issue(id));
-                continue;
+                // A reborrow uses the old pointer now, even if no
+                // other binding ever receives the new address.
+                if parent.is_none() {
+                    continue;
+                }
+                (source.slot, *receipt)
             }
             Complete { call } => {
                 let Call { args, format, .. } = &events[*call].action else {
@@ -221,7 +234,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 pending[target.slot].access(&mut losses, id, Loss::Replace(id));
                 (target.slot, *receipt)
             }
-            Inspect { slot, receipt } => (*slot, *receipt),
+            Inspect { slot, receipt } if f.bindings[*slot].ty.is_reference() => (*slot, *receipt),
             Retire { slot } => {
                 retired.insert(*slot, id);
                 continue;
@@ -238,6 +251,8 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             }
         }
     }
+    super::enclosed::requirements(f, events, &mut shared)?;
+    super::enclosed::extend(events, &shared, &mut final_use);
     if final_use.keys().ne(shared.loans.keys()) {
         return Err(Error::Carrier);
     }
@@ -296,6 +311,12 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             .unwrap()
             .obstruct(issue, cause);
     }
+    super::enclosed::obstructions(f, events, &mut shared, closes, &losses);
+    // Intermediates on the way to a direct installation are never
+    // live at an editable cut. They establish continuity only.
+    shared
+        .enclosed
+        .retain(|&k, held| !matches!(held.by, Holder::Named{receipt,..} if receipt!=k));
     Ok(shared)
 }
 

@@ -221,7 +221,7 @@ fn dots(
 fn strokes(
     grid: &Grid,
     x: Px,
-    invalid: Option<Px>,
+    invalid: BTreeSet<Px>,
     states: BTreeMap<Px, Option<Access>>,
     col: &Column,
     strokes: Vec<Mark<'_>>,
@@ -235,7 +235,7 @@ fn strokes(
             stops.insert(y);
         }
     };
-    if let Some(y) = invalid {
+    for &y in &invalid {
         stop(y);
     }
     // Count all later declarations of this spelling. If one spans
@@ -325,13 +325,12 @@ fn strokes(
     }
     let mut lines = strokes.into_iter();
     for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
-        let state = states
-            .range(..=a)
-            .next_back()
-            .and_then(|(_, v)| *v)
-            .context("stroke outside lifetime")?;
+        let (&last, value) = states.range(..=a).next_back().context("missing dot")?;
+        let state = value.context("stroke outside lifetime")?;
         let state = match (hidden.range(..=a).next_back(), state) {
-            _ if invalid.is_some_and(|y| y <= a) => Access::None,
+            // No read of this receipt can follow a loss. The
+            // next dot either replaces the value or closes the slot.
+            _ if invalid.range(last..=a).next().is_some() => Access::None,
             (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
             _ => state,
         };
@@ -456,10 +455,7 @@ fn arrows(
                 "init_ref_param"
             } else if matches!(t.word.fact, Fact::Release(_)) {
                 "end_borrow"
-            } else if matches!(
-                t.word.claim,
-                Claim::Borrow { .. } | Claim::CallBorrow { .. }
-            ) {
+            } else if tracks::borrow(&t.word.claim).is_some() {
                 "borrow"
             } else if t.moves {
                 "move"
@@ -530,7 +526,9 @@ fn diamond(
     )?;
     let row = if let Some(event) = geo.sign(port, x, y)? {
         let t = &c.transfers[&event];
-        let identity = (t.from == port).then_some(&descriptor.identity);
+        // A return of a loan can also start here. Only the
+        // outgoing value carries the identity of this construction.
+        let identity = (t.from == port && event == id).then_some(&descriptor.identity);
         mark.caption()?
             .verify(grid, std::iter::once(&t.word).chain(identity))?;
         t.row
@@ -704,12 +702,9 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
         geo.joined_loans(slot, &mut states)?;
         let invalid = member
             .h
-            .shared
-            .references
-            .values()
-            .find(|r| r.slot == slot)
-            .and_then(|r| r.lost.map(|lost| geo.invalid(&member.h, r, lost)))
-            .transpose()?;
+            .obstacles(slot)
+            .map(|(issue, cause)| geo.invalid(&member.h, issue, cause))
+            .collect::<Result<BTreeSet<_>>>()?;
         strokes(
             grid,
             geo.columns[&slot],

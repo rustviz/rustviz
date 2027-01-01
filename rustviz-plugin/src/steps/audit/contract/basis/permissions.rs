@@ -10,6 +10,7 @@ impl Basis<'_> {
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
+        blocked: &BTreeMap<Id, history::Barrier>,
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
         for &blocks::Break { first, last, cut } in breaks {
@@ -53,19 +54,25 @@ impl Basis<'_> {
                     State::Full(id) => Some(id),
                     _ => None,
                 };
-                let invalid = full
-                    .and_then(|id| s.references.get(&id)?.lost)
-                    .filter(|loss| match *loss {
-                        Loss::Move(i)
-                        | Loss::Borrow(i)
-                        | Loss::Replace(i)
-                        | Loss::Activation(i)
-                        | Loss::Read(i)
-                        | Loss::SharedBorrow(i)
-                        | Loss::Reservation(i)
-                        | Loss::Update(i) => i < cut,
-                        Loss::Close(owner) => active.binary_search(&owner).is_err(),
-                    });
+                let past = |loss: &Loss| match *loss {
+                    Loss::Move(i)
+                    | Loss::Borrow(i)
+                    | Loss::Replace(i)
+                    | Loss::Activation(i)
+                    | Loss::Read(i)
+                    | Loss::SharedBorrow(i)
+                    | Loss::Reservation(i)
+                    | Loss::Update(i) => i < cut,
+                    Loss::Close(owner) => active.binary_search(&owner).is_err(),
+                };
+                let invalid = full.and_then(|id| {
+                    if let Some(b) = blocked.get(&id) {
+                        if b.bridge.map_or_else(|| past(&b.cause), |k| k < cut) {
+                            return Some(b.cause);
+                        }
+                    }
+                    s.references.get(&id)?.lost.filter(past)
+                });
 
                 // A deep access conflicts with either kind of place.
                 // Only a loan on the slot blocks shallow assignment.
@@ -126,6 +133,7 @@ impl Basis<'_> {
         s: &Sources,
         ends: &[LoanEnd],
         arguments: &BTreeMap<Id, Waiting>,
+        enclosed: &BTreeMap<Id, history::Held>,
     ) -> Result<BTreeMap<Id, Vec<Id>>> {
         let f = self.f;
         let mut expected = BTreeMap::new();
@@ -182,6 +190,24 @@ impl Basis<'_> {
                     "wrong reader at reservation"
                 );
                 seen.insert(issue);
+            }
+            for (&receipt, held) in enclosed.range(..id) {
+                let Holder::Named { slot, .. } = held.by else {
+                    continue;
+                };
+                if held.last <= id {
+                    continue;
+                }
+                for issue in &held.issues {
+                    if let Some(&until) = earlier.get(issue) {
+                        ensure!(
+                            held.last <= until
+                                && by_slot.insert(slot, receipt).is_none_or(|p| p == receipt),
+                            "conflicting earlier receipts"
+                        );
+                        seen.insert(*issue);
+                    }
+                }
             }
             ensure!(
                 seen.iter().eq(earlier.keys()),

@@ -91,6 +91,22 @@ impl Walk<'_, '_> {
                 }
             }
         }
+        for p in self.lifetimes.iter().filter(|p| p.live(i)) {
+            for &index in &self.interior[&p.local] {
+                if !earlier.contains(&index) {
+                    continue;
+                }
+                let slot = self
+                    .outline
+                    .named(p.local)
+                    .ok_or(bad(i, "anonymous earlier reader"))?;
+                let receipt = p.receipt.ok_or(bad(i, "no reader receipt"))?;
+                if names.insert(slot, receipt).is_some_and(|r| r != receipt) {
+                    return Err(bad(i, "two simultaneous receipts"));
+                }
+                observed.insert(index);
+            }
+        }
         if observed != earlier
             || h.shared
                 .at_reservation

@@ -330,6 +330,9 @@ An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
 such as `vec![a, b]`, follow each input at its own height.
 In [the examples](rustviz-plugin/steps/20/lists.rs), `vec![word; 3]`
 takes one String and makes two clones. Even `vec![word; 0]` takes word.
+A [list of references](rustviz-plugin/steps/20-borrowed-lists.md)
+can keep several owners borrowed. In `add_a_book` follow a and b
+through the call to `v.len()`. Both can move before v is dropped.
 
 A thick dashed arrow starts a mutable borrow or
 [reserves one for a call](rustviz-plugin/steps/16-exclusive.md).

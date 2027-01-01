@@ -13,7 +13,11 @@ fn even_two_matching_texts_need_the_right_element_and_length() {
         for (before, after) in [
             ("(element 0)", "(element 1)"),
             ("a moves into shelf", "b moves into shelf"),
-            ("makes 2 clones", "makes 3 clones"),
+            (
+                "Two of them are clones of word",
+                "Three of them are clones of word",
+            ),
+            ("clones of word", "clones of labels"),
             ("drops the supplied value", "keeps the supplied value"),
             ("(length)", "(element 1)"),
             ("with 4 elements", "with 3 elements"),
@@ -75,6 +79,89 @@ fn the_written_list_is_evidence_even_when_both_histories_change() {
             );
             records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
+        }
+    });
+}
+
+#[test]
+fn two_agreeing_histories_cannot_lose_an_inner_loan_or_a_later_conflict() {
+    with_compiler("20/borrowed_books", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        assert!(good.inventory.iter().all(|r| r.drawn));
+        publish(tcx, &file, &records, good).unwrap();
+        for (name, why) in [
+            ("add_a_book", "wrong lifetime requirements"),
+            ("take_one", "wrong last demand"),
+            ("another_list", "wrong lifetime obstruction"),
+            ("moving_the_list", "wrong permissions at break"),
+        ] {
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            let a = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
+            for h in [a, &mut proof.observed] {
+                match name {
+                    "add_a_book" => {
+                        assert_eq!(h.shared.enclosed.get_mut(&4).unwrap().issues.pop(), Some(7));
+                    }
+                    "take_one" => {
+                        h.shared
+                            .ends
+                            .iter_mut()
+                            .find(|l| l.issue == 12)
+                            .unwrap()
+                            .after = 13;
+                    }
+                    "another_list" => {
+                        assert_eq!(
+                            h.shared.blocked.get_mut(&7).unwrap().bridge.take(),
+                            Some(11)
+                        );
+                    }
+                    _ => {
+                        let g = h.gaps.iter_mut().find(|g| g.first == 23).unwrap();
+                        assert!(g.slots[0].demands.pop().is_some());
+                    }
+                }
+            }
+            let err = Facts::check(&file, r.written.as_ref().ok().unwrap(), proof)
+                .err()
+                .expect("wrong borrow accepted");
+            assert!(format!("{err:#}").contains(why), "{err:#}");
+        }
+    });
+}
+
+#[test]
+fn dates_and_suppliers_in_the_borrowed_list_picture_must_be_readable_back() {
+    with_compiler("20/keeping_books", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (old, new) in [
+            (
+                "push borrows b immutably.",
+                "push borrows b immutably until it returns.",
+            ),
+            (
+                "last keeps b borrowed immutably.",
+                "books keeps b borrowed immutably.",
+            ),
+            ("This borrow ends on L6.", "This borrow ends on L5."),
+            ("all 3 immutable borrows end", "both immutable borrows end"),
+            (
+                "◇1 still needs the reference.",
+                "◇2 still needs the reference.",
+            ),
+            ("You can assign books a new value.", "You can use books."),
+        ] {
+            let mut wrong = draw();
+            assert!(wrong.timeline_panel.contains(old), "{old}");
+            wrong.timeline_panel = wrong.timeline_panel.replace(old, new);
+            Document::parse(&wrong.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, wrong).is_err(), "{new}");
         }
     });
 }

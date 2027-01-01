@@ -277,6 +277,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Form::Call {
             path,
             definition: self.cx.def_path_str(id),
+            parameters: self.parameters(id, params, e.span)?,
             text: None,
             args,
         })

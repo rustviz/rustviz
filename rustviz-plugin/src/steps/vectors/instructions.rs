@@ -149,8 +149,13 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             Operand::Constant(c)
                 if c.user_ty.is_none()
                     && !c.span.from_expansion()
-                    && lowered::scalar(self.tcx, c.const_.ty()).is_some()
-                    && c.const_.try_to_scalar_int().is_some() =>
+                    && ((lowered::scalar(self.tcx, c.const_.ty()).is_some()
+                        && c.const_.try_to_scalar_int().is_some())
+                        || (matches!(c.const_.ty().kind(), ty::Ref(_, text, m) if text.is_str() && !m.is_mut())
+                            && matches!(
+                                c.const_,
+                                mir::Const::Val(mir::ConstValue::Slice { .. }, _)
+                            ))) =>
             {
                 Ok(())
             }

@@ -155,9 +155,10 @@ fn a_repeat_consumes_the_value_even_when_the_length_is_zero() {
     assert_eq!(copies[2]["mode"], "Copy");
     assert_eq!(copies[3]["mode"], "Copy");
     let text = panel("20/lists");
+    assert!(!text.contains("evaluates the value to repeat once"));
     for phrase in [
         "word moves into vec! for labels (value to repeat).",
-        "vec! makes 2 clones and puts the original String last.",
+        "labels now owns a Vec&lt;String&gt; with 3 elements. Two of them are clones of word.",
         "vec! drops the supplied value.",
         "count is copied into vec! for scores (length).",
     ] {
@@ -230,7 +231,137 @@ fn list_inputs_keep_their_own_children_and_closing_rows() {
         &[("Build", 39), ("DropThrough", 39), ("Store", 39)]
     );
     let text = panel("20/list_inputs");
-    assert!(text.contains("vec! makes one clone"));
+    assert!(text.contains("One of them is a clone of s."));
     assert!(text.contains("At length zero, vec! drops the String."));
     assert!(text.contains("vec! keeps the supplied value."));
+}
+
+#[test]
+fn a_list_keeps_several_loans_until_its_final_use() {
+    let rows = inside("20/keeping_books");
+    let add = history(&rows, "add");
+    let stored = &add["shared"]["enclosed"]["4"];
+    assert_eq!(stored["issues"], json!([2, 7]));
+    let before = gap(add, 5);
+    assert_eq!(before[0]["demands"][0]["issue"], 2);
+    assert!(before[1]["demands"].is_null());
+    for (slot, issue) in [(0, 2), (1, 7)] {
+        let due = &gap(add, 6)[slot]["demands"];
+        assert_eq!(
+            due,
+            &json!([{"issue":issue,"by":{"Named":{"slot":2,"receipt":4}}}])
+        );
+        let end = add["shared"]["ends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["issue"] == issue)
+            .unwrap();
+        assert_eq!(end["after"], 11);
+        assert_eq!(end["by"], json!({"Argument":{"operand":10,"call":12}}));
+        assert!(gap(add, 7)[slot]["demands"].is_null());
+    }
+    let later = history(&rows, "later_element");
+    assert_eq!(
+        gap(later, 25)[0]["demands"][0]["by"],
+        json!({"Element":{"operand":2,"build":8}})
+    );
+    let waiting = history(&rows, "later_argument");
+    assert_eq!(
+        gap(waiting, 35)[0]["demands"][0]["by"],
+        json!({"Argument":{"operand":2,"call":6}})
+    );
+    let last = history(&rows, "take_one");
+    assert_eq!(
+        gap(last, 13)[1]["demands"][0]["by"],
+        json!({"Named":{"slot":3,"receipt":9}})
+    );
+    let reserve = history(&rows, "reserve_twice");
+    assert_eq!(reserve["shared"]["at_reservation"]["9"], json!([4, 7]));
+    let xml = panel("20/keeping_books");
+    for required in [
+        "books keeps b borrowed immutably. This borrow ends on L6.",
+        "push borrows b immutably.",
+        "last keeps b borrowed immutably. This borrow ends on L13.",
+        "◇1 keeps a borrowed immutably. This borrow ends on L28.",
+        "read keeps a borrowed immutably. This borrow ends on L37.",
+        "all 3 immutable borrows end before push uses its mutable borrow",
+        "a stays borrowed, because books is still used.",
+        "◇1 still needs the reference.",
+    ] {
+        assert!(xml.contains(required), "{required}");
+    }
+    assert!(!xml.contains("push borrows b immutably until it returns"));
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let arrows = |line: &str| {
+        doc.descendants()
+            .filter(|n| {
+                n.attribute("data-rv-kind") == Some("arrow")
+                    && n.attribute("data-rv-line") == Some(line)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (mut borrowed, mut restored) = (0, 0);
+    for arrow in arrows("4").into_iter().chain(arrows("6")) {
+        match arrow.attribute("data-rv-event") {
+            Some("borrow") if arrow.attribute("data-rv-to-label") == Some("books") => borrowed += 1,
+            Some("end_borrow")
+                if matches!(arrow.attribute("data-rv-to-label"), Some("a" | "b")) =>
+            {
+                restored += 1
+            }
+            _ => continue,
+        }
+        assert!(arrow
+            .children()
+            .any(|n| n.attribute("stroke-dasharray") == Some("5 3")));
+    }
+    assert_eq!((borrowed, restored), (1, 2));
+    // The same syntax for two mutable pointers can mean different
+    // transfers. Read both from rustc, including the parent loan.
+    let pointers = history(&rows, "mutable_pointers");
+    assert_eq!(pointers["events"][8]["mode"], "Move");
+    assert_eq!(pointers["events"][9]["op"], "Borrow");
+    assert_eq!(pointers["shared"]["loans"]["9"]["parent"], 5);
+    let mut pair = arrows("119");
+    pair.retain(|n| n.attribute("data-rv-to-label") == Some("books"));
+    assert_eq!(pair.len(), 2);
+    assert_eq!(pair[0].attribute("data-rv-event"), Some("move"));
+    assert_eq!(pair[1].attribute("data-rv-event"), Some("borrow"));
+    assert!(pair[1]
+        .children()
+        .any(|n| n.attribute("stroke-dasharray") == Some("5 3")
+            && n.attribute("stroke-width") == Some("4")));
+}
+
+#[test]
+fn moves_at_both_ends_of_a_list_borrow() {
+    let rows = inside("20/keeping_books");
+    let src = include_str!("20/keeping_books.rs");
+    for (name, row, slot, edit, issue, after) in [
+        ("add", 6, 0, "a;", 4, 7),
+        ("add", 6, 1, "b;", 5, 7),
+        ("take_one", 13, 1, "b;", 12, 14),
+        ("empty_shelf", 18, 0, "a;", 17, 19),
+        ("later_element", 25, 0, "a;", 23, 29),
+        ("later_argument", 35, 0, "a;", 34, 38),
+    ] {
+        let h = history(&rows, name);
+        check_edit(src, h, row, slot, "take", edit, &[("E0505", row, issue)]);
+        check_edit(src, h, after, slot, "take", edit, &[]);
+    }
+    let refill = history(&rows, "refill_the_shelf");
+    check_edit(src, refill, 66, 2, "read", "&books;", &[("E0502", 65, 64)]);
+    check_edit(src, refill, 66, 2, "assign", "books = Vec::new();", &[]);
+    check_edit(src, refill, 67, 2, "read", "&books;", &[]);
+    let rows = inside("20/borrowed_books");
+    let src = include_str!("20/borrowed_books.rs");
+    let old = history(&rows, "another_list");
+    // Before the later definition an extra use cannot reach the
+    // move. After it even a read here would keep a borrowed too long.
+    check_edit(src, old, 102, 3, "read", "&old;", &[]);
+    check_edit(src, old, 103, 3, "read", "&old;", &[("E0505", 104, 100)]);
+    let xml = panel("20/borrowed_books");
+    assert!(xml.contains("Using old here would keep a borrowed across the move on L103."));
+    assert!(xml.contains("◇1 is complete, so this immutable borrow of a ends here."));
 }
