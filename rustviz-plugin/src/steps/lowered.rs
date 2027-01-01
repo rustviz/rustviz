@@ -213,9 +213,9 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     (locations, count.0)
 }
 
-// Only calls can join lifetime requirements. Count possible joins
-// before any loan replay. A whole-place Ref can introduce at most
-// one loan, each shared local can hold at most one set of loans.
+// In addition to alternative definitions, a single call can join
+// the requirements of more than one input. Each reference expression,
+// including a reborrow, introduces at most one new loan.
 fn witness_cells<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, span: usize) -> usize {
     let join = b.basic_blocks.iter().any(|bb| {
         matches!(&bb.terminator().kind,
@@ -226,9 +226,12 @@ fn witness_cells<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, span: usize) -> usize 
     if !join {
         return 0;
     }
-    let addresses = b.basic_blocks.iter().flat_map(|bb| &bb.statements).filter(|s|
-        matches!(&s.kind, S::Assign(a) if matches!(&a.1, Rvalue::Ref(_,_,p) if p.projection.is_empty()))
-    ).count();
+    let addresses = b
+        .basic_blocks
+        .iter()
+        .flat_map(|bb| &bb.statements)
+        .filter(|s| matches!(&s.kind, S::Assign(a) if matches!(&a.1, Rvalue::Ref(..))))
+        .count();
     let references = b.local_decls.iter().filter(|d| d.ty.is_ref()).count();
     references.saturating_mul(addresses).saturating_mul(span)
 }
@@ -250,9 +253,30 @@ fn size<'tcx>(
         .saturating_mul(paths)
         .saturating_add(input.subset_base.len());
     let (locations, counts) = counts(b);
-    // A local mutable pointer has one installation. At each row
-    // or instruction a carrier can visit each such base at most
-    // once. Charge even private pointers for the carrier count.
+    // A single supplier gives at most one chain. Across a choice
+    // each additional definition can add another incoming path
+    // even when the entire graph consists of shared references.
+    // Count these branches before following any chain.
+    let mut received = b.args_iter().collect::<BTreeSet<_>>();
+    let mut additional = 0usize;
+    let mut define = |place: Place<'tcx>| {
+        if let Some(target) = place.as_local() {
+            if b.local_decls[target].ty.is_ref() && !received.insert(target) {
+                additional = additional.saturating_add(1);
+            }
+        }
+    };
+    for block in b.basic_blocks.iter() {
+        for stmt in &block.statements {
+            if let S::Assign(a) = &stmt.kind {
+                define(a.0);
+            }
+        }
+        if let T::Call { destination, .. } = block.terminator().kind {
+            define(destination);
+        }
+    }
+    // Include the mutable part of all chains, as in 19.
     let mut bases = 0usize;
     let mut carriers = 0usize;
     // A final return leaves a destination of type ! in the table.
@@ -301,6 +325,7 @@ fn size<'tcx>(
             witnesses: witness_cells(tcx, b, locations.max(rows)),
             ancestry_cells: bases
                 .saturating_add(middle)
+                .saturating_add(additional)
                 .saturating_mul(carriers)
                 .saturating_mul(locations.max(rows)),
             loan_cells: facts

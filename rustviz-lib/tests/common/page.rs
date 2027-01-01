@@ -23,6 +23,7 @@ pub struct Gap {
     pub row: usize,
     pub full: bool,
     pub exclusive: bool,
+    pub may_be_empty: bool,
     pub borrowed_mutably: bool,
     pub borrowed_immutably: bool,
 }
@@ -1258,6 +1259,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         row,
                         full: read,
                         exclusive,
+                        may_be_empty: question.may_be_empty,
                         borrowed_mutably: question.active_mut,
                         borrowed_immutably: question.active_shared,
                     });

@@ -486,8 +486,8 @@ of `start` into a variable borrowed by `exclaim` in the caller.
 
 The [combined rule](rustviz-plugin/steps/36-with-19.md) applies
 per function. For example, a call may take a mutable borrow inside
-a choice. A local mutable reference and a choice in the same
-function are still outside.
+a choice. [A pointer across the decision](rustviz-plugin/steps/70-pointers.md)
+can still be needed once both arms have joined.
 In [announce](rustviz-plugin/steps/42/read_aloud.rs) the first
 `println!` needs `name` only on one arm.
 [Printing beside a choice](rustviz-plugin/steps/42-print.md)
@@ -534,6 +534,12 @@ arrive on either arm and [two loans](rustviz-plugin/steps/66-edges.md)
 reach the same call?
 Why is the [read on line 9](rustviz-plugin/steps/66/common_reads.rs)
 marked on [both visits](rustviz-plugin/steps/66-reads.md)?
+In [initials](rustviz-plugin/steps/67/two_strings.rs) which of the
+two strings does `r` point to? Try changing either string above the
+print and then below it. In
+[answer](rustviz-plugin/steps/67/the_other_arm.rs) you know that
+`r` points to `b` on line 14. Why would reading it there
+[keep a borrow of `a` alive](rustviz-plugin/steps/67-carriers.md)?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

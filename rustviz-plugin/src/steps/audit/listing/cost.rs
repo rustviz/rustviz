@@ -217,9 +217,9 @@ fn machine(
             }
         }
     }
-    // An output can join distinct loan sets only at a call
+    // An output can join distinct loan sets at a call
     // with at least two reference inputs. Recount its possible
-    // sources from all the whole-place addresses in the graph.
+    // sources from all the reference expressions in the graph.
     let mut joins = false;
     let mut addresses = 0usize;
     for block in body.basic_blocks.iter() {
@@ -236,10 +236,8 @@ fn machine(
         }
         for s in &block.statements {
             if let mir::StatementKind::Assign(assignment) = &s.kind {
-                if let mir::Rvalue::Ref(_, _, place) = assignment.1 {
-                    if place.projection.is_empty() {
-                        addresses = addresses.saturating_add(1);
-                    }
+                if let mir::Rvalue::Ref(..) = assignment.1 {
+                    addresses = addresses.saturating_add(1);
                 }
             }
         }
@@ -252,10 +250,38 @@ fn machine(
     } else {
         0
     };
+    // Count the definitions of each carrier, including entry.
+    // The grid already pays for the first of these. This charge
+    // is independent of which definitions any one path visits.
+    let mut writes = vec![0usize; body.local_decls.len()];
+    for step in body.basic_blocks.iter().flat_map(|b| &b.statements) {
+        let mir::StatementKind::Assign(pair) = &step.kind else {
+            continue;
+        };
+        if pair.0.projection.is_empty() {
+            let count = &mut writes[pair.0.local.index()];
+            *count = count.saturating_add(1);
+        }
+    }
+    for block in body.basic_blocks.iter() {
+        if let mir::TerminatorKind::Call { destination, .. } = &block.terminator().kind {
+            if destination.projection.is_empty() {
+                let count = &mut writes[destination.local.index()];
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+    let mut width = bases.saturating_add(middle);
+    for (local, decl) in body.local_decls.iter_enumerated() {
+        if decl.ty.is_ref() {
+            let paid = usize::from(local.index() == 0 || local.index() > body.arg_count);
+            width = width.saturating_add(writes[local.index()].saturating_sub(paid));
+        }
+    }
     let ancestry_cells = locations
         .max(rows)
         .saturating_mul(carriers)
-        .saturating_mul(bases.saturating_add(middle));
+        .saturating_mul(width);
     if let Some(chain) = program {
         ensure!(
             chain.size
