@@ -326,8 +326,12 @@ impl Loans<'_> {
                                 }
                                 _ => bail!("compatible loans"),
                             };
+                            // Read the date from the bytes of the
+                            // conflicting name, even inside a template.
+                            let line = file.lines.partition_point(|&p| p <= source.token.start);
+                            ensure!(line == source.token.first, "wrong borrow link");
                             links.push(source.token);
-                            (why, h.events[k].row, access.through)
+                            (why, line, access.through)
                         }
                         Loss::Read(k) => {
                             let (Action::Read {
@@ -585,6 +589,44 @@ impl Loans<'_> {
         Ok(())
     }
 
+    // Walk every family from the last sibling to the first, parents
+    // before children. Reversing gives children before parents and
+    // siblings in issue order. Traverse even a parent whose storage
+    // ends early. Its children still belong to the same family.
+    fn postorder(&self) -> Result<BTreeMap<Id, usize>> {
+        let h = self.h;
+        let mut children = BTreeMap::<_, Vec<Id>>::new();
+        for (&issue, loan) in &h.shared.loans {
+            let held = h.shared.arguments.get(&issue).and_then(|a| a.through);
+            ensure!(
+                held.is_none() || loan.parent.is_none(),
+                "two parents for a release"
+            );
+            children
+                .entry(loan.parent.or(held))
+                .or_default()
+                .push(issue);
+        }
+        let mut stack = children.remove(&None).unwrap_or_default();
+        let mut visited = Vec::new();
+        while let Some(k) = stack.pop() {
+            visited.push(k);
+            if let Some(branch) = children.remove(&Some(k)) {
+                stack.extend(branch);
+            }
+        }
+        ensure!(
+            visited.len() == h.shared.loans.len(),
+            "incomplete release order"
+        );
+        Ok(visited
+            .into_iter()
+            .rev()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect())
+    }
+
     // Separate trace identity for each release, even when the final
     // obligation and several other events share a line.
     fn releases(&self, c: &mut Contract) -> Result<()> {
@@ -595,7 +637,12 @@ impl Loans<'_> {
         let mut joined = BTreeSet::new();
         let mut ended = BTreeSet::new();
         let mut due = h.shared.ends.iter().peekable();
-        for (id, l) in h.shared.ends.iter().enumerate() {
+        let rank = self.postorder()?;
+        let mut display: Vec<_> = h.shared.ends.iter().enumerate().collect();
+        display.sort_by_key(|(_, e)| (e.after, rank[&e.issue]));
+        c.release_rank.resize(display.len(), 0);
+        for (position, (id, l)) in display.into_iter().enumerate() {
+            c.release_rank[id] = position;
             // Charge every end on this operation, including simultaneous
             // ones, before asking which of the issues so far remain.
             while let Some(e) = due.next_if(|e| e.after <= l.after) {
@@ -775,7 +822,7 @@ impl Loans<'_> {
                 // When multiple loans end at one return, only the
                 // final end dot can restore write access.
                 let still_waiting = mark.order == l.after
-                    && matches!(mark.words[0].fact,Fact::Release(other) if other<id);
+                    && matches!(mark.words[0].fact,Fact::Release(other) if c.release_rank[other] < c.release_rank[id]);
                 if (k..l.after).contains(&mark.order) || still_waiting {
                     ensure!(
                         matches!(mark.after, Some(Access::Read | Access::ReadWrite)),

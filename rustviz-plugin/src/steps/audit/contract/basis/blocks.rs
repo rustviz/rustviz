@@ -172,16 +172,11 @@ impl Scan<'_> {
         match &e.form {
             Form::Block(b) => return self.scope(b, false),
             Form::Borrow {
-                source, forward, ..
+                source,
+                access,
+                forward,
             } => {
-                let id = *self
-                    .operands
-                    .get(&source.token.start)
-                    .context("missing address")?;
-                ensure!(
-                    matches!(self.basis.events[id].action,Action::Borrow{source:p,..} if p==*source),
-                    "wrong address"
-                );
+                let id = self.address(*source, *access, source.token.first)?;
                 if let Some(step) = forward {
                     self.adjust(Some(id), *step, id + 1)?;
                 }
@@ -201,9 +196,28 @@ impl Scan<'_> {
             Form::Update { value, .. } | Form::Assign { value, .. } => {
                 self.expression(value)?;
             }
-            Form::Share(_) | Form::Load(_) | Form::Literal(_) | Form::Format { .. } => {}
+            Form::Format { args, .. } => {
+                for &source in args {
+                    self.address(source, history::Access::SHARED, e.ungrouped.last)?;
+                }
+            }
+            Form::Share(_) | Form::Load(_) | Form::Literal(_) => {}
         }
         Ok(None)
+    }
+
+    fn address(&self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
+        let id = *self
+            .operands
+            .get(&name.token.start)
+            .context("missing address")?;
+        let event = &self.basis.events[id];
+        ensure!(
+            matches!(event.action,Action::Borrow{source,access,..} if source==name && access==kind)
+                && event.row == dot,
+            "wrong address or borrow dot"
+        );
+        Ok(id)
     }
 
     fn adjust(&mut self, id: Option<Id>, step: Forwarding, cut: Id) -> Result<()> {

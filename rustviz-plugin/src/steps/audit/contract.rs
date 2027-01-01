@@ -155,6 +155,8 @@ pub(super) struct Contract {
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,
     pub transfers: BTreeMap<Id, Transfer>,
+    // History end index -> position among releases on the page.
+    pub release_rank: Vec<usize>,
     pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub builds: BTreeMap<Id, Diamond>,

@@ -1661,8 +1661,18 @@ fn even_two_matching_texts_must_explain_the_right_loan() {
         ("19/braces", " add still needs the reference.", ""),
         (
             "19/last_pointer",
+            "r was borrowed immutably on L7",
+            "What r points to was borrowed immutably on L7",
+        ),
+        (
+            "17/last_loan",
+            "price was borrowed immutably on L26",
+            "price was borrowed immutably on L28",
+        ),
+        (
+            "19/last_pointer",
+            "r was borrowed immutably on L7",
             "r was borrowed immutably on L9",
-            "What r points to was borrowed immutably on L9",
         ),
         (
             "19/borrowed_place",
@@ -1853,4 +1863,38 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
             assert!(format!("{err:#}").contains(reason), "{name}: {err:#}");
         });
     }
+}
+
+#[test]
+fn measured_tracks_have_to_realize_the_required_order_of_ends() {
+    with_compiler("19/call_ends", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        let mut bodies = members(&file, &records, &p, &BTreeMap::new()).unwrap();
+        let doc = Document::parse(&p.timeline_panel).unwrap();
+        let check = |bodies: &[Member<'_>]| {
+            let mut grid = Grid::new(&file);
+            code::inspect(
+                &file,
+                &Document::parse(&p.code_panel).unwrap(),
+                bodies,
+                &mut grid,
+                p.height as Px,
+            )
+            .unwrap();
+            marks::inspect(&doc, bodies, &mut grid, p.height as Px)
+        };
+        check(&bodies).unwrap();
+        // Both issues, their own endpoints and their own words still
+        // match. Only the two simultaneous returns exchange ranks.
+        let order = &mut bodies[0].contract.release_rank;
+        assert_eq!(order, &[1, 0]);
+        order.swap(0, 1);
+        let err = check(&bodies).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("effects out of order"),
+            "{err:#}"
+        );
+    });
 }

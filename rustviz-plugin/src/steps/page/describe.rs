@@ -154,7 +154,9 @@ impl Book<'_> {
             };
             let conflict = |i: Id, kind| {
                 let (site, through) = address(i);
-                (kind, h.events[i].row, site, through)
+                // The displayed arrow can belong to an entire format
+                // invocation. Cite the same operand we underline.
+                (kind, site.first, site, through)
             };
             let (cause, row, site, through) = match loss {
                 Loss::Move(i) => (Change::Move, h.events[i].row, argument(h, i), false),
@@ -341,6 +343,26 @@ struct Book<'a> {
     to: Vec<Destination>,
     builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
+    releases: &'a [Id],
+}
+
+// The history numbers simultaneous ends in issue order. Display
+// each family in postorder. In the lexicographic key a finished
+// path sorts after every continuation. Formatting borrows the
+// slot and also holds the loan behind its pointer.
+fn release_order(shared: &history::Shared) -> Vec<Id> {
+    let mut ids: Vec<_> = (0..shared.ends.len()).collect();
+    ids.sort_by_cached_key(|&id| {
+        let end = shared.ends[id];
+        let mut path: Vec<_> = shared.lineage(end.issue).collect();
+        if let Some(head) = shared.arguments.get(&end.issue).and_then(|a| a.through) {
+            path.extend(shared.lineage(head));
+        }
+        path.reverse();
+        path.push(usize::MAX);
+        (end.after, path)
+    });
+    ids
 }
 
 // A mark can lie above or below the row where its change happens.
@@ -406,8 +428,8 @@ fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
             Some(Loss::Replace(k) | Loss::Update(k)) => {
                 rows[r.slot].push((h.events[k].row, finish(assignment(h, k).0)));
             }
-            // Formatting dates this access by the end of the
-            // invocation. A pointer can be lost inside it already.
+            // The formatting dot is at completion. The sentence
+            // names the operand, where the loss can already occur.
             Some(Loss::SharedBorrow(k)) => {
                 rows[r.slot].push((argument(h, k).first, h.events[k].row));
             }
@@ -578,7 +600,9 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         .iter()
         .map(|end| (end.issue, end.after))
         .collect();
+    let releases = release_order(&h.shared);
     let mut book = Book {
+        releases: &releases,
         f,
         h,
         body: b,
@@ -802,10 +826,11 @@ impl Book<'_> {
 
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
         let mut brush = held(self.f, s);
-        for (id, end) in self.h.shared.ends.iter().enumerate() {
+        for (rank, &id) in self.releases.iter().enumerate() {
+            let end = self.h.shared.ends[id];
             if self.h.shared.loans[&end.issue].owner == s
                 && end.issue <= at.0
-                && at < (end.after, Some(id))
+                && at < (end.after, Some(rank))
             {
                 let Borrow { access, .. } = self.h.events[end.issue].action else {
                     unreachable!()
@@ -989,10 +1014,10 @@ impl Book<'_> {
         Some(word)
     }
 
-    fn release(&mut self, id: Id, end: &history::LoanEnd) {
+    fn release(&mut self, rank: usize, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
-        let after = self.access(owner, (end.after, Some(id)));
+        let after = self.access(owner, (end.after, Some(rank)));
         let direct = matches!(end.by, Holder::Argument { operand, .. } if operand == issue);
         // Test the state after the whole operation. Two arrows on
         // separate tracks can end at the very same return.
@@ -1062,7 +1087,7 @@ impl Book<'_> {
                 ) {
                     Brush::Missing
                 } else {
-                    self.access(s, (end.after, Some(id)))
+                    self.access(s, (end.after, Some(rank)))
                 };
                 dots.push(self.named(s, word.clone(), brush))
             }
@@ -1276,10 +1301,10 @@ impl Book<'_> {
         let mut discarded = f.discards.iter().map(|&s| last_byte(s));
         let mut closes = h.departures().peekable();
         let mut constants = construction::constants(h).into_iter().peekable();
-        let mut ends = h.shared.ends.iter().enumerate().peekable();
+        let mut ends = self.releases.iter().copied().enumerate().peekable();
         for id in 0..=h.events.len() {
-            while let Some((release, end)) = ends.next_if(|(_, end)| end.after < id) {
-                self.release(release, end);
+            while let Some((rank, release)) = ends.next_if(|&(_, k)| h.shared.ends[k].after < id) {
+                self.release(rank, release, &h.shared.ends[release]);
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {
                 while let Some((_, _, build, field)) =

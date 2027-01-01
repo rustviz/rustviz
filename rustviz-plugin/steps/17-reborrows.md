@@ -399,6 +399,26 @@ argument alone gives no evidence of a later use by name.
 No arrow returns a reference value. After a final
 move even a coincident end cannot restore the spent slot.
 
+Two separate ends after one operation have one date. Within
+that date show a loan before the loan it depends on. A borrow
+of the slot for printing also depends on the loan of the value
+behind the pointer. Each issue has at most one such parent,
+strictly earlier. Visit the trees in issue order, children in
+issue order, emitting a parent after its children. Filter this
+order to the ends due. Keep intermediate nodes even when their
+own restrictions have already ended. Thus in
+[append](19/call_ends.rs) the last use of `*r` by `push` comes
+before the release of v. In `across` the ends on p and x
+are ordered even though the middle slot has gone.
+
+This affects no question at a break. The history still numbers
+ties in issue order. For the page sort by paths from the root,
+a proper prefix last. This is the traversal above, since the
+first differing issue orders two branches. The reader instead
+walks the trees backwards and compares the measured tracks in
+the required order. For several ends at one place, only the
+last can remove the final obstacle there.
+
 A gap lists the holders, names the restricted place, and dates
 the last relevant end. Hiding changes which declaration the
 spelling selects. It leaves the date and its link in the older
@@ -472,9 +492,12 @@ An old pointer can also cease to be usable before or after the
 row that tells us why. An argument to formatting is borrowed by
 the time the next written argument is evaluated. The dot is on
 the invocation's last row. Until then the earlier exclusive
-pointer in `print_price` can already be unusable. Start at that
-written argument. For a capture in the format string this can
-be earlier than the actual borrow, as in the original rule.
+pointer in `print_price` can already be unusable. The sentence
+names the written argument on line 26. The dot stays on line 28.
+For a capture, cite the name in the format string. This can
+precede evaluation. Start fading at the written occurrence in
+both cases. The reader counts line starts up to the byte of
+the name required in the underline.
 Conversely the implicit read of `price` in `add_tax` must wait for the
 right side. It can appear high on the page. A loss at this read
 gets the same interval as a loss at the store. These are the

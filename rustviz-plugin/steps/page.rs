@@ -2898,3 +2898,67 @@ fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
         "Not drawn, because each uses `vec!` with elements: `filled`, `also_filled`, `with_inner_list`."
     ]));
 }
+
+#[test]
+fn a_format_conflict_cites_the_underlined_name_while_the_dot_marks_completion() {
+    for (example, name, dot, row, start, end) in [
+        ("17/last_loan", "price", "28", 26, 8, 13),
+        ("19/last_pointer", "r", "9", 7, 8, 9),
+        ("19/call_ends", "price", "32", 30, 19, 24),
+    ] {
+        let p = draw(example);
+        let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let reason = format!("{name} was borrowed immutably on L{row}, so you can’t use old.");
+        let line = marks(&doc, "line")
+            .find(|n| n.attribute("data-tooltip-text") == Some(&reason))
+            .unwrap();
+        let piece = json!([[row, start, end]]);
+        assert_eq!(details(line)["pieces"][3], piece);
+        for kind in ["dot", "arrow"] {
+            let issue = marks(&doc, kind).find(|&n| at(n, dot, name)).unwrap();
+            assert_eq!(details(issue)["pieces"][0], piece);
+        }
+    }
+}
+
+#[test]
+fn simultaneous_releases_show_children_before_parents_and_keep_sibling_order() {
+    let p = draw("19/call_ends");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["drawn"] == true));
+    let returns = |line| {
+        let mut dots = marks(&doc, "dot")
+            .filter(|n| n.attribute("data-rv-line") == Some(line))
+            .filter_map(|dot| {
+                Some((
+                    center(dot),
+                    details(dot)["items"][0]["fact"]["Release"].as_u64()?,
+                    dot,
+                ))
+            })
+            .collect::<Vec<_>>();
+        // A named end has a dot on each side. Use the receiving dot.
+        dots.sort_by_key(|&(y, ..)| y);
+        let mut ordered = Vec::new();
+        for (_, id, dot) in dots {
+            let label = dot.attribute("data-rv-label").unwrap();
+            if marks(&doc, "arrow").any(|a| {
+                a.attribute("data-rv-line") == Some(line)
+                    && a.attribute("data-rv-to-label") == Some(label)
+                    && details(a)["items"][0]["fact"]["Release"] == id
+            }) {
+                ordered.push((id, label));
+            }
+        }
+        ordered
+    };
+    // Each number is still the identity in the original trace.
+    assert_eq!(returns("4"), [(1, "r"), (0, "v")]);
+    assert_eq!(returns("14"), [(1, "r"), (3, "r"), (0, "x"), (2, "y")]);
+    // The intermediate pointer is already gone.
+    assert_eq!(returns("24"), [(2, "p"), (1, "x")]);
+}

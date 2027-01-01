@@ -485,6 +485,9 @@ is that of r itself. Extending the mutable loan of `*r` across
 this deep read would conflict. A shared access to the fixed
 pointer remains possible. The interval to the formatting dot is
 therefore faded on `old`, while the double line on r stays full.
+The cause on `old` names line 7, the underlined r. Line 9 is
+the completion of the invocation. It still dates the end of
+the borrow.
 In `append` the last actual demand from `view` ends at `len`
 but the reference can still be used before activation of `push`.
 The extra grouping leaves both dates fixed. In `change` compare
