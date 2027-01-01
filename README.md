@@ -461,6 +461,8 @@ In [cover](rustviz-plugin/steps/45/unkept.rs), which `String`s
 does Rust [drop at a semicolon](rustviz-plugin/steps/45-temporary.md)?
 In [basket](rustviz-plugin/steps/46/one_item.rs), trace the
 [empty vector](rustviz-plugin/steps/46-empty.md) and the item.
+One line goes around the block in [perhaps](rustviz-plugin/steps/21/perhaps.rs).
+[Which line](rustviz-plugin/steps/47-beside.md) answers just above the closing brace?
 In [two_names](rustviz-plugin/steps/43/one_visit.rs), compare
 the borrow just above lines 7 and 8. See how the page reader
 [checks the answers](rustviz-plugin/steps/43-contract.md)

@@ -1658,6 +1658,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "which_line",
+            include_str!("../../rustviz-plugin/steps/47/which_line.rs"),
+            (4, 0, 0),
+        ),
+        (
             "one_item",
             include_str!("../../rustviz-plugin/steps/46/one_item.rs"),
             (1, 0, 0),

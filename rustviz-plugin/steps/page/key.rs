@@ -762,17 +762,26 @@ fn the_result_can_wait_in_an_ordinary_column() {
         .filter(|n| n.attribute("data-rv-var") == Some(slot))
         .map(|n| (kind(n), forks::ways(n)))
         .collect::<Vec<_>>();
-    // The right leg passes the code of the first block before the
-    // second block starts. Its dashes precede the grey result.
+    // The right leg passes the first block before its own body.
+    // These dashes are pale even at the closing brace. Only the
+    // right leg carries a question above the next line.
+    let faded = super::marks(&doc, "rail")
+        .find(|n| n.attribute("data-rv-var") == Some(slot) && kind(*n) == "faded")
+        .unwrap();
     assert_eq!(
-        rails,
-        [
-            ("faded", 2),
-            ("full_privilege_uninit", 2),
-            ("result", 1),
-            ("result", 2)
-        ]
+        faded
+            .descendants()
+            .filter(|n| n.attribute("stroke-dasharray") == Some("4 3"))
+            .count(),
+        2
     );
+    assert!(super::marks(&doc, "line").any(|n| {
+        n.attribute("data-rv-var") == Some(slot)
+            && n.attribute("data-rv-line-end") == Some("17")
+            && kind(n) == "full_privilege_uninit"
+            && forks::ways(n) == 2
+    }));
+    assert_eq!(rails, [("faded", 2), ("result", 1), ("result", 2)]);
     assert!(super::marks(&doc, "connector").any(|n| {
         n.attribute("data-rv-var") == Some(slot) && kind(n) == "result" && forks::ways(n) == 3
     }));

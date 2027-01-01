@@ -323,3 +323,31 @@ fn two_temporary_strings_on_one_row_must_end_in_the_written_order() {
         "wrong occurrence on selected way",
     );
 }
+
+#[test]
+fn a_bypass_cannot_answer_on_the_closing_brace() {
+    with_compiler("47/which_line", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        let range = Document::parse(&page.timeline_panel)
+            .unwrap()
+            .descendants()
+            .find(|m| {
+                m.attribute("data-rv-kind") == Some("rail")
+                    && m.attribute("data-rv-label") == Some("parcel")
+                    && m.attribute("data-rv-ways") == Some("2")
+            })
+            .unwrap()
+            .range();
+        let ink = &page.timeline_panel[range.clone()];
+        let changed = ink.replacen(
+            r#"opacity="0.32""#,
+            r#"data-rv-state="partial_privilege""#,
+            1,
+        );
+        assert_ne!(changed, ink);
+        page.timeline_panel.replace_range(range, &changed);
+        assert!(publish(tcx, &file, &records, page).is_err());
+    });
+}

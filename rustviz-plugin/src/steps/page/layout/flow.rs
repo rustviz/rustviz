@@ -89,8 +89,8 @@ impl Links {
                     .collect::<BTreeMap<_, _>>()
             })
             .collect::<Vec<_>>();
-        // A question belongs to its own arm. The independent
-        // line beside it may be settled too, as beside `} else {`.
+        // The row start has to belong to this arm. A closing
+        // brace can end one body and start the next on that row.
         let mut doubts = BTreeMap::new();
         for e in self.edges {
             let Edge {
@@ -121,6 +121,18 @@ impl Links {
                             .filter(|(_, w)| w & pen.ways == 0)
                             .map(|&(row, _)| (row - 1, row)),
                     );
+                    if let Some(arm) = branches.legs.get(&pen.ways) {
+                        // (mark, change] is a set of row starts.
+                        // Only starts after entry and through the
+                        // last row of a body belong to the arm.
+                        match arm.body {
+                            None => spans.push((0, usize::MAX)),
+                            Some(body) => {
+                                spans.push((0, body.first));
+                                spans.push((body.last, usize::MAX));
+                            }
+                        }
+                    }
                     Connections::new(rows, spans, declarations[slot])
                 })
             });

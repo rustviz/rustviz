@@ -1782,9 +1782,10 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
 
 #[test]
 fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
-    for (source, kind, ways, usable) in [
-        ("29/flip", "connector", "3", true),
-        ("29/ticket_back", "rail", "2", false),
+    for (source, kind, ways, usable, pale) in [
+        ("29/flip", "connector", "3", true, false),
+        ("29/ticket_back", "rail", "2", false, true),
+        ("47/which_line", "rail", "2", false, false),
     ] {
         with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
@@ -1800,13 +1801,18 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
                     e.attribute("data-rv-kind") == Some(kind)
                         && e.attribute("data-rv-label") == Some("r")
                         && e.attribute("data-rv-ways") == Some(ways)
-                        && e.attribute("data-rv-state") == Some(if usable { full } else { lost })
+                        && e.attribute("data-rv-state")
+                            == (!pale).then_some(if usable { full } else { lost })
+                        && e.attribute("opacity") == pale.then_some("0.32")
+                        && (!pale || p.timeline_panel[e.range()].contains("stroke-dasharray"))
                 })
                 .last()
                 .unwrap();
-            // Start the dashes at the literal on the last leg, or keep
-            // the double line after the move on the middle leg. These
-            // are legal SVG strokes. Every answer at a break survives.
+            // Start the dashes at the literal on the last leg, or
+            // continue the solid line after a move. In ticket_back
+            // the same dashes are now pale, even beside the brace.
+            // In held the row of the ')' is inside the arm.
+            // These are legal SVG strokes. Every answer survives.
             let double = r#"stroke-width="1.6""#;
             let dashes = r#"stroke-width="1.6" stroke-dasharray="4 3""#;
             let range = part.range();
@@ -1822,7 +1828,11 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
             Document::parse(&p.timeline_panel).unwrap();
             let err = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
-                format!("{err:#}").contains("wrong data-rv-state"),
+                format!("{err:#}").contains(if pale {
+                    "missing stroke-dasharray"
+                } else {
+                    "wrong data-rv-state"
+                }),
                 "{err:#}"
             );
         });

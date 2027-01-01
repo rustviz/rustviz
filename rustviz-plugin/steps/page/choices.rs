@@ -99,16 +99,16 @@ fn read_the_two_lines_beside_the_same_text() {
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
     let tracks = last_tracks(&code);
-    // On the other arm's code, the line is only a connection.
-    // Beside punctuation look for the state of each way there.
+    // Only the arm containing the row start gives an answer.
+    // On the closing brace of the if, the else has not begun.
     for (row, left, right) in [
         (8, Some("full_privilege"), None),
-        (9, Some("partial_privilege"), Some("full_privilege")),
-        (10, Some("full_privilege"), Some("full_privilege")),
+        (9, Some("partial_privilege"), None),
+        (10, Some("full_privilege"), None),
         (11, None, Some("full_privilege")),
         (12, None, Some("full_privilege")),
-        (13, Some("full_privilege"), Some("full_privilege_uninit")),
-        (14, Some("full_privilege"), Some("full_privilege_uninit")),
+        (13, None, Some("full_privilege_uninit")),
+        (14, None, Some("full_privilege_uninit")),
     ] {
         let before = tracks[row - 1];
         for (ways, state) in [("1", left), ("2", right)] {
@@ -197,4 +197,37 @@ fn an_entry_release_is_not_the_next_assignment() {
         assert_eq!(facts(at, "ReleaseAt"), count);
         assert_eq!(facts(store, "At"), 1);
     }
+}
+
+#[test]
+fn beside_a_skip_or_a_one_line_arm() {
+    let page = draw("47/which_line");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (name, ways) in [("parcel", "2"), ("item", "1"), ("item", "4")] {
+        let mut found = false;
+        for line in marks(&doc, "rail").chain(marks(&doc, "line")).filter(|m| {
+            m.attribute("data-rv-ways") == Some(ways) && m.attribute("data-rv-label") == Some(name)
+        }) {
+            assert_eq!(line.attribute("data-rv-kind"), Some("rail"));
+            assert_eq!(line.attribute("opacity"), Some("0.32"));
+            assert!(!line.has_attribute("data-rv-state"));
+            found = true;
+        }
+        assert!(found, "{name} on {ways}");
+    }
+    for (name, ways, after, before) in [("parcel", "1", "5", "7"), ("item", "2", "16", "17")] {
+        assert!(
+            marks(&doc, "line").any(|n| n.attribute("data-rv-ways") == Some(ways)
+                && n.attribute("data-rv-label") == Some(name)
+                && n.attribute("data-rv-state") == Some("full_privilege_uninit")
+                && n.attribute("data-rv-line") == Some(after)
+                && n.attribute("data-rv-line-end") == Some(before)
+                && n.attribute("data-tooltip-text")
+                    .unwrap()
+                    .contains(&format!("{name} moved on L{after}")))
+        );
+    }
+    let src = include_str!("../47/which_line.rs");
+    change(src, 6, "let _ = &parcel;", &[("E0382", 6, 5)]);
+    change(src, 17, "let _ = &item; }", &[("E0382", 17, 16)]);
 }

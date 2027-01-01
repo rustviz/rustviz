@@ -13,6 +13,11 @@ use std::collections::{BTreeSet, VecDeque};
 
 pub(super) type Ways = u64;
 
+pub(super) struct Arm {
+    pub word: Word,
+    pub body: Option<Site>,
+}
+
 pub(super) struct Branches {
     pub root: Trail,
     // A change can wait on one visit and already be settled on
@@ -22,7 +27,7 @@ pub(super) struct Branches {
     pub code: BTreeSet<(usize, Ways)>,
     pub gaps: BTreeMap<usize, Ways>,
     pub drops: BTreeMap<(Slot, Fact), Ways>,
-    pub legs: BTreeMap<Ways, Word>,
+    pub legs: BTreeMap<Ways, Arm>,
     pub lost: BTreeMap<Fact, BTreeSet<Slot>>,
 }
 
@@ -632,7 +637,7 @@ struct Fold {
     gaps: BTreeMap<(Slot, usize), (Vec<Interval>, States)>,
     gap_paths: BTreeMap<usize, Ways>,
     drops: BTreeMap<(Slot, Fact), Ways>,
-    legs: BTreeMap<Ways, Word>,
+    legs: BTreeMap<Ways, Arm>,
     lost: BTreeMap<Fact, BTreeSet<Slot>>,
 }
 
@@ -670,8 +675,8 @@ pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
 }
 
 impl Fold {
-    // Punctuation alone leaves a settled connection alone, as
-    // does a closing brace followed only by "else" and a brace.
+    // A word of another arm may share the last row of this
+    // body. Count it even if this arm occupies the row start.
     fn body_rows(&mut self, file: &File, arm: &history::Arm, ways: Ways) {
         use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
         let pattern = match arm.label {
@@ -933,7 +938,10 @@ impl Fold {
                         let (claim, token) = entrance(file, &fork, i);
                         self.legs.insert(
                             arm.ways,
-                            Word::new(Fact::Way(fork.test.start, i), claim, token),
+                            Arm {
+                                word: Word::new(Fact::Way(fork.test.start, i), claim, token),
+                                body: fork.arms[i].body,
+                            },
                         );
                         for (&s, &width) in &arm.widths {
                             let before = if let Some(b) = f.bindings.get(s) {
