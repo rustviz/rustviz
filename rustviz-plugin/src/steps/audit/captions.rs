@@ -479,7 +479,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     "wrong return"
                 ),
                 BorrowKind::Mutable => ensure!(!still && text==format!("{call} has returned, so this mutable borrow of {target} ends here."),"wrong mutable end"),
-                BorrowKind::Reserved => ensure!(!still && text==format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),"wrong activation"),
+                BorrowKind::Reserved => ensure!(!still && text==format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),"wrong activation"),
             }
         }
         Claim::ReferenceResult {
@@ -650,18 +650,25 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             line,
             hidden,
         } => {
-            let prefix = match cause {
-                Change::Move => "moved",
-                Change::Assignment => "was reassigned",
-                Change::End => "went out of scope",
-                Change::Borrow => "was borrowed mutably",
-                Change::Activation => "was borrowed exclusively",
+            let (reason, rest) = text
+                .split_once(&format!(" on L{line}, so you can’t use {name}"))
+                .context("wrong invalidation date or binding")?;
+            let valid = match cause {
+                Change::Move => reason == format!("{owner} moved"),
+                Change::Assignment => reason == format!("{owner} was reassigned"),
+                Change::End => reason == format!("{owner} went out of scope"),
+                Change::Activation { method, at } if at < line => {
+                    reason
+                        == format!(
+                            "{method} borrowed {owner} mutably once its arguments were ready,"
+                        )
+                }
+                Change::Activation { at, .. } => {
+                    at == line && reason == format!("{owner} was borrowed mutably")
+                }
+                Change::Borrow => reason == format!("{owner} was borrowed mutably"),
             };
-            let rest = text
-                .strip_prefix(&format!(
-                    "{owner} {prefix} on L{line}, so you can’t use {name}"
-                ))
-                .context("wrong invalidation")?;
+            ensure!(valid, "wrong cause of lost use");
             let rest = if *mutable {
                 rest.strip_prefix("’s old value")
                     .context("wrong value of mutable binding")?

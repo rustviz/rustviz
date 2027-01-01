@@ -741,8 +741,18 @@ impl Contract {
                                     && matches!(h.events[after].action,Action::Complete { call:c } if c==call),
                                 "wrong activation"
                             );
-                            links.push(Self::last_token(f, h, after)?);
-                            (Why::Activation, h.events[after].row)
+                            let token = Self::last_token(f, h, after)?;
+                            let (name, site) =
+                                self.calls.get(&call).context("activation without a call")?;
+                            ensure!(*site == token, "wrong method for activation");
+                            links.push(token);
+                            (
+                                Why::Activation {
+                                    method: name.clone(),
+                                    at: grid.visible(token.first),
+                                },
+                                h.events[after].row,
+                            )
                         }
                         Loss::Close(s) => {
                             ensure!(s == x, "wrong end of storage");

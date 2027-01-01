@@ -3,6 +3,76 @@
 use super::*;
 
 #[test]
+fn a_result_can_still_be_read_during_the_arguments_of_a_mutable_call() {
+    let src = include_str!("48/ready.rs");
+    let rows = checked("48/ready");
+    let h = &rows[1]["values"]["Ok"];
+    check_edit(src, h, 8, 2, "read", "let earlier = r;", &[]);
+    check_edit(src, h, 11, 2, "read", "let after = r;", &[("E0502", 7, 6)]);
+    check_edit(
+        src,
+        h,
+        12,
+        2,
+        "read",
+        "let later = r;",
+        &[("E0502", 7, 6), ("E0502", 11, 6)],
+    );
+    let src = include_str!("48/same_row.rs");
+    let rows = checked("48/same_row");
+    check_edit(
+        src,
+        &rows[0]["values"]["Ok"],
+        6,
+        1,
+        "read",
+        "let copy = old;",
+        &[("E0502", 5, 4)],
+    );
+    let h = &rows[1]["values"]["Ok"];
+    check_edit(
+        src,
+        h,
+        12,
+        1,
+        "read",
+        "let copy = view;",
+        &[("E0502", 10, 9)],
+    );
+    check_edit(
+        src,
+        h,
+        12,
+        1,
+        "assign",
+        "view = \"new\"; let copy = view;",
+        &[],
+    );
+    let src = include_str!("48/ready_values.rs");
+    let rows = checked("48/ready_values");
+    check_edit(
+        src,
+        &rows[0]["values"]["Ok"],
+        8,
+        1,
+        "read",
+        "let copy = before;",
+        &[("E0502", 5, 4)],
+    );
+    let h = &rows[1]["values"]["Ok"];
+    check_edit(src, h, 13, 2, "read", "let save = view;", &[]);
+    check_edit(
+        src,
+        h,
+        16,
+        2,
+        "read",
+        "let save = view;",
+        &[("E0502", 12, 11)],
+    );
+}
+
+#[test]
 fn a_call_and_a_binding_of_the_same_name_keep_the_original_loan() {
     for (example, src, body, row, slot, read, site) in [
         (

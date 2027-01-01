@@ -63,6 +63,74 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn the_dashes_name_the_call_when_the_last_argument_comes_later() {
+    for (case, slot, owner, method, receiver, start, col, finish, mutable) in [
+        ("ready", "r", "y", "push_str", 7, 7, 6, 10, false),
+        ("same_row", "old", "s", "push_str", 5, 5, 6, 5, false),
+        ("same_row", "view", "s", "push_str", 10, 11, 9, 11, true),
+        (
+            "ready_values",
+            "before",
+            "values",
+            "push",
+            5,
+            5,
+            11,
+            7,
+            false,
+        ),
+        (
+            "ready_values",
+            "view",
+            "s",
+            "push_str()",
+            12,
+            12,
+            6,
+            15,
+            true,
+        ),
+    ] {
+        let page = draw(&format!("48/{case}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let binding = if mutable {
+            format!("{slot}’s old value")
+        } else {
+            slot.into()
+        };
+        let what = if start == finish {
+            format!("{owner} was borrowed mutably")
+        } else {
+            format!("{method} borrowed {owner} mutably once its arguments were ready,")
+        };
+        let prefix = format!("{what} on L{finish}, so you can’t use {binding}.");
+        let word = method.strip_suffix("()").unwrap_or(method);
+        let token = json!([[start, col, col + word.len()]]);
+        let line = finish.to_string();
+        let dash = marks(&doc, "line").find(|&n| at(n, &line, slot)).unwrap();
+        let cause = dash.attribute("data-tooltip-text").unwrap();
+        assert!(cause.starts_with(&prefix), "{cause}");
+        assert_eq!(
+            details(dash)["pieces"].as_array().unwrap().last(),
+            Some(&token)
+        );
+        if receiver != finish {
+            let wait=format!("{method} reserves a mutable borrow of {owner}. The reservation still allows reads.");
+            let release=format!("{method} borrows {owner} mutably for the call. That borrow ends when {method} returns.");
+            for (row, caption) in [(receiver, wait), (finish, release)] {
+                let date = row.to_string();
+                assert!(
+                    marks(&doc, "arrow")
+                        .any(|a| a.attribute("data-rv-line") == Some(date.as_str())
+                            && a.attribute("data-tooltip-text") == Some(caption.as_str())),
+                    "{case} {caption}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_call_has_one_distinct_label_on_all_its_signs_and_arrows() {
     fn check(case: &str, src: &str, names: &[(&str, usize, usize)]) {
         let page = draw(&format!("47/{case}"));
@@ -200,7 +268,7 @@ fn the_dashes_follow_the_first_conflict_of_a_required_input() {
             "kept_slice",
             "copy",
             "11",
-            "y was borrowed exclusively on L11",
+            "push_str borrowed y mutably once its arguments were ready, on L11",
             [8, 6, 14],
         ),
         (
@@ -214,7 +282,7 @@ fn the_dashes_follow_the_first_conflict_of_a_required_input() {
             "second_view",
             "copy",
             "13",
-            "s was borrowed exclusively on L13",
+            "s was borrowed mutably on L13",
             [13, 6, 14],
         ),
         (
@@ -2397,7 +2465,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     assert_eq!(dots[2].1["items"][0]["fact"], json!({"Release":1}));
     assert_eq!(
         dots[2].1["items"][0]["text"],
-        "The borrow of values becomes exclusive for the call and ends when push returns."
+        "push borrows values mutably for the call. That borrow ends when push returns."
     );
     let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
     assert_eq!(
@@ -2416,7 +2484,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     );
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
-        "s was borrowed exclusively on L21, so you can’t use old."
+        "push_str borrowed s mutably once its arguments were ready, on L21, so you can’t use old."
     );
     assert_eq!(
         details(line("25", "s"))["items"][0]["text"],
@@ -2489,7 +2557,7 @@ fn the_first_loss_names_the_conflicting_owner_and_keeps_both_links() {
     for name in ["r", "q"] {
         let lost = stroke("13", name);
         assert_eq!(lost.attribute("data-tooltip-text").unwrap(),
-            format!("b was borrowed exclusively on L13, so you can’t use {name}. By either’s signature, using {name} would keep a and b borrowed."));
+            format!("b was borrowed mutably on L13, so you can’t use {name}. By either’s signature, using {name} would keep a and b borrowed."));
         let link = details(lost);
         assert_eq!(link["pieces"][2][0][0], 10);
         assert_eq!(link["pieces"][4][0][0], 10);

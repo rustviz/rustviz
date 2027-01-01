@@ -8,6 +8,70 @@ fn first(s: &mut String, old: &str, new: &str) {
     *s = s.replacen(old, new, 1);
 }
 
+fn reject_word_change(case: &str, original: &str, changed: &str) {
+    with_compiler(case, |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        assert!(
+            page.timeline_panel.matches(original).count() >= 2,
+            "{original}"
+        );
+        page.timeline_panel = page.timeline_panel.replace(original, changed);
+        Document::parse(&page.timeline_panel).unwrap();
+        assert!(publish(&file, &records, page).is_err(), "{changed}");
+    });
+}
+
+#[test]
+fn the_method_and_the_activation_date_must_agree_with_the_call() {
+    for (case, from, to) in [
+        (
+            "ready",
+            "push_str borrowed y mutably once its arguments were ready, on L10",
+            "push_str borrowed y mutably once its arguments were ready, on L7",
+        ),
+        (
+            "ready",
+            "push_str borrowed y mutably once its arguments were ready, on L10",
+            "y was borrowed mutably on L10",
+        ),
+        (
+            "ready",
+            "push_str borrows y mutably for the call.",
+            "push_str borrows x mutably for the call.",
+        ),
+        (
+            "ready",
+            "That borrow ends when push_str returns.",
+            "That borrow ends when pair returns.",
+        ),
+        (
+            "same_row",
+            "s was borrowed mutably on L11",
+            "s was borrowed mutably on L10",
+        ),
+        (
+            "same_row",
+            "s was borrowed mutably on L11",
+            "push_str borrowed s mutably once its arguments were ready, on L11",
+        ),
+        (
+            "ready_values",
+            "push_str() borrowed s mutably",
+            "push_str borrowed s mutably",
+        ),
+        (
+            "ready_values",
+            "push borrowed values mutably",
+            "len borrowed values mutably",
+        ),
+    ] {
+        reject_word_change(&format!("48/{case}"), from, to);
+    }
+}
+
 #[test]
 fn matching_names_need_parentheses_even_when_all_wording_agrees() {
     for (case, original, changed) in [
@@ -24,19 +88,7 @@ fn matching_names_need_parentheses_even_when_all_wording_agrees() {
         ("same_number", "crate::take", "crate::take()"),
         ("same_number", "println!", "println!()"),
     ] {
-        with_compiler(&format!("47/{case}"), |tcx| {
-            let mut file = File::select(tcx, None).unwrap();
-            let mut records = read(tcx, &mut file);
-            evidence(tcx, &file, &mut records, Trace::Page);
-            let mut page = page::render(&file, &records);
-            assert!(
-                page.timeline_panel.matches(original).count() >= 2,
-                "{original}"
-            );
-            page.timeline_panel = page.timeline_panel.replace(original, changed);
-            Document::parse(&page.timeline_panel).unwrap();
-            assert!(publish(&file, &records, page).is_err(), "{changed}");
-        });
+        reject_word_change(&format!("47/{case}"), original, changed);
     }
 }
 
@@ -1225,8 +1277,8 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
         for (find, replace) in [
             ("format! borrows view immutably", "format! moves view"),
             (
-                "words was borrowed exclusively on L49",
-                "words was borrowed exclusively on L47",
+                "push borrowed words mutably once its arguments were ready, on L49",
+                "push borrowed words mutably once its arguments were ready, on L47",
             ),
             (
                 r#"stroke-width="4" stroke-dasharray="5 3""#,
@@ -1238,12 +1290,12 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
             ),
             ("reserves a mutable borrow", "takes an immutable borrow"),
             (
-                "becomes exclusive for the call",
-                "is exclusive from the beginning",
+                "mutably for the call. That borrow ends",
+                "mutably from the start. That borrow ends",
             ),
             (
-                "s was borrowed exclusively on L21",
-                "s was borrowed exclusively on L18",
+                "push_str borrowed s mutably once its arguments were ready, on L21",
+                "push_str borrowed s mutably once its arguments were ready, on L18",
             ),
             ("You can replace r.", "You can move r."),
             ("read or write through r", "only read through r"),
@@ -1848,7 +1900,7 @@ fn one_exclusive_use_cannot_stand_in_for_another_on_a_result() {
         publish(&file, &records, draw()).unwrap();
         for (from, to) in [
             (
-                "b was borrowed exclusively on L13",
+                "b was borrowed mutably on L13",
                 "a was borrowed mutably on L14",
             ),
             (

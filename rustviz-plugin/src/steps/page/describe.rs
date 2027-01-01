@@ -159,7 +159,17 @@ impl Book<'_> {
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope)),
                 Loss::Borrow(i) => (Change::Borrow, h.events[i].row, argument(h, i)),
-                Loss::Activation(i) => (Change::Activation, h.events[i - 1].row, body.calls[&i].1),
+                Loss::Activation(i) => {
+                    let (method, site) = &body.calls[&i];
+                    (
+                        Change::Activation {
+                            method: method.clone(),
+                            at: lines.number(site.first),
+                        },
+                        h.events[i - 1].row,
+                        *site,
+                    )
+                }
             };
             let Borrow { source, .. } = h.events[k].action else {
                 unreachable!()

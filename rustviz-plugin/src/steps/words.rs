@@ -245,13 +245,13 @@ pub enum Referent {
     Literal,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Change {
     Move,
     Assignment,
     End,
     Borrow,
-    Activation,
+    Activation { method: String, at: usize },
 }
 
 /// A written `&mut` excludes readers immediately. A reservation
@@ -673,7 +673,7 @@ impl Claim {
                 match access.kind {
                     BorrowKind::Shared => format!("{call} has returned, so {}", end_of_borrow(&target, *still)),
                     BorrowKind::Mutable => format!("{call} has returned, so this mutable borrow of {target} ends here."),
-                    BorrowKind::Reserved => format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),
+                    BorrowKind::Reserved => format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),
                 }
             }
             ReferenceResult {
@@ -852,11 +852,15 @@ impl Claim {
                 hidden,
             } => {
                 let change = match cause {
-                    Change::Move => "moved",
-                    Change::Assignment => "was reassigned",
-                    Change::End => "went out of scope",
-                    Change::Borrow => "was borrowed mutably",
-                    Change::Activation => "was borrowed exclusively",
+                    Change::Move => format!("{owner} moved"),
+                    Change::Assignment => format!("{owner} was reassigned"),
+                    Change::End => format!("{owner} went out of scope"),
+                    Change::Activation { method, at } if at != line => {
+                        format!("{method} borrowed {owner} mutably once its arguments were ready,")
+                    }
+                    Change::Borrow | Change::Activation { .. } => {
+                        format!("{owner} was borrowed mutably")
+                    }
                 };
                 let detail = via.as_ref().map_or_else(String::new, |(call, owners)| {
                     let what = if *mutable { "that value" } else { name };
@@ -865,7 +869,7 @@ impl Claim {
                         list(owners)
                     )
                 });
-                let mut sentence = format!("{owner} {change} on L{line}, so you can’t use {name}");
+                let mut sentence = format!("{change} on L{line}, so you can’t use {name}");
                 if *mutable {
                     sentence.push_str("’s old value");
                 }
@@ -1214,6 +1218,20 @@ mod tests {
             .say()
         };
         assert_eq!(expired(Change::Move), "x moved on L9, so you can’t use r.");
+        assert_eq!(
+            expired(Change::Activation {
+                method: "push_str".into(),
+                at: 9
+            }),
+            "x was borrowed mutably on L9, so you can’t use r."
+        );
+        assert_eq!(
+            expired(Change::Activation {
+                method: "push_str".into(),
+                at: 7
+            }),
+            "push_str borrowed x mutably once its arguments were ready, on L9, so you can’t use r."
+        );
         assert_eq!(
             expired(Change::Assignment),
             "x was reassigned on L9, so you can’t use r."

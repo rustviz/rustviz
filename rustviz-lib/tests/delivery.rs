@@ -600,6 +600,21 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "ready",
+            include_str!("../../rustviz-plugin/steps/48/ready.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_row",
+            include_str!("../../rustviz-plugin/steps/48/same_row.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "ready_values",
+            include_str!("../../rustviz-plugin/steps/48/ready_values.rs"),
+            (2, 0, 0),
+        ),
+        (
             "same_number",
             include_str!("../../rustviz-plugin/steps/47/same_number.rs"),
             (5, 0, 0),

@@ -811,7 +811,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     } else if sentence.contains(" was reassigned on L") {
                         "E0506"
                     } else if sentence.contains(" was borrowed mutably on L")
-                        || sentence.contains(" was borrowed exclusively on L")
+                        || sentence.contains(" mutably once its arguments were ready, on L")
                     {
                         "E0502"
                     } else {
@@ -827,6 +827,21 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     let (_, denial) = sentence.split_once(", so you can’t use ").unwrap();
                     let (object, _) = denial.split_once([',', '.']).unwrap();
                     assert_eq!(object, format!("{name}{suffix}"));
+                    if let Some((prefix, tail)) =
+                        sentence.split_once(" mutably once its arguments were ready, on L")
+                    {
+                        let (method, _) = prefix.split_once(" borrowed ").unwrap();
+                        let (line, _) = tail.split_once(',').unwrap();
+                        let line: usize = line.parse().unwrap();
+                        let [token] = loss[..] else {
+                            panic!("activation without a method")
+                        };
+                        assert!(token[0] < line && line <= a);
+                        assert_eq!(
+                            method.strip_suffix("()").unwrap_or(method),
+                            source.token(token)
+                        );
+                    }
                     if code == "E0506" {
                         // A replacement is drawn at delivery. The compiler points
                         // at the identifier being reassigned, even on another row.
