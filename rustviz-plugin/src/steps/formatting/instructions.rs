@@ -32,7 +32,7 @@ pub(crate) struct Address {
     pub before_call: bool,
 }
 
-/// A call producing the scalar remains an ordinary instruction.
+/// The scalar producer remains an ordinary instruction.
 /// Its unnamed destination is lent once to this format operation.
 pub(crate) struct Temporary {
     pub producer: Location,
@@ -360,14 +360,35 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 continue;
             }
 
-            // Trace &temporary to the call that filled it. Only
-            // storage operations may lie between return and Ref.
+            // A private Ref must immediately follow the production
+            // of its own result. The arithmetic decoder checks the
+            // complete group ending at a projected field-zero move.
             let producer = *self.before.last()?;
-            let call = function(self.body, producer)?;
+            let block = &self.body[producer.block];
+            let dest = match block
+                .statements
+                .get(producer.statement_index)
+                .map(|s| &s.kind)
+            {
+                Some(S::Assign(a))
+                    if matches!(a.1, R::UnaryOp(..) | R::BinaryOp(..) | R::Use(O::Move(_))) =>
+                {
+                    a.0.as_local()?
+                }
+                None => match &block.terminator().kind {
+                    T::Call {
+                        destination,
+                        target: Some(_),
+                        ..
+                    } => destination.as_local()?,
+                    _ => return None,
+                },
+                _ => return None,
+            };
             let span = self.body.source_info(producer).span;
             if source == mir::RETURN_PLACE
                 || lowered::scalar(self.tcx, self.ty(source)).is_none()
-                || call.dest != source
+                || dest != source
                 || span.from_expansion()
                 || self.file.original_site(span)? != token
                 || self

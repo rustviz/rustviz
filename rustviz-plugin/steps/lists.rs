@@ -398,3 +398,23 @@ fn comparisons_borrow_both_values_even_if_they_have_the_same_name() {
     }
     assert!(panel("20/compare_titles").contains("== borrows first immutably until it returns."));
 }
+
+#[test]
+fn printing_a_calculation_borrows_the_result_and_leaves_the_vector_free() {
+    let rows = inside("20/page_numbers");
+    let h = history(&rows, "titles");
+    let e = &h["events"];
+    assert_eq!(e[10]["args"], json!([{"Computed":4},{"From":8}]));
+    assert_eq!(h["shared"]["ends"][0]["after"], 2);
+    assert_eq!(e[2]["call"], 3);
+    assert_eq!(e[4]["operator"], "Sub");
+    assert_eq!(e[5]["op"], "Borrow");
+    let repeated = history(&rows, "pages");
+    assert_eq!(repeated["events"][6]["args"], json!([{"Computed":4}]));
+    let field = &history(&rows, "total")["events"][9];
+    assert_eq!(field["args"], json!([{"Computed":4},{"Computed":7}]));
+    let xml = panel("20/page_numbers");
+    assert!(xml.contains("len borrows v immutably until it returns."));
+    assert!(xml.contains("pop borrows v mutably until it returns."));
+    assert!(!xml.contains("println! borrows v"));
+}

@@ -203,10 +203,19 @@ impl Links {
                     continue;
                 };
                 for arg in args {
-                    let history::Input::From(id) = *arg else {
-                        bail!("missing formatting address")
-                    };
                     let lit = shape.template.context("missing format string")?;
+                    let id = match *arg {
+                        history::Input::Computed(i) => {
+                            ensure!(
+                                matches!(&m.h.events[i].action,history::Action::Compute{site,result,..}
+                                if site.start>=lit.end && scalar(result)),
+                                "invalid calculated field"
+                            );
+                            continue;
+                        }
+                        history::Input::From(id) => id,
+                        history::Input::Constant => bail!("missing formatting address"),
+                    };
                     let source = match &m.h.events[id].action {
                         history::Action::Borrow { source, .. } => source,
                         history::Action::Call {

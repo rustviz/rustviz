@@ -356,3 +356,25 @@ fn a_format_address_before_a_block_cannot_wait_for_the_closing_row() {
         None,
     );
 }
+
+#[test]
+fn the_sum_and_the_difference_need_their_own_format_positions() {
+    reject(
+        "20/page_numbers",
+        "total",
+        |h| {
+            let history::Action::Call {
+                args,
+                format: Some(_),
+                ..
+            } = &mut h.events[9].action
+            else {
+                panic!()
+            };
+            assert_ne!(args[0], args[1]);
+            args.swap(0, 1);
+        },
+        "wrong format argument",
+        None,
+    );
+}

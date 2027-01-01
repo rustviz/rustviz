@@ -239,7 +239,11 @@ impl Tokens {
                 continue;
             }
             rest = match rest {
-                [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _), more @ ..] => more,
+                [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, eq), more @ ..]
+                    if eq.end <= site.start =>
+                {
+                    more
+                }
                 [(K::Comma, _), more @ ..] => more,
                 _ => return false,
             };

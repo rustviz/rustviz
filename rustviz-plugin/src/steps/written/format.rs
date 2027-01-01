@@ -142,10 +142,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Adjustment, arg.span));
             }
             // The generated & either borrows the slot itself (even
-            // for a pointer) or materializes the result of a call.
+            // for a pointer) or materializes a computed result.
             inputs.push(match arg.kind {
                 E::Path(..) => FormatInput::Variable(self.place(arg)?),
-                E::Call(..) | E::MethodCall(..) if !arg.span.from_expansion() => {
+                E::Call(..) | E::MethodCall(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg, _)
+                    if !arg.span.from_expansion() =>
+                {
                     // Recover only original expressions inside this
                     // expansion. A second bang needs a separate proof.
                     if self
@@ -159,7 +161,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     let value = self.expr(arg, Use::Argument)?;
                     if value.ty.is_reference()
                         || value.ty.marked_result()
-                        || !matches!(value.form, Form::Call { .. })
+                        || !matches!(value.form, Form::Call { .. } | Form::Calculate { .. })
                     {
                         return Err((Type, arg.span));
                     }

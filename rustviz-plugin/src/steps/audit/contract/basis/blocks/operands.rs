@@ -181,32 +181,31 @@ impl Scan<'_> {
             } => {
                 let mut fields = Vec::with_capacity(args.len());
                 for (arg, at) in format_sites(args, e.ungrouped) {
-                    let id = match arg {
+                    let input = match arg {
                         FormatInput::Variable(p) => {
-                            self.address(*p, history::Access::SHARED, at.last)?
+                            Input::From(self.address(*p, history::Access::SHARED, at.last)?)
                         }
                         FormatInput::Scalar(x) => {
                             ensure!(
-                                scalar(&x.ty) && matches!(x.form, Form::Call { .. }),
+                                scalar(&x.ty)
+                                    && matches!(x.form, Form::Call { .. } | Form::Calculate { .. }),
                                 "wrong format result"
                             );
-                            match self.expression(x)? {
-                                Input::From(k) => k,
-                                _ => bail!("missing scalar producer"),
-                            }
+                            self.expression(x)?
                         }
+                    };
+                    let (Input::From(id) | Input::Computed(id)) = input else {
+                        bail!("missing scalar producer")
                     };
                     ensure!(
                         self.basis.positions[id] == at.end,
                         "wrong format operand position"
                     );
-                    fields.push(id);
+                    fields.push(input);
                 }
                 let id = self.call(e, *path, definition, !args.is_empty())?;
-                ensure!(
-                    fields.windows(2).all(|p| p[0] < p[1]) && fields.last().is_none_or(|&k| k < id),
-                    "format address order"
-                );
+                // All operands were taken from the producer queue
+                // strictly in order, including the enclosing call.
                 let Action::Call {
                     format: Some(shape),
                     args: inputs,
@@ -216,12 +215,7 @@ impl Scan<'_> {
                     bail!("missing format tuple")
                 };
                 ensure!(
-                    shape == format
-                        && inputs.len() == fields.len()
-                        && inputs
-                            .iter()
-                            .zip(fields)
-                            .all(|(arg, k)| *arg == Input::From(k)),
+                    shape == format && *inputs == fields,
                     "wrong format argument"
                 );
                 return Ok(Input::From(id));

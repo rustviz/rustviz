@@ -335,7 +335,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             let inputs = args
                 .iter()
                 .map(|a| match *a {
-                    Input::From(k) => Ok(k),
+                    Input::From(k) | Input::Computed(k) => Ok(k),
                     _ => Err(bad(until, "format input")),
                 })
                 .collect::<Check<Vec<_>>>()?;

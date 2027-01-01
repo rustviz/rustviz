@@ -12,7 +12,7 @@ use rustc_span::BytePos;
 // A vector has complete expressions at the boundary of its
 // generated array or as arguments of from_elem. This traversal is
 // only for lexical visitors, which have no interest in the box.
-// A formatting invocation re-enters written calls under the tuple. Keep all
+// A formatting invocation re-enters written producers under the tuple. Keep all
 // generated bindings, calls and blocks out of the lexical visitors.
 // The two readers separately establish which operands are legal.
 pub(super) fn visit_written_inputs<'tcx>(
@@ -47,7 +47,10 @@ pub(super) fn visit_written_inputs<'tcx>(
         fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
             if e.span.from_expansion() {
                 intravisit::walk_expr(self, e);
-            } else if matches!(e.kind, E::Call(..) | E::MethodCall(..)) {
+            } else if matches!(
+                e.kind,
+                E::Call(..) | E::MethodCall(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg, _)
+            ) {
                 self.0.visit_expr(e);
             }
         }

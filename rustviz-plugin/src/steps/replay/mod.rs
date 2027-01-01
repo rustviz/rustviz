@@ -126,7 +126,7 @@ struct Machine<'a, 'tcx> {
     scratch: Vec<Option<Value>>,
     /// Each generated address supplies one tuple position. Save
     /// the event here even when later arguments make more events.
-    format_inputs: BTreeMap<mir::Local, Id>,
+    format_inputs: BTreeMap<mir::Local, Input>,
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
     replacement: Option<Replacement>,
@@ -722,7 +722,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     } else {
                         (op.site.end, op.site.last)
                     };
-                    self.record(
+                    Input::From(self.record(
                         at,
                         row,
                         Borrow {
@@ -730,7 +730,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             receipt,
                             access: Access::SHARED,
                         },
-                    )
+                    ))
                 } else {
                     let temp = self
                         .program
@@ -741,16 +741,21 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let value = self.scratch[input.source.index()]
                         .take()
                         .ok_or(Error::Operand)?;
-                    let Input::From(k) = value.input else {
-                        return Err(Error::Operand);
+                    let k = match value.input {
+                        Input::Computed(k) if matches!(self.events[k].action, Compute { .. }) => k,
+                        Input::From(k)
+                            if matches!(self.events[k].action, Call { format: None, .. }) =>
+                        {
+                            k
+                        }
+                        _ => return Err(Error::Operand),
                     };
-                    if !matches!(self.events[k].action, Call { format: None, .. })
-                        || self.path.get(self.points[k] - 1) != Some(&temp.producer)
+                    if self.path.get(self.points[k] - 1) != Some(&temp.producer)
                         || self.parts[k] != input.token.end
                     {
                         return Err(Error::Operand);
                     }
-                    k
+                    value.input
                 };
                 if self.format_inputs.insert(input.local, event).is_some() {
                     return Err(Error::Order);
@@ -764,7 +769,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .format_inputs
                         .remove(&input.local)
                         .ok_or(Error::Operand)?;
-                    args.push(Input::From(k));
+                    args.push(k);
                 }
                 if !args.is_empty() {
                     self.record(

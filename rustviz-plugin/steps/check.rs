@@ -1847,15 +1847,15 @@ fn formatting_an_owned_result_keeps_the_borrow_before_the_drop() {
             ("consume", "Inside"),
             ("together", "Inside"),
             ("indirect", "Outside"),
-            ("expression", "Outside")
+            ("expression", "Inside")
         ]
     );
-    // The wrapper fails at expansion identity. With call operands
-    // the MIR reader can inspect x + 1 and reject its producer.
-    for (r, reason) in rows[4..].iter().zip(["Expansion", "UnsupportedValue"]) {
-        assert_eq!(r["written"]["Err"]["reason"], "Expansion");
-        assert_eq!(r["lowered"]["Err"]["reason"], reason);
+    for side in ["written", "lowered"] {
+        assert_eq!(rows[4][side]["Err"]["reason"], "Expansion");
     }
+    let expr = &rows[5]["values"]["Ok"]["events"];
+    assert_eq!(expr[2]["operator"], "Add");
+    assert_eq!(expr[4]["args"], json!([{"Computed":2}]));
     let h = &rows[1]["values"]["Ok"];
     assert_eq!(
         ops(h)[1..8],
