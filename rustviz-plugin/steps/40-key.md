@@ -154,8 +154,9 @@ single choice would come from disjoint legs. This proves the
 claim by induction, even for successive tests of the same
 expression.
 
-In [nested](34/join_twice.rs) selecting the left line at 4
-keeps both ways through the inner choice. Selecting a line
+In [nested](34/join_twice.rs) the outer `if` is on line 4.
+Follow the left slope into the lower ring beside line 12.
+Both ways through the inner choice remain. Selecting a line
 of a fork fixes one alternative at that fork. A shared line
 above or below it offers no such selection.
 

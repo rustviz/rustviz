@@ -3374,3 +3374,71 @@ fn ink_on_both_legs_has_to_follow_the_visits() {
         });
     }
 }
+
+#[test]
+fn two_bare_forks_cannot_cross_or_exchange_places_on_one_row() {
+    with_compiler("41/two_forks", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert_eq!(good.inventory.len(), 1);
+        assert!(good.inventory[0].drawn);
+        publish(tcx, &file, &records, good).unwrap();
+
+        // Move whole junctions with the corresponding slopes, knees
+        // and targets. Each projection still sees its two rings in
+        // order. The middle exchange overlays four pixels of rail.
+        for order in [[0, 2, 1, 3], [2, 3, 0, 1]] {
+            let mut changed = draft();
+            let text = &mut changed.timeline_panel;
+            let doc = Document::parse(text).unwrap();
+            let bare = || {
+                doc.descendants()
+                    .filter(|n| n.has_attribute("data-rv-control"))
+            };
+            let mut rings: Vec<_> = bare()
+                .flat_map(|n| n.children())
+                .filter(|n| n.has_tag_name("circle"))
+                .map(|n| number(n.attribute("cy").unwrap()).unwrap())
+                .collect();
+            rings.sort_unstable();
+            assert_eq!(rings.len(), 4);
+            assert!(rings.windows(2).all(|p| p[1] == p[0] + 36));
+            let shift = |s: &str| {
+                let y = number(s).unwrap();
+                let i = rings.iter().position(|&h| (h - y).abs() <= 16).unwrap();
+                y - rings[i] + rings[order[i]]
+            };
+            let mut edits = vec![];
+            for n in bare().flat_map(|g| g.descendants()) {
+                for a in n.attributes() {
+                    let new = match a.name() {
+                        "cy" => shift(a.value()).to_string(),
+                        "points" => a
+                            .value()
+                            .split_whitespace()
+                            .map(|p| {
+                                let (x, y) = p.split_once(',').unwrap();
+                                format!("{x},{}", shift(y))
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                        _ => continue,
+                    };
+                    assert_eq!(a.value().len(), new.len());
+                    edits.push((a.range_value(), new));
+                }
+            }
+            for (r, new) in edits.into_iter().rev() {
+                text.replace_range(r, &new);
+            }
+            Document::parse(text).unwrap();
+            let err = publish(tcx, &file, &records, changed).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("arms out of source order"),
+                "{order:?}: {err:#}"
+            );
+        }
+    });
+}

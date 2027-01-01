@@ -75,7 +75,9 @@ is a nonzero hexadecimal mask. Bit zero belongs to the first complete
 key. `data-rv-choice` is the byte offset of the test. A `fork` has
 a circle at each end and a `leg` has the two slants of one alternative,
 except on a new result or a tested temporary as described below. A `rail`
-continues a leg without offering an edit. The leg hover has a
+continues a leg without offering an edit. Both link the arm's source
+anchor with `data-rv-line` and `data-rv-line-end`. A slope can meet a
+ring several rows below its anchor. The leg hover has a
 `Way([test offset, arm])` fact. `data-rv-control` identifies a fork
 without a variable. A `line` still gives one actual insertion interval,
 even inside an arm. Its mask selects visits to the break.

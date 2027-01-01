@@ -1633,6 +1633,11 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "two_forks",
+            include_str!("../../rustviz-plugin/steps/41/two_forks.rs"),
+            (1, 0, 0),
+        ),
+        (
             "separate_functions",
             include_str!("../../rustviz-plugin/steps/36/separate_functions.rs"),
             (3, 0, 5),
