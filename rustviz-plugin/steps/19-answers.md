@@ -32,6 +32,15 @@ whole operation and all its evidence, the argument for A and D1
 still matters. Likewise it assumes the meaning of each proposed
 edit, including an independent replacement of sufficient lifetime.
 
+The typed program also carries cached results. Recount declaration
+numbers by symbol and byte offset. Require the declared extent and
+scope of each local to agree with the enclosing statement and block.
+Recover the end of a terminal return from its tokens. The
+[listing cost](../src/steps/audit/listing/cost.rs) recomputes
+the busiest row. The page reader ignores the source walk's set
+of rows inside tokens. It checks the saved discard sites against
+the expression statements.
+
 The choice of functions is a separate premise. The
 [listing](../src/steps/audit/listing.rs) checks the inventory
 against the compiler and requires evidence for notices. The

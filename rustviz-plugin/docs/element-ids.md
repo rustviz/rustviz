@@ -22,6 +22,12 @@ A [dereference](../steps/18-dereference.md) uses the pointer slot and its receip
 
 A shared reference obtained by borrowing through another shared reference can have a Read with mode Share. It keeps the supplier's origin. A [mutable block result](../steps/19-pointers.md) can travel through private reborrows before installation. Both `shared.forwarded` and `proof.Ok.loans.forwarded` are indexed by the operand event, including a Read for a move. The optional `shared.at_reservation` maps each public reservation that overlaps earlier shared loans of its place to the receipts of their current users, in binding order. Two receipts can have one origin.
 
+For a drawing, the [page reader](../steps/19-answers.md) starts
+from the agreed operations and their positions in the typed
+program. It reconstructs the other history fields before checking
+the marks. The operation positions used for this check are private.
+The checked trace alone does not certify a delivered page.
+
 ## Delivered output
 
 One object with inventory, optional notes, optional `author_warnings`, integer height, code_panel and timeline_panel. Author warnings refer to physical lines and go to the author separately. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record gives owner, name, heading and the flattened publication decision. Author carries a line and a legacy hidden flag, always false. Page limits can change an Inside record to TooLarge. The record also has drawn and a nullable [notice](../src/steps/words.rs). The notes array contains the visible notices in groups.
@@ -35,6 +41,23 @@ An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-r
 The text baseline is 5 below the midpoint of the first and last tracks of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. Unfaded vertical lines carry data-rv-state. Their geometry encodes full_privilege, partial_privilege, hidden or full_privilege_uninit. Only a `line` answers an insertion question. A `connector` is unfaded where its state is [settled](../steps/delivery-proof.md). Every other `connector` and each `scope` has opacity 0.32 and no data-rv-state. A scope hover names the binding and the row of the semicolon after which it comes into scope. Its dates are the bounds of the `let` statement. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. An end arrow carries no value. A construction sign has a hit rectangle, a diamond and its number. Its label is ◇ followed by the number. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
 On a dot, a six-ray star above and to the right of the circle means a value access through that pointer. The path is a child of the dot after the circle and optional triangle. A triangle here belongs to the old contents of the pointed-to place. Match an arrow's endpoint to its dot by subject and occurrence, since a transfer into a star does not install a reference. An indirect read saved before a loan ends and the subsequent receipt can be two separately dated dots with links to both uses.
+
+In [swap](../steps/19/swap.rs) the thin arrow on line 5
+and both starred dots share the load's `Event`. Follow that
+index to the store consuming the load. The links name the
+source pointer and then the destination pointer, followed by
+the local owners in that order when present. When a copy
+needs both stars in one column or on opposite sides of a
+release, the dots have separate `Event` indices and no copy
+arrow.
+
+Indices in `shared.ends` keep issue order for ties. Read
+separate marks at one operation from top to bottom, children
+before parents. In [append](../steps/19/call_ends.rs) on
+line 4, `Release(1)` precedes `Release(0)`. Both date the
+same return. In a multiline print the borrow dot is on the
+last row of the invocation. The reason for an earlier reference
+becoming unusable cites the row of the underlined operand.
 
 On a public reservation with earlier readers, both the dot and the arrow link the place, the call and each reader's declaration. Read the item's piece indices in order. The dot can also carry an earlier item with links of its own. A transfer through a block can have a sending dot and a later receiving dot. Follow the links to the supplier, binding and closing brace on both dots.
 
