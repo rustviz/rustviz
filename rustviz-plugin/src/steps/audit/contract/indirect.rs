@@ -33,13 +33,15 @@ impl Contract {
         column.add(id, h.events[id].row, word, column.full);
         Ok(())
     }
+    // When a copy cannot share a height with its receipt, charge
+    // both dots here. Otherwise the consumer requires one arrow.
     pub(super) fn saved(
         &mut self,
         h: &Facts<'_>,
         read: Id,
         write: Id,
         target: Place,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let Action::Load {
             source,
             ref result,
@@ -49,10 +51,20 @@ impl Contract {
         else {
             bail!("no explicit load")
         };
-        ensure!(
-            read + 1 == write && h.events[read].row == h.events[write].row,
-            "separated saved value"
-        );
+        let store = matches!(h.events[write].action, Action::Store { .. });
+        let release = h.shared.ends.iter().any(|end| end.after == read);
+        let separate = release
+            || source.slot == target.slot
+            || (!store && target.slot == h.shared.contents[&read].root);
+        if store || separate {
+            ensure!(
+                read + 1 == write && h.events[read].row == h.events[write].row,
+                "separated load and assignment"
+            );
+        }
+        if !separate {
+            return Ok(false);
+        }
         self.load(h, read, ReadFor::Assignment, Some(target.token))?;
         let via = self.columns[source.slot].label.clone();
         let column = &mut self.columns[target.slot];
@@ -62,12 +74,7 @@ impl Contract {
                 *link,
             )
         } else {
-            ensure!(
-                *result == column.kind
-                    && (target.slot == h.shared.contents[&read].root
-                        || h.shared.ends.iter().any(|end| end.after == read)),
-                "unexpected separate transfer"
-            );
+            ensure!(*result == column.kind, "different saved copy type");
             (
                 Claim::SavedCopy {
                     pointer: via,
@@ -80,6 +87,6 @@ impl Contract {
             .to(Some(target.token))
             .to(link);
         column.add(write, h.events[write].row, word, column.full);
-        Ok(())
+        Ok(true)
     }
 }

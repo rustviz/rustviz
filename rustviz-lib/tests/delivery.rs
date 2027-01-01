@@ -786,6 +786,11 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "swap",
+            include_str!("../../rustviz-plugin/steps/19/swap.rs"),
+            (6, 0, 0),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),

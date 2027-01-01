@@ -1107,12 +1107,6 @@ impl Book<'_> {
         let row = self.h.events[id].row;
         let moved = ty.moves();
         let receiver = self.to[id];
-        if let Destination::Store(write, target) = receiver {
-            if matches!(self.h.events[write].action, Store { .. }) {
-                self.transfer_through(id, from, token, ty, write, target);
-                return;
-            }
-        }
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
                 if self
@@ -1171,9 +1165,31 @@ impl Book<'_> {
             }
             return;
         }
+        // A copy from a star, into one, or both is still just
+        // one value transfer. Link local owners in the same order
+        // as the two written operands.
         let (dest, to, site) = self.destination(receiver);
-        let claim = match from {
-            Port::Column(s) => {
+        let load = matches!(self.h.events[id].action, Load { .. });
+        let store = match receiver {
+            Destination::Store(w, p) if matches!(self.h.events[w].action, Store { .. }) => {
+                Some((w, p))
+            }
+            _ => None,
+        };
+        let claim = match (store, from) {
+            (Some((w, p)), _) => {
+                let src = match from {
+                    Port::Column(s) if load => WriteFrom::Through(self.pointed(id, s)),
+                    Port::Column(s) => WriteFrom::Binding(self.body.columns[s].label.clone()),
+                    Port::Function(i) => WriteFrom::Call(self.body.calls[&i].0.clone()),
+                    _ => unreachable!(),
+                };
+                Claim::IndirectWrite(self.pointed(w, p.slot), ty.clone(), src)
+            }
+            (None, Port::Column(s)) if load => {
+                Claim::IndirectCopy(self.pointed(id, s), ReadFor::Transfer(to))
+            }
+            (None, Port::Column(s)) => {
                 let name = self.body.columns[s].label.clone();
                 if moved {
                     Claim::Move(name, to)
@@ -1189,10 +1205,10 @@ impl Book<'_> {
                     Claim::Copy(name, to)
                 }
             }
-            Port::Function(i) if ty.marked_result() => {
+            (None, Port::Function(i)) if ty.marked_result() => {
                 Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
             }
-            Port::Function(_) => match to {
+            (None, Port::Function(_)) => match to {
                 To::Caller => Claim::Return(ty.clone()),
                 To::Named(name) => Claim::Assigned(name, ty.clone()),
             },
@@ -1202,6 +1218,12 @@ impl Book<'_> {
         if let Some(site) = site {
             word = word.also(site);
         }
+        if load {
+            word = self.link_owner(id, word);
+        }
+        if let Some((write, _)) = store {
+            word = self.link_owner(write, word);
+        }
         if let (Port::Function(_), Port::Function(_)) = (from, dest) {
             if ty.marked_result() {
                 self.forward(id, row, word);
@@ -1210,7 +1232,9 @@ impl Book<'_> {
         }
         let mut dots = vec![];
         if let Port::Column(s) = from {
-            if from != dest {
+            if load {
+                dots.push(self.starred(id, s, word.clone()));
+            } else if from != dest {
                 let brush = if moved {
                     Brush::Missing
                 } else {
@@ -1462,9 +1486,13 @@ impl Book<'_> {
                     );
                     continue;
                 }
-                Load { source, .. } => {
-                    self.read_through(id, *source);
-                    continue;
+                Load { source, result, .. } => {
+                    if let Some(dot) = self.lone_star(id, *source) {
+                        dot
+                    } else {
+                        self.supply(id, Port::Column(source.slot), source.token, result);
+                        continue;
+                    }
                 }
                 Store { target, input, .. } | Write { target, input } if matches!(input, Input::From(k) if indirect::separate(h,*k,id,*target)) => {
                     self.receive_copy(id, *target, input)

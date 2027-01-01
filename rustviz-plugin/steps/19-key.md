@@ -104,9 +104,25 @@ Project each occurrence as follows.
   On line 30 of [change](16/change.rs) both arguments finish
   with the call and only x gets a separate arrow back.
 
+A call's own borrow is the one issued on a dashed arrow to
+that call. Its only consumer is that argument. No call can
+return a reference or keep an argument in a value. Thus the
+holder interval ends at completion. On a pointer the restriction
+can end **earlier** if the slot itself goes away. In
+[local](19/braces.rs) the loan through r on line 29 ends at
+the brace on 30. The original loan on x continues to line 32.
+The page reader requires the end of each such issued loan at
+completion or an earlier storage end. This bound says nothing
+about the end of a supplying loan. Passing a copy of an
+existing reference on a solid arrow starts no loan of its own.
+
 These cases exhaust the timeline marks. They imply no converse
 from an absent sign. A calculation can need a read dot without
-a copy arrow. See [compare](18/compare.rs) on line 33. The
+a copy arrow. See [compare](18/compare.rs) on line 33.
+In [swap](19/swap.rs) compare line 5 with lines 24 and 29.
+The two stars need different heights on a single column or
+across an intervening end. The same rule about an intervening
+end applies to a copy into an ordinary variable. The
 [delivery rules](delivery-proof.md) also explain the omissions
 between calls and calls with no displayed transfers or result.
 

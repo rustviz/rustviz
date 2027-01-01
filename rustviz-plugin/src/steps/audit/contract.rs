@@ -436,37 +436,34 @@ impl Contract {
             To::Named(self.name(dest).into())
         };
         let who = self.name(from).to_owned();
-        let mut link = None;
         let indirect = match to {
             Destination::Binding(write, place, drop) => {
                 if matches!(e.action, Action::Load { direct: None, .. })
-                    && (h.indirect.contains_key(&write)
-                        || h.shared.contents[&id].root == place.slot
-                        || h.shared.ends.iter().any(|end| end.after == id))
+                    && self.saved(h, id, write, place)?
                 {
                     ensure!(drop.is_none(), "destruction of a saved copy");
-                    return self.saved(h, id, write, place);
+                    return Ok(());
                 }
                 h.indirect.get(&write)
             }
             _ => None,
         };
-        let claim = if let Some((p, site)) = indirect {
-            link = *site;
-            let (ty, src) = match from {
-                Call(_) => {
-                    let Action::Call { result, .. } = &e.action else {
-                        bail!("missing producer")
-                    };
-                    (result.clone(), WriteFrom::Call(who))
+        let source = h.indirect.get(&id);
+        let claim = if let Some((p, _)) = indirect {
+            let (ty, src) = match (&e.action, from) {
+                (Action::Load { result, .. }, Slot(_)) => {
+                    let (q, _) = source.context("missing indirect source")?;
+                    (result.clone(), WriteFrom::Through(q.clone()))
                 }
-                Slot(s) => (self.columns[s].kind.clone(), WriteFrom::Binding(who)),
+                (Action::Call { result, .. }, Call(_)) => (result.clone(), WriteFrom::Call(who)),
+                (Action::Read { .. }, Slot(s)) => {
+                    (self.columns[s].kind.clone(), WriteFrom::Binding(who))
+                }
                 _ => bail!("unsupported indirect input"),
             };
             ensure!(takes(&ty) == moves, "wrong transfer to pointee");
             Claim::IndirectWrite(p.clone(), ty, src)
-        } else if let Some((p, site)) = h.indirect.get(&id) {
-            link = *site;
+        } else if let Some((p, _)) = source {
             Claim::IndirectCopy(p.clone(), ReadFor::Transfer(target))
         } else {
             match (from, moves) {
@@ -508,11 +505,32 @@ impl Contract {
                         let Action::Borrow { access, .. } = e.action else {
                             bail!("missing loan")
                         };
+                        // A dashed arrow to a call makes a promise
+                        // even if no arrow returns. Its own restriction
+                        // ends by completion. A parent loan is separate.
+                        let end = h
+                            .shared
+                            .ends
+                            .iter()
+                            .find(|e| e.issue == id)
+                            .context("missing argument end")?;
+                        let closes = matches!(end.by, Holder::Storage { .. });
+                        ensure!(
+                            if closes {
+                                end.after + 1 < i
+                            } else {
+                                end.after + 1 == i
+                                    && end.by
+                                        == Holder::Argument {
+                                            operand: id,
+                                            call: i,
+                                        }
+                            },
+                            "argument loan outlives or misses its call"
+                        );
                         Claim::CallBorrow {
                             readers: None,
-                            closes: h.shared.ends.iter().find(|e| e.issue == id).is_some_and(
-                                |end| end.after < i && matches!(end.by, Holder::Storage { .. }),
-                            ),
+                            closes,
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
                                 steps.iter().any(|s| s.kind == BorrowKind::Shared)
                             }),
@@ -567,7 +585,10 @@ impl Contract {
                 _ => bail!("unexpected producer"),
             }
         };
-        let word = Sentence::event(id, claim, origin).to(token).to(link);
+        let word = Sentence::event(id, claim, origin)
+            .to(token)
+            .to(source.and_then(|p| p.1))
+            .to(indirect.and_then(|p| p.1));
 
         if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
             // Only a direct argument read immediately before the
